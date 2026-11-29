@@ -7,6 +7,7 @@
 // closed, folded), the "lead closed <age> ago on <machine>" header, tappable item chips / "+N" /
 // verdict line (the why sheet), and the one-button remedy on the home card.
 // The server owns every rule, so these feed its answer and read what is on screen.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -204,6 +205,19 @@ Future<void> _size(WidgetTester tester, Size s) async {
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 }
+
+/// A session the app lists, on [sv] (what the remedy runner looks the verdict's session up in).
+Session _liveSession(String id, ServerConfig sv) => Session(
+  id: id,
+  name: 'store migrator',
+  cwd: '/x',
+  status: 'idle',
+  claudeSessionId: null,
+  lastActivity: 1000,
+  notifyLevel: 'important',
+  server: sv,
+  autoCommand: '',
+);
 
 Finder _k(String key) => find.byKey(ValueKey(key));
 double _top(WidgetTester tester, String key) => tester.getTopLeft(_k(key)).dy;
@@ -755,6 +769,205 @@ void main() {
       expect(sent, isEmpty);
       expect(picked, isEmpty);
       expect(said.single, contains('Teleport it'));
+    });
+  });
+
+  // An effort's id is its root session's id, so a remedy changes it: take-over makes the orphan the root of a
+  // NEW effort, hand-to-lead merges it into another lead's. The page opened on the old id must follow the
+  // session the remedy was run on, not say "not running any more" about the effort it just left.
+  group('the effort page after a remedy', () {
+    late _Server server;
+    late McFeed feed;
+    late McRemedyRunner runner;
+
+    /// What the server answers once the remedy has run.
+    late Map<String, dynamic> after;
+    late int status;
+
+    /// The effort after "sub" took over: it is the root of its own, with its live children; the old lead's
+    /// tree keeps only what closed.
+    Map<String, dynamic> tookOver() => {
+      'id': 'sub',
+      'name': '25851 ship-it',
+      'server': 'Office',
+      'machines': ['Office'],
+      'lastActivity': _t0,
+      'state': 'moving',
+      'doing': 'Anonymizing the Migdal database',
+      'verdict': null,
+      'sessions': [
+        _sess('sub', 0, name: '25851 ship-it', wait: {'on': 'self', 'what': 'child sessions finishing'}),
+        _sess('k1', 1, name: '25879 Migdal DB', parent: 'sub', status: 'working'),
+        _sess('k2', 1, name: '25880 review', parent: 'sub', status: 'working'),
+      ],
+      'items': _items(6),
+      'needsYou': <Map<String, dynamic>>[],
+    };
+
+    Map<String, dynamic> leftBehind() => {
+      ..._gone(),
+      'state': 'waiting',
+      'verdict': null,
+      'sessions': [
+        _sess('root', 0, server: 'ShoshanaNew', name: 'Ai next gen', closed: true, closedAt: _t0 - 48 * _hour),
+        _sess('orch', 1, server: 'ShoshanaNew', name: 'orchestrator 3', closed: true, parent: 'root', closedAt: _t0 - 40 * _hour),
+      ],
+    };
+
+    setUp(() {
+      server = _Server();
+      feed = server.feed();
+      status = 200;
+      after = _efforts();
+      runner = McRemedyRunner(
+        sessions: () => [for (final id in ['sub', 'orph']) _liveSession(id, _office)],
+        client: (sv) => ApiClient(
+          sv,
+          httpClient: MockClient((req) async {
+            if (status == 200) server.effortsBody = after;
+            return http.Response(jsonEncode(status == 200 ? {'id': 'sub', 'parentId': null} : {'error': 'refused'}), status);
+          }),
+        ),
+        say: (_) {},
+        refresh: () => feed.refresh(show: true),
+        moveUnderPicked: (s, api) async {
+          server.effortsBody = after;
+          return true;
+        },
+      );
+    });
+    tearDown(() => feed.dispose());
+
+    /// The page, pushed over a host page (so a pop shows), opened on effort [id].
+    Future<void> open(WidgetTester tester, String id) async {
+      await _size(tester, const Size(1000, 4000));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                key: const ValueKey('host-open'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => McEffortScreen(
+                      feed: feed,
+                      effortId: id,
+                      onAnswer: (_) {},
+                      onOpenSession: (_) {},
+                      onOpenSubject: (_) {},
+                      onRemedy: (v, a) => unawaited(runner.run(v, a)),
+                      now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000),
+                    ),
+                  ),
+                ),
+                child: const Text('host'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await feed.refresh();
+      await tester.tap(_k('host-open'));
+      await tester.pumpAndSettle();
+    }
+
+    Finder title(String text) => find.descendant(of: find.byType(AppBar), matching: find.text(text));
+
+    Future<void> tapRemedy(WidgetTester tester, String verb) async {
+      await tester.tap(_k('mc-remedy-$verb'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('take-over: the orphan becomes the root of a NEW effort and the page shows that one, not "not running any more"', (tester) async {
+      after = _efforts(efforts: [tookOver(), _full(), _plain()]);
+      await open(tester, 'e-gone');
+      expect(title('Ai next gen'), findsOneWidget);
+      await tapRemedy(tester, 'take-over');
+      expect(_k('mc-effort-gone'), findsNothing);
+      expect(_k('mc-effort-page'), findsOneWidget);
+      expect(title('25851 ship-it'), findsOneWidget);
+      expect(_k('mc-effort-session-sub'), findsOneWidget);
+      expect(_k('mc-effort-session-k1'), findsOneWidget);
+    });
+
+    testWidgets('take-over while the old effort still exists (its closed lead): the page still moves to the effort that holds the session', (tester) async {
+      after = _efforts(efforts: [leftBehind(), tookOver(), _full(), _plain()]);
+      await open(tester, 'e-gone');
+      await tapRemedy(tester, 'take-over');
+      expect(title('25851 ship-it'), findsOneWidget, reason: 'the old effort is still listed but no longer holds the session');
+      expect(title('Ai next gen'), findsNothing);
+      expect(_k('mc-effort-gone'), findsNothing);
+    });
+
+    testWidgets('hand-to-lead: the orphan is merged into another lead\'s effort; the page shows that one, on the session\'s own server', (tester) async {
+      final lead = {
+        ..._plain(),
+        'id': 'lead-1',
+        'name': 'The new lead',
+        'server': 'Office',
+        'verdict': null,
+        'state': 'moving',
+        'sessions': [
+          _sess('lead-1', 0, name: 'the new lead'),
+          _sess('orph', 1, name: 'store migrator', parent: 'lead-1'),
+        ],
+      };
+      // The same id on another server is a different session: the page must not follow it.
+      final decoy = {
+        ..._plain(),
+        'id': 'decoy',
+        'name': 'Alpha look-alike',
+        'verdict': null,
+        'sessions': [_sess('orph', 0, server: 'Alpha', name: 'another orph')],
+      };
+      after = _efforts(efforts: [decoy, lead, _plain()]);
+      await open(tester, 'e-full');
+      expect(title('Migrate the store'), findsOneWidget);
+      await tapRemedy(tester, 'hand-to-lead');
+      expect(_k('mc-effort-gone'), findsNothing);
+      expect(title('The new lead'), findsOneWidget);
+      expect(title('Alpha look-alike'), findsNothing);
+      expect(_k('mc-effort-session-orph'), findsOneWidget);
+    });
+
+    testWidgets('a remedy that changed nothing (refused) leaves the page on its effort', (tester) async {
+      status = 409;
+      await open(tester, 'e-gone');
+      await tapRemedy(tester, 'take-over');
+      expect(title('Ai next gen'), findsOneWidget);
+      expect(_k('mc-effort-page'), findsOneWidget);
+      expect(find.text('host'), findsNothing, reason: 'the page is still open');
+    });
+
+    testWidgets('no effort holds the session any more (every server answered): the page closes', (tester) async {
+      after = _efforts(efforts: [_full(), _plain()]);
+      await open(tester, 'e-gone');
+      await tapRemedy(tester, 'take-over');
+      expect(find.text('host'), findsOneWidget, reason: 'popped back to the page it was opened from');
+      expect(_k('mc-effort-page'), findsNothing);
+    });
+
+    testWidgets('a server that did not answer may hold the session: the page stays, and follows it when the answer is whole', (tester) async {
+      after = {..._efforts(efforts: [_full(), _plain()]), 'complete': false};
+      await open(tester, 'e-gone');
+      await tapRemedy(tester, 'take-over');
+      expect(find.text('host'), findsNothing, reason: 'an incomplete answer is not proof the session is nowhere');
+      expect(_k('mc-effort-gone'), findsOneWidget);
+      server.effortsBody = _efforts(efforts: [tookOver(), _full(), _plain()]);
+      await feed.refresh(show: true);
+      await tester.pumpAndSettle();
+      expect(_k('mc-effort-gone'), findsNothing);
+      expect(title('25851 ship-it'), findsOneWidget);
+    });
+
+    testWidgets('no remedy run from the page: an effort that ended still says so and stays open', (tester) async {
+      await open(tester, 'e-gone');
+      server.effortsBody = _efforts(efforts: [tookOver(), _full(), _plain()]);
+      await feed.refresh(show: true);
+      await tester.pumpAndSettle();
+      expect(_k('mc-effort-gone'), findsOneWidget);
+      expect(find.text('host'), findsNothing);
     });
   });
 }

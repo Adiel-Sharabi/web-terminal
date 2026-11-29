@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.117.1', [
+    "Take over as lead and Hand to a lead on an effort's page now keep you on that work: the page moves to the effort the session joined, instead of saying it is not running any more.",
+  ]),
   WhatsNewEntry('1.117.0', [
     "An effort's page puts its problem first: tap the line to see why it is flagged, and each fix the server offers is a button (Take over as lead, Hand to a lead).",
     'A running effort comes before its history: live sessions first, closed ones fold under Closed (N). When the lead has closed, the page says how long ago and on which machine.',

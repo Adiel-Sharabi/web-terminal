@@ -474,8 +474,10 @@ class _McNotRunningState extends State<McNotRunning> {
 /// when the lead has closed, how long ago and where), what waits on the person (the cards to answer, then the
 /// to-dos to do - #584: a page that says it needs the person shows what for), its live sessions (each opens),
 /// its work items (each opens the item's page) and, folded, the sessions that closed. It reads the feed, so it
-/// follows the effort live; an effort that has ended says so.
-class McEffortScreen extends StatelessWidget {
+/// follows the effort live; an effort that has ended says so. #588: a remedy run from here moves a session
+/// to ANOTHER effort (an effort's id is its root session's: take-over makes the orphan a new root, hand-to-lead
+/// puts it under another lead), so the page follows that session to the effort that holds it after the refresh.
+class McEffortScreen extends StatefulWidget {
   const McEffortScreen({
     super.key,
     required this.feed,
@@ -498,11 +500,75 @@ class McEffortScreen extends StatelessWidget {
   final DateTime? now;
 
   @override
+  State<McEffortScreen> createState() => _McEffortScreenState();
+}
+
+class _McEffortScreenState extends State<McEffortScreen> {
+  McFeed get feed => widget.feed;
+  void Function(McCard card) get onAnswer => widget.onAnswer;
+  void Function(String sessionId) get onOpenSession => widget.onOpenSession;
+  void Function(String subjectKey) get onOpenSubject => widget.onOpenSubject;
+  DateTime? get now => widget.now;
+
+  /// The remedy the page's buttons run: the caller's, after the page notes which session it is about.
+  void Function(McVerdict verdict, McVerdictAction action)? get onRemedy => widget.onRemedy == null ? null : _remedy;
+
+  /// The effort this page shows. It starts as the one opened and moves only to follow [_acting].
+  late String _effortId = widget.effortId;
+
+  /// #588 - the session a remedy was last run on from this page (the verdict names it and its server).
+  ({String id, String? server})? _acting;
+  bool _left = false;
+
+  @override
+  void didUpdateWidget(McEffortScreen old) {
+    super.didUpdateWidget(old);
+    if (old.effortId != widget.effortId) {
+      _effortId = widget.effortId;
+      _acting = null;
+      _left = false;
+    }
+  }
+
+  void _remedy(McVerdict verdict, McVerdictAction action) {
+    final id = verdict.sessionId;
+    if (id != null) _acting = (id: id, server: verdict.server);
+    widget.onRemedy!(verdict, action);
+  }
+
+  static bool _holds(McEffort e, ({String id, String? server}) s) =>
+      e.sessions.any((x) => x.id == s.id && (s.server == null || x.server == null || x.server == s.server));
+
+  /// The effort to show. While it still holds the session a remedy was run on, that one. Once it does not
+  /// (the remedy moved the session and the efforts were read again), the effort that holds the session now -
+  /// the page keeps showing the mission the person acted on. Only when none holds it, on an answer from every
+  /// server (a silent one may hold it), the page has nothing left to show and closes.
+  McEffort? _resolve() {
+    final efforts = feed.efforts;
+    final e = efforts?.effort(_effortId);
+    final acting = _acting;
+    if (efforts == null || acting == null || (e != null && _holds(e, acting))) return e;
+    for (final other in efforts.efforts) {
+      if (_holds(other, acting)) {
+        _effortId = other.id;
+        return other;
+      }
+    }
+    if (e == null && efforts.complete && !_left) {
+      _left = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) Navigator.of(context).maybePop();
+      });
+    }
+    return e;
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: feed,
       builder: (context, _) {
-        final e = feed.efforts?.effort(effortId);
+        final e = _resolve();
         return Scaffold(
           appBar: AppBar(title: Text(e?.name ?? 'Effort', overflow: TextOverflow.ellipsis)),
           body: e == null
