@@ -1,0 +1,47 @@
+/// "What's new": the notes the app shows once, on the first start after an update.
+///
+/// SSOT: [kWhatsNew] is the only place release notes live (newest first). Every
+/// version that ships must have an entry, gated by test/whats_new_test.dart, which
+/// compares the newest entry with pubspec.yaml's `version:`. The running build's
+/// version comes from PackageInfo (also pubspec-fed), never retyped here.
+library;
+
+class WhatsNewEntry {
+  const WhatsNewEntry(this.version, this.items);
+
+  /// `major.minor.patch` - the build number is not part of a release note.
+  final String version;
+  final List<String> items;
+}
+
+/// Newest first. Prepend an entry with every companion release.
+const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.116.0', [
+    "What's new: after an update the app opens this page once, so you can see what changed.",
+    'Mission Control home: one page, project > mission > item, each waiting card shown once, in place.',
+    'A "Waiting on you" bar at the top steps through the cards that need you; search filters the list.',
+    'Live sessions have Open and Message right on their row; closed and not-running sessions fold away.',
+  ]),
+];
+
+/// The entries to show for a build at [current] ('1.116.0') that last showed the
+/// notes for [lastSeen] (null = never): every entry newer than [lastSeen], or just
+/// the newest on a first run. Empty = show nothing (already seen, or no entry).
+List<WhatsNewEntry> whatsNewToShow(String? lastSeen, String current,
+    {List<WhatsNewEntry> entries = kWhatsNew}) {
+  if (lastSeen == current) return const [];
+  final upTo = entries.where((e) => _cmp(e.version, current) <= 0).toList();
+  if (lastSeen == null) return upTo.take(1).toList();
+  return upTo.where((e) => _cmp(e.version, lastSeen) > 0).toList();
+}
+
+int _cmp(String a, String b) {
+  List<int> p(String v) =>
+      v.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+  final x = p(a), y = p(b);
+  for (var i = 0; i < 3; i++) {
+    final d = (i < x.length ? x[i] : 0) - (i < y.length ? y[i] : 0);
+    if (d != 0) return d;
+  }
+  return 0;
+}
