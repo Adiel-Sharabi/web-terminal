@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'app_boot.dart';
 import 'screens/home_shell.dart';
 import 'screens/session_screen.dart';
+import 'screens/whats_new_dialog.dart';
 import 'services/desktop_alert_service.dart';
 import 'services/detach_window_service.dart';
 import 'services/notification_service.dart';
@@ -191,6 +192,13 @@ class _AiTerminalAppState extends State<AiTerminalApp>
             ],
           ),
         );
+      });
+    }
+    // After an update, open "What's new" once (the main window only).
+    if (widget.detached == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = navigatorKey.currentContext;
+        if (ctx != null) unawaited(maybeShowWhatsNew(ctx));
       });
     }
     SessionRepository.instance.startForeground();
