@@ -41,6 +41,7 @@ import 'ask_reply_dialog.dart';
 import 'ask_view.dart';
 import 'board_view.dart';
 import 'card_context_sheet.dart' show McCardContextPort;
+import 'home_view.dart';
 import 'machines_view.dart';
 import 'now_view.dart';
 import 'project_view.dart';
@@ -305,18 +306,52 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   }
 
   /// #561 - an effort tapped on the Running home: its page, over Running (Back returns to it).
-  void _openEffort(McEffort e) {
+  void _openEffort(McEffort e) => _openEffortById(e.id);
+
+  /// #589 - a mission opened from the home: the same effort page.
+  void _openEffortById(String id) {
     setState(() => _tab = McTab.projects);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _projects.currentState?.openEffort(e.id));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _projects.currentState?.openEffort(id));
+  }
+
+  /// #589 - a message to a live session of a mission, typed only when the session can take a prompt
+  /// (the server's gated prompt, on the session's own server). What became of it is said.
+  Future<void> _message(McEffortSession s) async {
+    final text = await showDialog<String>(context: context, builder: (_) => McMessageDialog(to: s.label));
+    if (text == null || !mounted) return;
+    final target = mcSessionById(_repo.current, s.id, s.server);
+    if (target == null) {
+      _say('This app does not know ${s.label}${s.server == null ? '' : ' on ${s.server}'}: nothing was sent');
+      return;
+    }
+    try {
+      final r = await _client(target.server).promptSession(s.id, text);
+      _say(r.delivered ? 'Sent to ${s.label}' : '${s.label}: ${r.text}');
+    } on ApiException catch (e) {
+      _say('Not sent to ${s.label}: ${e.message}');
+    } catch (e) {
+      _say('Not sent to ${s.label}: $e');
+    }
   }
 
   Widget _body(McTab tab) => !_isActive && (tab == McTab.sessions || tab == McTab.machines || tab == McTab.board)
       ? const SizedBox.shrink()
       : switch (tab) {
-        // #561 - the Running home when the authority sends efforts; an older one keeps the Now screen.
+        // #589 - the one home when the authority sends it; else (#561) the Running home when it sends
+        // efforts; an older one keeps the Now screen.
         McTab.now => ListenableBuilder(
             listenable: _feed,
-            builder: (context, _) => _feed.efforts == null
+            builder: (context, _) => _feed.home != null
+                ? McHomeView(
+                    feed: _feed,
+                    onAnswer: _answer,
+                    onOpenSession: _openSession,
+                    onOpenEffort: _openEffortById,
+                    onOpenSubject: _openSubject,
+                    onOpenLine: _openLineById,
+                    onStartWork: (item, projectId) => _startWork(projectId: projectId, subjectKeys: [item.key]),
+                    onMessage: _message)
+                : _feed.efforts == null
                 ? McNowView(
                     feed: _feed,
                     onAnswer: _answer,

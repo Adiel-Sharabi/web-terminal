@@ -461,6 +461,14 @@ class ApiClient {
     return McEfforts.fromJson(m);
   }
 
+  /// #589 - the one home: project > mission > item, each waiting card placed once (`GET /api/mc/home`).
+  /// A server without it answers 404; an answer with no `projects` list is no home (status 0).
+  Future<McHome> mcHome() async {
+    final m = await _mcGet('/api/mc/home');
+    if (m['projects'] is! List) throw const ApiException(0, 'the answer has no home');
+    return McHome.fromJson(m);
+  }
+
   /// #567 - the work board: current work in columns and the next candidates per source
   /// (`GET /api/mc/board`). A server without it answers 404; an answer with no `columns` list is
   /// no board (status 0). [refresh] asks the server to read the candidate sources again now.

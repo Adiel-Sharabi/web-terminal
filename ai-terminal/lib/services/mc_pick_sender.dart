@@ -36,10 +36,13 @@ import 'needs_you_actions.dart';
 /// The session [card] is about among [sessions], or null when it is not known or not one session.
 /// A cluster peer's name and this app's name for that server can differ in case. The ONE lookup:
 /// the pick sender writes to this session and the card's context sheet (#571) reads it.
-Session? mcSessionOfCard(Iterable<Session> sessions, McCard card) {
-  final id = card.sessionId;
+Session? mcSessionOfCard(Iterable<Session> sessions, McCard card) => mcSessionById(sessions, card.sessionId, card.server);
+
+/// The session [id] on the server Mission Control names [serverName] (any server when null), or null
+/// when it is not known or not one session. #589: the home's Message on a mission's session reads it too.
+Session? mcSessionById(Iterable<Session> sessions, String? id, String? serverName) {
   if (id == null) return null;
-  final server = card.server?.toLowerCase();
+  final server = serverName?.toLowerCase();
   final hits = [
     for (final s in sessions)
       if (s.id == id && (server == null || s.server.name.toLowerCase() == server)) s,
