@@ -1681,6 +1681,211 @@ class McEfforts {
   }
 }
 
+// --- #589 - the one home (`GET /api/mc/home`) ---------------------------------------------------------
+//
+// What the person works on, as project > mission > item, with every card that waits on them placed ONCE
+// where it belongs. The server owns the placement and the order (`lib/mc-home.js`); this only reads it.
+// The one thing done here is the search filter ([McHome.filtered]), a pure cut of the server's answer.
+
+/// One work item of a mission, with the cards and to-dos about it.
+class McHomeItem {
+  final McEffortItem item;
+  final List<McCard> cards;
+  final List<McCard> todo;
+  const McHomeItem({required this.item, this.cards = const [], this.todo = const []});
+
+  static McHomeItem? fromJson(dynamic json) {
+    final item = McEffortItem.fromJson(json);
+    if (item == null) return null;
+    final m = _map(json);
+    return McHomeItem(
+        item: item,
+        cards: _firstOf(_list(m['cards'], McCard.fromJson), (c) => c.id),
+        todo: _firstOf(_list(m['todo'], McCard.fromJson), (c) => c.id));
+  }
+}
+
+/// One mission (a lead session tree, the same one `GET /api/mc/efforts` serves as an effort), the cards
+/// placed on it (about no item it carries) and its items with theirs. [owed]: how many are a real debt.
+class McHomeMission {
+  final McEffort effort;
+  final String project;
+  final int owed;
+  final List<McCard> cards;
+  final List<McCard> todo;
+  final List<McHomeItem> items;
+  const McHomeMission(
+      {required this.effort, this.project = 'other', this.owed = 0, this.cards = const [], this.todo = const [], this.items = const []});
+
+  static McHomeMission? fromJson(dynamic json) {
+    final effort = McEffort.fromJson(json);
+    if (effort == null) return null;
+    final m = _map(json);
+    return McHomeMission(
+      effort: effort,
+      project: _str(m['project']) ?? 'other',
+      owed: _count(m['owed']),
+      cards: _firstOf(_list(m['cards'], McCard.fromJson), (c) => c.id),
+      todo: _firstOf(_list(m['todo'], McCard.fromJson), (c) => c.id),
+      items: _firstOf(_list(m['items'], McHomeItem.fromJson), (i) => i.item.key),
+    );
+  }
+
+  String get id => effort.id;
+
+  /// Every card and to-do on the mission and its items, in screen order.
+  List<McCard> get allCards => [...cards, ...todo, for (final i in items) ...i.cards, for (final i in items) ...i.todo];
+}
+
+/// One project: its missions, the cards no running mission carries, the work nobody runs.
+class McHomeProject {
+  final String id;
+  final String name;
+  final int owed;
+  final int running;
+  final List<McHomeMission> missions;
+  final List<McCard> cards;
+  final List<McCard> todo;
+  final List<McIdleGroup> notRunning;
+  const McHomeProject({
+    required this.id,
+    required this.name,
+    this.owed = 0,
+    this.running = 0,
+    this.missions = const [],
+    this.cards = const [],
+    this.todo = const [],
+    this.notRunning = const [],
+  });
+
+  static McHomeProject? fromJson(dynamic json) {
+    final m = _map(json);
+    final id = _str(m['id']);
+    if (id == null) return null;
+    final missions = _firstOf(_list(m['missions'], McHomeMission.fromJson), (x) => x.id);
+    return McHomeProject(
+      id: id,
+      name: _str(m['name']) ?? id,
+      owed: _count(m['owed']),
+      running: m['running'] == null ? missions.length : _count(m['running']),
+      missions: missions,
+      cards: _firstOf(_list(m['cards'], McCard.fromJson), (c) => c.id),
+      todo: _firstOf(_list(m['todo'], McCard.fromJson), (c) => c.id),
+      notRunning: _list(m['notRunning'], McIdleGroup.fromJson),
+    );
+  }
+
+  int get notRunningCount => notRunning.fold(0, (n, g) => n + g.items.length);
+}
+
+/// `GET /api/mc/home`. [order]: the ids of the cards that are a real debt to the person, in screen order.
+class McHome {
+  final List<McHomeProject> projects;
+  final List<String> order;
+  final List<McMachineSlot> machines;
+  final List<McServerState> servers;
+  final bool complete;
+  final DateTime? generatedAt;
+  const McHome(
+      {this.projects = const [], this.order = const [], this.machines = const [], this.servers = const [], this.complete = true, this.generatedAt});
+
+  static McHome fromJson(dynamic json) {
+    final m = _map(json);
+    final order = <String>[];
+    for (final v in m['order'] is List ? m['order'] as List : const []) {
+      if (v is String && v.isNotEmpty && !order.contains(v)) order.add(v);
+    }
+    return McHome(
+      projects: _firstOf(_list(m['projects'], McHomeProject.fromJson), (p) => p.id),
+      order: order,
+      machines: _firstOf(_list(m['machines'], McMachineSlot.fromJson), (x) => x.name),
+      servers: _list(m['servers'], McServerState.fromJson),
+      complete: m['complete'] != false,
+      generatedAt: _at(m['generatedAt']),
+    );
+  }
+
+  /// The servers that did not answer.
+  List<String> get silent => [for (final s in servers) if (!s.ok) s.name];
+
+  /// The home cut to what [query] names: every word of it must be in the text of a thing or of what
+  /// holds it, so a match keeps its project and its mission. A project or a mission that matches is
+  /// kept whole; else only its items, cards and not-running work that match. [order] keeps only the
+  /// cards still shown. A blank query is the home as sent.
+  McHome filtered(String query) {
+    final words = query.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return this;
+    bool hit(String text) {
+      final t = text.toLowerCase();
+      return words.every(t.contains);
+    }
+
+    final out = <McHomeProject>[];
+    for (final p in projects) {
+      final pText = p.name;
+      if (hit(pText)) {
+        out.add(p);
+        continue;
+      }
+      final missions = <McHomeMission>[];
+      for (final m in p.missions) {
+        final e = m.effort;
+        final mText = [pText, e.name, ?e.doing, ...e.machines, for (final s in e.sessions) s.label].join('\n');
+        if (hit(mText)) {
+          missions.add(m);
+          continue;
+        }
+        final items = [
+          for (final i in m.items)
+            if (hit([mText, mcItemSearchText(i.item.ref, i.item.title), for (final c in [...i.cards, ...i.todo]) mcCardSearchText(c)].join('\n')))
+              i,
+        ];
+        final cards = [for (final c in m.cards) if (hit('$mText\n${mcCardSearchText(c)}')) c];
+        final todo = [for (final c in m.todo) if (hit('$mText\n${mcCardSearchText(c)}')) c];
+        if (items.isEmpty && cards.isEmpty && todo.isEmpty) continue;
+        missions.add(McHomeMission(effort: e, project: m.project, owed: m.owed, cards: cards, todo: todo, items: items));
+      }
+      final cards = [for (final c in p.cards) if (hit('$pText\n${mcCardSearchText(c)}')) c];
+      final todo = [for (final c in p.todo) if (hit('$pText\n${mcCardSearchText(c)}')) c];
+      final idle = <McIdleGroup>[];
+      for (final g in p.notRunning) {
+        final gText = [pText, ?g.line?.name].join('\n');
+        final items = [for (final i in g.items) if (hit('$gText\n${mcItemSearchText(i.ref, i.title)}')) i];
+        if (items.isNotEmpty) idle.add(McIdleGroup(line: g.line, items: items));
+      }
+      if (missions.isEmpty && cards.isEmpty && todo.isEmpty && idle.isEmpty) continue;
+      out.add(McHomeProject(
+          id: p.id, name: p.name, owed: p.owed, running: p.running, missions: missions, cards: cards, todo: todo, notRunning: idle));
+    }
+    final shown = <String>{
+      for (final p in out) ...[
+        for (final c in [...p.cards, ...p.todo]) c.id,
+        for (final m in p.missions) for (final c in m.allCards) c.id,
+      ],
+    };
+    return McHome(
+        projects: out,
+        order: [for (final id in order) if (shown.contains(id)) id],
+        machines: machines,
+        servers: servers,
+        complete: complete,
+        generatedAt: generatedAt);
+  }
+}
+
+/// The words a card is found by: its item, its session, what it waits for, its questions.
+String mcCardSearchText(McCard c) => [
+      ?c.ref,
+      ?c.title,
+      ?c.sessionName,
+      ?c.what,
+      ?c.askId,
+      for (final q in c.questions) ...[?q.header, q.text],
+    ].join('\n');
+
+/// The words a work item is found by.
+String mcItemSearchText(String? ref, String? title) => [?ref, ?title].join('\n');
+
 // --- #567 - the work board (`GET /api/mc/board`) ----------------------------------------------------
 //
 // Current work in columns, and the next candidates per source. The server owns every rule (which column

@@ -18,6 +18,9 @@
 // answered Now. A 404 is an authority without them: [efforts] stays null and the Now screen
 // is what shows (asked again after [kEffortsRetry], so an upgrade is picked up). Any other
 // failure keeps the last efforts on screen with [effortsMessage] saying why they are old.
+//
+// #589 - the one home (`GET /api/mc/home`) is read the same way, from the same server, with
+// the same rules ([home], [homeMessage]): a 404 leaves [home] null and the Running view shows.
 
 import 'dart:async';
 
@@ -116,6 +119,9 @@ class McFeed extends ChangeNotifier {
   McEfforts? _efforts;
   String? _effortsMessage;
   final Map<String, DateTime> _noEfforts = {};
+  McHome? _home;
+  String? _homeMessage;
+  final Map<String, DateTime> _noHome = {};
   ServerConfig? _servedBy;
   String? _message;
   DateTime? _at;
@@ -141,6 +147,13 @@ class McFeed extends ChangeNotifier {
 
   /// Why [efforts] are old (their last read failed), or null.
   String? get effortsMessage => _effortsMessage;
+
+  /// #589 - the last home the authority sent, kept through a failed read; null when it has none (an
+  /// older server, or not read yet): the Running view (or the Now screen) shows then.
+  McHome? get home => _home;
+
+  /// Why [home] is old (its last read failed), or null.
+  String? get homeMessage => _homeMessage;
 
   /// The server that answered [now]; actions on a card go to it.
   ServerConfig? get servedBy => _servedBy;
@@ -276,9 +289,11 @@ class McFeed extends ChangeNotifier {
       try {
         final c = client(sv);
         // Read beside Now: it never throws, so a failed Now leaves nothing unawaited.
-        final efforts = _readEfforts(sv, c);
+        final efforts = _readOptional(sv, _noEfforts, c.mcEfforts);
+        final home = _readOptional(sv, _noHome, c.mcHome);
         final now = await c.mcNow();
         _applyEfforts(sv, await efforts);
+        _applyHome(sv, await home);
         _now = now;
         _at = DateTime.now();
         // An answer for a card the server no longer lists has done its work.
@@ -327,20 +342,20 @@ class McFeed extends ChangeNotifier {
         failures.isEmpty ? 'No server answered for Mission Control' : 'No server answered: ${failures.join('; ')}');
   }
 
-  /// #561 - the efforts of [sv], as (answer, unsupported, why not). A server that said 404 within
-  /// [kEffortsRetry] is not asked again. Never throws.
-  Future<(McEfforts?, bool, String?)> _readEfforts(ServerConfig sv, ApiClient c) async {
-    final skip = _noEfforts[sv.baseUrl];
+  /// #561 - an optional view of [sv] (the efforts, #589 the home), as (answer, unsupported, why not).
+  /// A server that said 404 within [effortsRetry] ([gone] holds when) is not asked again. Never throws.
+  Future<(T?, bool, String?)> _readOptional<T>(ServerConfig sv, Map<String, DateTime> gone, Future<T> Function() read) async {
+    final skip = gone[sv.baseUrl];
     if (skip != null && DateTime.now().isBefore(skip)) return (null, true, null);
     try {
-      return (await c.mcEfforts(), false, null);
+      return (await read(), false, null);
     } on McPeerException {
       return (null, false, 'it is not the Mission Control server');
     } on ApiException catch (e) {
       if (e.status != 404) return (null, false, e.message);
       // The window starts where the ask was MADE: a poll that is skipped inside it must not slide
       // it on (every 10 s poll would, and an upgraded server would never be asked again).
-      _noEfforts[sv.baseUrl] = DateTime.now().add(effortsRetry);
+      gone[sv.baseUrl] = DateTime.now().add(effortsRetry);
       return (null, true, null);
     } catch (e) {
       return (null, false, 'unreadable answer');
@@ -363,6 +378,22 @@ class McFeed extends ChangeNotifier {
     }
   }
 
+  /// #589 - the home, by the same rules as [_applyEfforts].
+  void _applyHome(ServerConfig sv, (McHome?, bool, String?) r) {
+    final (home, unsupported, why) = r;
+    if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _home = null;
+    if (home != null) {
+      _noHome.remove(sv.baseUrl);
+      _home = home;
+      _homeMessage = null;
+    } else if (unsupported) {
+      _home = null;
+      _homeMessage = null;
+    } else {
+      _homeMessage = _home == null ? null : 'The home could not be read: ${why ?? 'no answer'}';
+    }
+  }
+
   /// A failure keeps the last answer (if any) on screen, with the reason as [message].
   void _fail(McStatus status, String message) {
     if (_now != null && status == McStatus.unreachable) {
@@ -381,6 +412,8 @@ class McFeed extends ChangeNotifier {
       _at = null;
       _efforts = null;
       _effortsMessage = null;
+      _home = null;
+      _homeMessage = null;
     }
   }
 
