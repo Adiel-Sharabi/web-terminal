@@ -462,10 +462,11 @@ class ApiClient {
   }
 
   /// #589 - the one home: project > mission > item, each waiting card placed once (`GET /api/mc/home`).
-  /// A server without it answers 404; an answer with no `projects` list is no home (status 0).
+  /// A server without it answers 404; an answer without its `projects` and `order` lists is no home
+  /// (status 0): Now has a `projects` list too.
   Future<McHome> mcHome() async {
     final m = await _mcGet('/api/mc/home');
-    if (m['projects'] is! List) throw const ApiException(0, 'the answer has no home');
+    if (m['projects'] is! List || m['order'] is! List) throw const ApiException(0, 'the answer has no home');
     return McHome.fromJson(m);
   }
 

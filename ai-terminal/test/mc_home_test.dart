@@ -522,8 +522,8 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('an answer with no projects list is no home: the Running view', (tester) async {
-      server.homeBody = {'order': []};
+    testWidgets('an answer without an order list is no home (Now has projects too): the Running view', (tester) async {
+      server.homeBody = _now(); // Now has a projects list too: without an order it is no home
       await pump(tester);
       expect(feed.home, isNull);
       expect(_k('mc-running-list'), findsOneWidget);
