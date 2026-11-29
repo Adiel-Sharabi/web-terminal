@@ -737,6 +737,40 @@ shown above the efforts as "Also waiting on you", so a wait on the person never 
 limit: unlike Answer now (#550), the home does not hold its order still while a person reaches for a card; the efforts
 re-sort at each 10 s poll.
 
+## Home (#589) - `lib/mc-home.js`, `GET /api/mc/home`
+
+The ONE home: what the person works on, **project > mission > item**, with every card that waits on them placed
+**once**, where it belongs, so it is read and answered in place. Authority only (`mcRefusal`), behind auth;
+capability `mc-home` on `/api/version`. Additive: no existing route or field changes, except that a card about no
+work item now carries its session's project (below).
+
+```
+{ projects: [Project], order: [cardId], machines, servers, complete, generatedAt }
+Project = { id, name, owed, running, missions: [Mission], cards: [Card], todo: [Card], notRunning: [IdleGroup] }
+Mission = Effort without needsYou/todo/items, + { project, owed, cards: [Card], todo: [Card],
+          items: [Effort item + { cards: [Card], todo: [Card] }] }
+```
+
+**A projection, never a second rule.** The missions are the efforts (#561, the same `mcEffortsParts` compute as
+`GET /api/mc/efforts`), the cards and to-dos are the ones Answer now and My to-do show (`mcBuildNow`), the projects
+are `projectsView`'s (`other` = whatever no project claims). What is its own: WHERE things are shown.
+- A **mission** is in the project most of its live sessions are in (`other` only when nothing else is); a tie goes to
+  the lead's project.
+- A **card** sits on the item it is about (`subjectKey`) when the mission carries that item, else on its mission; a card
+  no running mission carries is on its own project. Every Answer-now card appears exactly once.
+- `owed` counts the real debts (`owesAnswer`: a possible ask or a maybe-answered card is shown but not counted).
+  Projects order: most owed, then most missions running, then configured order; `other` last; a project with nothing
+  running, no card and nothing waiting to be started is left out. A project's `owed` counts the cards PLACED in it, so
+  it can differ from `GET /api/mc/projects` counts (those count a wait through its items' projects only); the
+  companion shows one or the other, never both side by side. `order` is the owed cards in screen order (project's own, then
+  each mission's own, then its items'), for the "Waiting on you" bar.
+- **Not running** groups go under their line's project.
+
+**A card's project (#589).** A card's project is its work item's (`subj.project`); a card about no item takes its
+session's own project (`lib/mc-subjects.js` `buildView` `sessionProjects`: the same `projectOfNode` subjects are
+counted by - binding, repo, folder). Measured on the live cluster 2026-11-29: 9 of 11 cards had no project; with the
+fallback, 0. Tests: `tests/mc-home.spec.js` (pure), `tests/mc-home-routes.spec.js`.
+
 ## Work board (#567, step 1: read-only) - `lib/mc-board.js`, `GET /api/mc/board`
 
 Current work in columns plus the next candidates per source: **Candidates | In progress | PR / in review | Committed / merged |

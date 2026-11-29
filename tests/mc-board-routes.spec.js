@@ -11,7 +11,7 @@ const os = require('os');
 const http = require('http');
 const path = require('path');
 const { test, expect, request: pwRequest } = require('@playwright/test');
-const { BASE, authCtx, noAuthCtx, readHookToken } = require('./test-helpers');
+const { BASE, authCtx, noAuthCtx, readHookToken, restoreTestConfig } = require('./test-helpers');
 
 const CFG_FILE = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'config.test.json');
 const FIX = path.join(__dirname, 'fixtures', 'mc-tracker');
@@ -61,19 +61,7 @@ async function withConfig(patch, fn) {
   fs.writeFileSync(CFG_FILE, JSON.stringify({ ...(before ? JSON.parse(before) : {}), ...patch }, null, 2));
   await sleep(LIVE_CONFIG_MS);
   try { await fn(); } finally {
-    if (before === null) {
-      // The server keeps the config it last read when the file is GONE: unlinking alone would leave THIS spec's config
-      // (a 409 authority, say) live for every spec after it. Overwrite it with an empty one, let the server read that, remove it.
-      fs.writeFileSync(CFG_FILE, '{}');
-      await sleep(LIVE_CONFIG_MS);
-      const ctx = await authCtx();
-      await ctx.get('/api/mc/board');
-      await ctx.dispose();
-      fs.unlinkSync(CFG_FILE);
-    } else {
-      fs.writeFileSync(CFG_FILE, before);
-      await sleep(LIVE_CONFIG_MS);
-    }
+    await restoreTestConfig(CFG_FILE, before, LIVE_CONFIG_MS);
   }
 }
 

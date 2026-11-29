@@ -11,7 +11,7 @@ const os = require('os');
 const http = require('http');
 const path = require('path');
 const { test, expect, request: pwRequest } = require('@playwright/test');
-const { BASE, authCtx, noAuthCtx, readHookToken } = require('./test-helpers');
+const { BASE, authCtx, noAuthCtx, readHookToken, restoreTestConfig } = require('./test-helpers');
 
 const CFG_FILE = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'config.test.json');
 const FIX = path.join(__dirname, 'fixtures', 'mc-tracker');
@@ -45,8 +45,7 @@ async function withConfig(patch, fn) {
   fs.writeFileSync(CFG_FILE, JSON.stringify({ ...(before ? JSON.parse(before) : {}), ...patch }, null, 2));
   await sleep(LIVE_CONFIG_MS);
   try { await fn(); } finally {
-    if (before === null) fs.unlinkSync(CFG_FILE); else fs.writeFileSync(CFG_FILE, before);
-    await sleep(LIVE_CONFIG_MS);
+    await restoreTestConfig(CFG_FILE, before, LIVE_CONFIG_MS);
   }
 }
 

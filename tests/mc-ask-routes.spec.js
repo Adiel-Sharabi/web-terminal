@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const { test, expect, request: pwRequest } = require('@playwright/test');
-const { BASE, authCtx, noAuthCtx, readHookToken } = require('./test-helpers');
+const { BASE, authCtx, noAuthCtx, readHookToken, restoreTestConfig } = require('./test-helpers');
 
 const DIR = /** @type {string} */ (process.env.FAKE_ANALYST_DIR);
 const CFG_FILE = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'config.test.json');
@@ -128,8 +128,7 @@ test.describe('#511 POST /api/mc/ask', () => {
       expect(await r.json()).toEqual({ role: 'peer', authority: { name: 'zeta', url: 'http://127.0.0.1:1' } });
       expect(runs()).toEqual([]);
     } finally {
-      if (before === null) fs.unlinkSync(CFG_FILE); else fs.writeFileSync(CFG_FILE, before);
-      await sleep(LIVE_CONFIG_MS);
+      await restoreTestConfig(CFG_FILE, before, LIVE_CONFIG_MS);
     }
   });
 });

@@ -936,6 +936,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   chevron still unfolds a card in place; "More context" still asks a model. A reply the session has
   not written, or a read that failed, is a line saying so. Server: `GET /api/sessions/:id/recap?full=1`
   adds `reply.full` (the default recap is unchanged).
+- **One home by project (#589, server):** `GET /api/mc/home` (capability `mc-home`) arranges what runs as
+  project > mission > item and places every card that waits on you exactly once: on the item it is about, else on its
+  mission, else on its project; `order` lists them in screen order for a "Waiting on you" bar. A card about no work
+  item now carries its session's project, so it is no longer project-less. The companion screen follows.
 - **The home is what runs (#561):** the companion's Mission Control home (Now) is the **Running** view when
   the authority serves `GET /api/mc/efforts` (capability `mc-efforts`; an older authority keeps the Now
   screen). One card per **effort** - a lead session and every session it started, on any machine - in

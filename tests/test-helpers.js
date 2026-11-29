@@ -261,8 +261,27 @@ async function endServerSessions() {
   }
 }
 
+/** Put config.test.json back as a spec found it (`before`: its text, or null when there was none) and wait for the
+ *  server to read it. The server keeps the config it last read when the file is GONE, so deleting it alone would leave
+ *  the spec's own config (a 409 authority, say) live for every spec after it (#589): an absent file is first overwritten
+ *  with an empty one the server reads, then removed. `cfgFile` and `liveMs` are the spec's own (the re-read window). */
+async function restoreTestConfig(cfgFile, before, liveMs) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (before !== null) {
+    fs.writeFileSync(cfgFile, before);
+    await sleep(liveMs);
+    return;
+  }
+  fs.writeFileSync(cfgFile, '{}');
+  await sleep(liveMs);
+  const ctx = await authCtx();
+  await ctx.get('/api/mc/now'); // a read that goes through the config (the authority check)
+  await ctx.dispose();
+  fs.unlinkSync(cfgFile);
+}
+
 module.exports = {
-  endServerSessions,
+  endServerSessions, restoreTestConfig,
   BASE, AUTH, authCtx, noAuthCtx, loginPage, readHookToken,
   FIXTURE_YEARS, codexSessionsRoot, claudeProjectsRoot, isFixtureRollout,
   sweepCodexFixtures, emptyCwd,
