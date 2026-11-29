@@ -14,7 +14,6 @@ Browser-based terminal manager with multi-server cluster support, WebSocket sess
 2. **`npx playwright test`** — ALL pass before committing; new functionality needs tests (failing first).
 3. **`node -c server.js`**
 4. **Bump the artifact the change touches** (the PR gate checks per area): outside `ai-terminal/` → `SERVER_VERSION` in `server.js`; under `ai-terminal/` → `version:` in `ai-terminal/pubspec.yaml`; both → both. Patch = fix, minor = feature, major = breaking. Docs/CI-only changes still bump `SERVER_VERSION` (a "neither artifact" path list would rot); **never bump it for a companion-only PR** (a new version with unchanged server bytes). `SERVER_VERSION` sits on one ~400 KB line (literal + changelog comment): never print or diff it whole; **prepend**, keeping the old body as `Prior <ver>: …`; it can never legitimately shrink (`scripts/bump-server-version.js` touches only the literal; the PR gate fails a shrink).
-4b. **A companion release gets its "What's new" notes (Adiel, 2026-11-29):** prepend an entry to `kWhatsNew` in `ai-terminal/lib/util/whats_new.dart`; the app opens them once on the first start after an update. `test/whats_new_test.dart` fails when the newest entry differs from the pubspec version.
 5. **Update `README.md`** for user-facing features (Features, config docs, Architecture table, Cluster and PWA sections).
 
 ## Architecture
