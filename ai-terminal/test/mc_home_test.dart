@@ -340,7 +340,7 @@ void main() {
       await pump(tester);
       expect(find.descendant(of: _k('mc-home-mission-state-e-ask'), matching: find.text('Needs you')), findsOneWidget);
       expect(find.text('Fix the login loop'), findsWidgets);
-      expect(find.descendant(of: _k('mc-home-mission-where-e-ask'), matching: find.textContaining('Alpha · Beta · 2 sessions')),
+      expect(find.descendant(of: _k('mc-home-mission-where-e-ask'), matching: find.textContaining('Alpha · Beta · 2 sessions'), matchRoot: true),
           findsOneWidget);
       expect(find.text('Waiting for the fix choice'), findsOneWidget);
       expect(find.text('legit: waiting on you: Which fix should ship?'), findsOneWidget);
