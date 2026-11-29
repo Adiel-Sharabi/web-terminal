@@ -190,6 +190,10 @@ test.describe('#561 efforts: the verdict is the supervisor\'s, read', () => {
     // Mutation guard: the same sub-lead with its children gone and nothing running is still stuck.
     const idle = row('alpha', { name: 'idle', status: 'idle' });
     expect(efforts({ rows: [idle], supervisor: sup({ sessions: [{ id: idle.id, orphan: { state: 'orphan', since: NOW - MIN } }] }) }).efforts[0].verdict).toMatchObject({ kind: 'suspect', rule: 'R2' });
+    // An orphan whose only children are idle and finished (still open) runs on nothing: stuck (the one child-liveness rule).
+    const lone = row('alpha', { name: 'lone', status: 'idle', wait: WAIT('self', 'child sessions finishing') });
+    const done1 = row('alpha', { name: 'done1', status: 'idle', parentId: lone.id });
+    expect(efforts({ rows: [lone, done1], supervisor: sup({ sessions: [{ id: lone.id, orphan: { state: 'orphan', since: NOW - MIN } }] }) }).efforts[0].verdict).toMatchObject({ kind: 'suspect', rule: 'R2' });
     // And one that waits on its lead by target stays stuck even with a working child.
     const onLead = row('alpha', { name: 'onlead', status: 'idle', wait: { ...WAIT('self', 'the lead'), target: { kind: 'lead' } } });
     const kid = row('alpha', { name: 'kid', status: 'working', parentId: onLead.id });
