@@ -306,8 +306,12 @@ class McEffortCard extends StatelessWidget {
 /// "Not running (N)": the work nobody runs, folded, grouped by line, in the server's order. A line's
 /// name opens its page; an item has Start work.
 class McNotRunning extends StatefulWidget {
-  const McNotRunning({super.key, required this.groups, required this.onOpenLine, required this.onStartWork, this.now});
+  const McNotRunning(
+      {super.key, required this.groups, required this.onOpenLine, required this.onStartWork, this.now, this.forceOpen = false});
   final List<McIdleGroup> groups;
+
+  /// #589 - shown open whatever the person folded (a search on the home that kept some of it).
+  final bool forceOpen;
   final void Function(String lineId) onOpenLine;
   final void Function(McIdleItem item, String? projectId) onStartWork;
   final DateTime? now;
@@ -330,12 +334,12 @@ class _McNotRunningState extends State<McNotRunning> {
         alignment: Alignment.centerLeft,
         child: TextButton.icon(
           key: const ValueKey('mc-idle-toggle'),
-          onPressed: () => setState(() => _open = !_open),
-          icon: Icon(_open ? Icons.expand_less : Icons.expand_more),
+          onPressed: widget.forceOpen ? null : () => setState(() => _open = !_open),
+          icon: Icon(_open || widget.forceOpen ? Icons.expand_less : Icons.expand_more),
           label: Text('Not running ($total)'),
         ),
       ),
-      if (_open)
+      if (_open || widget.forceOpen)
         for (final g in widget.groups)
           Padding(
             key: ValueKey('mc-idle-group-${g.line?.id ?? 'none'}'),

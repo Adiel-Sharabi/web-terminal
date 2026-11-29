@@ -124,6 +124,14 @@ class McHomeViewState extends State<McHomeView> {
         if (sent == null || nowData == null) return const Center(child: CircularProgressIndicator());
         final home = sent.filtered(_query);
         final placed = <String>{};
+        // A card that is gone from the home needs no key any more.
+        final known = {
+          for (final p in sent.projects) ...[
+            for (final c in [...p.cards, ...p.todo]) c.id,
+            for (final m in p.missions) for (final c in m.allCards) c.id,
+          ],
+        };
+        _cardKeys.removeWhere((id, _) => !known.contains(id));
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _searchBar(context),
           _waitingBar(context, home),
@@ -263,11 +271,13 @@ class McHomeViewState extends State<McHomeView> {
     return Padding(
       key: key,
       padding: const EdgeInsets.only(bottom: 8),
+      // The key never changes with the focus: a changed key would rebuild the card and lose what the
+      // person is typing or the Undo of a pick. Only the outline changes.
       child: DecoratedBox(
-        key: focused ? ValueKey('mc-home-focus-${c.id}') : null,
-        decoration: focused
-            ? BoxDecoration(border: Border.all(color: AppColors.primary, width: 2), borderRadius: BorderRadius.circular(14))
-            : const BoxDecoration(),
+        key: ValueKey('mc-home-cardbox-${c.id}'),
+        decoration: BoxDecoration(
+            border: Border.all(color: focused ? AppColors.primary : Colors.transparent, width: 2),
+            borderRadius: BorderRadius.circular(14)),
         child: mcWaitCard(context, widget.feed, c, onAnswer: widget.onAnswer, onOpenSession: widget.onOpenSession, now: widget.now),
       ),
     );
@@ -328,6 +338,8 @@ class McHomeViewState extends State<McHomeView> {
             McNotRunning(
               key: ValueKey('mc-home-idle-${p.id}'),
               groups: p.notRunning,
+              // A search that kept work nobody runs shows it, never a folded count.
+              forceOpen: _searching,
               onOpenLine: widget.onOpenLine,
               onStartWork: widget.onStartWork,
               now: widget.now,

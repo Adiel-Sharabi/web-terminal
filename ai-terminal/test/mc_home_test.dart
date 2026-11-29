@@ -173,6 +173,12 @@ Future<void> _size(WidgetTester tester, Size s) async {
 }
 
 double _top(WidgetTester tester, String key) => tester.getTopLeft(find.byKey(ValueKey(key))).dy;
+
+/// Whether the Waiting bar outlines card [id] (the box keeps its key; only its border colour moves).
+bool _focused(WidgetTester tester, String id) {
+  final box = tester.widget<DecoratedBox>(find.byKey(ValueKey('mc-home-cardbox-$id')));
+  return (box.decoration as BoxDecoration).border!.top.color != Colors.transparent;
+}
 Finder _k(String key) => find.byKey(ValueKey(key));
 
 void main() {
@@ -422,11 +428,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Waiting on you (1 of 2)'), findsOneWidget);
       expect(_k('mc-card-$_pick'), findsOneWidget);
-      expect(_k('mc-home-focus-$_pick'), findsOneWidget);
+      expect(_focused(tester, _pick), isTrue);
+      expect(_focused(tester, _look), isFalse);
+      final cardState = tester.state(_k('mc-card-$_pick'));
       await tester.tap(_k('mc-home-waiting-next'));
       await tester.pumpAndSettle();
       expect(find.text('Waiting on you (2 of 2)'), findsOneWidget);
-      expect(_k('mc-home-focus-$_look'), findsOneWidget);
+      expect(_focused(tester, _look), isTrue);
+      expect(_focused(tester, _pick), isFalse);
+      expect(identical(tester.state(_k('mc-card-$_pick')), cardState), isTrue,
+          reason: 'moving the focus keeps the card it left (a reply being typed, an Undo)');
       final y = _top(tester, 'mc-card-$_look');
       expect(y, inInclusiveRange(0, 900), reason: 'scrolled into view');
       await tester.tap(_k('mc-home-waiting-next'));
@@ -460,6 +471,9 @@ void main() {
       await tester.pump();
       expect(find.text('Waiting on you (1)'), findsOneWidget);
       expect(_k('mc-card-$_look'), findsOneWidget);
+      await tester.enterText(_k('mc-home-search'), 'rate limit');
+      await tester.pump();
+      expect(_k('mc-idle-item-#50'), findsOneWidget, reason: 'a match in the work nobody runs is shown, not folded');
       await tester.enterText(_k('mc-home-search'), 'zzz');
       await tester.pump();
       expect(find.text('Nothing matches "zzz".'), findsOneWidget);
