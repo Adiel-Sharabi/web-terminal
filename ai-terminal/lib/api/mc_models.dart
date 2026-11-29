@@ -1404,20 +1404,70 @@ class McVerdict {
   final String? rule;
   final String? text;
   final DateTime? at;
-  const McVerdict({required this.kind, this.rule, this.text, this.at});
+
+  /// #588 - the session the verdict is about and the server it lives on (a lead-is-gone verdict names
+  /// them; null from an older server and for a verdict that is about a wait, not a session's place).
+  final String? sessionId;
+  final String? server;
+
+  /// #588 - the remedies the server attaches, in its order. The server decides which apply; the app
+  /// only renders them ([runnable]).
+  final List<McVerdictAction> actions;
+  const McVerdict({required this.kind, this.rule, this.text, this.at, this.sessionId, this.server, this.actions = const []});
 
   /// Null when it names no kind: a verdict that says nothing is no verdict.
   static McVerdict? fromJson(dynamic json) {
     final m = _map(json);
     final kind = _str(m['kind']);
-    return kind == null ? null : McVerdict(kind: kind, rule: _str(m['rule']), text: _str(m['text']), at: _at(m['at']));
+    return kind == null
+        ? null
+        : McVerdict(
+            kind: kind,
+            rule: _str(m['rule']),
+            text: _str(m['text']),
+            at: _at(m['at']),
+            sessionId: _str(m['sessionId']),
+            server: _str(m['server']),
+            actions: _list(m['actions'], McVerdictAction.fromJson));
   }
 
   bool get isSuspect => kind == 'suspect';
   bool get isLegit => kind == 'legit';
 
+  /// The remedies this app can run, in the server's order: a verb it does not know is not offered
+  /// (a button that cannot do what it says is worse than none).
+  List<McVerdictAction> get runnable => [for (final a in actions) if (a.isKnown) a];
+
+  /// The first remedy this app can run: the one the home card shows as its single button.
+  McVerdictAction? get topAction => runnable.isEmpty ? null : runnable.first;
+
   /// The line the card shows: `legit: <text>`, `suspect: <text>`, or `unknown` alone.
   String get line => text == null ? kind : '$kind: $text';
+}
+
+/// #588 - one remedy of a verdict: [verb] is what the app runs, [label] the button's words and
+/// [consequence] what it does, said before the person taps (`lib/mc-efforts.js` withRemedies).
+class McVerdictAction {
+  /// `PATCH /api/sessions/:id/parent {parentId: null}` (#558): the session becomes the top of its effort.
+  static const String takeOver = 'take-over';
+
+  /// The "Move under..." picker (#558): the session becomes a child of a running one.
+  static const String handToLead = 'hand-to-lead';
+
+  final String verb;
+  final String label;
+  final String? consequence;
+  const McVerdictAction({required this.verb, required this.label, this.consequence});
+
+  /// Null when it names no verb: an action that says nothing to run is no action.
+  static McVerdictAction? fromJson(dynamic json) {
+    final m = _map(json);
+    final verb = _str(m['verb']);
+    return verb == null ? null : McVerdictAction(verb: verb, label: _str(m['label']) ?? verb, consequence: _str(m['consequence']));
+  }
+
+  /// Whether this app has a way to run [verb].
+  bool get isKnown => verb == takeOver || verb == handToLead;
 }
 
 /// One session of an effort's tree, in the server's order; [depth] is how far under the lead.
@@ -1570,6 +1620,15 @@ class McEffort {
 
   /// The sessions still running (a closed one stays in [sessions] for the week's picture).
   List<McEffortSession> get liveSessions => [for (final s in sessions) if (!s.closed) s];
+
+  /// #588 - the top of the tree as the server listed it (its first session, depth 0): when it is
+  /// closed the effort's lead is gone and the live part runs on its own. Null: no session listed.
+  McEffortSession? get root {
+    for (final s in sessions) {
+      if (s.depth == 0) return s;
+    }
+    return sessions.isEmpty ? null : sessions.first;
+  }
 }
 
 /// A work item nobody runs; [cls] is the server's reading: `waits-test`, `not-started`,

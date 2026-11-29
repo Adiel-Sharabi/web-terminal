@@ -682,7 +682,11 @@ Effort = { id /*the lead's session id*/, name, server, machines: [name], started
   state: 'needs-you'|'stuck'|'moving'|'waiting', doing /*newest live headline*/, verdict: Verdict|null,
   sessions: [{server, id, name, status, closed, closedAt, parentId, depth, wait: {on, what}|null, verdict|null}],
   items: [{key, ref, title, stage, station, waitsOn}], needsYou: [Card], todo: [Card], todoCount, partial: bool, missing: [server] }
-Verdict = { kind: 'legit'|'suspect'|'unknown', rule: 'R1'|'R2'|'R3'|'R6'|'R7'|'R9'|'check-in', text, at }
+Verdict = { kind: 'legit'|'suspect'|'unknown', rule: 'R1'|'R2'|'R3'|'R6'|'R7'|'R9'|'check-in', text, at,
+  // #588 - an R2 (lead is gone) verdict only: the session it is about and the remedies that fix it. A legit
+  // orphan ("lead closed; runs on its own") offers take-over alone; the companion renders the verbs it knows.
+  sessionId?, server?, actions?: [{ verb: 'take-over' /*PATCH /api/sessions/:id/parent {parentId:null}*/
+                                    | 'hand-to-lead' /*the Move-under picker: PATCH .../parent {parentId}*/, label, consequence }] }
 IdleItem = { key, ref, title, stage, station, cls: 'waits-test'|'not-started'|'stranded'|'finished', updatedAt }
 ```
 

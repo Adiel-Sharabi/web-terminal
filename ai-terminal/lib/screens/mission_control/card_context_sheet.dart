@@ -58,6 +58,25 @@ class McCardContextPort {
   final void Function(McCard card) openSession;
 }
 
+/// Opens a Mission Control sheet: full screen on a phone (narrower than [AdaptiveHome.splitBreakpoint]), a
+/// dialog on a desktop. The card's context sheet (#571) and the verdict's why sheet (#588) open this way.
+Future<void> mcOpenSheet(BuildContext context, WidgetBuilder sheet) {
+  final size = MediaQuery.sizeOf(context);
+  if (size.width >= AdaptiveHome.splitBreakpoint) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 760, maxHeight: size.height * 0.88),
+          child: Builder(builder: sheet),
+        ),
+      ),
+    );
+  }
+  return Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: sheet));
+}
+
 class McCardContextSheet extends StatefulWidget {
   const McCardContextSheet({super.key, required this.card, required this.port, this.now});
 
@@ -68,24 +87,8 @@ class McCardContextSheet extends StatefulWidget {
   final DateTime? now;
 
   /// Opens the sheet: full screen on a phone, a dialog on a desktop.
-  static Future<void> open(BuildContext context, {required McCard card, required McCardContextPort port, DateTime? now}) {
-    final size = MediaQuery.sizeOf(context);
-    if (size.width >= AdaptiveHome.splitBreakpoint) {
-      return showDialog<void>(
-        context: context,
-        builder: (_) => Dialog(
-          clipBehavior: Clip.antiAlias,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: 760, maxHeight: size.height * 0.88),
-            child: McCardContextSheet(card: card, port: port, now: now),
-          ),
-        ),
-      );
-    }
-    return Navigator.of(context).push(
-      MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => McCardContextSheet(card: card, port: port, now: now)),
-    );
-  }
+  static Future<void> open(BuildContext context, {required McCard card, required McCardContextPort port, DateTime? now}) =>
+      mcOpenSheet(context, (_) => McCardContextSheet(card: card, port: port, now: now));
 
   @override
   State<McCardContextSheet> createState() => _McCardContextSheetState();
@@ -147,9 +150,9 @@ class _McCardContextSheetState extends State<McCardContextSheet> {
           ]),
           if (session.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(session, style: muted)),
           const SizedBox(height: 12),
-          _Section(title: _askTitle(c), child: _asking(context)),
-          _Section(title: 'Work items it names', child: _itemsBody(context)),
-          _Section(title: 'Its last reply', child: _replyBody(context)),
+          McSheetSection(title: _askTitle(c), child: _asking(context)),
+          McSheetSection(title: 'Work items it names', child: _itemsBody(context)),
+          McSheetSection(title: 'Its last reply', child: _replyBody(context)),
         ]),
       ),
       bottomNavigationBar: _actions(context),
@@ -340,9 +343,9 @@ class _McCardContextSheetState extends State<McCardContextSheet> {
   }
 }
 
-/// A titled block of the sheet.
-class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.child});
+/// A titled block of a sheet (also the verdict sheet's, #588).
+class McSheetSection extends StatelessWidget {
+  const McSheetSection({super.key, required this.title, required this.child});
   final String title;
   final Widget child;
 

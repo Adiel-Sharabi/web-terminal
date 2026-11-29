@@ -34,6 +34,7 @@ class McHomeView extends StatefulWidget {
     required this.onOpenLine,
     required this.onStartWork,
     this.onMessage,
+    this.onRemedy,
     this.now,
   });
 
@@ -51,6 +52,9 @@ class McHomeView extends StatefulWidget {
 
   /// Sends a message to a live session of a mission; null: no Message button.
   final void Function(McEffortSession session)? onMessage;
+
+  /// #588 - runs the remedy of a mission's verdict (a stuck mission's one button); null: no button.
+  final void Function(McVerdict verdict, McVerdictAction action)? onRemedy;
 
   /// Injectable for tests: the clock ages are read against.
   final DateTime? now;
@@ -423,6 +427,21 @@ class McHomeViewState extends State<McHomeView> {
                           style: theme.textTheme.bodySmall?.copyWith(
                               color: v.isSuspect ? AppColors.caution : (v.isLegit ? AppColors.onSurfaceVariant : AppColors.onSurfaceDisabled),
                               fontWeight: v.isSuspect ? FontWeight.w600 : null)),
+                    // #588 - a stuck mission shows the top remedy the server offered as ONE button; the rest
+                    // (and the why) are on its page.
+                    if (v != null && widget.onRemedy != null && v.isSuspect && v.topAction != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Tooltip(
+                          message: v.topAction!.consequence ?? v.topAction!.label,
+                          child: FilledButton.tonal(
+                            key: ValueKey('mc-home-mission-remedy-${m.id}'),
+                            style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                            onPressed: () => widget.onRemedy!(v, v.topAction!),
+                            child: Text(v.topAction!.label),
+                          ),
+                        ),
+                      ),
                   ]),
                 ),
               ]),

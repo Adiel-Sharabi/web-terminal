@@ -511,7 +511,9 @@ void main() {
       expect(find.text('Items (2)'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mc-effort-item-ado:25678')));
       expect(subjects, ['ado:25678']);
-      expect(find.text('Sessions (3)'), findsOneWidget);
+      // #588: the live sessions list first; the one that closed is folded under Closed.
+      expect(find.text('Live sessions (2)'), findsOneWidget);
+      expect(find.text('Closed (1)'), findsOneWidget);
       // The key sits on the padding that indents the card: the card's own left edge moves.
       double edge(String id) => tester.getTopLeft(find.descendant(of: find.byKey(ValueKey('mc-effort-session-$id')), matching: find.byType(Card))).dx;
       final lead = edge('s-1');
@@ -521,6 +523,9 @@ void main() {
       expect(find.text('Alpha · working'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mc-effort-session-s-2')));
       expect(opened, ['s-2']);
+      expect(find.byKey(const ValueKey('mc-effort-session-s-x')), findsNothing, reason: 'folded');
+      await tester.tap(find.byKey(const ValueKey('mc-effort-closed-toggle')));
+      await tester.pump();
       await tester.tap(find.byKey(const ValueKey('mc-effort-session-s-x')));
       expect(opened, ['s-2'], reason: 'a closed session has nothing to open');
       expect(find.text('Alpha · closed'), findsOneWidget);
