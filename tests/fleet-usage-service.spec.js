@@ -21,6 +21,7 @@ const summary = (units) => ({ start: '2026-03-10T08:00:00.000Z', end: '2026-03-1
 /** A service over a temp store; `script` says what the worker answers; calls are recorded. */
 function rig(o = {}) {
   const dir = mk('wt-svc-');
+  if (o.state) fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(o.state));
   let clock = Date.parse('2026-03-10T12:00:00Z');
   const calls = [];
   const script = { scan: () => ({ sessions: [], left: 0, projectCache: {} }), bh: () => ({ items: [] }), inventory: () => ({ projects: [] }), ...(o.script || {}) };
@@ -56,6 +57,26 @@ test.describe('a collection pass', () => {
     expect(await r.svc.collectOnce()).toMatchObject({ scanned: 1, written: 1 });
     expect(r.store.records('session')[0].units).toBe(150);
     expect(r.store.heads().Alpha).toBe(4);
+  });
+
+  test('#597 a session recorded before the entrypoint was read is read again once, re-classed headless when it was a script, and then left alone', async () => {
+    // What an older build left: one session per class, none with the `ev` marker. The transcripts never change (sig s1).
+    const old = (cls) => ({ sig: 's1', at: Date.parse('2026-03-10T11:00:00Z'), hash: `h-${cls}`, cls });
+    const state = { v: 1, sessions: { script: old('interactive'), term: old('interactive'), review: old('pr-review'), succ: old('handoff') }, projectCache: {}, bh: {}, inventoryAt: Date.parse('2026-03-10T11:00:00Z'), inventoryHash: '' };
+    const launched = { script: 'sdk-cli', term: 'cli', succ: 'sdk-cli' };
+    const asked = [];
+    // the stub scan answers like the real one: only what is not in `known`, its summary saying how it was launched
+    const scan = (req) => { asked.push(Object.keys(req.known).sort()); return { sessions: Object.keys(launched).filter((x) => !req.known[x]).map((sid) => ({ sid, sig: 's1', summary: { ...summary(100), facts: { firstClass: 'human', startsBugHunter: false, entrypoint: launched[sid] } } })), left: 0, projectCache: {} }; };
+    const r = rig({ state, script: { scan } });
+    r.agents.note('wt-succ', 'succ', { name: 'next', parentId: 'wt-p', replaces: ['wt-old'] }); // a nested `claude -p` carries its parent's links
+    expect(await r.svc.collectOnce()).toMatchObject({ scanned: 3 });
+    expect(asked[0]).toEqual(['review']);                                                       // the pr-review one is not read: its class cannot change
+    const cls = Object.fromEntries(r.store.records('session').map((x) => [x.sid, x.cls]));
+    expect(cls).toEqual({ script: 'headless', term: 'interactive', succ: 'headless' });
+    r.advance(60e3);
+    expect(await r.svc.collectOnce()).toMatchObject({ scanned: 0, written: 0 });                // marked: not read a second time
+    expect(asked[1]).toEqual(['review', 'script', 'succ', 'term']);
+    expect(JSON.parse(fs.readFileSync(path.join(r.dir, 'state.json'), 'utf8')).sessions.term).toMatchObject({ cls: 'interactive', ev: 1 });
   });
 
   test('a session recorded before its name was known as a 1A worker is read again once, its class corrected, and then left alone', async () => {
