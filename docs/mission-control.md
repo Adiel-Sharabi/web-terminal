@@ -544,8 +544,14 @@ Machine = { name, url,        // url null = the authority itself
 lowest CPU, then list order (this server first); null when none is ok. The hold is each machine's
 `GET /api/maintenance/status` (3 s); one that cannot be read is listed, never suggested.
 
-`POST /api/mc/start {project, subjects: [ref], hunt: bool, server, name?, brief?}` ->
-`{server, serverUrl, sessionId, name, agent, agentReady, project, subjects: [key], hunt, generatedAt}`.
+`POST /api/mc/start {project, subjects: [ref], hunt: bool, server, name?, brief?, mission?}` ->
+`{server, serverUrl, sessionId, name, agent, agentReady, project, subjects: [key], hunt, mission, parentId, parentName, generatedAt}`.
+`mission` (#593) = a mission's id on the home (its lead's session id): the session is created with
+`parentId` = that mission's lead while it runs, else its top live session (the shallowest, then the
+most recently active; `lib/mc-start.js` `missionParent` on the `lib/mc-tree.js` tree, so a lead handed
+off resolves to its successor). A mission that runs no session is `409 {error}` and nothing is
+started; a `mission` that is not a session id is a 400. Without `mission`, `parentId` is null. An
+older server ignores `mission` and answers no `parentId`: the companion says the session runs on its own.
 `project` = a configured project id; `subjects` = up to 10 refs (a bare `#N` takes the project's
 first repo; one it cannot qualify is refused); `hunt` = a bug hunt, which needs no subject (without
 it, at least one); `server` = a machine name from `/api/mc/machines` (this server, or a peer of its

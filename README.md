@@ -904,7 +904,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   least-loaded healthy one is suggested by `GET /api/mc/machines`). `POST /api/mc/start` creates the
   session in the project's folder with a name and a brief for its agent, and binds it to the project
   and work items at birth, so it shows under them before its first report; sessions it starts
-  inherit the binding. Config `mc.startCommand` sets the launch command.
+  inherit the binding. Config `mc.startCommand` sets the launch command. **A mission's + (#593)**, on its
+  home card and its page, opens the same sheet with the mission's project and items, and the new session
+  joins that mission under its live lead.
 - **Lines of work (#523):** a project runs several lines of work side by side (a bug hunt, health
   checks, a feature, a release cut), and Mission Control shows each line apart, at the top of Now
   (tap one for its page; the Lines tab was dropped in 2026-11, #561), with its stage bar, what needs you, its sessions and machines; the project is
@@ -983,8 +985,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
 
 - **Fleet usage ledger (#529):** what every Claude session on every machine cost - tokens and weighted units
   per day, model and subagent, the cost of wake-ups after an idle hour, active versus waiting-on-you time, who
-  started it and what it was for, per project (work or private), plus the bug hunter per work item and a
-  "quality by context" section (does a smaller context give better results?). Each machine appends to its own
+  started it (a person, a hand-off, a script such as `claude -p`) and what it was for, per project (work or private), plus the bug hunter per work item and a
+  "quality by context" section (does a smaller context give better results?), and a "Machines" section (#596:
+  each machine's last record and its usage alert monitor's state and version). Each machine appends to its own
   file and copies the others' through the cluster, so any machine answers; nothing is ever sent to a model and
   no prompt text is stored. `node scripts/usage-report.js --days 7`, `GET /api/usage/report`, and
   [docs/USAGE-LEDGER.md](docs/USAGE-LEDGER.md).

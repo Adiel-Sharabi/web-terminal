@@ -33,6 +33,7 @@ class McHomeView extends StatefulWidget {
     required this.onOpenSubject,
     required this.onOpenLine,
     required this.onStartWork,
+    this.onStartMission,
     this.onMessage,
     this.onRemedy,
     this.now,
@@ -49,6 +50,9 @@ class McHomeView extends StatefulWidget {
   final void Function(String subjectKey) onOpenSubject;
   final void Function(String lineId) onOpenLine;
   final void Function(McIdleItem item, String? projectId) onStartWork;
+
+  /// #593 - a new session in a mission (Start work, opened under the mission's live lead); null: no +.
+  final void Function(McHomeMission mission)? onStartMission;
 
   /// Sends a message to a live session of a mission; null: no Message button.
   final void Function(McEffortSession session)? onMessage;
@@ -401,6 +405,14 @@ class McHomeViewState extends State<McHomeView> {
                     const SizedBox(width: 6),
                     McTag('Needs you (${m.owed})', key: ValueKey('mc-home-mission-owed-${m.id}'), color: AppColors.error),
                   ],
+                  if (widget.onStartMission != null)
+                    IconButton(
+                      key: ValueKey('mc-home-mission-start-${m.id}'),
+                      tooltip: 'New session in this mission',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.add, size: 18),
+                      onPressed: () => widget.onStartMission!(m),
+                    ),
                   IconButton(
                     key: ValueKey('mc-home-mission-open-${m.id}'),
                     tooltip: 'Open its page',

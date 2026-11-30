@@ -300,3 +300,39 @@ test.describe('#523 Start work asks for the line', () => {
     }
   });
 });
+
+test.describe('#593 Start work from a mission', () => {
+  test('the request: mission is a session id or absent; anything else is refused', () => {
+    const lead = uid('abcd0593');
+    expect(parse({ project: 'widgets', subjects: ['#42'], server: 'a', mission: lead.toUpperCase() }).value.mission).toBe(lead.toLowerCase());
+    expect(parse({ project: 'widgets', subjects: ['#42'], server: 'a' }).value.mission).toBe(null);
+    for (const bad of ['lead', 42, {}, '../x']) {
+      expect(parse({ project: 'widgets', subjects: ['#42'], server: 'a', mission: bad }).error).toContain('mission must be');
+    }
+  });
+
+  test('the parent: the live lead; else the top live session (shallowest, then newest); none live is refused', () => {
+    const lead = node({ id: uid('aaaaaaaa') });
+    const child = node({ id: uid('bbbbbbbb'), parentId: lead.id });
+    const grand = node({ id: uid('cccccccc'), parentId: child.id });
+    expect(S.missionParent(lead.id, [lead, child, grand])).toMatchObject({ id: lead.id, server: 'alpha' });
+
+    // The lead closed: its shallowest live session, the most recently active of two.
+    const closedLead = { ...lead, closed: true };
+    const older = { ...child, lastActivity: NOW - 10 * MIN };
+    const newer = node({ id: uid('dddddddd'), parentId: lead.id });
+    expect(S.missionParent(lead.id, [closedLead, older, newer, grand]).id).toBe(newer.id);
+    // Only a grandchild lives: it is the top.
+    expect(S.missionParent(lead.id, [closedLead, { ...child, closed: true }, grand]).id).toBe(grand.id);
+
+    // A lead handed off resolves to its successor (lib/mc-tree.js).
+    const successor = node({ id: uid('eeeeeeee'), replaces: [lead.id] });
+    expect(S.missionParent(lead.id, [closedLead, successor]).id).toBe(successor.id);
+
+    // Nothing live, or an id nobody lists: refused, never a loose start.
+    expect(S.missionParent(lead.id, [closedLead, { ...child, closed: true }]).error).toContain('runs no session');
+    expect(S.missionParent(uid('ffffffff'), [lead]).error).toContain('runs no session');
+    // The supervisor's dispatcher is never a mission's parent.
+    expect(S.missionParent(lead.id, [{ ...lead, role: 'supervisor' }]).error).toContain('runs no session');
+  });
+});

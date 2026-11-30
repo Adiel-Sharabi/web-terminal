@@ -1240,8 +1240,22 @@ class McStartResult {
   /// The agent the server resolved, and whether it is ready (#147: absent = ready).
   final String? agent;
   final bool agentReady;
+
+  /// #593 - the mission it was started from, and the session it was opened under (null: a server
+  /// too old to place it, which ignores the mission).
+  final String? mission;
+  final String? parentId;
+  final String? parentName;
   const McStartResult(
-      {required this.sessionId, this.name, this.server, this.serverUrl, this.agent, this.agentReady = true});
+      {required this.sessionId,
+      this.name,
+      this.server,
+      this.serverUrl,
+      this.agent,
+      this.agentReady = true,
+      this.mission,
+      this.parentId,
+      this.parentName});
 
   static McStartResult? fromJson(dynamic json) {
     final m = _map(json);
@@ -1254,6 +1268,9 @@ class McStartResult {
       serverUrl: _str(m['serverUrl']),
       agent: _str(m['agent']),
       agentReady: m['agentReady'] != false,
+      mission: _str(m['mission']),
+      parentId: _str(m['parentId']),
+      parentName: _str(m['parentName']),
     );
   }
 }

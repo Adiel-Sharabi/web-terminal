@@ -604,6 +604,7 @@ class ApiClient {
     String? brief,
     String? line,
     String? lineName,
+    String? mission,
   }) async {
     final r = McStartResult.fromJson(await _mcPost('/api/mc/start', {
       'project': project,
@@ -614,6 +615,7 @@ class ApiClient {
       'brief': ?brief,
       'line': ?line,
       'lineName': ?lineName,
+      'mission': ?mission,
       // The server may wait on the tracker (1.5 s) and on a peer's create (15 s): the app
       // must not give up first and invite a second start of the same session.
     }, timeout: kMcStartTimeout));

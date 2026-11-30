@@ -25,14 +25,39 @@ Future<void> showStartWorkSheet(
   required void Function(String sessionId, Session? initial) onOpenSession,
   String? projectId,
   List<String> subjectKeys = const [],
+  McStartMission? mission,
+  void Function(String text)? onSay,
 }) async {
   final started = await showAppBottomSheet<McStartResult>(
     context: context,
     isScrollControlled: true,
     showDragHandle: false,
-    builder: (_) => McStartWorkSheet(feed: feed, projectId: projectId, subjectKeys: subjectKeys),
+    builder: (_) => McStartWorkSheet(feed: feed, projectId: projectId, subjectKeys: subjectKeys, mission: mission),
   );
-  if (started != null) onOpenSession(started.sessionId, feed.startedSession(started));
+  if (started == null) return;
+  // #593 - a server too old to place it under the mission started it on its own: said, never hidden.
+  if (mission != null && started.parentId == null) {
+    onSay?.call('Started, but this server is too old to put it under ${mission.name}: it runs on its own');
+  }
+  onOpenSession(started.sessionId, feed.startedSession(started));
+}
+
+/// The most work items one start may name: the server refuses more (`lib/mc-binding.js`
+/// MAX_SUBJECTS; the two are held equal by scripts/check-shared-constants.js).
+const int kMcStartMaxSubjects = 10;
+
+/// #593 - the work items a mission's + ticks: its tracker items only (a session-local item,
+/// `<key>@<session id>` from lib/mc-subjects.js subjectKeyOf, names nothing the server can bind),
+/// at most [kMcStartMaxSubjects], in the mission's own order. A pre-fill the server would refuse
+/// as it stands is never offered.
+List<String> mcMissionPrefill(Iterable<String> keys) =>
+    [for (final k in keys) if (!k.contains('@')) k].take(kMcStartMaxSubjects).toList();
+
+/// #593 - the mission a start comes from: the new session is opened under its live lead.
+class McStartMission {
+  final String id;
+  final String name;
+  const McStartMission({required this.id, required this.name});
 }
 
 /// The refs typed into the free field: split on commas and blanks.
@@ -40,7 +65,10 @@ List<String> mcTypedRefs(String text) =>
     [for (final p in text.split(RegExp(r'[,\s]+'))) if (p.trim().isNotEmpty) p.trim()];
 
 class McStartWorkSheet extends StatefulWidget {
-  const McStartWorkSheet({super.key, required this.feed, this.projectId, this.subjectKeys = const []});
+  const McStartWorkSheet({super.key, required this.feed, this.projectId, this.subjectKeys = const [], this.mission});
+
+  /// #593 - started from a mission: the server opens the session under that mission's live lead.
+  final McStartMission? mission;
   final McFeed feed;
   final String? projectId;
 
@@ -206,6 +234,7 @@ class _McStartWorkSheetState extends State<McStartWorkSheet> {
         hunt: _hunt,
         server: _server!,
         brief: brief.isEmpty ? null : brief,
+        mission: widget.mission?.id,
       );
       if (mounted) Navigator.of(context).pop(r);
     } on ApiException catch (e) {
@@ -231,6 +260,11 @@ class _McStartWorkSheetState extends State<McStartWorkSheet> {
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         children: [
           Text('Start work', style: theme.textTheme.titleLarge),
+          if (widget.mission != null) ...[
+            const SizedBox(height: 4),
+            Text('In mission ${widget.mission!.name}: the session joins it, under its lead.',
+                key: const ValueKey('mc-start-mission'), style: muted),
+          ],
           const SizedBox(height: 12),
           if (projects.isEmpty)
             Text('No project yet: add one under Projects in Settings, with the folder its sessions start in.',

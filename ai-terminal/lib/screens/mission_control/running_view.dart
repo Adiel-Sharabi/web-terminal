@@ -486,11 +486,15 @@ class McEffortScreen extends StatefulWidget {
     required this.onOpenSession,
     required this.onOpenSubject,
     this.onRemedy,
+    this.onStartMission,
     this.now,
   });
 
   final McFeed feed;
   final String effortId;
+
+  /// #593 - starts a new session in this mission; null: no + on the page.
+  final void Function(McEffort effort)? onStartMission;
   final void Function(McCard card) onAnswer;
   final void Function(String sessionId) onOpenSession;
   final void Function(String subjectKey) onOpenSubject;
@@ -570,7 +574,15 @@ class _McEffortScreenState extends State<McEffortScreen> {
       builder: (context, _) {
         final e = _resolve();
         return Scaffold(
-          appBar: AppBar(title: Text(e?.name ?? 'Effort', overflow: TextOverflow.ellipsis)),
+          appBar: AppBar(title: Text(e?.name ?? 'Effort', overflow: TextOverflow.ellipsis), actions: [
+            if (e != null && widget.onStartMission != null)
+              IconButton(
+                key: const ValueKey('mc-effort-start'),
+                tooltip: 'New session in this mission',
+                icon: const Icon(Icons.add),
+                onPressed: () => widget.onStartMission!(e),
+              ),
+          ]),
           body: e == null
               ? Center(
                   child: Padding(
