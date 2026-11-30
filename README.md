@@ -896,7 +896,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   least-loaded healthy one is suggested by `GET /api/mc/machines`). `POST /api/mc/start` creates the
   session in the project's folder with a name and a brief for its agent, and binds it to the project
   and work items at birth, so it shows under them before its first report; sessions it starts
-  inherit the binding. Config `mc.startCommand` sets the launch command.
+  inherit the binding. Config `mc.startCommand` sets the launch command. **A mission's + (#593)**, on its
+  home card and its page, opens the same sheet with the mission's project and items, and the new session
+  joins that mission under its live lead.
 - **Lines of work (#523):** a project runs several lines of work side by side (a bug hunt, health
   checks, a feature, a release cut), and Mission Control shows each line apart, at the top of Now
   (tap one for its page; the Lines tab was dropped in 2026-11, #561), with its stage bar, what needs you, its sessions and machines; the project is

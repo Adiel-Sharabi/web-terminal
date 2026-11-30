@@ -35,6 +35,7 @@ class McProjectsNavigator extends StatefulWidget {
     required this.onAnswer,
     required this.onOpenSession,
     this.onStartWork,
+    this.onStartMission,
     this.onRemedy,
     this.actions = const [],
     this.active = true,
@@ -52,6 +53,9 @@ class McProjectsNavigator extends StatefulWidget {
 
   /// #512 - opens Start work with a project preselected; null: the project page has no button.
   final void Function(String projectId)? onStartWork;
+
+  /// #593 - a new session for the mission an effort page shows.
+  final void Function(McEffort effort)? onStartMission;
 
   /// #588 - runs the remedy of an effort's verdict, from the effort's page; null: no buttons there.
   final void Function(McVerdict verdict, McVerdictAction action)? onRemedy;
@@ -123,6 +127,7 @@ class McProjectsNavigatorState extends State<McProjectsNavigator> {
           onOpenSession: widget.onOpenSession,
           onOpenSubject: (key) => Navigator.of(context).push(_subjectRouteOf(key)),
           onRemedy: widget.onRemedy,
+          onStartMission: widget.onStartMission,
         ),
       );
 
