@@ -17,7 +17,7 @@ class WhatsNewEntry {
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
   WhatsNewEntry('1.118.0', [
-    'A mission has a + (on its home card and on its page): it opens Start work with the mission's project and items, and the new session joins that mission under its lead, with no trip to the sessions list.',
+    "A mission has a + (on its home card and on its page): it opens Start work with the mission's project and items, and the new session joins that mission under its lead, with no trip to the sessions list.",
   ]),
   WhatsNewEntry('1.117.1', [
     "Take over as lead and Hand to a lead on an effort's page now keep you on that work: the page moves to the effort the session joined, instead of saying it is not running any more.",
