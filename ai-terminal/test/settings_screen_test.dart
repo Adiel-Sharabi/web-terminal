@@ -124,6 +124,10 @@ void main() {
     ]);
     await tester.pumpWidget(_wrap(SettingsScreen(store: store)));
 
+    // The settings above the server list fill a 600 px window, so the page is scrolled
+    // to the server (as a person would) to clear the add button that overlays its corner.
+    await tester.drag(find.byType(SingleChildScrollView).first, const Offset(0, -300));
+    await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.delete_outline));
     await tester.pumpAndSettle();
     expect(find.text('Remove server?'), findsOneWidget);

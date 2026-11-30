@@ -2790,11 +2790,7 @@ class _SessionScreenState extends State<SessionScreen>
   Future<void> _forkFromMenu(Session session) async {
     final api = _api ?? ApiClient(session.server);
     try {
-      final forked = await api.createSession(
-        name: '${session.name} (fork)',
-        cwd: session.cwd,
-        autoCommand: buildForkAutoCommand(session),
-      );
+      final forked = await createFork(api, session);
       SessionRepository.instance.noteCreated(forked);
       if (!mounted) return;
       Navigator.of(context).push(

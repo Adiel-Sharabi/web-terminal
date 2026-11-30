@@ -30,6 +30,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api/api_client.dart';
 import '../api/models.dart';
 import '../services/launch_settings.dart';
+import '../services/pin_started_settings.dart';
 import '../services/server_store.dart';
 import '../services/speech_service.dart';
 import '../theme/app_theme.dart';
@@ -55,11 +56,15 @@ class SettingsScreen extends StatelessWidget {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
-      body: Column(
+      // One scrolling page: a fixed column over an Expanded server list let every setting
+      // added above it (#595 was the fifth) squeeze the list until a 600 px window showed none.
+      body: SingleChildScrollView(
+        child: Column(
         children: [
           const _FontSizeSection(),
           if (SpeechService.supported) const _SpeechRateSection(),
           const _LaunchSection(),
+          const _PinStartedSection(),
           const _HomeSection(),
           const Divider(height: 1),
           Padding(
@@ -81,8 +86,7 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           ),
-          Expanded(
-            child: StreamBuilder<List<ServerConfig>>(
+          StreamBuilder<List<ServerConfig>>(
               stream: _store.changes,
               initialData: _store.servers,
               builder: (context, snapshot) {
@@ -100,6 +104,8 @@ class SettingsScreen extends StatelessWidget {
                   );
                 }
                 return ListView.separated(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   itemCount: servers.length,
                   separatorBuilder: (context, _) => const Divider(height: 1),
@@ -125,8 +131,10 @@ class SettingsScreen extends StatelessWidget {
                 );
               },
             ),
-          ),
+          // Room to scroll the last server clear of the add button.
+          const SizedBox(height: 88),
         ],
+        ),
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(context),
@@ -727,6 +735,42 @@ class _FontSizeSectionState extends State<_FontSizeSection> {
   }
 }
 
+
+/// "Pin sessions I start" (#595): [PinStartedSettings] holds the choice (ON by default).
+class _PinStartedSection extends StatefulWidget {
+  const _PinStartedSection();
+
+  @override
+  State<_PinStartedSection> createState() => _PinStartedSectionState();
+}
+
+class _PinStartedSectionState extends State<_PinStartedSection> {
+  bool? _on;
+
+  @override
+  void initState() {
+    super.initState();
+    PinStartedSettings.instance.restore().then((v) {
+      if (mounted) setState(() => _on = v);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      key: const ValueKey('settings-pin-started'),
+      title: const Text('Pin sessions I start'),
+      subtitle: const Text('New, forked and resumed sessions go to your favorites'),
+      value: _on ?? true,
+      onChanged: _on == null
+          ? null
+          : (v) {
+              setState(() => _on = v);
+              PinStartedSettings.instance.setEnabled(v);
+            },
+    );
+  }
+}
 
 /// "Open to the inbox at launch" (#492): [LaunchSettings] holds the choice.
 class _LaunchSection extends StatefulWidget {

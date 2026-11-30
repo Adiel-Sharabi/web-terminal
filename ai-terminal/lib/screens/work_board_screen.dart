@@ -39,6 +39,7 @@ import '../api/api_client.dart';
 import '../api/models.dart';
 import '../services/app_config.dart';
 import '../services/needs_you_actions.dart';
+import '../services/pin_started_settings.dart';
 import '../services/session_input.dart';
 import '../services/session_repository.dart';
 import '../theme/app_theme.dart';
@@ -570,8 +571,14 @@ class _WorkBoardScreenState extends State<WorkBoardScreen> with SupervisorListWa
     if (!c.canReopen || _reopened.contains(k)) return;
     setState(() => _reopened.add(k));
     try {
-      final created = await _client(c.server)
-          .createSession(name: c.name, cwd: c.cwd, autoCommand: c.resumeCommand, agent: c.agent);
+      final created = await _client(c.server).createSession(
+        name: c.name,
+        cwd: c.cwd,
+        autoCommand: c.resumeCommand,
+        agent: c.agent,
+        // #595 - Resume is a session the person starts: pinned unless they turned that off.
+        favorite: await PinStartedSettings.instance.restore(),
+      );
       if (!mounted) return;
       _repo.noteCreated(created);
       widget.onOpenSession(created);

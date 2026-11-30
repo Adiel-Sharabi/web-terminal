@@ -950,19 +950,38 @@ class ApiClient {
   /// [agent] selects the AI CLI provider (`claude`/`codex`/…) to launch;
   /// omit it to let the server infer from [autoCommand]. Sent only when
   /// non-null, so older servers without agent support never see the field.
+  ///
+  /// #595 - [favorite] pins the new session to the favorites: a path where a PERSON
+  /// starts a session passes it; an agent's call never does. It is sent only when true,
+  /// and the server pins through [setFavorite]'s own write path. A server that does not
+  /// know the field answers no `favorite`, so the pin is then asked for here, once, and
+  /// a refusal (an older server still) leaves the session created and not pinned.
   Future<Session> createSession({
     String? name,
     String? cwd,
     String? autoCommand,
     String? agent,
+    bool favorite = false,
   }) async {
-    final params = <String, String>{};
+    final params = <String, Object>{};
     if (name != null) params['name'] = name;
     if (cwd != null) params['cwd'] = cwd;
     if (autoCommand != null) params['autoCommand'] = autoCommand;
     if (agent != null) params['agent'] = agent;
+    if (favorite) params['favorite'] = true;
     final res = await _send('POST', '/api/sessions', body: params);
     final j = _asMap(_decode(res));
+    final id = (j['id'] ?? '').toString();
+    var pinned = j['favorite'] == true;
+    final rank = j['favoriteRank'];
+    if (favorite && j['favorite'] == null && id.isNotEmpty) {
+      try {
+        await setFavorite(id, true);
+        pinned = true;
+      } catch (_) {
+        // The session exists; an unpinned one is better than a failed create.
+      }
+    }
     // The server resolves the agent it actually recorded — the explicit pick, else
     // inferred from the command — and that is what [listSessions] will report. An
     // older server echoes only an explicit pick, so fall back to the request.
@@ -989,6 +1008,9 @@ class ApiClient {
       // left the submit gate open for the whole boot window on a freshly created
       // session, which is precisely the flow that was reported.
       agentReady: j['agentReady'] != false,
+      // #595 - what the server recorded, so the group shows it before the next poll.
+      favorite: pinned,
+      favoriteRank: pinned ? (rank is int ? rank : DateTime.now().millisecondsSinceEpoch) : null,
     );
   }
 

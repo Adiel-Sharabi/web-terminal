@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.119.0', [
+    'A session you start (New session, Fork, Resume) is now pinned to your favorites.',
+    'Settings > "Pin sessions I start" turns that off. Sessions an agent starts are never pinned.',
+  ]),
   WhatsNewEntry('1.118.0', [
     "A mission has a + (on its home card and on its page): it opens Start work with the mission's project and items, and the new session joins that mission under its lead, with no trip to the sessions list.",
   ]),

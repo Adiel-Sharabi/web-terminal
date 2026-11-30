@@ -71,8 +71,9 @@ Any other CLI runs fine as a plain shell — it just gets no agent-specific feat
 
 **Sessions** — multiple terminals, instant switching, persistence across restarts, lazy
 scrollback, drag-to-reorder, server-side favourites shared by every client (starred from
-the session list or from the open session itself), and a one-click recap answering
-*"where was I in this one?"*
+the session list or from the open session itself; a session you start from the companion — New
+session, Fork, Resume — is pinned by default, switch **Pin sessions I start** off in Settings),
+and a one-click recap answering *"where was I in this one?"*
 
 **Agent integration** — live status dots, task-list panel, rich tool cards, subagent
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
@@ -355,6 +356,13 @@ takes no action on any session yet.
   agent must say what each choice is.
 - `POST /api/sessions` takes an optional `goal` (one line, up to 300 characters). A hand-off
   successor inherits it.
+- `POST /api/sessions` also takes an optional `favorite: true` (#595): the new session is pinned to the
+  favorites, with the same timestamp rank a star gets. It is for a session a PERSON starts (the companion's
+  New session, Fork and Resume send it); an agent's call sends nothing, so children, hand-off successors and
+  workers never fill the favorites group. Any value but the boolean `true` is ignored (the session is still
+  created), and a hand-off successor keeps the pin and rank it inherited. The answer always carries
+  `favorite` and `favoriteRank`; a client that gets no `favorite` is on an older server and pins with
+  `PATCH /api/sessions/:id/favorite`.
 - `POST /api/sessions` also takes an optional `model` (#533), a model name such as `sonnet`, `opus` or `claude-sonnet-5-5`: the server puts `--model <name>` inside the command's claude call, right after the `claude` program word (so `claude "go"; exit` still runs on that model), unless that call already names one (its own choice wins), and answers the model of the command it stored as `model`. A name with brackets such as `opus[1m]` is stored quoted. It is a 400, with a reason and nothing created, when the name is malformed, when the command has no claude call (`model` is only for claude sessions) or cannot be read as a plain shell line, or when the flag would push the command past its 500 characters (never cut to fit). The same rule and the same name check (`lib/model-flag.js`) serve the supervisor dispatcher's model (#525). A routine task (fix with a repro, review round, watch/deploy/merge run) names `sonnet`; design, ambiguous or security work and the one final gate stay on the default.
 - Every server appends its sessions' lifecycle (opened, hand-off, closed and why: closed, reaped,
   handed-off, exited, lost) to `logs/sessions-journal.jsonl` and serves it at `GET /api/journal?since=`.

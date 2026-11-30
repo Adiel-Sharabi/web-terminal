@@ -1364,6 +1364,7 @@ void main() {
         'cwd': 'C:/dev/gp10',
         'autoCommand': 'claude --resume 0b7e2c1a-1111-2222-3333-444455556666',
         'agent': 'claude',
+        'favorite': true, // #595 - Resume is a session the person starts
       });
       expect(opened.single.id, 'reopened-1', reason: 'the new session is opened (selected in the pane on a wide window)');
       await tester.pumpWidget(const SizedBox());
