@@ -46,7 +46,7 @@ test.describe('a collection pass', () => {
   test('a session is recorded once; rescanned with the same summary it is not written again; a changed summary is', async () => {
     let cur = sess('a', 100);
     const r = rig({ script: { scan: () => ({ sessions: [cur], left: 0, projectCache: {} }) } });
-    expect(await r.svc.collectOnce()).toMatchObject({ scanned: 1, written: 2 });          // the session + the settings
+    expect(await r.svc.collectOnce()).toMatchObject({ scanned: 1, written: 3 });          // the session + the settings + the monitor's state
     expect(r.store.records('session')).toHaveLength(1);
     r.advance(3 * 3600e3);
     cur = sess('a', 100, 's2');
@@ -55,7 +55,7 @@ test.describe('a collection pass', () => {
     r.advance(3 * 3600e3);
     expect(await r.svc.collectOnce()).toMatchObject({ scanned: 1, written: 1 });
     expect(r.store.records('session')[0].units).toBe(150);
-    expect(r.store.heads().Alpha).toBe(3);
+    expect(r.store.heads().Alpha).toBe(4);
   });
 
   test('a session recorded before its name was known as a 1A worker is read again once, its class corrected, and then left alone', async () => {
@@ -63,7 +63,7 @@ test.describe('a collection pass', () => {
     // scan answers like the real one - it reads a session only when it is not in `known`.
     const asked = [];
     const r = rig({ script: { scan: (req) => { asked.push(Object.keys(req.known)); return { sessions: req.known.w ? [] : [sess('w', 100)], left: 0, projectCache: {} }; } } });
-    expect(await r.svc.collectOnce()).toMatchObject({ scanned: 1, written: 2 });            // first read: no name known, so it is interactive
+    expect(await r.svc.collectOnce()).toMatchObject({ scanned: 1, written: 3 });            // first read: no name known, so it is interactive
     expect(r.store.records('session')[0]).toMatchObject({ cls: 'interactive', bh: null });
     r.advance(3 * 3600e3);
     expect(await r.svc.collectOnce()).toMatchObject({ scanned: 0, written: 0 });            // nothing changed, nothing named: not read
@@ -89,7 +89,7 @@ test.describe('a collection pass', () => {
     r.advance(DAY);
     await r.svc.collectOnce();
     expect(r.calls.filter((c) => c === 'inventory')).toHaveLength(2);                    // asked again...
-    expect(r.store.heads().Alpha).toBe(2);                                                // ...but nothing changed: no new record (session none, settings 1, inventory 1)
+    expect(r.store.heads().Alpha).toBe(3);                                                // ...but nothing changed: no new record (session none, settings 1, monitor 1, inventory 1)
     projects = ['p1', 'p2', 'p3'];
     r.advance(DAY);
     await r.svc.collectOnce();
@@ -117,10 +117,50 @@ test.describe('a collection pass', () => {
     expect(r.store.records('settings').map((x) => x.autoCompactWindow).sort()).toEqual([200000, 400000]);
   });
 
-  test('with no Claude home nothing is scanned and no settings are recorded', async () => {
+  test('with no Claude home nothing is scanned and no settings or monitor state are recorded', async () => {
     const r = rig({ claudeDir: null });
-    expect(await r.svc.collectOnce()).toMatchObject({ scanned: 0, settingsChanged: false });
+    expect(await r.svc.collectOnce()).toMatchObject({ scanned: 0, settingsChanged: false, monitorChanged: false });
     expect(r.calls).not.toContain('scan');
+    expect(r.store.records('monitor')).toHaveLength(0);
+  });
+
+  test('the alert monitor\'s state is a record when it changes (none, running, an upgraded copy, stopped) and not otherwise (#596)', async () => {
+    const r = rig();
+    const ledger = path.join(r.claudeDir, 'usage-ledger.jsonl');
+    const tick = (v) => fs.writeFileSync(ledger, `${JSON.stringify({ at: new Date(Date.parse('2026-03-10T12:00:00Z') + 0).toISOString(), ...(v ? { v } : {}) })}\n`);
+    const states = () => r.store.records('monitor').map((x) => [x.state, x.version]);
+    expect(await r.svc.collectOnce()).toMatchObject({ monitorChanged: true });                  // no file yet: `none`
+    expect(states()).toEqual([['none', null]]);
+    expect(r.store.heads().Alpha).toBe(2);                                                       // the settings + the monitor
+    r.advance(60e3);
+    expect(await r.svc.collectOnce()).toMatchObject({ monitorChanged: false, written: 0 });     // the same: nothing written
+    tick(null);                                                                                  // an old copy starts: running, no version
+    expect(await r.svc.collectOnce()).toMatchObject({ monitorChanged: true });
+    expect(states()).toEqual([['running', null]]);
+    tick(2);                                                                                     // re-registered from the current copy
+    r.advance(60e3);
+    expect(await r.svc.collectOnce()).toMatchObject({ monitorChanged: true });
+    expect(states()).toEqual([['running', 2]]);
+    r.advance(60e3);
+    expect(await r.svc.collectOnce()).toMatchObject({ monitorChanged: false, written: 0 });     // a steady monitor is not re-recorded
+    r.advance(3 * 3600e3);                                                                       // no new reading for 3 h
+    expect(await r.svc.collectOnce()).toMatchObject({ monitorChanged: true });
+    expect(states()).toEqual([['stopped', 2]]);
+    expect(r.store.get('Alpha|monitor')).toMatchObject({ type: 'monitor', origin: 'Alpha', key: 'Alpha|monitor' });
+  });
+
+  test('an unreadable monitor file records nothing and does not fail the pass (#596)', async () => {
+    const logged = [];
+    const r = rig({ log: (m) => logged.push(m) });
+    const target = path.join(r.claudeDir, 'usage-ledger.jsonl');
+    fs.writeFileSync(target, '{}\n');
+    const open = fs.openSync;
+    fs.openSync = (p, ...rest) => { if (p === target) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }); return open(p, ...rest); }; // the same on every OS
+    try {
+      expect(await r.svc.collectOnce()).toMatchObject({ monitorChanged: false });
+    } finally { fs.openSync = open; }
+    expect(r.store.records('monitor')).toHaveLength(0);
+    expect(logged.join('\n')).toMatch(/usage collect \(monitor\)/);
   });
 
   test('a failing worker is reported in the status, not thrown, and the next pass still runs', async () => {

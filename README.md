@@ -978,7 +978,8 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
 - **Fleet usage ledger (#529):** what every Claude session on every machine cost - tokens and weighted units
   per day, model and subagent, the cost of wake-ups after an idle hour, active versus waiting-on-you time, who
   started it and what it was for, per project (work or private), plus the bug hunter per work item and a
-  "quality by context" section (does a smaller context give better results?). Each machine appends to its own
+  "quality by context" section (does a smaller context give better results?), and a "Machines" section (#596:
+  each machine's last record and its usage alert monitor's state and version). Each machine appends to its own
   file and copies the others' through the cluster, so any machine answers; nothing is ever sent to a model and
   no prompt text is stored. `node scripts/usage-report.js --days 7`, `GET /api/usage/report`, and
   [docs/USAGE-LEDGER.md](docs/USAGE-LEDGER.md).

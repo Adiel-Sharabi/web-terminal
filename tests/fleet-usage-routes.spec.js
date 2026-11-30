@@ -133,6 +133,7 @@ test.describe.serial('the fleet usage ledger on the server', () => {
     expect(item).toMatchObject({ item: 4242, outcome: 'fixed-pushed', band: 'easy', workers: [worker], gates: { pass: 1, fail: 1, byGate: { build: { pass: 1, fail: 1 } } } });
     expect(recs.find((r) => r.type === 'inventory').projects).toContain('example-529');
     expect(recs.find((r) => r.type === 'settings')).toMatchObject({ autoCompactWindow: 300000, effort: 'high', defaultModel: 'opus' });
+    expect(recs.find((r) => r.type === 'monitor')).toMatchObject({ key: `${origin}|monitor`, state: 'none', version: null }); // the suite's Claude home holds no usage-ledger.jsonl (#596)
     // no word of any prompt, tool output or hook text reached the ledger
     for (const f of fs.readdirSync(LEDGER)) expect(fs.readFileSync(path.join(LEDGER, f), 'utf8'), f).not.toContain('secret-529');
 
@@ -155,6 +156,8 @@ test.describe.serial('the fleet usage ledger on the server', () => {
     expect(rep.bugHunter.list[0]).toMatchObject({ item: 4242, workerSessions: 1, gateFails: 1 });
     expect(rep.bugHunter.orchestratorOverheadUnitsM).toBeGreaterThanOrEqual(0);
     expect(rep.quality.regimes.length).toBe(2);
+    // the Machines section: this machine's last record and its monitor (#596)
+    expect(rep.machines.rows.find((m) => m.machine === origin)).toMatchObject({ lastAgeMin: expect.any(Number), monitor: { state: 'none', version: null, note: 'no monitor' } });
     // example-529 is private until someone says otherwise (no work-source inventory here)
     expect((await get('/api/usage/report?days=7&scope=work')).byProject.map((p) => p.project)).not.toContain('example-529');
     expect((await ctx.post('/api/usage/classify', { data: { project: 'example-529', as: 'work' } })).status()).toBe(200);
