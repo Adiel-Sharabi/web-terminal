@@ -38,9 +38,34 @@ ledger lives in `logs/` (git-ignored) and travels only between the cluster's own
 ## Classes
 
 `bh-worker` / `bh-orchestrator` (the bug hunter, found by the web-terminal session name and the run's event
-log), `pr-review`, `pipeline-check`, `wt-automation`, `slash` (first-prompt classes), `handoff` (a session that
-`replaces` another), `child` (a session with a parent), `interactive` (the rest). The *routine* classes
-(`pr-review`, `pipeline-check`, `wt-automation`, `child`, `handoff`) are summed in the report as routine work.
+log), `pr-review`, `pipeline-check`, `wt-automation`, `slash` (first-prompt classes), `headless` (a script ran
+it, see below), `handoff` (a session that `replaces` another), `child` (a session with a parent), `interactive`
+(the rest). The *routine* classes (`pr-review`, `pipeline-check`, `wt-automation`, `headless`, `child`,
+`handoff`) are summed in the report as routine work.
+
+**Precedence** (first match wins): bug-hunter worker (by name) → bug-hunter orchestrator → the first prompt's
+class → `headless` → `handoff` → `child` → `interactive`. A headless bug-hunter worker therefore stays a
+`bh-worker`, and a headless `pr-review` stays a `pr-review`; `headless` is what is left of the scripts.
+
+**Headless and the entrypoint.** Every transcript line carries an `entrypoint`: `cli` (the terminal UI),
+`claude-desktop`, `sdk-cli` (a headless `claude -p`), `sdk-ts` / `sdk-py` (the Agent SDK). The session summary
+keeps the first one it sees (`facts.entrypoint`, a short lower-case word; it is never written into a record,
+only the class is) and a session whose entrypoint starts with `sdk-` is `headless`. It ranks above `handoff`
+and `child` because a nested `claude -p` inherits its parent's web-terminal hook variables: measured on Home
+(2026-11-30), two `sdk-cli` sessions carried the parent's `replaces` link and would have read as hand-offs.
+Before this class a script that no first prompt named (a model replay, a `claude -p` one-shot) fell through to
+`interactive` and overstated what people typed. The entrypoint does not change within a session (519 Home
+sessions since 2026-11-24, none mixed); the first one seen is kept, so a `claude -p` session later resumed in a
+terminal stays `headless`. Any `sdk-` entrypoint counts, so an interactive editor built on the Agent SDK would
+read as headless: none appears in the data today.
+
+**Past sessions are re-classed once.** The collector's state remembers per session `{sig, at, hash, cls, ev}`.
+A session recorded under `interactive`, `handoff` or `child` with no `ev` (or an older `ENTRYPOINT_REV`) is
+read again once though its transcript did not change (`needsEntrypointRead`, the same pattern as the
+bug-hunter name re-class); a changed class changes the record's fingerprint, so a new record is written, and
+the newest record of a session wins in the report. Every read then stamps `ev`, so nothing is re-read for it
+again. Each machine re-classes its own history when it runs this version. A session recorded under any other
+class is never re-read for this, because the entrypoint cannot change it.
 
 ## Who started it
 

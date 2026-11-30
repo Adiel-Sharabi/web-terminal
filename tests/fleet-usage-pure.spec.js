@@ -11,7 +11,7 @@ const proj = require('../lib/usage-project');
 const col = require('../lib/usage-collector');
 const bh = require('../lib/usage-bh');
 const { createScoper, classifyDraft } = require('../lib/usage-classify');
-const { buildReport, windowDays, percentile } = require('../lib/usage-report');
+const { buildReport, renderText, ROUTINE_CLASSES, windowDays, percentile } = require('../lib/usage-report');
 
 const rmTmp = (d) => { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* left for the OS */ } };
 const mk = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -114,11 +114,26 @@ test.describe('one session from its transcript lines', () => {
     const s = run();
     expect(s.prompts).toEqual({ human: 2, auto: 1 }); // the compaction summary is no prompt
     expect(s.compactions).toBe(1);                    // a boundary and its summary line are ONE compaction
-    expect(s.facts).toEqual({ firstClass: 'human', startsBugHunter: false });
+    expect(s.facts).toEqual({ firstClass: 'human', startsBugHunter: false, entrypoint: null }); // this fixture's lines name none
     expect(Object.values(s.byDay).reduce((n, x) => n + x, 0)).toBeGreaterThan(0);
     expect(Math.abs(Object.values(s.byDay).reduce((n, x) => n + x, 0) - s.units)).toBeLessThanOrEqual(Object.keys(s.byDay).length);
     expect(Object.keys(s.byDay)).toContain(localDay(T0));
     expect(s.start).toBe(at(0).replace(/\.000Z$/, '.000Z'));
+  });
+
+  test('#597 the entrypoint is read from the first main line that names one, kept as a short word only, and never changes', () => {
+    const facts = (...lines) => { const a = createSessionAccumulator(); for (const l of lines) a.main(l); a.main(asst(5, 'm', { output_tokens: 1 })); return a.finish().facts.entrypoint; };
+    expect(facts({ ...user(0, 'reply OK'), entrypoint: 'sdk-cli' })).toBe('sdk-cli');
+    expect(facts(user(0, 'hello'), { ...asst(1, 'x', { output_tokens: 1 }), entrypoint: 'cli' }, { ...user(2, 'again'), entrypoint: 'sdk-cli' })).toBe('cli'); // the first one stays
+    expect(facts({ ...user(0, 'hello'), entrypoint: 'Not A Word' }, { ...user(1, 'again'), entrypoint: 'claude-desktop' })).toBe('claude-desktop');   // junk is skipped, not kept
+    expect(facts({ ...user(0, 'hello'), entrypoint: 7 }, { ...user(1, 'x'), entrypoint: 'a'.repeat(40) })).toBeNull();
+    expect(facts(user(0, 'hello'))).toBeNull();
+    // a subagent's lines never name the session's entrypoint
+    const a = createSessionAccumulator();
+    a.main(user(0, 'hello'));
+    a.sub({ ...asst(1, 's', { output_tokens: 1 }), entrypoint: 'sdk-cli' }, 'Explore', 'agent-1');
+    a.main(asst(2, 'm', { output_tokens: 1 }));
+    expect(a.finish().facts.entrypoint).toBeNull();
   });
 
   test('a session with no model call has no summary; the line filter keeps what matters', () => {
@@ -179,6 +194,61 @@ test.describe('classes, attribution and the scan rules', () => {
     expect(col.classOf({ facts: facts(), wt: null })).toBe('interactive');
     expect(col.bhOf('bh-worker', { name: 'BH worker #77 retry' })).toEqual({ item: 77, role: 'worker' });
     expect(col.bhOf('child', {})).toBeNull();
+  });
+  test('#597 classOf: a headless entrypoint (claude -p, the Agent SDK) is `headless`, ahead of hand-off and child, behind the bug hunter and the first prompt', () => {
+    const f = (firstClass, entrypoint, startsBugHunter = false) => ({ firstClass, startsBugHunter, entrypoint });
+    expect(col.classOf({ facts: f('human', 'sdk-cli'), wt: null })).toBe('headless');
+    expect(col.classOf({ facts: f('human', 'sdk-ts'), wt: null })).toBe('headless');
+    expect(col.classOf({ facts: f('human', 'sdk-py'), wt: null })).toBe('headless');
+    // a nested `claude -p` inherits its parent's web-terminal link: it carries one, and is still a script
+    expect(col.classOf({ facts: f('human', 'sdk-cli'), wt: { replaces: ['a'], parentId: 'p' } })).toBe('headless');
+    expect(col.classOf({ facts: f('human', 'sdk-cli'), wt: { parentId: 'p' } })).toBe('headless');
+    // the same links on a terminal session keep their class
+    expect(col.classOf({ facts: f('human', 'cli'), wt: { replaces: ['a'], parentId: 'p' } })).toBe('handoff');
+    expect(col.classOf({ facts: f('human', 'cli'), wt: { parentId: 'p' } })).toBe('child');
+    expect(col.classOf({ facts: f('human', 'cli'), wt: null })).toBe('interactive');
+    expect(col.classOf({ facts: f('human', 'claude-desktop'), wt: null })).toBe('interactive');
+    expect(col.classOf({ facts: f('human', null), wt: null })).toBe('interactive');
+    // more specific classes win, headless or not
+    expect(col.classOf({ facts: f('human', 'sdk-cli'), wt: { name: 'BH1A worker #12', parentId: 'p' } })).toBe('bh-worker');
+    expect(col.classOf({ facts: f('human', 'sdk-cli'), wt: { name: 'lead' }, isOrchestrator: true })).toBe('bh-orchestrator');
+    expect(col.classOf({ facts: f('slash', 'sdk-cli', true), wt: null })).toBe('bh-orchestrator');
+    for (const first of ['pr-review', 'pipeline-check', 'wt-automation', 'continued', 'slash']) expect(col.classOf({ facts: f(first, 'sdk-cli'), wt: { parentId: 'p' } })).toBe(first);
+    // an older summary with no entrypoint field is not headless
+    expect(col.classOf({ facts: { firstClass: 'human', startsBugHunter: false }, wt: null })).toBe('interactive');
+  });
+  test('#597 needsEntrypointRead: a session recorded under a class the entrypoint can change, before the entrypoint was read, is read again once', () => {
+    const rec = (cls, o = {}) => ({ hash: 'h', cls, ...o });
+    for (const cls of ['interactive', 'handoff', 'child']) expect(col.needsEntrypointRead({ prev: rec(cls) })).toBe(true);
+    expect(col.needsEntrypointRead({ prev: { hash: 'h' } })).toBe(true);                                     // recorded before the class was remembered
+    for (const cls of ['interactive', 'handoff', 'child']) expect(col.needsEntrypointRead({ prev: rec(cls, { ev: col.ENTRYPOINT_REV }) })).toBe(false); // already read: not again
+    expect(col.needsEntrypointRead({ prev: rec('headless') })).toBe(false);                                  // already right
+    for (const cls of ['pr-review', 'pipeline-check', 'wt-automation', 'slash', 'continued', 'bh-worker', 'bh-orchestrator']) expect(col.needsEntrypointRead({ prev: rec(cls) })).toBe(false); // the entrypoint cannot change these
+    expect(col.needsEntrypointRead({ prev: rec('interactive', { hash: null }) })).toBe(false);               // an empty transcript has nothing to re-read
+    expect(col.needsEntrypointRead({ prev: undefined })).toBe(false);                                        // never recorded: the normal scan reads it
+    expect(col.needsEntrypointRead({ prev: rec('interactive', { ev: col.ENTRYPOINT_REV - 1 }) })).toBe(true); // an older revision of the rule
+  });
+  test('#597 ENTRYPOINT_CLASSES is exactly the set of classes a headless entrypoint takes over, read off classOf', () => {
+    // every input classOf can see: the web-terminal link, the first prompt, the bug-hunter marks
+    const taken = new Set();
+    const wts = [null, { parentId: 'p' }, { replaces: ['a'] }, { replaces: ['a'], parentId: 'p' }, { name: 'BH1A worker #1', parentId: 'p' }, { name: 'BH worker #2' }];
+    for (const wt of wts) for (const firstClass of [null, 'human', 'pr-review', 'pipeline-check', 'continued', 'wt-automation', 'slash']) for (const startsBugHunter of [false, true]) for (const isOrchestrator of [false, true]) {
+      const as = (entrypoint) => col.classOf({ facts: { firstClass, startsBugHunter, entrypoint }, wt, isOrchestrator });
+      const was = as('cli');
+      if (as('sdk-cli') !== was) { expect(as('sdk-cli')).toBe('headless'); taken.add(was); }
+    }
+    expect([...taken].sort()).toEqual([...col.ENTRYPOINT_CLASSES].sort());
+  });
+  test('#597 a headless record carries the class and no entrypoint text', () => {
+    const summary = { start: 's', end: 'e', cwd: 'c', project: 'p', tok: {}, units: 1, models: {}, sub: {}, prompts: {}, wakes: {}, time: {}, compactions: 0, peakCtx: 0, byDay: {}, facts: { firstClass: 'human', startsBugHunter: false, entrypoint: 'sdk-cli' } };
+    const rec = col.buildSessionRecord({ origin: 'Home', sid: 's1', summary, entry: { wtId: 'AAA', name: 'x', parentId: 'P', replaces: ['old'] } });
+    expect(rec.cls).toBe('headless');
+    expect(rec.bh).toBeNull();
+    expect(JSON.stringify(rec)).not.toContain('sdk-cli');
+    // the class is part of the fingerprint, so a re-read that now says headless writes a new record
+    const was = col.buildSessionRecord({ origin: 'Home', sid: 's1', summary: { ...summary, facts: { ...summary.facts, entrypoint: null } }, entry: { wtId: 'AAA', name: 'x', parentId: 'P', replaces: ['old'] } });
+    expect(was.cls).toBe('handoff');
+    expect(col.hashOf(rec)).not.toBe(col.hashOf(was));
   });
   test('the 1A and 2A worker names ("BH1A worker #<id>", "BH2A worker #<id>") are bug-hunter workers of that item; names that only look alike are not', () => {
     for (const [name, item] of [['BH1A worker #25704', 25704], ['BH2A worker #31', 31], ['bh1a WORKER #7 retry', 7], ['BH worker #5', 5]]) {
@@ -345,6 +415,15 @@ test.describe('the report', () => {
     expect(r.routine.unitsM).toBe(4);                  // pr-review is a routine class
     expect(r.routine.opusUnitsM).toBe(1);
     expect(r.routine.opusSharePct).toBe(25);
+  });
+  test('#597 headless is a routine class: nobody typed it, and it shows in By class', () => {
+    expect(ROUTINE_CLASSES).toContain('headless');
+    const recs2 = [...recs, ses({ sid: 'h', cls: 'headless', project: 'beta', units: 2e6, models: { 'opus-5-5': { calls: 1, units: 2e6 } } })];
+    const r = buildReport(recs2, { now, days: 7, workSource: 'Office' });
+    expect(r.byClass.find((c) => c.cls === 'headless')).toMatchObject({ unitsM: 2, sessions: 1 });
+    expect(r.routine.unitsM).toBe(6);                  // pr-review 4 + headless 2
+    expect(r.routine.opusUnitsM).toBe(3);
+    expect(renderText(r)).toMatch(/^ {2}headless +2 /m);
   });
   test('wake-ups, compactions, and the wait-on-you median and p90 over the individual waits', () => {
     const r = buildReport(recs, { now, days: 7, workSource: 'Office' });
