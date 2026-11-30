@@ -40,6 +40,14 @@ const ROOT = path.resolve(__dirname, '..');
 // NUMBER, not how it is spelled in two different languages.
 const SHARED = [
   {
+    // #593 - the server refuses a start naming more work items; a mission's + never pre-fills more.
+    what: 'Start work: most work items in one start (#593)',
+    sites: [
+      { file: 'lib/mc-binding.js', re: /const\s+MAX_SUBJECTS\s*=\s*([^;]+);/ },
+      { file: 'ai-terminal/lib/screens/mission_control/start_work_sheet.dart', re: /const\s+int\s+kMcStartMaxSubjects\s*=\s*([^;]+);/ },
+    ],
+  },
+  {
     what: 'memory headroom: RED threshold (#165)',
     sites: [
       { file: 'app.html', re: /const\s+MEM_HEADROOM_RED_BYTES\s*=\s*([^;]+);/ },

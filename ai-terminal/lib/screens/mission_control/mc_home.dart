@@ -469,7 +469,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     }
     _startWork(
         projectId: project == null || project == 'other' ? null : project,
-        subjectKeys: [for (final i in e.items) i.key],
+        subjectKeys: mcMissionPrefill([for (final i in e.items) i.key]),
         mission: McStartMission(id: e.id, name: e.name));
   }
 

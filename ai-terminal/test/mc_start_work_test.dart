@@ -103,6 +103,11 @@ void main() {
       final placed = McStartResult.fromJson({'sessionId': 'x', 'mission': 'm', 'parentId': 'p', 'parentName': 'Lead'})!;
       expect([placed.mission, placed.parentId, placed.parentName], ['m', 'p', 'Lead']);
       expect(McStartResult.fromJson({'sessionId': 'x'})!.parentId, isNull);
+      // #593 - a mission's pre-fill: tracker items only, at most the server's cap, in order.
+      expect(mcMissionPrefill(['ado:1', 'cleanup@4f1c', '#12@4f1c', 'acme/w#2']), ['ado:1', 'acme/w#2']);
+      final many = [for (var i = 1; i <= 14; i++) 'ado:$i'];
+      expect(mcMissionPrefill(many), many.take(kMcStartMaxSubjects).toList());
+      expect(kMcStartMaxSubjects, 10);
       expect(mcTypedRefs(' #1, ado:2  owner/r#3 ,,'), ['#1', 'ado:2', 'owner/r#3']);
     });
   });

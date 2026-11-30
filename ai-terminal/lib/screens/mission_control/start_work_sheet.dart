@@ -42,6 +42,17 @@ Future<void> showStartWorkSheet(
   onOpenSession(started.sessionId, feed.startedSession(started));
 }
 
+/// The most work items one start may name: the server refuses more (`lib/mc-binding.js`
+/// MAX_SUBJECTS; the two are held equal by scripts/check-shared-constants.js).
+const int kMcStartMaxSubjects = 10;
+
+/// #593 - the work items a mission's + ticks: its tracker items only (a session-local item,
+/// `<key>@<session id>` from lib/mc-subjects.js subjectKeyOf, names nothing the server can bind),
+/// at most [kMcStartMaxSubjects], in the mission's own order. A pre-fill the server would refuse
+/// as it stands is never offered.
+List<String> mcMissionPrefill(Iterable<String> keys) =>
+    [for (final k in keys) if (!k.contains('@')) k].take(kMcStartMaxSubjects).toList();
+
 /// #593 - the mission a start comes from: the new session is opened under its live lead.
 class McStartMission {
   final String id;
