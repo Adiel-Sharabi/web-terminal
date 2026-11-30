@@ -454,6 +454,23 @@ test.describe('#502/#503 Mission Control routes', () => {
         const ado = (await (await ctx.get('/api/mc/subjects/ado%3A9001')).json()).subject;
         expect(ado.sessions.find((x) => x.id === started.sessionId)).toMatchObject({ bound: false, lastReport: { state: 'in-progress' } });
         expect(ado.project).toBe('widgets'); // the project still comes from the binding
+
+        // #593 - a start from a mission is opened under the mission's live lead, so the home lists it there.
+        const ms = await ctx.post('/api/mc/start', { data: { project: 'widgets', subjects: ['#42'], server: here, mission: started.sessionId } });
+        expect(ms.status()).toBe(200);
+        const inMission = await ms.json();
+        made.push(inMission.sessionId);
+        expect(inMission).toMatchObject({ mission: started.sessionId, parentId: started.sessionId });
+        const msRow = (await (await ctx.get('/api/sessions')).json()).find((x) => x.id === inMission.sessionId);
+        expect(msRow.spawn).toMatchObject({ parentId: started.sessionId });
+        // A mission that runs nothing is refused and nothing is started; a malformed one is a 400.
+        const before = (await (await ctx.get('/api/sessions')).json()).length;
+        const gone = await ctx.post('/api/mc/start', { data: { project: 'widgets', subjects: ['#42'], server: here, mission: '00000000-0000-4000-8000-000000000593' } });
+        expect(gone.status()).toBe(409);
+        expect((await gone.json()).error).toContain('runs no session');
+        const bad = await ctx.post('/api/mc/start', { data: { project: 'widgets', subjects: ['#42'], server: here, mission: 'not-an-id' } });
+        expect(bad.status()).toBe(400);
+        expect((await (await ctx.get('/api/sessions')).json()).length).toBe(before);
       } finally {
         for (const id of made.reverse()) await ctx.delete(`/api/sessions/${id}`).catch(() => {});
         await ctx.dispose();

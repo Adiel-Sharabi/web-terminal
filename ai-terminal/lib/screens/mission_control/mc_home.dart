@@ -364,6 +364,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
                     onOpenSubject: _openSubject,
                     onOpenLine: _openLineById,
                     onStartWork: (item, projectId) => _startWork(projectId: projectId, subjectKeys: [item.key]),
+                    onStartMission: (m) => _startMission(m.effort),
                     onMessage: _message,
                     onRemedy: _remedy)
                 : _feed.efforts == null
@@ -389,6 +390,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             onAnswer: _answer,
             onOpenSession: _openSession,
             onStartWork: (projectId) => _startWork(projectId: projectId),
+            onStartMission: _startMission,
             onRemedy: _remedy,
             actions: _actions(),
             active: _isActive,
@@ -447,12 +449,29 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       );
 
   /// #512 - the one Start work entry point; [projectId] preselects a project.
-  void _startWork({String? projectId, List<String> subjectKeys = const []}) =>
+  void _startWork({String? projectId, List<String> subjectKeys = const [], McStartMission? mission}) =>
       showStartWorkSheet(context,
           feed: _feed,
           projectId: projectId,
           subjectKeys: subjectKeys,
+          mission: mission,
+          onSay: _say,
           onOpenSession: (id, initial) => _openSession(id, initial: initial));
+
+  /// #593 - a new session for a mission: Start work with the mission's project and items, opened
+  /// under its live lead. The project is the home's (#589); off the home, the sheet's first.
+  void _startMission(McEffort e) {
+    String? project;
+    for (final p in _feed.home?.projects ?? const <McHomeProject>[]) {
+      for (final x in p.missions) {
+        if (x.id == e.id) project = x.project;
+      }
+    }
+    _startWork(
+        projectId: project == null || project == 'other' ? null : project,
+        subjectKeys: [for (final i in e.items) i.key],
+        mission: McStartMission(id: e.id, name: e.name));
+  }
 
   List<Widget> _actions() => [
         if (_tab == McTab.now || _tab == McTab.projects)

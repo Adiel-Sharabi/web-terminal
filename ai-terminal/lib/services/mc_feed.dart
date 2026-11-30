@@ -516,9 +516,17 @@ class McFeed extends ChangeNotifier {
     String? brief,
     String? line,
     String? lineName,
+    String? mission,
   }) async {
-    final r = await _authority()
-        .mcStart(project: project, subjects: subjects, hunt: hunt, server: server, brief: brief, line: line, lineName: lineName);
+    final r = await _authority().mcStart(
+        project: project,
+        subjects: subjects,
+        hunt: hunt,
+        server: server,
+        brief: brief,
+        line: line,
+        lineName: lineName,
+        mission: mission);
     unawaited(refresh());
     return r;
   }

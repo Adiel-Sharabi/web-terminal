@@ -281,6 +281,7 @@ void main() {
     late List<String> efforts;
     late List<String> subjects;
     late List<String> messaged;
+    late List<String> missionStarts;
 
     Future<void> pump(WidgetTester tester, {Size size = const Size(1000, 5000)}) async {
       await _size(tester, size);
@@ -289,6 +290,7 @@ void main() {
       efforts = [];
       subjects = [];
       messaged = [];
+      missionStarts = [];
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
         home: Scaffold(
@@ -300,6 +302,7 @@ void main() {
             onOpenSubject: subjects.add,
             onOpenLine: (_) {},
             onStartWork: (_, _) {},
+            onStartMission: (m) => missionStarts.add(m.id),
             onMessage: (s) => messaged.add(s.id),
             now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000),
           ),
@@ -392,6 +395,14 @@ void main() {
       expect(_k('mc-home-session-s-x'), findsOneWidget);
       expect(_k('mc-home-session-open-s-x'), findsNothing);
       expect(_k('mc-home-session-message-s-x'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#593 a mission has a + that starts a session in it', (tester) async {
+      await pump(tester);
+      await tester.tap(_k('mc-home-mission-start-e-ask'));
+      expect(missionStarts, ['e-ask']);
+      expect(efforts, isEmpty); // the + is not the page
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -549,6 +560,13 @@ void main() {
       await tester.tap(_k('mc-home-mission-open-e-ask'));
       await tester.pumpAndSettle();
       expect(_k('mc-effort-page'), findsOneWidget);
+      // #593 - the page has the mission's +: it opens Start work for this mission.
+      await tester.tap(_k('mc-effort-start'));
+      await tester.pumpAndSettle();
+      expect(_k('mc-start-sheet'), findsOneWidget);
+      expect(find.textContaining('In mission '), findsOneWidget);
+      Navigator.of(tester.element(_k('mc-start-sheet'))).pop();
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(_k('mc-home-list'), findsOneWidget);

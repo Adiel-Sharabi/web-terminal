@@ -100,6 +100,9 @@ void main() {
       expect(McMachines.fromJson({'machines': [7, null, {'name': 3}], 'suggested': 5}).machines, isEmpty);
       expect(McStartResult.fromJson({'sessionId': 'x', 'server': 'beta'})!.server, 'beta');
       expect(McStartResult.fromJson({'server': 'beta'}), isNull);
+      final placed = McStartResult.fromJson({'sessionId': 'x', 'mission': 'm', 'parentId': 'p', 'parentName': 'Lead'})!;
+      expect([placed.mission, placed.parentId, placed.parentName], ['m', 'p', 'Lead']);
+      expect(McStartResult.fromJson({'sessionId': 'x'})!.parentId, isNull);
       expect(mcTypedRefs(' #1, ado:2  owner/r#3 ,,'), ['#1', 'ado:2', 'owner/r#3']);
     });
   });
@@ -142,6 +145,57 @@ void main() {
       // Started on a peer this app does not list: opened by id alone.
       expect(opened, ['new-1@null@null']);
       expect(find.byKey(const ValueKey('mc-start-sheet')), findsNothing);
+    });
+
+    testWidgets('#593 from a mission: says so, sends the mission, and says when the server could not place it', (tester) async {
+      await _size(tester, const Size(900, 1400));
+      for (final placed in [true, false]) {
+        final auth = _Authority()
+          ..start = (200, {
+            'server': 'beta',
+            'serverUrl': 'https://beta.example.test',
+            'sessionId': 'new-3',
+            if (placed) ...{'mission': 'lead-1', 'parentId': 'lead-1', 'parentName': 'Ship it'},
+          });
+        final feed = auth.feed();
+        await feed.refresh();
+        final opened = <String>[];
+        final said = <String>[];
+        await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.dark,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                key: const ValueKey('open'),
+                onPressed: () => showStartWorkSheet(context,
+                    feed: feed,
+                    projectId: 'web-terminal',
+                    subjectKeys: const ['acme/widgets#41'],
+                    mission: const McStartMission(id: 'lead-1', name: 'Ai next gen'),
+                    onSay: said.add,
+                    onOpenSession: (id, _) => opened.add(id)),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ));
+        await tester.tap(find.byKey(const ValueKey('open')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('In mission Ai next gen'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('mc-start-go')));
+        await tester.pumpAndSettle();
+        expect(auth.startBodies.single, {
+          'project': 'web-terminal',
+          'subjects': ['acme/widgets#41'],
+          'hunt': false,
+          'server': 'beta',
+          'mission': 'lead-1',
+        });
+        expect(opened, ['new-3']);
+        expect(said, placed ? isEmpty : ['Started, but this server is too old to put it under Ai next gen: it runs on its own']);
+        await tester.pumpWidget(const SizedBox());
+        feed.dispose();
+      }
     });
 
     testWidgets('a hunt needs no work item and sends none', (tester) async {
