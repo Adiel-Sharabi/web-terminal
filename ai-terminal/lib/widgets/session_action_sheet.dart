@@ -11,6 +11,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import '../api/api_client.dart';
 import '../api/models.dart';
+import '../services/pin_started_settings.dart';
 import '../services/session_repository.dart';
 import '../theme/app_theme.dart';
 import '../util/session_tree.dart';
@@ -487,6 +488,18 @@ String buildForkAutoCommand(Session session) {
       '${skipPermissions ? ' --dangerously-skip-permissions' : ''}';
 }
 
+/// Forks [session] on its own server: the ONE fork create call, shared by the actions
+/// sheet and the app-bar menu. A fork is a session the person starts, so it is pinned
+/// unless "Pin sessions I start" (#595) is off.
+Future<Session> createFork(ApiClient api, Session session) async {
+  return api.createSession(
+    name: '${session.name} (fork)',
+    cwd: session.cwd,
+    autoCommand: buildForkAutoCommand(session),
+    favorite: await PinStartedSettings.instance.restore(),
+  );
+}
+
 class _SessionActionsSheet extends StatelessWidget {
   const _SessionActionsSheet({
     required this.session,
@@ -551,11 +564,7 @@ class _SessionActionsSheet extends StatelessWidget {
 
   Future<void> _fork(BuildContext context) async {
     try {
-      final forked = await api.createSession(
-        name: '${session.name} (fork)',
-        cwd: session.cwd,
-        autoCommand: buildForkAutoCommand(session),
-      );
+      final forked = await createFork(api, session);
       // Recorded, not refreshed-and-awaited: the fork's screen opens before any list has it.
       SessionRepository.instance.noteCreated(forked);
       if (context.mounted) Navigator.pop(context);

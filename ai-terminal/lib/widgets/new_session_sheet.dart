@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import '../api/agent_catalog.dart';
 import '../api/api_client.dart';
 import '../api/models.dart';
+import '../services/pin_started_settings.dart';
 import '../services/session_repository.dart';
 import '../theme/app_theme.dart';
 import 'app_bottom_sheet.dart';
@@ -415,6 +416,8 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
         cwd: cwd.isEmpty ? null : cwd,
         autoCommand: command.isEmpty ? null : command,
         agent: _agent,
+        // #595 - a session the person starts is pinned, unless they turned that off.
+        favorite: await PinStartedSettings.instance.restore(),
       );
       widget.recordCreated(created);
       if (!mounted) return;
