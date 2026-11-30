@@ -175,6 +175,46 @@ test.describe('#561 efforts: the verdict is the supervisor\'s, read', () => {
     expect(verdictOf(r, sup({ sessions: [{ id: r.id, orphan: { state: 'suspect' } }] })).verdict).toBeNull();
   });
 
+  test('R2 over-claim (#588): an orphan that waits on its OWN children, or works, is not stuck (the "Ai next gen" shape)', () => {
+    // Sub-lead idle, wait self (untargeted) "child sessions finishing", two live children working; its lead is gone.
+    const sub = row('alpha', { name: '25851 ship-it', status: 'idle', wait: WAIT('self', 'child sessions finishing') });
+    const k1 = row('alpha', { name: 'k1', status: 'working', parentId: sub.id });
+    const k2 = row('alpha', { name: 'k2', status: 'working', parentId: sub.id });
+    const orphan = { id: sub.id, orphan: { state: 'orphan', since: NOW - 30 * MIN } };
+    const e = efforts({ rows: [sub, k1, k2], supervisor: sup({ sessions: [orphan] }) }).efforts[0];
+    expect(e.verdict).toMatchObject({ kind: 'legit', rule: 'R2' });
+    expect(e.state).toBe('moving');
+    // A working orphan with no children is moving too.
+    const w = row('alpha', { name: 'w', status: 'working' });
+    expect(efforts({ rows: [w], supervisor: sup({ sessions: [{ id: w.id, orphan: { state: 'orphan', since: NOW - MIN } }] }) }).efforts[0].state).toBe('moving');
+    // Mutation guard: the same sub-lead with its children gone and nothing running is still stuck.
+    const idle = row('alpha', { name: 'idle', status: 'idle' });
+    expect(efforts({ rows: [idle], supervisor: sup({ sessions: [{ id: idle.id, orphan: { state: 'orphan', since: NOW - MIN } }] }) }).efforts[0].verdict).toMatchObject({ kind: 'suspect', rule: 'R2' });
+    // An orphan whose only children are idle and finished (still open) runs on nothing: stuck (the one child-liveness rule).
+    const lone = row('alpha', { name: 'lone', status: 'idle', wait: WAIT('self', 'child sessions finishing') });
+    const done1 = row('alpha', { name: 'done1', status: 'idle', parentId: lone.id });
+    expect(efforts({ rows: [lone, done1], supervisor: sup({ sessions: [{ id: lone.id, orphan: { state: 'orphan', since: NOW - MIN } }] }) }).efforts[0].verdict).toMatchObject({ kind: 'suspect', rule: 'R2' });
+    // And one that waits on its lead by target stays stuck even with a working child.
+    const onLead = row('alpha', { name: 'onlead', status: 'idle', wait: { ...WAIT('self', 'the lead'), target: { kind: 'lead' } } });
+    const kid = row('alpha', { name: 'kid', status: 'working', parentId: onLead.id });
+    expect(efforts({ rows: [onLead, kid], supervisor: sup({ sessions: [{ id: onLead.id, orphan: { state: 'orphan', since: NOW - MIN } }] }) }).efforts[0].verdict).toMatchObject({ kind: 'suspect', rule: 'R2' });
+  });
+
+  test('R2 verdicts carry their remedies (#588): suspect gets take-over + hand-to-lead, a legit orphan only take-over; the target is named', () => {
+    const r = waiter();
+    const s = verdictOf(r, sup({ sessions: [{ id: r.id, orphan: { state: 'orphan', since: NOW - MIN } }] })).verdict;
+    expect(s).toMatchObject({ sessionId: r.id, server: 'alpha' });
+    expect(s.actions.map((a) => a.verb)).toEqual(['take-over', 'hand-to-lead']);
+    expect(s.actions.every((a) => a.label && a.consequence)).toBe(true);
+    const w = row('alpha', { name: 'w', status: 'working' });
+    const l = verdictOf(w, sup({ sessions: [{ id: w.id, orphan: { state: 'orphan', since: NOW - MIN } }] })).verdict;
+    expect(l.kind).toBe('legit');
+    expect(l.actions.map((a) => a.verb)).toEqual(['take-over']);
+    // A verdict that is not about a lead being gone has no such remedies.
+    const r1 = verdictOf(r, sup({ sessions: [ws(r, 'resolved', 'PR 941 merged')] })).verdict;
+    expect(r1.actions || []).toEqual([]);
+  });
+
   test('an open case that still stands is a suspect verdict by its rule; a resolved one and R4 are not', () => {
     const r = waiter();
     const c = (rule, over = {}) => ({ id: 'c1', rule, sessionId: r.id, openedAt: NOW - 25 * MIN, resolvedAt: null, ...over });

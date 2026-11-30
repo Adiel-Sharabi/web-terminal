@@ -953,6 +953,15 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   finished), each with Start work; tap a line for its page. A machine that did not answer is said, and an
   effort whose lead may live there is marked, never called gone. A wait on you that no effort carries
   (the dispatcher's own, a closed tree) is shown above the efforts, never dropped. Server: `lib/mc-efforts.js`.
+- **An effort's problem comes with its remedies (#588):** a lead-is-gone (R2) verdict now names its session and the
+  actions that fix it (`actions: [{verb, label, consequence}]`; the server decides which apply, the app only renders
+  them). An orphan that waits on its own children or works is no longer *stuck* ("lead closed; runs on its own");
+  one that waits on its gone lead is, with **Take over as lead** (it becomes the top of its effort) and **Hand to a
+  lead** (pick a running session; it becomes its child), both through the #558 routes. An effort's page now reads:
+  the problem strip (tap the line for the **why** sheet: rule, since when, the session and its wait, each remedy's
+  consequence) -> what waits on you -> **Live sessions** -> items -> **Closed (N)** folded; when the lead has closed
+  the header says how long ago and on which machine. Item chips open the item's page, `+N` the whole items list, and a
+  stuck card on the Running list or the home shows its top remedy as one button.
 - **The work board (#567, read-only):** a **Board** tab beside Now - five columns: **Candidates** (the next ~10 per source: this
   server's GitHub repo, each configured project's repos and Azure DevOps project, and the bug hunter's own queue, read from its run
   folder, or "not wired yet" with why), **In progress**, **PR / in review**, **Committed / merged**, **Ready for test**. A card shows its

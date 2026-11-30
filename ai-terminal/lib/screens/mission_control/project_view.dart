@@ -35,6 +35,7 @@ class McProjectsNavigator extends StatefulWidget {
     required this.onAnswer,
     required this.onOpenSession,
     this.onStartWork,
+    this.onRemedy,
     this.actions = const [],
     this.active = true,
     this.now,
@@ -51,6 +52,9 @@ class McProjectsNavigator extends StatefulWidget {
 
   /// #512 - opens Start work with a project preselected; null: the project page has no button.
   final void Function(String projectId)? onStartWork;
+
+  /// #588 - runs the remedy of an effort's verdict, from the effort's page; null: no buttons there.
+  final void Function(McVerdict verdict, McVerdictAction action)? onRemedy;
   final List<Widget> actions;
 
   /// Whether Mission Control is the home on screen. Hidden, it still sits in the tree
@@ -118,6 +122,7 @@ class McProjectsNavigatorState extends State<McProjectsNavigator> {
           onAnswer: widget.onAnswer,
           onOpenSession: widget.onOpenSession,
           onOpenSubject: (key) => Navigator.of(context).push(_subjectRouteOf(key)),
+          onRemedy: widget.onRemedy,
         ),
       );
 

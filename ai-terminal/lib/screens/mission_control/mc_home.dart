@@ -27,9 +27,11 @@ import '../../services/app_config.dart';
 import '../../services/mc_board_feed.dart';
 import '../../services/mc_feed.dart';
 import '../../services/mc_pick_sender.dart';
+import '../../services/mc_remedy.dart';
 import '../../services/needs_you_actions.dart';
 import '../../services/session_input.dart';
 import '../../services/session_repository.dart';
+import '../../widgets/session_action_sheet.dart' show promptAndMoveSession;
 import '../../widgets/timed_snack_bar.dart';
 import '../../util/open_inbox.dart';
 import '../adaptive_home.dart';
@@ -334,6 +336,18 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     }
   }
 
+  /// #588 - runs the remedy of a verdict (the server names it; [McRemedyRunner] turns a verb into the #558 route
+  /// or the shared "Move under..." picker). What became of it is said, and the efforts are read again.
+  late final McRemedyRunner _remedies = McRemedyRunner(
+    sessions: () => _repo.current,
+    client: _client,
+    say: _say,
+    refresh: () => _feed.refresh(show: true),
+    moveUnderPicked: (session, api) => promptAndMoveSession(context, session, onChanged: () {}, api: api, sessions: _repo.current),
+  );
+
+  void _remedy(McVerdict verdict, McVerdictAction action) => unawaited(_remedies.run(verdict, action));
+
   Widget _body(McTab tab) => !_isActive && (tab == McTab.sessions || tab == McTab.machines || tab == McTab.board)
       ? const SizedBox.shrink()
       : switch (tab) {
@@ -350,7 +364,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
                     onOpenSubject: _openSubject,
                     onOpenLine: _openLineById,
                     onStartWork: (item, projectId) => _startWork(projectId: projectId, subjectKeys: [item.key]),
-                    onMessage: _message)
+                    onMessage: _message,
+                    onRemedy: _remedy)
                 : _feed.efforts == null
                 ? McNowView(
                     feed: _feed,
@@ -364,7 +379,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
                     onOpenSession: _openSession,
                     onOpenEffort: _openEffort,
                     onOpenLine: _openLineById,
-                    onStartWork: (item, projectId) => _startWork(projectId: projectId, subjectKeys: [item.key])),
+                    onStartWork: (item, projectId) => _startWork(projectId: projectId, subjectKeys: [item.key]),
+                    onOpenSubject: _openSubject,
+                    onRemedy: _remedy),
           ),
         McTab.projects => McProjectsNavigator(
             key: _projects,
@@ -372,6 +389,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             onAnswer: _answer,
             onOpenSession: _openSession,
             onStartWork: (projectId) => _startWork(projectId: projectId),
+            onRemedy: _remedy,
             actions: _actions(),
             active: _isActive,
             // Late by a frame: only while that page is still what shows (a rail tap may have moved on).
