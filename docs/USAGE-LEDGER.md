@@ -25,7 +25,24 @@ under the Claude home, read by a worker thread so the server never waits on it:
 Other record types: `bh-item` (one per bug-hunter work item: outcome, band, attempts, gate and review
 verdict counts, measured complexity, the worker sessions), `inventory` (the project names found on a machine)
 and `settings` (the context/effort regime in force: auto-compact window, effort, default model, hand-off
-thresholds), and `classify` (a work/private override).
+thresholds), `classify` (a work/private override) and `monitor` (below).
+
+### The alert monitor's state (`monitor`, #596)
+
+claude-memory's `usage-monitor.js` (a 30-minute scheduled task) only **alerts**: it keeps its own reading history in
+`~/.claude/usage-ledger.jsonl`, one line per reading, each stamped with `at` and `v` (its version, currently 2; a
+copy older than that writes no `v`). It no longer writes a roll-up or copies peers' files: **this ledger is the one
+source** for what the fleet used. The collector reads only the **tail** (the last 4 KB) of that file at each pass
+and writes one `monitor` record per machine (key `<origin>|monitor`) **only when it changed**:
+
+| Field | Meaning |
+|---|---|
+| `state` | `running`: the last reading is under 2 hours old. `stopped`: older, or the file holds no whole reading. `none`: there is no file |
+| `version` | The `v` of the last reading; `null` when it has none |
+
+A file that cannot be read (locked, no access) records nothing and is logged: it is never reported as `none`. The
+record is only as fresh as the last collect: a machine that is switched off cannot report that its monitor stopped;
+its "last record" age in the report is what shows that.
 
 **Never stored:** a prompt, a reply, a tool input or output, a hook's text, a folder path (a session record keeps
 the repository's name, not where it lives), or a reviewer's free-text verdict. A correction is detected on the
@@ -135,6 +152,26 @@ compactions; where the time goes (active / waiting on you / idle, median and 90t
 the most expensive sessions; the **bug hunter** (per item: outcome, attempts, gate failures, worker units,
 the orchestrator's overhead); and **quality by context**.
 
+### Machines (#596)
+
+The report has a Machines section (after the totals line): one row per machine (every origin the ledger holds a
+record of) with the time of its **last record** and how long ago that was, and its alert monitor's state and
+version, so a stale monitor copy is visible and a machine that has gone quiet shows an old "last record". An old
+last record does not by itself say *stopped* (a machine that is idle writes nothing): read it with the monitor's
+state. In `--json` and `GET /api/usage/report` it is
+`machines: { monitorVersionMax, rows: [{ machine, lastAt, lastAgeMin, monitor }] }`, with `monitor` as
+`{ state, version, note, asOf, asOfAgeMin }`, or `null` for a machine that has written no `monitor` record (a
+server older than this report, or one with no readable Claude home; the text says `not reported`).
+
+- **The monitor's state is as of `asOf`**, the time of its `monitor` record, which is written only when the state
+  changes: a monitor that stopped after a machine's server went down still reads `running` until a later collect
+  sees it. The text prints the age (`as of 3 h ago`) beside the state for that reason.
+- `note` is `old copy - re-register from C:\dev\claude-memory` when the version is below the highest in the fleet
+  (`monitorVersionMax`) or `null`, `no monitor` when the state is `none`, and `null` otherwise.
+- The last record is the newest `at` of the origin's records (a record's own time, set when it was written).
+  `--machine` limits the rows; the version is still judged against the whole fleet.
+- A retired or renamed machine keeps its row (its file still exists); its last-record age shows it is gone.
+
 ### Quality by context
 
 "Does a smaller context give better results?" The ledger records the **settings regime** a machine ran under
@@ -176,5 +213,7 @@ compacted; a record is capped at 64 KB.
   37 days; the other differs by 0.7% (see the PR).
 - A session that ran before the agent-session map existed cannot be tied to its web-terminal session, so it
   is classed by its first prompt.
-- A cluster-wide classification needs every machine on this version; an older peer is skipped, not broken.
+- A cluster-wide classification needs every machine on this version; an older peer is skipped, not broken. The
+  same holds for the `monitor` record: an older server does not know its type, so it stops copying that
+  machine's file at the first one (it is "skipped", and catches up once updated).
 - A bug-hunter item run twice is two records (one per run); each carries only its own run's events.
