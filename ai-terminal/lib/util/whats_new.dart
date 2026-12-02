@@ -16,6 +16,12 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.120.0', [
+    'Mission Control has a new Missions tab: the home of your sessions, grouped by mission. It says how many things wait for you, shows each one with where it came from (mission, child, grandchild) and the item it is about, and lets you answer on the spot.',
+    'Under that, each mission shows what it is doing, who asks you, its open work by stage, and how much is finished. Tap one to see its page, its sessions by generation, and a box to write to its main session.',
+    'A session can be moved into a mission (or back to its own) from its menu, and a tracker item can be attached to a mission, or the one the session reported with a tap.',
+    'New session: describe what it should do and the app starts Claude with that text; pick "Part of" a mission to start it inside one. The tab shows only when the server supports it.',
+  ]),
   WhatsNewEntry('1.119.0', [
     'A session you start (New session, Fork, Resume) is now pinned to your favorites.',
     'Settings > "Pin sessions I start" turns that off. Sessions an agent starts are never pinned.',

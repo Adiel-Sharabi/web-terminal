@@ -180,6 +180,7 @@ class SessionRepository {
 
   /// Per-server `session-parent` capability (#558), from the same call.
   final Map<String, bool> _parentSupported = <String, bool>{};
+  final Map<String, bool> _mcSessionsSupported = <String, bool>{};
 
   // Live `/ws/notify` subscriptions, keyed by server base URL, alongside the
   // exact [ServerConfig] each was opened with (to detect a token change).
@@ -396,6 +397,15 @@ class SessionRepository {
   /// server that OWNS [s] stores its parent and must advertise the route. An older one
   /// would 404, which must never read as "that session is gone".
   bool canMoveSession(Session s) => _parentSupported[s.server.baseUrl] ?? false;
+
+  /// #603 - whether the server at [baseUrl] advertises `mc-sessions` (`GET /api/mc/sessions`): Mission Control's
+  /// Missions tab is offered only when the server that answers Mission Control does. An older one would 404.
+  bool supportsMcSessions(String baseUrl) => _mcSessionsSupported[baseUrl] ?? false;
+
+  /// Test-only: marks the server at [baseUrl] as advertising `mc-sessions`.
+  @visibleForTesting
+  void debugSetMcSessionsSupported(String baseUrl, bool supported) =>
+      _mcSessionsSupported[baseUrl] = supported;
 
   /// Test-only: marks the server at [baseUrl] as advertising `session-parent`.
   @visibleForTesting
@@ -1278,6 +1288,7 @@ class SessionRepository {
       _handoffSupported[server.baseUrl] = info.has('session-handoff');
       _digestSupported[server.baseUrl] = info.has('inbox-digest');
       _parentSupported[server.baseUrl] = info.has('session-parent');
+      _mcSessionsSupported[server.baseUrl] = info.has('mc-sessions');
       final color = info.serverColor;
       if (color != null) _serverColor[server.baseUrl] = color;
       _namesResolved.add(server.baseUrl);

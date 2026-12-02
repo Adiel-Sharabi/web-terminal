@@ -1,0 +1,185 @@
+{
+  "waiting": [
+    {
+      "id": "Office|s-old|decision:9",
+      "kind": "decision",
+      "server": "Office",
+      "serverUrl": "http://alpha.test:7681",
+      "sessionId": "s-old",
+      "sessionName": "release notes",
+      "what": "Ship the notes as they are?",
+      "why": { "ageMin": 120 },
+      "askedAt": 1767220000000,
+      "maybeAnswered": true,
+      "decision": {
+        "question": "Ship the notes as they are?",
+        "options": [{ "label": "Ship" }, { "label": "Hold" }]
+      },
+      "mission": { "id": "lead-ai", "name": "AI questions epic", "server": "Office" },
+      "chain": [],
+      "owed": false,
+      "item": null
+    },
+    {
+      "id": "Office|s-sensor|decision:1",
+      "kind": "decision",
+      "server": "Office",
+      "serverUrl": "http://alpha.test:7681",
+      "sessionId": "s-sensor",
+      "sessionName": "25890 sensor timeout",
+      "subjectKey": "ado:25890",
+      "what": "Raise the cold-start timeout?",
+      "why": { "ageMin": 9 },
+      "askedAt": 1767222540000,
+      "decision": {
+        "question": "Raise the cold-start timeout to 60 s, or retry the read three times at 30 s?",
+        "context": "The sensor needs up to 45 s after a power cycle.",
+        "options": [
+          { "label": "Retry 3 x 30 s", "consequence": "normal case stays fast" },
+          { "label": "Timeout 60 s", "consequence": "simplest" }
+        ],
+        "recommended": 0
+      },
+      "mission": { "id": "lead-health", "name": "Health module", "server": "Office" },
+      "chain": [
+        { "id": "s-fix", "name": "sensor fixes", "depth": 1 },
+        { "id": "s-sensor", "name": "25890 sensor timeout", "depth": 2 }
+      ],
+      "owed": true,
+      "item": {
+        "key": "ado:25890",
+        "ref": "25890",
+        "title": "Sensor read times out after 30 s on a cold start",
+        "type": "PBI",
+        "url": "https://tracker.test/25890",
+        "under": { "key": "ado:100", "ref": "100", "title": "Health checks", "type": "Feature", "count": 7 }
+      }
+    },
+    {
+      "id": "Office|lead-ai|decision:2",
+      "kind": "decision",
+      "server": "Office",
+      "serverUrl": "http://alpha.test:7681",
+      "sessionId": "lead-ai",
+      "sessionName": "AI questions epic",
+      "what": "Show the limits in the answer itself?",
+      "why": { "ageMin": 40 },
+      "askedAt": 1767220680000,
+      "decision": {
+        "question": "Show the limits in the answer itself, or only on the help page?",
+        "options": [{ "label": "In the answer" }, { "label": "Help page only" }],
+        "recommended": 0
+      },
+      "mission": { "id": "lead-ai", "name": "AI questions epic", "server": "Office" },
+      "chain": [],
+      "owed": true,
+      "item": null
+    }
+  ],
+  "waitingCount": 2,
+  "rows": [
+    {
+      "id": "lead-health",
+      "name": "Health module",
+      "server": "Office",
+      "machines": ["Office"],
+      "state": "needs-you",
+      "single": false,
+      "status": "working",
+      "doing": "Fixing the last sensor and battery checks; the screens are done.",
+      "waitsYou": { "count": 1, "depth": 2, "sessionId": "s-sensor", "sessionName": "25890 sensor timeout", "what": "Raise the cold-start timeout?" },
+      "item": { "key": "ado:100", "ref": "100", "title": "Health checks", "type": "Feature" },
+      "suggest": null,
+      "open": [{ "stage": "in-review", "count": 4 }, { "stage": "fixing", "count": 2 }, { "stage": "to-start", "count": 1 }],
+      "openTotal": 7,
+      "finished": { "total": 48, "merged": 39, "tested": 9, "done": 0 },
+      "kids": [
+        { "id": "s-fix", "name": "sensor fixes", "server": "Office", "status": "working", "depth": 1, "parentId": "lead-health", "wait": { "on": "self" } },
+        { "id": "s-battery", "name": "battery check", "server": "Office", "status": "working", "depth": 1, "parentId": "lead-health" },
+        { "id": "s-sensor", "name": "25890 sensor timeout", "server": "Office", "status": "waiting", "depth": 2, "parentId": "s-fix", "wait": { "on": "you" } }
+      ],
+      "closedCount": 3
+    },
+    {
+      "id": "lead-ai",
+      "name": "AI questions epic",
+      "server": "Office",
+      "machines": ["ShoshanaNew"],
+      "state": "needs-you",
+      "single": false,
+      "status": "working",
+      "doing": "Writing how the product states its limits.",
+      "waitsYou": { "count": 1, "depth": 0, "sessionId": "lead-ai", "sessionName": "AI questions epic" },
+      "item": { "key": "ado:26016", "ref": "26016", "title": "AI questions", "type": "Epic" },
+      "open": [{ "stage": "fixing", "count": 3 }, { "stage": "to-start", "count": 1 }],
+      "finished": { "total": 1, "merged": 0, "tested": 0, "done": 1 },
+      "kids": [{ "id": "s-limits", "name": "limits copy", "server": "Office", "status": "working", "depth": 1, "parentId": "lead-ai" }],
+      "closedCount": 1
+    },
+    {
+      "id": "lead-qa",
+      "name": "NG QA round 2",
+      "server": "Office",
+      "machines": ["Office"],
+      "state": "needs-you",
+      "single": false,
+      "doing": "Bugs from the second QA round.",
+      "waitsYou": { "count": 1, "depth": 1, "sessionId": "s-login", "sessionName": "login screen QA" },
+      "item": { "key": "ado:200", "ref": "200", "title": "QA round 2", "type": "Feature" },
+      "open": [{ "stage": "fixing", "count": 3 }],
+      "finished": { "total": 0 },
+      "kids": [{ "id": "s-login", "name": "login screen QA", "server": "Office", "status": "waiting", "depth": 1, "parentId": "lead-qa", "wait": { "on": "you" } }],
+      "closedCount": 0
+    },
+    {
+      "id": "lead-deep",
+      "name": "Deep chain",
+      "server": "Office",
+      "machines": ["Office"],
+      "state": "needs-you",
+      "single": false,
+      "doing": "A long chain of children.",
+      "waitsYou": { "count": 1, "depth": 3, "sessionId": "s-d3", "sessionName": "third level" },
+      "open": [],
+      "finished": { "total": 0 },
+      "kids": [],
+      "closedCount": 0
+    },
+    {
+      "id": "lead-clarity",
+      "name": "Extream clarity",
+      "server": "Home",
+      "machines": ["Home"],
+      "state": "moving",
+      "single": true,
+      "status": "working",
+      "doing": "Rewriting the setup guide.",
+      "waitsYou": null,
+      "item": null,
+      "suggest": { "key": "ado:26100", "ref": "26100", "title": "Setup guide", "type": "PBI" },
+      "open": [],
+      "finished": { "total": 0 },
+      "kids": [],
+      "closedCount": 0
+    },
+    {
+      "id": "lead-drone",
+      "name": "tactical drone shor",
+      "server": "XPS",
+      "machines": ["XPS"],
+      "state": "waiting",
+      "single": true,
+      "doing": "Idle since yesterday.",
+      "item": null,
+      "suggest": null,
+      "open": [],
+      "finished": { "total": 0 },
+      "kids": [],
+      "closedCount": 0
+    }
+  ],
+  "machines": [],
+  "servers": [{ "name": "Office", "ok": true }],
+  "complete": true,
+  "generatedAt": 1767223080000
+}

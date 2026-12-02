@@ -479,6 +479,22 @@ class ApiClient {
     return McBoard.fromJson(m);
   }
 
+  /// #603 - the session list as the home: every session the person started as a row, what waits for
+  /// them with the chain it came down (`GET /api/mc/sessions`, capability `mc-sessions`). A server
+  /// without it answers 404; an answer with no `rows` list is no sessions home (status 0).
+  Future<McSessionsHome> mcSessions() async {
+    final m = await _mcGet('/api/mc/sessions');
+    if (m['rows'] is! List) throw const ApiException(0, 'the answer has no sessions');
+    return McSessionsHome.fromJson(m);
+  }
+
+  /// #603 - attaches the tracker item [ref] (`ado:N` or `owner/repo#N`) to the mission led by session
+  /// [leadId]; a null [ref] detaches it (`POST /api/mc/sessions/:id/attach`). A refusal (a lead that runs
+  /// nothing, a ref the server does not take) is thrown with the server's words.
+  Future<void> mcAttach(String leadId, String? ref) async {
+    await _mcPost('/api/mc/sessions/${Uri.encodeComponent(leadId)}/attach', {'ref': ref});
+  }
+
   /// Every project with its areas and counts (`GET /api/mc/projects`).
   Future<McProjects> mcProjects() async => McProjects.fromJson(await _mcGet('/api/mc/projects'));
 
@@ -962,6 +978,7 @@ class ApiClient {
     String? autoCommand,
     String? agent,
     bool favorite = false,
+    String? parentId,
   }) async {
     final params = <String, Object>{};
     if (name != null) params['name'] = name;
@@ -969,6 +986,8 @@ class ApiClient {
     if (autoCommand != null) params['autoCommand'] = autoCommand;
     if (agent != null) params['agent'] = agent;
     if (favorite) params['favorite'] = true;
+    // #603 - a session started as part of a mission is a child of its main session (the server's #374 parentId).
+    if (parentId != null) params['parentId'] = parentId;
     final res = await _send('POST', '/api/sessions', body: params);
     final j = _asMap(_decode(res));
     final id = (j['id'] ?? '').toString();

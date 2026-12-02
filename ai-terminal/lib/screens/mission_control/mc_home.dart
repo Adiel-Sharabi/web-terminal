@@ -28,9 +28,12 @@ import '../../services/mc_board_feed.dart';
 import '../../services/mc_feed.dart';
 import '../../services/mc_pick_sender.dart';
 import '../../services/mc_remedy.dart';
+import '../../services/mc_sessions_actions.dart';
+import '../../services/mc_sessions_feed.dart';
 import '../../services/needs_you_actions.dart';
 import '../../services/session_input.dart';
 import '../../services/session_repository.dart';
+import '../../widgets/new_session_sheet.dart' show NewSessionMission, showNewSessionSheet;
 import '../../widgets/session_action_sheet.dart' show promptAndMoveSession;
 import '../../widgets/timed_snack_bar.dart';
 import '../../util/open_inbox.dart';
@@ -49,11 +52,14 @@ import 'now_view.dart';
 import 'project_view.dart';
 import 'question_panel.dart';
 import 'running_view.dart';
+import 'sessions_home_view.dart';
 import 'start_work_sheet.dart';
 
 /// Every place Mission Control can show. Desktop shows [desktopTabs], a phone [phoneTabs].
 enum McTab {
   now('Now', Icons.bolt_outlined, Icons.bolt),
+  // #603 - the session list as the home, grouped by mission; offered only when the authority advertises `mc-sessions`.
+  missions('Missions', Icons.flag_outlined, Icons.flag),
   board('Board', Icons.view_kanban_outlined, Icons.view_kanban),
   projects('Lines', Icons.account_tree_outlined, Icons.account_tree),
   sessions('Sessions', Icons.view_list_outlined, Icons.view_list),
@@ -67,8 +73,8 @@ enum McTab {
 
   // No Lines tab (owner, 2026-11-26): the home is what runs. [projects] is still a place - a
   // line or project tapped on Now opens there, over Now, and Back returns to Now.
-  static const List<McTab> desktopTabs = [now, board, sessions, machines];
-  static const List<McTab> phoneTabs = [now, board, ask, machines];
+  static const List<McTab> desktopTabs = [now, missions, board, sessions, machines];
+  static const List<McTab> phoneTabs = [now, missions, board, ask, machines];
 }
 
 class MissionControlHome extends StatefulWidget {
@@ -134,6 +140,33 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   // Made on first use (the Board tab), never by dispose: a feed it listens to may be gone by then.
   McBoardFeed? _boardFeed;
   McBoardFeed get _board => _boardFeed ??= McBoardFeed(feed: _feed, client: _client, isForeground: () => _repo.isForeground);
+
+  // #603 - the Missions tab's feed (`GET /api/mc/sessions`): made on first use, polled only while the tab shows.
+  McSessionsFeed? _sessionsFeed;
+  McSessionsFeed get _sessions =>
+      _sessionsFeed ??= McSessionsFeed(feed: _feed, client: _client, isForeground: () => _repo.isForeground);
+
+  late final McSessionsActions _sessionsActions = McSessionsActions(
+    client: _client,
+    sessions: () => _repo.current,
+    authority: () => _feed.servedBy,
+    canMove: _repo.canMoveSession,
+    changed: () => _sessions.hurry(),
+  );
+
+  /// Whether the Missions tab is offered: the server that answers Mission Control advertises `mc-sessions`
+  /// (an older one would 404). Kept in state so the bars rebuild when it becomes known.
+  bool _missionsShown = false;
+
+  bool get _missionsOn {
+    final sv = _feed.servedBy;
+    return sv != null && _repo.supportsMcSessions(sv.baseUrl);
+  }
+
+  void _syncMissions() {
+    final on = _missionsOn;
+    if (on != _missionsShown && mounted) setState(() => _missionsShown = on);
+  }
 
   /// Where Back from an item's page opened on the Board returns to (else Now).
   McTab _exitTo = McTab.now;
@@ -241,6 +274,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   @override
   void initState() {
     super.initState();
+    _missionsShown = _missionsOn;
+    _feed.addListener(_syncMissions);
     widget.active?.addListener(_onActive);
     _onActive();
   }
@@ -259,7 +294,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   void dispose() {
     widget.active?.removeListener(_onActive);
     _feed.active = false;
+    _feed.removeListener(_syncMissions);
     _boardFeed?.dispose();
+    _sessionsFeed?.dispose();
     if (widget.feed == null) _feed.dispose();
     _ask.dispose();
     _unconfirmed?.cancel();
@@ -348,7 +385,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   void _remedy(McVerdict verdict, McVerdictAction action) => unawaited(_remedies.run(verdict, action));
 
-  Widget _body(McTab tab) => !_isActive && (tab == McTab.sessions || tab == McTab.machines || tab == McTab.board)
+  Widget _body(McTab tab) => !_isActive && (tab == McTab.sessions || tab == McTab.machines || tab == McTab.board || tab == McTab.missions)
       ? const SizedBox.shrink()
       : switch (tab) {
         // #589 - the one home when the authority sends it; else (#561) the Running home when it sends
@@ -408,6 +445,11 @@ class _MissionControlHomeState extends State<MissionControlHome> {
                   onOpenSession: open,
                   onOpenInbox: () => pushInbox(Navigator.of(context)),
                 ))((s) => _openSession(s.id, initial: s)),
+        McTab.missions => McSessionsHomeView(
+            feed: _sessions,
+            actions: _sessionsActions,
+            onOpenSession: _openSession,
+          ),
         McTab.board => McBoardView(feed: _board, onOpenSession: _openSession, onOpenSubject: _openBoardSubject),
         McTab.ask => KeyedSubtree(key: const ValueKey('mc-ask-tab'), child: _askView()),
         McTab.machines => McMachinesView(
@@ -473,6 +515,27 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         mission: McStartMission(id: e.id, name: e.name));
   }
 
+  /// #603 - New session from the Missions tab: the sheet offers "Part of" a mission for every row.
+  void _newSession() {
+    final servers = _servers();
+    if (servers.isEmpty) {
+      _say('Add a server first');
+      return;
+    }
+    final served = _feed.servedBy;
+    final initial = servers.firstWhere((s) => s.baseUrl == served?.baseUrl, orElse: () => servers.first);
+    showNewSessionSheet(
+      context,
+      servers: servers,
+      initialServer: initial,
+      missions: [for (final r in _sessions.home?.rows ?? const <McSessionRow>[]) NewSessionMission(id: r.id, name: r.label)],
+      onCreated: (s) {
+        _sessions.hurry();
+        _openSession(s.id, initial: s);
+      },
+    );
+  }
+
   List<Widget> _actions() => [
         if (_tab == McTab.now || _tab == McTab.projects)
           IconButton(
@@ -481,6 +544,20 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             icon: const Icon(Icons.play_circle_outline),
             onPressed: _startWork,
           ),
+        if (_tab == McTab.missions) ...[
+          IconButton(
+            key: const ValueKey('mc-sessions-new'),
+            tooltip: 'New session',
+            icon: const Icon(Icons.add),
+            onPressed: _newSession,
+          ),
+          IconButton(
+            key: const ValueKey('mc-sessions-refresh'),
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh),
+            onPressed: () => _sessions.refresh(force: true),
+          ),
+        ],
         if (_tab == McTab.board)
           IconButton(
             key: const ValueKey('mc-board-refresh'),
@@ -523,7 +600,10 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   Widget _layout() {
     return LayoutBuilder(builder: (context, box) {
       final wide = box.maxWidth >= AdaptiveHome.splitBreakpoint;
-      final tabs = wide ? McTab.desktopTabs : McTab.phoneTabs;
+      final tabs = [
+        for (final t in wide ? McTab.desktopTabs : McTab.phoneTabs)
+          if (t != McTab.missions || _missionsShown) t,
+      ];
       // A tab the other layout has (Sessions on a phone, Ask on desktop) shows Now: the
       // choice is kept, so turning back shows it again.
       // A line or project opened from Now shows over Now, which stays lit in the bar.

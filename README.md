@@ -978,6 +978,13 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   Above the rows, everything that waits for you, each with the chain it came down (`mission > child > grandchild`) and
   the work item it is about (and the parent it sits under). `POST /api/mc/sessions/:id/attach {ref}` attaches a tracker
   item to a mission (`{ref: null}` detaches); without one, the item the lead reported is offered.
+  **Companion (Missions tab, shown when the server advertises `mc-sessions`):** the header says how many things wait for you; each
+  waiting card shows its chain, the item and "1 of N items under ...", the question and its options (answered through the same
+  Undo path as Now); cards that may already be answered come last and muted. Below, one row per mission with its counts. A row opens
+  its page (sessions by generation, a box to write to the main session); its menu moves a session into a mission or back to "Its own"
+  (`PATCH /api/sessions/:id/parent`) and attaches a tracker item. New session takes a description ("What should it do?"), starts
+  `claude --dangerously-skip-permissions` with it as ONE bash-quoted argument (refused, never cut, past the server's 500-character
+  `autoCommand` limit), and "Part of <mission>" sends `parentId`.
 - **The work board (#567, read-only):** a **Board** tab beside Now - five columns: **Candidates** (the next ~10 per source: this
   server's GitHub repo, each configured project's repos and Azure DevOps project, and the bug hunter's own queue, read from its run
   folder, or "not wired yet" with why), **In progress**, **PR / in review**, **Committed / merged**, **Ready for test**. A card shows its

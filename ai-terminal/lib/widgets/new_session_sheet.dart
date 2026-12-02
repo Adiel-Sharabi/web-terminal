@@ -15,8 +15,16 @@ import '../api/models.dart';
 import '../services/pin_started_settings.dart';
 import '../services/session_repository.dart';
 import '../theme/app_theme.dart';
+import '../util/launch_command.dart';
 import 'app_bottom_sheet.dart';
 import 'format_utils.dart' show kWarnAmber;
+
+/// #603 - a mission a new session can be part of: the main session's id and the name the home shows.
+class NewSessionMission {
+  const NewSessionMission({required this.id, required this.name});
+  final String id;
+  final String name;
+}
 
 /// Opens the new-session sheet for [initialServer] (pre-selected; usually the
 /// server of the currently-viewed context, falling back to the first
@@ -40,6 +48,7 @@ Future<void> showNewSessionSheet(
   required ValueChanged<Session> onCreated,
   ApiClient Function(ServerConfig server)? clientBuilder,
   void Function(Session created)? recordCreated,
+  List<NewSessionMission> missions = const [],
 }) {
   return showAppBottomSheet<void>(
     context: context,
@@ -51,6 +60,7 @@ Future<void> showNewSessionSheet(
       onCreated: onCreated,
       clientBuilder: clientBuilder ?? ApiClient.new,
       recordCreated: recordCreated ?? SessionRepository.instance.noteCreated,
+      missions: missions,
     ),
   );
 }
@@ -163,8 +173,10 @@ class _NewSessionSheet extends StatefulWidget {
     required this.onCreated,
     required this.clientBuilder,
     required this.recordCreated,
+    this.missions = const [],
   });
 
+  final List<NewSessionMission> missions;
   final List<ServerConfig> servers;
   final ServerConfig initialServer;
   final ValueChanged<Session> onCreated;
@@ -180,7 +192,11 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
   final _name = TextEditingController();
   final _cwd = TextEditingController();
   final _command = TextEditingController();
+  final _description = TextEditingController();
   final _cwdFocus = FocusNode();
+
+  // #603 - the mission this session is part of (its main session's id); null: its own.
+  String? _mission;
 
   // Only overwritten by the server-default prefill while the user hasn't
   // typed their own value — mirrors the web form re-populating on server
@@ -243,6 +259,7 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
     _name.dispose();
     _cwd.dispose();
     _command.dispose();
+    _description.dispose();
     _cfgRetry?.cancel();
     _cwdFocus.dispose();
     _suggestScroll.dispose();
@@ -402,6 +419,17 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
 
   Future<void> _submit() async {
     if (_creating) return;
+    // #603 - a description makes the command (Claude, the mode the owner always uses, the text as its first
+    // prompt); one that cannot be made is refused here, never shortened or guessed.
+    final built = claudeCommandFor(_description.text);
+    final refusal = built.error ??
+        (built.command != null && _agent != null && _agent != 'claude'
+            ? 'The description starts Claude: pick Auto or Claude as the AI agent, or clear the description.'
+            : null);
+    if (refusal != null) {
+      setState(() => _error = refusal);
+      return;
+    }
     setState(() {
       _creating = true;
       _error = null;
@@ -414,8 +442,9 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
       final created = await api.createSession(
         name: name.isEmpty ? null : name,
         cwd: cwd.isEmpty ? null : cwd,
-        autoCommand: command.isEmpty ? null : command,
+        autoCommand: built.command ?? (command.isEmpty ? null : command),
         agent: _agent,
+        parentId: _mission,
         // #595 - a session the person starts is pinned, unless they turned that off.
         favorite: await PinStartedSettings.instance.restore(),
       );
@@ -595,9 +624,65 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
                 ),
               ),
             const SizedBox(height: 12),
+            // #603 - which mission it belongs to: its own (a top-level row), or a child of a mission's main session.
+            if (widget.missions.isNotEmpty) ...[
+              DropdownButtonFormField<String?>(
+                key: const ValueKey('new-session-mission'),
+                initialValue: _mission,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: 'Mission',
+                  helperText: _mission == null
+                      ? 'A mission of its own. It appears on the home as its own row.'
+                      : "Opens as a child of that mission's main session. It shows inside that mission, and its questions say so.",
+                  helperMaxLines: 3,
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(value: null, child: Text('Its own')),
+                  for (final m in widget.missions)
+                    DropdownMenuItem<String?>(value: m.id, child: Text('Part of ${m.name}', overflow: TextOverflow.ellipsis)),
+                ],
+                onChanged: (v) => setState(() => _mission = v),
+              ),
+              const SizedBox(height: 12),
+            ],
+            // #603 - what it should do, in the person's own words: the app builds the command.
             TextField(
+              key: const ValueKey('new-session-description'),
+              controller: _description,
+              minLines: 2,
+              maxLines: 5,
+              decoration: const InputDecoration(
+                labelText: 'What should it do?',
+                helperText: 'Claude starts with this as its first prompt, in the mode you always use. You never type the command.',
+                helperMaxLines: 3,
+              ),
+              onChanged: (_) => setState(() => _error = null),
+            ),
+            if (_description.text.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Will run: ${claudeCommandFor(_description.text).command ?? claudeCommandFor(_description.text).error}',
+                key: const ValueKey('new-session-will-run'),
+                style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace', color: AppColors.onSurfaceVariant),
+              ),
+            ],
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: const ValueKey('new-session-plain-shell'),
+                onPressed: _description.text.isEmpty ? null : () => setState(_description.clear),
+                child: const Text('A plain shell instead'),
+              ),
+            ),
+            TextField(
+              key: const ValueKey('new-session-command'),
               controller: _command,
-              decoration: const InputDecoration(labelText: 'Command (optional)'),
+              enabled: _description.text.trim().isEmpty,
+              decoration: InputDecoration(
+                labelText: 'Command (optional)',
+                helperText: _description.text.trim().isEmpty ? null : 'Set by the description above',
+              ),
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _submit(),
             ),

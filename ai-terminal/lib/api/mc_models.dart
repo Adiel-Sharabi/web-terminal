@@ -2218,3 +2218,309 @@ class McBoard {
   /// Candidates shown, over every source.
   int get candidateCount => candidates.fold(0, (n, c) => n + c.cards.length);
 }
+
+// ---------------------------------------------------------------------------
+// #603 - the sessions home (`GET /api/mc/sessions`, `docs/mission-control.md` "Sessions home (#603)").
+// The session list as the home: a row per session the person started, what waits for them above it
+// with the chain it came down. The SERVER owns every rule (`lib/mc-sessions-home.js`): which row, which
+// card waits, what an item counts as, who asks; this reads its answer and decides nothing. A missing
+// field is null/empty/0, never an exception.
+
+/// The session a card's mission is led by.
+class McMissionRef {
+  final String id;
+  final String? name;
+  final String? server;
+  const McMissionRef({required this.id, this.name, this.server});
+
+  static McMissionRef? fromJson(dynamic json) {
+    final m = _map(json);
+    final id = _str(m['id']);
+    return id == null ? null : McMissionRef(id: id, name: _str(m['name']), server: _str(m['server']));
+  }
+}
+
+/// One step of a card's chain: a session between the mission's lead (not listed) and the asking one.
+/// [depth] is its generation: 1 a child, 2 a grandchild.
+class McChainStep {
+  final String id;
+  final String? name;
+  final int depth;
+  const McChainStep({required this.id, this.name, this.depth = 1});
+
+  static McChainStep? fromJson(dynamic json) {
+    final m = _map(json);
+    final id = _str(m['id']);
+    return id == null ? null : McChainStep(id: id, name: _str(m['name']), depth: _count(m['depth']));
+  }
+}
+
+/// A tracker item's parent and how many items the server knows under it ("1 of 7 PBIs under Feature X").
+class McItemUnder {
+  final String? key;
+  final String? ref;
+  final String? title;
+  final String? type;
+  final int count;
+  const McItemUnder({this.key, this.ref, this.title, this.type, this.count = 0});
+
+  static McItemUnder? fromJson(dynamic json) {
+    final m = _map(json);
+    if (m.isEmpty) return null;
+    return McItemUnder(key: _str(m['key']), ref: _str(m['ref']), title: _str(m['title']), type: _str(m['type']), count: _count(m['count']));
+  }
+}
+
+/// A tracker item as the sessions home shows it (a card's item, a row's attached or suggested one).
+class McItemFace {
+  final String key;
+  final String? ref;
+  final String? title;
+  final String? type;
+  final String? url;
+  final McItemUnder? under;
+  const McItemFace({required this.key, this.ref, this.title, this.type, this.url, this.under});
+
+  /// Null when it has no key: an item that cannot be named cannot be attached.
+  static McItemFace? fromJson(dynamic json) {
+    final m = _map(json);
+    final key = _str(m['key']);
+    if (key == null) return null;
+    return McItemFace(
+        key: key, ref: _str(m['ref']), title: _str(m['title']), type: _str(m['type']), url: _str(m['url']), under: McItemUnder.fromJson(m['under']));
+  }
+
+  /// What names it on a line: the ref, else the key.
+  String get label => ref ?? key;
+
+  /// Its type and ref: "Feature 100".
+  String get name => [?type, label].join(' ');
+}
+
+/// One waiting card of the sessions home: the existing Answer-now card ([card], answered by the same
+/// paths) with the mission it comes from, the [chain] it came down, the item it is about, and whether
+/// the person still [owed] an answer (a card that may already be answered is listed after the real ones).
+class McSessionsCard {
+  final McCard card;
+  final McMissionRef mission;
+  final List<McChainStep> chain;
+  final bool owed;
+  final McItemFace? item;
+  const McSessionsCard({required this.card, required this.mission, this.chain = const [], this.owed = true, this.item});
+
+  /// Null when the card has no id, or no mission it belongs to.
+  static McSessionsCard? fromJson(dynamic json) {
+    final card = McCard.fromJson(json);
+    final m = _map(json);
+    final mission = McMissionRef.fromJson(m['mission']);
+    if (card == null || mission == null) return null;
+    return McSessionsCard(
+      card: card,
+      mission: mission,
+      chain: _list(m['chain'], McChainStep.fromJson),
+      owed: m['owed'] != false,
+      item: McItemFace.fromJson(m['item']),
+    );
+  }
+}
+
+/// Who in a row waits for the person: [count] owed cards, the oldest from [sessionName] at [depth].
+class McWaitsYou {
+  final int count;
+  final int depth;
+  final String? sessionId;
+  final String? sessionName;
+  final String? what;
+  const McWaitsYou({this.count = 0, this.depth = 0, this.sessionId, this.sessionName, this.what});
+
+  static McWaitsYou? fromJson(dynamic json) {
+    final m = _map(json);
+    if (m.isEmpty) return null;
+    return McWaitsYou(count: _count(m['count']), depth: _count(m['depth']), sessionId: _str(m['sessionId']), sessionName: _str(m['sessionName']), what: _str(m['what']));
+  }
+}
+
+/// How many open work items a row has at one [stage].
+class McOpenCount {
+  final String stage;
+  final int count;
+  const McOpenCount({required this.stage, this.count = 0});
+
+  static McOpenCount? fromJson(dynamic json) {
+    final m = _map(json);
+    final stage = _str(m['stage']);
+    return stage == null ? null : McOpenCount(stage: stage, count: _count(m['count']));
+  }
+}
+
+/// A row's finished work items: counted, never listed.
+class McFinishedCount {
+  final int total;
+  final int merged;
+  final int tested;
+  final int done;
+  const McFinishedCount({this.total = 0, this.merged = 0, this.tested = 0, this.done = 0});
+
+  static McFinishedCount fromJson(dynamic json) {
+    final m = _map(json);
+    return McFinishedCount(total: _count(m['total']), merged: _count(m['merged']), tested: _count(m['tested']), done: _count(m['done']));
+  }
+}
+
+/// A live session inside a row (a child, a grandchild...), [depth] its generation under the row's lead.
+class McSessionKid {
+  final String id;
+  final String? name;
+  final String? server;
+  final String? status;
+  final int depth;
+  final String? parentId;
+  final McWait? wait;
+  final McVerdict? verdict;
+  const McSessionKid({required this.id, this.name, this.server, this.status, this.depth = 1, this.parentId, this.wait, this.verdict});
+
+  static McSessionKid? fromJson(dynamic json) {
+    final m = _map(json);
+    final id = _str(m['id']);
+    if (id == null) return null;
+    return McSessionKid(
+      id: id,
+      name: _str(m['name']),
+      server: _str(m['server']),
+      status: _str(m['status']),
+      depth: _count(m['depth']),
+      parentId: _str(m['parentId']),
+      wait: McWait.fromJson(m['wait']),
+      verdict: McVerdict.fromJson(m['verdict']),
+    );
+  }
+
+  /// This session asks the person.
+  bool get asksYou => wait?.on == 'you';
+
+  String get label => name ?? id;
+}
+
+/// One row of the sessions home: a session the person started (a mission when it opened others, a
+/// [single] session when it did not).
+class McSessionRow {
+  final String id;
+  final String? name;
+  final String? server;
+  final List<String> machines;
+  final String? state;
+  final bool single;
+  final String? status;
+  final String? doing;
+  final McVerdict? verdict;
+  final DateTime? startedAt;
+  final DateTime? lastActivity;
+  final bool partial;
+  final McWaitsYou? waitsYou;
+  final McItemFace? item;
+  final McItemFace? suggest;
+  final List<McOpenCount> open;
+  final int openTotal;
+  final McFinishedCount finished;
+  final List<McSessionKid> kids;
+  final int closedCount;
+  const McSessionRow({
+    required this.id,
+    this.name,
+    this.server,
+    this.machines = const [],
+    this.state,
+    this.single = true,
+    this.status,
+    this.doing,
+    this.verdict,
+    this.startedAt,
+    this.lastActivity,
+    this.partial = false,
+    this.waitsYou,
+    this.item,
+    this.suggest,
+    this.open = const [],
+    this.openTotal = 0,
+    this.finished = const McFinishedCount(),
+    this.kids = const [],
+    this.closedCount = 0,
+  });
+
+  static McSessionRow? fromJson(dynamic json) {
+    final m = _map(json);
+    final id = _str(m['id']);
+    if (id == null) return null;
+    final open = _list(m['open'], McOpenCount.fromJson);
+    return McSessionRow(
+      id: id,
+      name: _str(m['name']),
+      server: _str(m['server']),
+      machines: _strings(m['machines']),
+      state: _str(m['state']),
+      single: m['single'] != false,
+      status: _str(m['status']),
+      doing: _str(m['doing']),
+      verdict: McVerdict.fromJson(m['verdict']),
+      startedAt: _at(m['startedAt']),
+      lastActivity: _at(m['lastActivity']),
+      partial: _bool(m['partial']),
+      waitsYou: McWaitsYou.fromJson(m['waitsYou']),
+      item: McItemFace.fromJson(m['item']),
+      suggest: McItemFace.fromJson(m['suggest']),
+      open: open,
+      openTotal: m['openTotal'] == null ? open.fold<int>(0, (n, o) => n + o.count) : _count(m['openTotal']),
+      finished: McFinishedCount.fromJson(m['finished']),
+      kids: _list(m['kids'], McSessionKid.fromJson),
+      closedCount: _count(m['closedCount']),
+    );
+  }
+
+  /// What the row is called on screen.
+  String get label => name ?? id;
+}
+
+/// The whole answer: [waiting] cards (the real debts first), the [rows], and what could not be read.
+class McSessionsHome {
+  final List<McSessionsCard> waiting;
+  final int waitingCount;
+  final List<McSessionRow> rows;
+  final List<McMachineSlot> machines;
+  final List<McServerState> servers;
+  final bool complete;
+  final DateTime? generatedAt;
+  const McSessionsHome({
+    this.waiting = const [],
+    this.waitingCount = 0,
+    this.rows = const [],
+    this.machines = const [],
+    this.servers = const [],
+    this.complete = true,
+    this.generatedAt,
+  });
+
+  static McSessionsHome fromJson(dynamic json) {
+    final m = _map(json);
+    final waiting = _list(m['waiting'], McSessionsCard.fromJson);
+    return McSessionsHome(
+      waiting: waiting,
+      waitingCount: m['waitingCount'] == null ? waiting.where((w) => w.owed).length : _count(m['waitingCount']),
+      rows: _list(m['rows'], McSessionRow.fromJson),
+      machines: _list(m['machines'], McMachineSlot.fromJson),
+      servers: _list(m['servers'], McServerState.fromJson),
+      complete: m['complete'] != false,
+      generatedAt: _at(m['generatedAt']),
+    );
+  }
+
+  /// The servers that did not answer: a card or row they own may be missing.
+  List<String> get silent => [for (final s in servers) if (!s.ok) s.name];
+
+  /// The row led by session [id], or null.
+  McSessionRow? rowById(String id) {
+    for (final r in rows) {
+      if (r.id == id) return r;
+    }
+    return null;
+  }
+}
