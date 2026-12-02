@@ -756,7 +756,7 @@ void main() {
       await open(tester);
       await tester.enterText(_k('new-session-description'), 'it\'s "q" \$HOME `id`\nline two');
       await tester.pump();
-      const want = "claude --dangerously-skip-permissions \$'it\\'s \"q\" \$HOME `id`\\nline two'";
+      const want = 'claude --dangerously-skip-permissions ' r"""'it'\''s "q" $HOME `id` line two'""";
       expect(_plain(tester, 'new-session-will-run'), 'Will run: $want');
       await tester.tap(find.widgetWithText(FilledButton, 'Create'));
       await tester.pumpAndSettle();

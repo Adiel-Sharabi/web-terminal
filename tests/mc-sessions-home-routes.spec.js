@@ -38,9 +38,9 @@ test.describe('#603 the sessions home routes', () => {
       const hook = { 'X-WT-Hook-Token': readHookToken() };
       const c = await pwRequest.newContext({ baseURL: BASE });
       expect((await c.post(`/api/session/${lead}/report`, { headers: hook, data: {
-        items: [{ ref: 'ado:9401', state: 'in-progress', stage: 'fixing' }], wait: { on: 'external', what: 'review' } } })).status()).toBe(200);
+        items: [{ ref: 'ado:96031', state: 'in-progress', stage: 'fixing' }], wait: { on: 'external', what: 'review' } } })).status()).toBe(200);
       expect((await c.post(`/api/session/${kid}/report`, { headers: hook, data: {
-        items: [{ ref: 'ado:9402', state: 'in-progress', stage: 'merged' }], wait: { on: 'you', what: 'OK to re-run?', ref: 'ado:9402' } } })).status()).toBe(200);
+        items: [{ ref: 'ado:96032', state: 'in-progress', stage: 'merged' }], wait: { on: 'you', what: 'OK to re-run?', ref: 'ado:96032' } } })).status()).toBe(200);
       await c.dispose();
       let body = null;
       let r = null;
@@ -62,16 +62,16 @@ test.describe('#603 the sessions home routes', () => {
       const w = body.waiting.find((x) => x.sessionId === kid);
       expect(w.mission.id).toBe(lead);
       expect(w.chain.map((x) => x.id)).toEqual([kid]);
-      expect(r.suggest).toMatchObject({ key: 'ado:9401' });
+      expect(r.suggest).toMatchObject({ key: 'ado:96031' });
 
       // Attach: a child is no mission's lead; a ref must be a tracker item; the lead takes one, and null detaches.
-      expect((await ctx.post(`/api/mc/sessions/${kid}/attach`, { data: { ref: 'ado:9400' } })).status()).toBe(404);
+      expect((await ctx.post(`/api/mc/sessions/${kid}/attach`, { data: { ref: 'ado:96030' } })).status()).toBe(404);
       expect((await ctx.post(`/api/mc/sessions/${lead}/attach`, { data: { ref: 'not a ref' } })).status()).toBe(400);
-      const ok = await ctx.post(`/api/mc/sessions/${lead}/attach`, { data: { ref: 'ado:9400' } });
+      const ok = await ctx.post(`/api/mc/sessions/${lead}/attach`, { data: { ref: 'ado:96030' } });
       expect(ok.status()).toBe(200);
-      expect((await ok.json()).item).toMatchObject({ key: 'ado:9400' });
+      expect((await ok.json()).item).toMatchObject({ key: 'ado:96030' });
       const after = (await (await ctx.get('/api/mc/sessions')).json()).rows.find((x) => x.id === lead);
-      expect(after.item).toMatchObject({ key: 'ado:9400' });
+      expect(after.item).toMatchObject({ key: 'ado:96030' });
       expect(after.suggest).toBeNull();
       expect((await ctx.post(`/api/mc/sessions/${lead}/attach`, { data: { ref: null } })).status()).toBe(200);
       const off = (await (await ctx.get('/api/mc/sessions')).json()).rows.find((x) => x.id === lead);
