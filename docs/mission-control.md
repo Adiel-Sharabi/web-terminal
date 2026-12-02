@@ -781,6 +781,43 @@ session's own project (`lib/mc-subjects.js` `buildView` `sessionProjects`: the s
 counted by - binding, repo, folder). Measured on the live cluster 2026-11-29: 9 of 11 cards had no project; with the
 fallback, 0. Tests: `tests/mc-home.spec.js` (pure), `tests/mc-home-routes.spec.js`.
 
+## Sessions home (#603) - `lib/mc-sessions-home.js`, `GET /api/mc/sessions`
+
+The session list as the home, built beside the #589 home until it is finished. Every session the person started is
+a **row** (a mission when it opened others, a single session when it did not); what waits for the person is listed
+above, each card with the **chain** it came down. Authority only (`mcRefusal`), behind auth; capability `mc-sessions`.
+
+```
+{ waiting: [Card], waitingCount, rows: [Row], machines, servers, complete, generatedAt }
+Card = Answer-now card + { mission: {id, name, server}, chain: [{id, name, depth}], owed,
+       item: {key, ref, title, type, url, under: {key, ref, title, type, count} | null} | null }
+Row  = { id, name, server, machines, state, single, status, doing, verdict, startedAt, lastActivity, partial,
+         waitsYou: {count, depth, sessionId, sessionName, what} | null,
+         item: {key, ref, title, type, url} | null, suggest: <same> | null,
+         open: [{stage, count}], openTotal, finished: {total, merged, tested, done},
+         kids: [{id, name, server, status, depth, parentId, wait, verdict}], closedCount }
+```
+
+**A projection, never a second rule.** The rows are the efforts (#561, the same `mcEffortsParts` compute as
+`GET /api/mc/efforts`, so the order is theirs: needs you, stuck, moving, waiting); the cards are each effort's
+`needsYou` and `todo`; an item's stage and tracker details are the view's subjects and `metaByKey`. What is its own:
+- **Finished items are counted, not listed** (owner, 2026-12-02): stage `tested`, stage `merged` or station Merged,
+  or finished by `idleClassOf` (tracker closed/Done, every session said done). The rest count under their stage
+  (`OPEN_ORDER`: in review first; no stage = `to-start`). Counts cover EVERY subject a member session is on (closed
+  members included), not the 60 an effort lists.
+- **A card's chain** is the path from the lead down to its session through `parentId` inside the effort (lead
+  excluded, each id once). `item.under` is the item's tracker parent and how many items the view knows under it.
+- **`waitsYou`** names the session of the row's oldest owed card and its generation (`depth`: 0 the lead, 1 a child,
+  2 a grandchild). `waitingCount` counts the real debts (`owesAnswer`); a maybe-answered card is listed after them.
+- **The tracker item.** `item` is the one the person attached (`POST /api/mc/sessions/:id/attach {ref}`, `{ref: null}`
+  detaches; `:id` must lead a running mission, `ref` must be `ado:N` or `owner/repo#N`), kept in `lib/mc-state.js`
+  `attached` for 90 days, and its tracker details are read like a reported item's. Without one, `suggest` offers the
+  first tracker item the lead itself reported (one Attach click). Open counts still cover the items the mission's
+  sessions report; counting every item UNDER an attached Feature/Epic (ones no session touched) needs a tracker
+  children read and is a follow-up.
+
+Tests: `tests/mc-sessions-home.spec.js` (pure, and the store), `tests/mc-sessions-home-routes.spec.js`.
+
 ## Work board (#567, step 1: read-only) - `lib/mc-board.js`, `GET /api/mc/board`
 
 Current work in columns plus the next candidates per source: **Candidates | In progress | PR / in review | Committed / merged |

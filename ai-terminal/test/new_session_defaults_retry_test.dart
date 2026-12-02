@@ -87,7 +87,7 @@ void main() {
     expect(calls, greaterThanOrEqualTo(2), reason: 'it must actually retry');
     expect(find.textContaining('Could not reach this server'), findsNothing);
     expect(
-      tester.widget<TextField>(find.byType(TextField).at(2)).controller?.text,
+      tester.widget<TextField>(find.byKey(const ValueKey('new-session-command'))).controller?.text,
       'TEST-CMD',
     );
     await _teardown(tester);

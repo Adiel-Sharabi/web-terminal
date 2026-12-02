@@ -169,6 +169,8 @@ void main() {
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
+      // The description field above Command pushes Create below the fold of a small test window.
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Create'));
       await tester.tap(find.widgetWithText(FilledButton, 'Create'));
       await tester.pumpAndSettle();
       return seen;
