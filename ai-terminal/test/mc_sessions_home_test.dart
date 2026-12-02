@@ -134,20 +134,20 @@ void main() {
       expect(h.waitingCount, 2);
       expect(h.waiting.length, 3);
       final c = h.waiting[1];
-      expect(c.card.id, 'Office|s-sensor|decision:1');
+      expect(c.card.id, 'Office|s-parser|decision:1');
       expect(c.card.decision!.options.length, 2);
-      expect(c.mission.id, 'lead-health');
-      expect(c.chain.map((s) => s.name), ['sensor fixes', '25890 sensor timeout']);
+      expect(c.mission.id, 'lead-widgets');
+      expect(c.chain.map((s) => s.name), ['parser fixes', '9001 parser timeout']);
       expect(c.owed, isTrue);
       expect(c.item!.under!.count, 7);
       expect(c.item!.under!.type, 'Feature');
       expect(h.waiting.first.owed, isFalse);
-      final r = h.rowById('lead-health')!;
+      final r = h.rowById('lead-widgets')!;
       expect(r.open.map((o) => '${o.stage}:${o.count}'), ['in-review:4', 'fixing:2', 'to-start:1']);
       expect(r.finished.total, 48);
       expect(r.finished.merged, 39);
       expect(r.waitsYou!.depth, 2);
-      expect(r.kids.map((k) => k.id), ['s-fix', 's-battery', 's-sensor'], reason: 'the order the server sent, not the tree order');
+      expect(r.kids.map((k) => k.id), ['s-fix', 's-cache', 's-parser'], reason: 'the order the server sent, not the tree order');
       expect(r.kids[2].asksYou, isTrue);
       expect(r.closedCount, 3);
       expect(h.rowById('lead-clarity')!.suggest!.key, 'ado:26100');
@@ -228,7 +228,7 @@ void main() {
     test('who asks is worded by depth', () {
       expect(mcWaitsYouLine(const McWaitsYou(depth: 0)), 'The main session asks you');
       expect(mcWaitsYouLine(const McWaitsYou(depth: 1, sessionName: 'login QA')), 'A child asks you: login QA');
-      expect(mcWaitsYouLine(const McWaitsYou(depth: 2, sessionName: 'sensor')), 'A grandchild asks you: sensor');
+      expect(mcWaitsYouLine(const McWaitsYou(depth: 2, sessionName: 'parser')), 'A grandchild asks you: parser');
       expect(mcWaitsYouLine(const McWaitsYou(depth: 5, sessionName: 'deep')), 'A session below asks you: deep');
       expect(mcWaitsYouLine(const McWaitsYou(depth: 1)), 'A child asks you');
     });
@@ -264,7 +264,7 @@ void main() {
       answers = [];
       final actions = McSessionsActions(
         client: server.client,
-        sessions: () => sessions ?? [_session('s-sensor', 'sensor timeout', _office), _session('lead-clarity', 'Extream clarity', _home), _session('lead-health', 'Health module', _office)],
+        sessions: () => sessions ?? [_session('s-parser', 'parser timeout', _office), _session('lead-clarity', 'Docs clarity', _home), _session('lead-widgets', 'Widgets module', _office)],
         authority: () => mc.servedBy,
         canMove: (_) => true,
         changed: () {},
@@ -334,8 +334,8 @@ void main() {
 
     testWidgets('a card shows where it comes from: mission > child > grandchild, then its age', (tester) async {
       await pump(tester);
-      expect(_firstText(tester, 'mc-sess-chain-Office|s-sensor|decision:1'),
-          'Health module › sensor fixes (child) › 25890 sensor timeout (grandchild) · 9 min');
+      expect(_firstText(tester, 'mc-sess-chain-Office|s-parser|decision:1'),
+          'Widgets module › parser fixes (child) › 9001 parser timeout (grandchild) · 9 min');
       expect(_firstText(tester, 'mc-sess-chain-Office|lead-ai|decision:2'), 'AI questions epic · 40 min',
           reason: 'the main session itself asks: no chain');
       await tester.pumpWidget(const SizedBox());
@@ -343,21 +343,21 @@ void main() {
 
     testWidgets('a card shows the item it is about and "1 of N items under <its parent>"', (tester) async {
       await pump(tester);
-      const id = 'Office|s-sensor|decision:1';
-      expect(find.descendant(of: _k('mc-sess-card-$id'), matching: find.text('PBI 25890')), findsOneWidget);
-      expect(find.descendant(of: _k('mc-sess-card-$id'), matching: find.text('Sensor read times out after 30 s on a cold start')), findsOneWidget);
-      expect(_plain(tester, 'mc-sess-under-$id'), '· 1 of 7 items under Feature 100 Health checks');
+      const id = 'Office|s-parser|decision:1';
+      expect(find.descendant(of: _k('mc-sess-card-$id'), matching: find.text('PBI 9001')), findsOneWidget);
+      expect(find.descendant(of: _k('mc-sess-card-$id'), matching: find.text('Parser read times out after 30 s on a cold start')), findsOneWidget);
+      expect(_plain(tester, 'mc-sess-under-$id'), '· 1 of 7 items under Feature 100 Widget checks');
       expect(_k('mc-sess-under-Office|lead-ai|decision:2'), findsNothing, reason: 'no item, no line');
       await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('the question is the biggest text, with its context and the options as buttons', (tester) async {
       await pump(tester);
-      const id = 'Office|s-sensor|decision:1';
+      const id = 'Office|s-parser|decision:1';
       final q = tester.widget<Text>(_k('mc-sess-question-$id'));
       expect(q.data, startsWith('Raise the cold-start timeout to 60 s'));
       expect(q.style!.fontSize, 20);
-      expect(find.text('The sensor needs up to 45 s after a power cycle.'), findsOneWidget);
+      expect(find.text('The parser needs up to 45 s on a cold start.'), findsOneWidget);
       expect(_k('mc-sess-option-$id-0'), findsOneWidget);
       expect(_k('mc-sess-option-$id-1'), findsOneWidget);
       expect(find.descendant(of: _k('mc-sess-option-$id-0'), matching: find.text('Retry 3 x 30 s')), findsOneWidget);
@@ -367,7 +367,7 @@ void main() {
 
     testWidgets('a card that may already be answered is listed after the real ones, muted', (tester) async {
       await pump(tester);
-      const real = 'Office|s-sensor|decision:1';
+      const real = 'Office|s-parser|decision:1';
       const real2 = 'Office|lead-ai|decision:2';
       const maybe = 'Office|s-old|decision:9';
       // The server's answer lists it FIRST; the app puts the debts before it.
@@ -382,7 +382,7 @@ void main() {
 
     testWidgets('an option answers through the answer port, after the Undo window; Undo stops it', (tester) async {
       await pump(tester);
-      const id = 'Office|s-sensor|decision:1';
+      const id = 'Office|s-parser|decision:1';
       await tester.tap(_k('mc-sess-option-$id-1'));
       await tester.pump();
       expect(_plain(tester, 'mc-sess-status-$id'), 'About to answer "Timeout 60 s" - Undo stops it');
@@ -405,7 +405,7 @@ void main() {
 
     testWidgets('Open opens the card\'s context sheet, the existing one', (tester) async {
       await pump(tester);
-      await tester.tap(_k('mc-sess-open-Office|s-sensor|decision:1'));
+      await tester.tap(_k('mc-sess-open-Office|s-parser|decision:1'));
       await _settle(tester);
       expect(find.byType(McCardContextSheet), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
@@ -413,12 +413,12 @@ void main() {
 
     testWidgets('a row: name, item and machine, what it is doing, who asks, open work by stage, finished as one muted line', (tester) async {
       await pump(tester);
-      expect(find.text('Health module'), findsWidgets);
+      expect(find.text('Widgets module'), findsWidgets);
       expect(find.text('Feature 100 · Office'), findsOneWidget);
-      expect(find.text('Fixing the last sensor and battery checks; the screens are done.'), findsOneWidget);
-      expect(_plain(tester, 'mc-sess-open-line-lead-health'), 'Open: 4 in review · 2 fixing · 1 to start');
-      expect(_plain(tester, 'mc-sess-finished-lead-health'), '48 finished (39 merged, 9 tested)');
-      expect(tester.widget<Text>(_k('mc-sess-finished-lead-health')).style!.color, AppColors.onSurfaceVariant, reason: 'muted');
+      expect(find.text('Fixing the last parser and cache checks; the screens are done.'), findsOneWidget);
+      expect(_plain(tester, 'mc-sess-open-line-lead-widgets'), 'Open: 4 in review · 2 fixing · 1 to start');
+      expect(_plain(tester, 'mc-sess-finished-lead-widgets'), '48 finished (39 merged, 9 tested)');
+      expect(tester.widget<Text>(_k('mc-sess-finished-lead-widgets')).style!.color, AppColors.onSurfaceVariant, reason: 'muted');
       expect(find.text('single session · Home'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
@@ -427,7 +427,7 @@ void main() {
       await pump(tester);
       expect(_plain(tester, 'mc-sess-waits-lead-ai'), 'The main session asks you');
       expect(_plain(tester, 'mc-sess-waits-lead-qa'), 'A child asks you: login screen QA');
-      expect(_plain(tester, 'mc-sess-waits-lead-health'), 'A grandchild asks you: 25890 sensor timeout');
+      expect(_plain(tester, 'mc-sess-waits-lead-widgets'), 'A grandchild asks you: 9001 parser timeout');
       expect(_plain(tester, 'mc-sess-waits-lead-deep'), 'A session below asks you: third level');
       expect(_k('mc-sess-waits-lead-drone'), findsNothing);
       await tester.pumpWidget(const SizedBox());
@@ -435,21 +435,21 @@ void main() {
 
     testWidgets('an arrow opens the live sessions inside it, indented by depth, with the finished ones counted', (tester) async {
       await pump(tester);
-      expect(_k('mc-sess-kids-lead-health'), findsNothing);
-      await tester.tap(_k('mc-sess-toggle-lead-health'));
+      expect(_k('mc-sess-kids-lead-widgets'), findsNothing);
+      await tester.tap(_k('mc-sess-toggle-lead-widgets'));
       await _settle(tester);
-      expect(_k('mc-sess-kids-lead-health'), findsOneWidget);
+      expect(_k('mc-sess-kids-lead-widgets'), findsOneWidget);
       // Tree order: a session after its parent, whatever the order it came in.
-      expect(_top(tester, 'mc-sess-kid-s-fix'), lessThan(_top(tester, 'mc-sess-kid-s-sensor')));
-      expect(_top(tester, 'mc-sess-kid-s-sensor'), lessThan(_top(tester, 'mc-sess-kid-s-battery')));
-      expect(_left(tester, 'mc-sess-kid-s-sensor') - _left(tester, 'mc-sess-kid-s-fix'), 22, reason: 'a grandchild is one step in from its parent');
-      expect(_left(tester, 'mc-sess-kid-s-battery'), _left(tester, 'mc-sess-kid-s-fix'));
-      expect(_plain(tester, 'mc-sess-closed-lead-health'), '3 finished sessions not shown');
+      expect(_top(tester, 'mc-sess-kid-s-fix'), lessThan(_top(tester, 'mc-sess-kid-s-parser')));
+      expect(_top(tester, 'mc-sess-kid-s-parser'), lessThan(_top(tester, 'mc-sess-kid-s-cache')));
+      expect(_left(tester, 'mc-sess-kid-s-parser') - _left(tester, 'mc-sess-kid-s-fix'), 22, reason: 'a grandchild is one step in from its parent');
+      expect(_left(tester, 'mc-sess-kid-s-cache'), _left(tester, 'mc-sess-kid-s-fix'));
+      expect(_plain(tester, 'mc-sess-closed-lead-widgets'), '3 finished sessions not shown');
       expect(find.text('grandchild · asks you'), findsOneWidget);
       // A row with no live session inside has no arrow.
       expect(_k('mc-sess-toggle-lead-clarity'), findsNothing);
-      await tester.tap(_k('mc-sess-kid-s-sensor'));
-      expect(opened, ['s-sensor']);
+      await tester.tap(_k('mc-sess-kid-s-parser'));
+      expect(opened, ['s-parser']);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -466,7 +466,7 @@ void main() {
 
     testWidgets('no item and nothing reported: "Attach a tracker item" asks for a ref in a small dialog', (tester) async {
       await pump(tester);
-      expect(_k('mc-sess-attach-lead-health'), findsNothing, reason: 'it has an item');
+      expect(_k('mc-sess-attach-lead-widgets'), findsNothing, reason: 'it has an item');
       await tester.tap(_k('mc-sess-attach-lead-drone'));
       await _settle(tester);
       expect(_k('mc-attach-field'), findsOneWidget);
@@ -485,24 +485,24 @@ void main() {
       await _settle(tester);
       expect(_k('mc-move-own'), findsNothing, reason: 'a top-level row has nothing to move out of');
       expect(_k('mc-move-pick-lead-clarity'), findsNothing, reason: 'not into itself');
-      await tester.tap(_k('mc-move-pick-lead-health'));
+      await tester.tap(_k('mc-move-pick-lead-widgets'));
       await _settle(tester);
       final moves = server.to('PATCH', '/api/sessions/lead-clarity/parent');
       expect(moves.length, 1);
-      expect(moves.single.body, {'parentId': 'lead-health'});
+      expect(moves.single.body, {'parentId': 'lead-widgets'});
       await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('a session inside a mission can go back to "Its own" (parentId null)', (tester) async {
       await pump(tester);
-      await tester.tap(_k('mc-sess-toggle-lead-health'));
+      await tester.tap(_k('mc-sess-toggle-lead-widgets'));
       await _settle(tester);
-      await tester.tap(_k('mc-sess-kid-move-s-sensor'));
+      await tester.tap(_k('mc-sess-kid-move-s-parser'));
       await _settle(tester);
-      expect(_k('mc-move-pick-lead-health'), findsNothing, reason: 'it is already in that mission');
+      expect(_k('mc-move-pick-lead-widgets'), findsNothing, reason: 'it is already in that mission');
       await tester.tap(_k('mc-move-own'));
       await _settle(tester);
-      expect(server.to('PATCH', '/api/sessions/s-sensor/parent').single.body, {'parentId': null});
+      expect(server.to('PATCH', '/api/sessions/s-parser/parent').single.body, {'parentId': null});
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -512,10 +512,10 @@ void main() {
       await _settle(tester);
       await tester.tap(_k('mc-menu-move'));
       await _settle(tester);
-      await tester.tap(_k('mc-move-pick-lead-health'));
+      await tester.tap(_k('mc-move-pick-lead-widgets'));
       await _settle(tester);
       expect(server.to('PATCH', '/parent'), isEmpty);
-      expect(find.textContaining('does not know Extream clarity on Home: nothing was moved'), findsOneWidget);
+      expect(find.textContaining('does not know Docs clarity on Home: nothing was moved'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -523,14 +523,14 @@ void main() {
       await pump(tester, size: const Size(420, 5200));
       expect(_plain(tester, 'mc-sessions-title'), '2 things wait for you');
       // The counts sit under the row, not beside it.
-      expect(_top(tester, 'mc-sess-open-line-lead-health'), greaterThan(_top(tester, 'mc-sess-row-lead-health') + 20));
-      expect(_left(tester, 'mc-sess-open-line-lead-health'), lessThan(200));
+      expect(_top(tester, 'mc-sess-open-line-lead-widgets'), greaterThan(_top(tester, 'mc-sess-row-lead-widgets') + 20));
+      expect(_left(tester, 'mc-sess-open-line-lead-widgets'), lessThan(200));
       await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('desktop: the counts sit beside the row', (tester) async {
       await pump(tester);
-      expect(_left(tester, 'mc-sess-open-line-lead-health'), greaterThan(_left(tester, 'mc-sess-row-lead-health') + 400));
+      expect(_left(tester, 'mc-sess-open-line-lead-widgets'), greaterThan(_left(tester, 'mc-sess-row-lead-widgets') + 400));
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -553,7 +553,7 @@ void main() {
       opened = [];
       final actions = McSessionsActions(
         client: server.client,
-        sessions: () => [_session('lead-health', 'Health module', _office), _session('lead-clarity', 'Extream clarity', _home)],
+        sessions: () => [_session('lead-widgets', 'Widgets module', _office), _session('lead-clarity', 'Docs clarity', _home)],
         authority: () => mc.servedBy,
         canMove: (_) => true,
         changed: () {},
@@ -581,7 +581,7 @@ void main() {
         ),
       ));
       await _settle(tester);
-      await tester.tap(_k('mc-sess-row-lead-health'));
+      await tester.tap(_k('mc-sess-row-lead-widgets'));
       await _settle(tester);
     }
 
@@ -598,14 +598,14 @@ void main() {
 
     testWidgets('a row opens its page: item, machine, Now, what waits with its chain, progress, sessions by generation', (tester) async {
       await pump(tester);
-      expect(_plain(tester, 'mc-mission-title'), 'Health module');
+      expect(_plain(tester, 'mc-mission-title'), 'Widgets module');
       expect(_firstText(tester, 'mc-mission-waits'), '1 waits on you');
-      expect(_plain(tester, 'mc-mission-item'), 'Feature 100 Health checks');
+      expect(_plain(tester, 'mc-mission-item'), 'Feature 100 Widget checks');
       expect(find.textContaining('main session on Office'), findsOneWidget);
       expect(_k('mc-mission-move-in'), findsOneWidget);
-      expect(find.textContaining('Fixing the last sensor and battery checks'), findsOneWidget);
+      expect(find.textContaining('Fixing the last parser and cache checks'), findsOneWidget);
       // Its waiting card with the chain; another mission's card is not here.
-      expect(_firstText(tester, 'mc-sess-chain-Office|s-sensor|decision:1'), startsWith('Health module › sensor fixes (child)'));
+      expect(_firstText(tester, 'mc-sess-chain-Office|s-parser|decision:1'), startsWith('Widgets module › parser fixes (child)'));
       expect(_k('mc-sess-card-Office|lead-ai|decision:2'), findsNothing);
       // Open work by stage, finished as ONE closed line.
       expect(_k('mc-mission-stage-in-review'), findsOneWidget);
@@ -615,8 +615,8 @@ void main() {
       expect(find.descendant(of: _k('mc-mission-finished'), matching: find.text('Finished · 48')), findsOneWidget);
       expect(find.descendant(of: _k('mc-mission-finished'), matching: find.text('39 merged, 9 tested')), findsOneWidget);
       // Live sessions by generation, the finished ones folded into a count.
-      expect(_left(tester, 'mc-mission-session-s-sensor'), greaterThan(_left(tester, 'mc-mission-session-s-fix')));
-      expect(_left(tester, 'mc-mission-session-s-fix'), greaterThan(_left(tester, 'mc-mission-session-lead-health')));
+      expect(_left(tester, 'mc-mission-session-s-parser'), greaterThan(_left(tester, 'mc-mission-session-s-fix')));
+      expect(_left(tester, 'mc-mission-session-s-fix'), greaterThan(_left(tester, 'mc-mission-session-lead-widgets')));
       expect(_plain(tester, 'mc-mission-closed'), '3 finished sessions not shown');
       await tester.tap(_k('mc-mission-back'));
       await _settle(tester);
@@ -628,13 +628,13 @@ void main() {
       await pump(tester);
       await tester.tap(_k('mc-mission-move-in'));
       await _settle(tester);
-      expect(_k('mc-move-pick-lead-health'), findsNothing, reason: 'a session of THIS mission is not offered');
+      expect(_k('mc-move-pick-lead-widgets'), findsNothing, reason: 'a session of THIS mission is not offered');
       expect(_k('mc-move-pick-s-fix'), findsNothing);
       expect(_k('mc-move-pick-s-limits'), findsOneWidget, reason: 'a session inside another row is offered');
       await tester.scrollUntilVisible(_k('mc-move-pick-lead-clarity'), 120, scrollable: find.descendant(of: find.byType(Dialog), matching: find.byType(Scrollable)).first);
       await tester.tap(_k('mc-move-pick-lead-clarity'));
       await _settle(tester);
-      expect(server.to('PATCH', '/api/sessions/lead-clarity/parent').single.body, {'parentId': 'lead-health'});
+      expect(server.to('PATCH', '/api/sessions/lead-clarity/parent').single.body, {'parentId': 'lead-widgets'});
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -645,17 +645,17 @@ void main() {
       await tester.enterText(_k('mc-attach-field'), 'ado:101');
       await tester.tap(_k('mc-attach-ok'));
       await _settle(tester);
-      expect(server.to('POST', '/api/mc/sessions/lead-health/attach').single.body, {'ref': 'ado:101'});
+      expect(server.to('POST', '/api/mc/sessions/lead-widgets/attach').single.body, {'ref': 'ado:101'});
       await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('the box writes to the main session through the gated prompt', (tester) async {
       await pump(tester);
-      await tester.enterText(_k('mc-mission-draft'), 'also open a child for the battery report');
+      await tester.enterText(_k('mc-mission-draft'), 'also open a child for the cache report');
       await tester.tap(_k('mc-mission-send'));
       await _settle(tester);
-      final posts = server.to('POST', '/api/sessions/lead-health/prompt');
-      expect(posts.single.body, {'text': 'also open a child for the battery report'});
+      final posts = server.to('POST', '/api/sessions/lead-widgets/prompt');
+      expect(posts.single.body, {'text': 'also open a child for the cache report'});
       expect(_plain(tester, 'mc-mission-sent'), 'Sent to the main session.');
       await tester.pumpWidget(const SizedBox());
     });
@@ -750,7 +750,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    const missions = [NewSessionMission(id: 'lead-health', name: 'Health module'), NewSessionMission(id: 'lead-ai', name: 'AI questions epic')];
+    const missions = [NewSessionMission(id: 'lead-widgets', name: 'Widgets module'), NewSessionMission(id: 'lead-ai', name: 'AI questions epic')];
 
     testWidgets('a description makes the command: Claude, the owner\'s mode, the text as ONE quoted argument', (tester) async {
       await open(tester);
@@ -779,13 +779,13 @@ void main() {
       await tester.tap(_k('new-session-mission'));
       await tester.pumpAndSettle();
       expect(find.text('Part of AI questions epic'), findsWidgets);
-      await tester.tap(find.text('Part of Health module').last);
+      await tester.tap(find.text('Part of Widgets module').last);
       await tester.pumpAndSettle();
-      await tester.enterText(_k('new-session-description'), 'Write the battery report');
+      await tester.enterText(_k('new-session-description'), 'Write the cache report');
       await tester.tap(find.widgetWithText(FilledButton, 'Create'));
       await tester.pumpAndSettle();
-      expect(posts.single.body!['parentId'], 'lead-health');
-      expect(posts.single.body!['autoCommand'], r"claude --dangerously-skip-permissions $'Write the battery report'");
+      expect(posts.single.body!['parentId'], 'lead-widgets');
+      expect(posts.single.body!['autoCommand'], r"claude --dangerously-skip-permissions 'Write the cache report'");
     });
 
     testWidgets('without missions the field is not offered, and nothing is sent', (tester) async {
@@ -820,29 +820,59 @@ void main() {
   });
 
   group('the command line', () {
-    test('quotes as ANSI-C: one line, only the backslash and the quote escaped', () {
-      expect(bashArg('plain'), r"$'plain'");
-      expect(bashArg("it's"), r"$'it\'s'");
-      expect(bashArg(r'a\b'), r"$'a\\b'");
-      expect(bashArg('a\nb'), r"$'a\nb'");
-      expect(bashArg('a\r\nb\tc'), r"$'a\r\nb\tc'");
-      expect(bashArg('\x01\x7f'), r"$'\x01\x7f'");
-      expect(bashArg(r'$HOME `id` "q" !!'), "\$'\$HOME `id` \"q\" !!'");
-      expect(bashArg('✓ עברית'), r"$'✓ עברית'");
+    test('plain single quotes: one line, a quote as \'\\\'\', controls as spaces, a leading - spaced', () {
+      expect(bashArg('plain'), "'plain'");
+      expect(bashArg("it's"), r"'it'\''s'");
+      expect(bashArg(r'a\b'), r"'a\b'");
+      expect(bashArg('a\nb'), "'a b'");
+      expect(bashArg('a\r\nb\tc'), "'a  b c'");
+      expect(bashArg('\x01x\x7f'), "'x'");
+      expect(bashArg(r'$HOME `id` "q" !!'), r"""'$HOME `id` "q" !!'""");
+      expect(bashArg('✓ עברית'), "'✓ עברית'");
+      expect(bashArg('- a pasted bullet'), "' - a pasted bullet'", reason: 'Claude would read a leading - as an option');
+      expect(bashArg('--resume abc'), "' --resume abc'");
       expect(bashArg('a\nb').contains('\n'), isFalse, reason: 'a raw newline typed at a prompt would submit the line half way');
+      expect(bashArg(r'$HOME').startsWith(r"$'"), isFalse, reason: 'the server cannot strip an ANSI-C prompt on resume (#360)');
+    });
+
+    test('the exact commands tests/issue603-described-launch.spec.js proves the server strips on resume', () {
+      const base = 'claude --dangerously-skip-permissions';
+      expect(claudeCommandFor('fix the bug').command, "$base 'fix the bug'");
+      expect(claudeCommandFor(r'''it's $HOME `id` "q" !! and $(id)''').command, '$base ' r"""'it'\''s $HOME `id` "q" !! and $(id)'""");
+      expect(claudeCommandFor('- a pasted bullet').command, "$base ' - a pasted bullet'");
+      expect(claudeCommandFor('--resume abc').command, "$base ' --resume abc'");
+      expect(claudeCommandFor('two\nlines\tand a tab').command, "$base 'two lines and a tab'");
+      expect(claudeCommandFor(r'back\slash').command, '$base ' r"'back\slash'");
     });
 
     test('an empty description makes no command; a long one is refused with the numbers', () {
       expect(claudeCommandFor('  \n ').command, isNull);
       expect(claudeCommandFor('  \n ').error, isNull);
-      expect(claudeCommandFor('x' * 100).command, 'claude --dangerously-skip-permissions \$\'${'x' * 100}\'');
+      expect(claudeCommandFor('x' * 100).command, "claude --dangerously-skip-permissions '${'x' * 100}'");
       final long = claudeCommandFor('x' * 500);
       expect(long.command, isNull);
       expect(long.error, contains('of $kAutoCommandMax characters'));
-      expect(claudeCommandFor('x' * (kAutoCommandMax - kClaudeLaunch.length - 4)).command!.length, kAutoCommandMax, reason: 'exactly at the limit fits');
+      expect(claudeCommandFor('x' * (kAutoCommandMax - kClaudeLaunch.length - 3)).command!.length, kAutoCommandMax, reason: 'exactly at the limit fits');
+      expect(claudeCommandFor('x' * (kAutoCommandMax - kClaudeLaunch.length - 2)).command, isNull, reason: 'one over is refused');
     });
 
-    test('bash reads it back as ONE argument, byte for byte (the real shell)', () async {
+    test('an INTERACTIVE bash with history expansion on keeps ! literal (what a session types into)', () async {
+      final bash = _findBash();
+      if (bash == null) {
+        markTestSkipped('no bash on this machine');
+        return;
+      }
+      const text = "history !! and !echo and it's";
+      final p = await Process.start(bash, ['--norc', '--noprofile', '-i']);
+      p.stdin.write('set -H\nprintf "[%s]" ${bashArg(text)}\nexit\n');
+      await p.stdin.close();
+      final out = await p.stdout.transform(utf8.decoder).join();
+      await p.stderr.drain<void>();
+      expect(await p.exitCode, 0);
+      expect(out, contains('[$text]'));
+    });
+
+    test('bash reads it back as ONE argument: the prompt text exactly (the real shell)', () async {
       final bash = _findBash();
       if (bash == null) {
         markTestSkipped('no bash on this machine');
@@ -868,7 +898,7 @@ void main() {
         final script = File('${dir.path}/q$i.sh')..writeAsBytesSync(utf8.encode('printf %s ${bashArg(texts[i])}\n'));
         final r = await Process.run(bash, [script.path], stdoutEncoding: utf8);
         expect(r.exitCode, 0, reason: 'text $i: ${r.stderr}');
-        expect(r.stdout, texts[i], reason: 'text $i read back unchanged');
+        expect(r.stdout, launchPromptText(texts[i]), reason: 'text $i read back as the prompt text');
       }
     });
   });

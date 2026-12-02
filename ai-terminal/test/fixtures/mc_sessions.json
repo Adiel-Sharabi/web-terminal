@@ -21,38 +21,38 @@
       "item": null
     },
     {
-      "id": "Office|s-sensor|decision:1",
+      "id": "Office|s-parser|decision:1",
       "kind": "decision",
       "server": "Office",
       "serverUrl": "http://alpha.test:7681",
-      "sessionId": "s-sensor",
-      "sessionName": "25890 sensor timeout",
-      "subjectKey": "ado:25890",
+      "sessionId": "s-parser",
+      "sessionName": "9001 parser timeout",
+      "subjectKey": "ado:9001",
       "what": "Raise the cold-start timeout?",
       "why": { "ageMin": 9 },
       "askedAt": 1767222540000,
       "decision": {
         "question": "Raise the cold-start timeout to 60 s, or retry the read three times at 30 s?",
-        "context": "The sensor needs up to 45 s after a power cycle.",
+        "context": "The parser needs up to 45 s on a cold start.",
         "options": [
           { "label": "Retry 3 x 30 s", "consequence": "normal case stays fast" },
           { "label": "Timeout 60 s", "consequence": "simplest" }
         ],
         "recommended": 0
       },
-      "mission": { "id": "lead-health", "name": "Health module", "server": "Office" },
+      "mission": { "id": "lead-widgets", "name": "Widgets module", "server": "Office" },
       "chain": [
-        { "id": "s-fix", "name": "sensor fixes", "depth": 1 },
-        { "id": "s-sensor", "name": "25890 sensor timeout", "depth": 2 }
+        { "id": "s-fix", "name": "parser fixes", "depth": 1 },
+        { "id": "s-parser", "name": "9001 parser timeout", "depth": 2 }
       ],
       "owed": true,
       "item": {
-        "key": "ado:25890",
-        "ref": "25890",
-        "title": "Sensor read times out after 30 s on a cold start",
+        "key": "ado:9001",
+        "ref": "9001",
+        "title": "Parser read times out after 30 s on a cold start",
         "type": "PBI",
-        "url": "https://tracker.test/25890",
-        "under": { "key": "ado:100", "ref": "100", "title": "Health checks", "type": "Feature", "count": 7 }
+        "url": "https://tracker.test/9001",
+        "under": { "key": "ado:100", "ref": "100", "title": "Widget checks", "type": "Feature", "count": 7 }
       }
     },
     {
@@ -79,24 +79,24 @@
   "waitingCount": 2,
   "rows": [
     {
-      "id": "lead-health",
-      "name": "Health module",
+      "id": "lead-widgets",
+      "name": "Widgets module",
       "server": "Office",
       "machines": ["Office"],
       "state": "needs-you",
       "single": false,
       "status": "working",
-      "doing": "Fixing the last sensor and battery checks; the screens are done.",
-      "waitsYou": { "count": 1, "depth": 2, "sessionId": "s-sensor", "sessionName": "25890 sensor timeout", "what": "Raise the cold-start timeout?" },
-      "item": { "key": "ado:100", "ref": "100", "title": "Health checks", "type": "Feature" },
+      "doing": "Fixing the last parser and cache checks; the screens are done.",
+      "waitsYou": { "count": 1, "depth": 2, "sessionId": "s-parser", "sessionName": "9001 parser timeout", "what": "Raise the cold-start timeout?" },
+      "item": { "key": "ado:100", "ref": "100", "title": "Widget checks", "type": "Feature" },
       "suggest": null,
       "open": [{ "stage": "in-review", "count": 4 }, { "stage": "fixing", "count": 2 }, { "stage": "to-start", "count": 1 }],
       "openTotal": 7,
       "finished": { "total": 48, "merged": 39, "tested": 9, "done": 0 },
       "kids": [
-        { "id": "s-fix", "name": "sensor fixes", "server": "Office", "status": "working", "depth": 1, "parentId": "lead-health", "wait": { "on": "self" } },
-        { "id": "s-battery", "name": "battery check", "server": "Office", "status": "working", "depth": 1, "parentId": "lead-health" },
-        { "id": "s-sensor", "name": "25890 sensor timeout", "server": "Office", "status": "waiting", "depth": 2, "parentId": "s-fix", "wait": { "on": "you" } }
+        { "id": "s-fix", "name": "parser fixes", "server": "Office", "status": "working", "depth": 1, "parentId": "lead-widgets", "wait": { "on": "self" } },
+        { "id": "s-cache", "name": "cache check", "server": "Office", "status": "working", "depth": 1, "parentId": "lead-widgets" },
+        { "id": "s-parser", "name": "9001 parser timeout", "server": "Office", "status": "waiting", "depth": 2, "parentId": "s-fix", "wait": { "on": "you" } }
       ],
       "closedCount": 3
     },
@@ -104,7 +104,7 @@
       "id": "lead-ai",
       "name": "AI questions epic",
       "server": "Office",
-      "machines": ["ShoshanaNew"],
+      "machines": ["Lab"],
       "state": "needs-you",
       "single": false,
       "status": "working",
@@ -118,7 +118,7 @@
     },
     {
       "id": "lead-qa",
-      "name": "NG QA round 2",
+      "name": "QA round 2",
       "server": "Office",
       "machines": ["Office"],
       "state": "needs-you",
@@ -147,7 +147,7 @@
     },
     {
       "id": "lead-clarity",
-      "name": "Extream clarity",
+      "name": "Docs clarity",
       "server": "Home",
       "machines": ["Home"],
       "state": "moving",

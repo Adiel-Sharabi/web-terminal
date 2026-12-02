@@ -41,16 +41,16 @@ function home(rows, { metaByKey = {}, attached = {} } = {}) {
 
 test.describe('#603 rows: every session the person started, its live children inside', () => {
   test('a lead with a child and a grandchild is ONE row; a lone session is a single row', () => {
-    const lead = row({ name: 'Health module', headline: 'Fixing the last checks' });
-    const kid = row({ name: 'sensor fixes', parentId: lead.id });
-    const grand = row({ name: 'sensor timeout', parentId: kid.id, status: 'working' });
-    const lone = row({ name: 'Extream clarity' });
+    const lead = row({ name: 'Widgets module', headline: 'Fixing the last checks' });
+    const kid = row({ name: 'parser fixes', parentId: lead.id });
+    const grand = row({ name: 'parser timeout', parentId: kid.id, status: 'working' });
+    const lone = row({ name: 'Docs clarity' });
     const out = home([lead, kid, grand, lone]);
-    expect(out.rows.map((r) => r.name).sort()).toEqual(['Extream clarity', 'Health module']);
+    expect(out.rows.map((r) => r.name).sort()).toEqual(['Docs clarity', 'Widgets module']);
     const m = out.rows.find((r) => r.id === lead.id);
     expect(m.single).toBe(false);
     expect(m.doing).toBe('Fixing the last checks');
-    expect(m.kids.map((k) => [k.name, k.depth])).toEqual([['sensor fixes', 1], ['sensor timeout', 2]]);
+    expect(m.kids.map((k) => [k.name, k.depth])).toEqual([['parser fixes', 1], ['parser timeout', 2]]);
     expect(out.rows.find((r) => r.id === lone.id).single).toBe(true);
   });
 
@@ -94,20 +94,20 @@ test.describe('#603 open work counted by stage; finished work one number', () =>
 
 test.describe('#603 what waits: each card with its chain and its item', () => {
   test('a grandchild\'s question names mission > child > grandchild, and the row says a grandchild asks', () => {
-    const lead = row({ name: 'Health module' });
-    const kid = row({ name: 'sensor fixes', parentId: lead.id });
-    const grand = row({ name: 'sensor timeout', parentId: kid.id, items: [{ ref: 'ado:25890' }], wait: YOU('Raise the timeout?', { ref: 'ado:25890' }) });
+    const lead = row({ name: 'Widgets module' });
+    const kid = row({ name: 'parser fixes', parentId: lead.id });
+    const grand = row({ name: 'parser timeout', parentId: kid.id, items: [{ ref: 'ado:9001' }], wait: YOU('Raise the timeout?', { ref: 'ado:9001' }) });
     const meta = {
-      'ado:25890': { key: 'ado:25890', ref: 'ado:25890', title: 'Sensor read times out', type: 'Product Backlog Item', parent: { key: 'ado:25000', ref: 'ado:25000' } },
-      'ado:25000': { key: 'ado:25000', ref: 'ado:25000', title: 'Health checks', type: 'Feature' },
+      'ado:9001': { key: 'ado:9001', ref: 'ado:9001', title: 'Parser read times out', type: 'Product Backlog Item', parent: { key: 'ado:9000', ref: 'ado:9000' } },
+      'ado:9000': { key: 'ado:9000', ref: 'ado:9000', title: 'Widget checks', type: 'Feature' },
     };
     const out = home([lead, kid, grand], { metaByKey: meta });
     expect(out.waitingCount).toBe(1);
     const w = out.waiting[0];
-    expect(w.mission).toMatchObject({ id: lead.id, name: 'Health module' });
-    expect(w.chain.map((c) => [c.name, c.depth])).toEqual([['sensor fixes', 1], ['sensor timeout', 2]]);
-    expect(w.item).toMatchObject({ key: 'ado:25890', title: 'Sensor read times out', type: 'Product Backlog Item' });
-    expect(w.item.under).toMatchObject({ key: 'ado:25000', title: 'Health checks', type: 'Feature', count: 1 });
+    expect(w.mission).toMatchObject({ id: lead.id, name: 'Widgets module' });
+    expect(w.chain.map((c) => [c.name, c.depth])).toEqual([['parser fixes', 1], ['parser timeout', 2]]);
+    expect(w.item).toMatchObject({ key: 'ado:9001', title: 'Parser read times out', type: 'Product Backlog Item' });
+    expect(w.item.under).toMatchObject({ key: 'ado:9000', title: 'Widget checks', type: 'Feature', count: 1 });
     const r = out.rows.find((x) => x.id === lead.id);
     expect(r.waitsYou).toMatchObject({ count: 1, depth: 2, sessionId: grand.id });
     expect(r.state).toBe('needs-you');

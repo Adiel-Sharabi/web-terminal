@@ -429,7 +429,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             onStartWork: (projectId) => _startWork(projectId: projectId),
             onStartMission: _startMission,
             onRemedy: _remedy,
-            actions: _actions(),
+            actions: _actions(McTab.projects),
             active: _isActive,
             // Late by a frame: only while that page is still what shows (a rail tap may have moved on).
             onExit: () {
@@ -536,15 +536,16 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     );
   }
 
-  List<Widget> _actions() => [
-        if (_tab == McTab.now || _tab == McTab.projects)
+  /// The bar's buttons for the tab SHOWN (a tab gone from the bar shows Now: its buttons go with it).
+  List<Widget> _actions(McTab shown) => [
+        if (shown == McTab.now || shown == McTab.projects)
           IconButton(
             key: const ValueKey('mc-start-work'),
             tooltip: 'Start work',
             icon: const Icon(Icons.play_circle_outline),
             onPressed: _startWork,
           ),
-        if (_tab == McTab.missions) ...[
+        if (shown == McTab.missions) ...[
           IconButton(
             key: const ValueKey('mc-sessions-new'),
             tooltip: 'New session',
@@ -616,7 +617,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
               appBar: AppBar(
                 automaticallyImplyLeading: false,
                 title: Text(shown == McTab.now ? 'Mission Control' : shown.label),
-                actions: _actions(),
+                actions: _actions(shown),
               ),
               body: _body(shown),
             );
