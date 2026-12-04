@@ -51,6 +51,8 @@ test.describe('contextBudget (#393)', () => {
 
   test('occupancy is percent x window, never the cumulative ctxTokens', () => {
     expect(B.occupancy({ ctx: 31, ctxWindow: 1_000_000, ctxTokens: 9_999_999 })).toBe(310_000);
+    // The status line's percent is of the 400k budget while the window says 1M: 21% x 1M = 210k would be 2.5x the real 84,642.
+    expect(B.occupancy({ ctx: 21, ctxWindow: 1_000_000, ctxTokens: 84_642 })).toBe(84_642);
     expect(B.occupancy({ ctx: 31 })).toBeNull();
   });
 
