@@ -37,6 +37,9 @@ test.describe('week records: the operations logs', () => {
     expect(weeks[NEW].health).toEqual({ starts: 1, errors: 3, webCrashes: 2, coldRestarts: 1, minMemFreeGb: 4, minDiskFreeGb: 100 });
     // delivery's file appears only when something fails: with the recorder running it is zero, not unknown
     expect(weeks[NEW].delivery).toEqual({});
+    // #629 - test runs and reviews likewise: a machine that ran none has no file, and counts as zero
+    expect(wk.rollupLogs(allLogs({ health: logs.health })).weeks[NEW].testRuns).toEqual({ n: 0, red: 0, ms: 0, redMs: 0, flaky: 0, failFiles: {} });
+    expect(weeks[NEW].reviews).toEqual({ n: 0, must: 0, should: 0, nit: 0, fixed: 0 });
     // a lease log lives on the authority alone: no file is "not recorded"
     expect(weeks[NEW]).not.toHaveProperty('leases');
     // and the same rule survives the merge with what is already recorded
@@ -48,7 +51,7 @@ test.describe('week records: the operations logs', () => {
   test('a week in which recording began more than a day late says so', () => {
     const logs = allLogs({ health: log([{ t: '2026-12-03T00:00:00Z', event: 'start' }]) });
     const { weeks, meta } = wk.rollupLogs(logs);
-    expect(wk.mergeWeek(null, weeks[NEW], meta, NEW).opsLate).toEqual(['delivery', 'health']);
+    expect(wk.mergeWeek(null, weeks[NEW], meta, NEW).opsLate).toEqual(['testRuns', 'delivery', 'health', 'reviews']);
     expect(wk.mergeWeek(null, { health: weeks[NEW].health }, meta, '2026-12-07')).not.toHaveProperty('opsLate');
   });
 
@@ -153,6 +156,33 @@ test.describe('the scorecard and the due week', () => {
     ], now);
     expect(out.oldest.map((i) => i.item)).toEqual(['#1']);
     expect(out).toMatchObject({ total: 1, unknown: 1 });
+  });
+
+  // #629 - the dashboard can call an item open long after its tracker closed it: the tracker decides
+  test('stuck items are checked against their tracker: closed or delivered ones leave the list, titles join it', async () => {
+    const it = (item, days) => ({ item, state: 'in-progress', days, lastDay: '2026-12-05' });
+    const stale = { total: 5, unknown: 0, oldest: [it('#1', 30), it('ado:2', 20), it('ado:3', 15), it('#4', 10), it('#5', 9)] };
+    const metas = {
+      '#1': { title: 'Still open', state: 'open', closed: false, url: 'https://github.com/o/r/issues/1' },
+      'ado:2': { title: 'Merged one', state: 'Merged', closed: false },
+      'ado:3': { title: 'Done one', state: 'Done', closed: true },
+      '#4': { title: null, state: null, closed: null, error: 'not found' },
+      '#5': { title: 'Waiting <b>owner</b>', state: 'Blocked', closed: false },
+    };
+    let asked = null;
+    const out = await retro.checkStale(stale, async (keys) => { asked = keys; return keys.map((k) => metas[k]); });
+    expect(asked).toEqual(['#1', 'ado:2', 'ado:3', '#4', '#5']);
+    expect(out).toMatchObject({ total: 3, closedInTracker: 2, unresolved: 1, checked: true });
+    expect(out.oldest.map((i) => [i.item, i.title, i.trackerState])).toEqual([['#1', 'Still open', 'open'], ['#4', null, null], ['#5', 'Waiting <b>owner</b>', 'Blocked']]);
+    // a tracker that fails, or none at all, leaves the list as it was
+    expect(await retro.checkStale(stale, async () => { throw new Error('down'); })).toEqual({ ...stale, checked: false });
+    expect(await retro.checkStale(stale, null)).toEqual({ ...stale, checked: false });
+    // the page escapes the title and says how many were closed in their tracker
+    const page = retro.renderHtml({ week: '2026-11-30', to: '2026-12-06', generatedAt: '2026-12-07T00:00:00Z', partial: false, card: [], losses: [], judgement: null, modelError: 'not asked', proposals: [], lastWeek: [],
+      preview: { issues: null, waiting: null, limit: null, staleItems: out }, sources: { machines: [], logsMissing: [], opsFrom: [], githubErrors: [] } });
+    expect(page).toContain('Waiting &lt;b&gt;owner&lt;/b&gt;');
+    expect(page).not.toContain('<b>owner</b>');
+    expect(page).toContain('2 more are closed or delivered in their tracker');
   });
 
   test('the weekly limit is projected from the newest reading that names its reset', () => {
