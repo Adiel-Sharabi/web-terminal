@@ -115,8 +115,9 @@ test.describe.serial('#469 close-out, then close or mark ready', () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('close-out recorded: clean');
     await until(async () => !(await row(A)), 'closed by the supervisor');
-    const j = await (await a.get('/api/journal')).json();
-    expect(j.events.find((e) => e.event === 'closed' && e.id === A)).toMatchObject({ why: 'closed-out', by: 'agent' });
+    // #615 - the row goes when the kill is accepted; the journal line is written when the shell exits.
+    const closed = await until(async () => (await (await a.get('/api/journal')).json()).events.find((e) => e.event === 'closed' && e.id === A), 'the close journalled');
+    expect(closed).toMatchObject({ why: 'closed-out', by: 'agent' });
     // Asked once: a second ask never went out before the close.
     const log = fs.readFileSync(path.join(dir, 'handoffs', 'supervisor-log.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     expect(log.filter((l) => l.event === 'closeout-ask' && l.id === A)).toHaveLength(1);

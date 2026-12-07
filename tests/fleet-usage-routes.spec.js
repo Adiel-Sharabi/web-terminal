@@ -165,6 +165,29 @@ test.describe.serial('the fleet usage ledger on the server', () => {
     expect((await get('/api/usage/report?days=7&scope=private')).byProject.map((p) => p.project)).not.toContain('example-529');
   });
 
+  test('#611 the server logs reach the ledger as weekly and per-item counts, with no word of what they said', async () => {
+    const files = [process.env.WT_DEVICE_OPS_FILE, process.env.WT_WORK_ITEMS_LOG_FILE];
+    const before = files.map((f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null));
+    try {
+      // a finished week, so the record is written at once (the open week is rewritten at most every 2 hours)
+      fs.appendFileSync(files[0], line({ t: '2026-01-06T08:00:00Z', src: 'local', server: origin }));
+      fs.appendFileSync(files[1], line({ at: '2026-01-06T08:00:00Z', key: 'acme/app#611', event: 'reported', state: 'done', sessionId: 'wt-611-x', title: 'secret-529 title', note: 'secret-529 note' }));
+      const pass = await (await ctx.post('/api/usage/collect')).json();
+      expect(pass.error).toBeUndefined();
+      expect(pass.weeks).toBeGreaterThanOrEqual(1);
+      expect(pass.workItems).toBeGreaterThanOrEqual(1);
+      const recs = await feed();
+      expect(recs.find((r) => r.key === `${origin}|week|2026-01-05`)).toMatchObject({ type: 'week', prompts: { local: 1 }, devices: { local: { k: 'desktop' } }, items: 1 });
+      expect(recs.find((r) => r.key === `${origin}|item|acme/app#611`)).toMatchObject({ type: 'work-item', done: '2026-01-06T08:00:00.000Z', sessions: ['wt-611-x'] });
+      for (const f of fs.readdirSync(LEDGER)) expect(fs.readFileSync(path.join(LEDGER, f), 'utf8'), f).not.toContain('secret-529');
+      const rep = await get('/api/usage/report?days=400');
+      expect(rep.howIWork.weeks.find((w) => w.week === '2026-01-05')).toMatchObject({ prompts: { desktop: 1 }, items: 1 });
+      expect(rep.howIWork.logsFrom).toContain(origin);
+    } finally {
+      files.forEach((f, i) => { if (before[i] === null) fs.rmSync(f, { force: true }); else fs.writeFileSync(f, before[i]); });
+    }
+  });
+
   test('a second machine copies this one\'s ledger over the real routes and ends with the same heads', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-fleet-rep-'));
     const fresh = createUsageStore({ dir, origin: 'Replica' });

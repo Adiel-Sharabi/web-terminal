@@ -172,7 +172,8 @@ test.describe('the server publishes the budget, occupancy and compaction count (
   test('on the row, and the count follows the transcript as it grows', async () => {
     // The settings file's 400k decides - read from the file, not from the model window.
     await expect.poll(async () => (await metricsOf()).budget, { timeout: 15000, intervals: [300] })
-      .toEqual({ warnAt: 250_000, handoffAt: 300_000, compactAt: 367_000, source: 'autoCompactWindow' });
+      .toEqual({ warnAt: 250_000, handoffAt: 300_000, compactAt: 367_000, source: 'autoCompactWindow',
+        idleCompact: { minTokens: 200_000, afterMin: 54 } }); // #610: Claude declares its idle compaction
     expect(await metricsOf()).toMatchObject({ ctx: 31, ctxWindow: 1_000_000, ctxUsed: 310_000 });
     // Counted behind the poll, so it lands within a poll or two - never the quoted line.
     await expect.poll(async () => (await metricsOf()).compactions, { timeout: 10000, intervals: [200] }).toBe(2);
