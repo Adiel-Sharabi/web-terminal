@@ -819,3 +819,36 @@ successor started at about 72k, crossed the line again within minutes, and was h
 neither a window mismatch nor a running total inflates it. An automatic successor is not handed off automatically again until it has
 grown `SUCCESSOR_MIN_GROWTH_TOKENS` past its size at the end of its first turn (`lib/handoff.js` `autoBlock`
 `not-grown`), nor ever past its budget's hand-off point; a person's press is not held to that.
+A successor held this way that reaches the idle-compaction size (#610, below) is compacted, not
+handed off.
+
+## Claude compacts an idle session before its cache expires; the hand-off goes first (#610)
+
+Measured Nov 26-Dec 7 on Home, Office and ShoshanaNew (claude 2.1.325-2.1.337; XPS had none),
+from every transcript's `compact_boundary` (`compactMetadata.trigger`/`preTokens`), the gap to
+the last assistant turn before it, and the hand-off skip log of the same session:
+
+| | Home | ShoshanaNew | Office | all |
+|---|---|---|---|---|
+| auto compactions | 43 | 77 | 39 | 159 |
+| idle: 54-55 min after the last turn, 201k-348k | 22 | 51 | 25 | 98 |
+| at the 367k limit mid-turn (gap 0-5 min) | 21 | 26 | 14 | 61 |
+
+- The idle ones are a TIMER, not the next prompt: the prompt that followed (a check-in at 60-61
+  min, a task notification, the person) came minutes later. Never under 200k (n=98). The reverse
+  does not hold every time: 2 of 20 big idle gaps on Home did not compact (one Sonnet session,
+  314k and 318k), so the rule can hand off a session Claude would have left.
+- Why the hand-off lost: it refused 53 for a self wait, 17 for a wait on the person, 11 not idle,
+  17 other (typing, draft, no boundary, a failed run). Its idle clocks (stale self 30 min, the
+  check-in's 60 min) do not end before minute 54.
+- Of Home's 22 idle ones, only 5 had a background launch still pending at the compaction
+  (3 Monitors, 2 background commands); none a subagent, wake-up or cron job.
+- The hand-off's own count rose (about 17 to 97 a week) for another reason: occupancy read 2.5x
+  high (#607), so 38 of Home's 40 automatic hand-offs since Nov 16 started under a real 200k.
+
+Rule (`lib/handoff.js` beforeIdleCompaction, registry `contextBudget.idleCompact`): from
+`preCompactLeadMin` (15) before `afterMin` (54, the earliest seen) a session at `minTokens`
+(200k) or more is handed off even while it waits on itself - only while its live work is a
+command or a Monitor, which a successor starts again from the brief. A child session, subagent,
+wake-up or cron job, a wait on the person, a menu and a cap still block, and a caller's own terms
+(#525 dispatcher) are not widened. The mid-turn class is #409's.
