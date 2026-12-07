@@ -1004,6 +1004,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   file and copies the others' through the cluster, so any machine answers; nothing is ever sent to a model and
   no prompt text is stored. `node scripts/usage-report.js --days 7`, `GET /api/usage/report`, and
   [docs/USAGE-LEDGER.md](docs/USAGE-LEDGER.md).
+- **How I work (#611):** the same report ends with a week-by-week picture of the owner - prompts typed against
+  automated ones, how long sessions waited and how fast they were answered, which device was used, card answers,
+  wake-ups, hand-offs against compactions, Opus share - and what each work item took (time to done, sessions, units,
+  how often you were asked). The server's own logs are rolled up into counts that replicate with the ledger.
 
 **Companion app** — a native Android + Windows client with the chat lens and push that
 works while the app is closed.
