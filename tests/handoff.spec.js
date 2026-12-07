@@ -41,7 +41,7 @@ test.describe('handoffCandidate (#340)', () => {
   });
 
   test('the perfect candidate is suggested, with its occupancy', () => {
-    expect(judge(candidate())).toEqual({ suggest: true, why: null, ctxTokens: 320_000, run: null });
+    expect(judge(candidate())).toEqual({ suggest: true, why: null, ctxTokens: 320_000, run: null, beforeCompaction: false });
   });
 
   test('an agent that does not declare hand-off gets NO field at all', () => {
@@ -177,6 +177,89 @@ test.describe('handoffCandidate (#340)', () => {
     for (const g of ['not-idle', 'waiting', 'compacting', 'not-ready', 'capped', 'reason-you', 'in-progress', 'hidden']) {
       expect(H.FORCEABLE_GATES).not.toContain(g);
     }
+  });
+});
+
+// #610 - Claude compacts a session of 200k or more once it has been idle 55 min (2.1.325-2.1.337,
+// 98 of 159 fleet compactions, Nov 26-Dec 7). The hand-off refused 53 of them for a self wait
+// and lost the race to the compaction. Inside the window before it, a big session is handed off.
+test.describe('before Claude's idle compaction (#610)', () => {
+  const IC = agents.contextBudgetPolicy('claude').idleCompact;
+  const B610 = contextBudget({ ctxWindow: 1_000_000, autoCompactWindow: 400_000, idleCompact: IC });
+  /** Waiting on its own background job (a CI watch), 210k, idle [idle] min: the shape of the
+   *  sessions Claude compacted. */
+  function waitingOnItself(idle, tokens = 210_000) {
+    const r = candidate();
+    r.metrics = { ctx: tokens / 4000, ctxWindow: 1_000_000, ctxTokens: tokens, budget: B610 };
+    r.backgroundTasks = [{ kind: 'command', description: 'gh pr checks --watch', startedAt: T - 50 * MIN }];
+    r.reason = { kind: 'self', text: 'gh pr checks --watch', source: 'background' };
+    r.brief.stoppedAt = T - idle * MIN; r.brief.turnAt = T - (idle + 5) * MIN;
+    r.brief.wait = { on: 'self', what: 'CI', at: T - idle * MIN };
+    return r;
+  }
+
+  test('the registry declares it and the budget publishes it', () => {
+    expect(IC).toEqual({ afterMin: 55, minTokens: 200_000 });
+    expect(B610.idleCompact).toEqual({ atTokens: 200_000, afterMin: 55 });
+    // An agent that declares none publishes none: the old rule holds.
+    expect(contextBudget({ ctxWindow: 1_000_000, autoCompactWindow: 400_000 }).idleCompact).toBeUndefined();
+  });
+
+  test('a big session waiting on itself is handed off inside the window, not before', () => {
+    expect(judge(waitingOnItself(41))).toMatchObject({ suggest: true, why: null, ctxTokens: 210_000, beforeCompaction: true });
+    expect(judge(waitingOnItself(39))).toMatchObject({ suggest: false, why: 'reason-self', beforeCompaction: false });
+  });
+
+  test('past the compaction point the window is over (it has compacted, or never will)', () => {
+    expect(judge(waitingOnItself(56))).toMatchObject({ suggest: false, why: 'reason-self' });
+  });
+
+  test('a session under the idle-compaction floor is left alone', () => {
+    expect(judge(waitingOnItself(45, 190_000))).toMatchObject({ suggest: false, why: 'reason-self' });
+  });
+
+  test('the bar is the floor, not the budget hand-off point', () => {
+    // 250k is under the budget's 300k hand-off point: 'small' at a boundary - yet Claude
+    // compacts it at minute 55. Inside the window it goes.
+    const r = candidate();
+    r.metrics = { ctx: 62, ctxWindow: 1_000_000, ctxTokens: 250_000, budget: B610 };
+    expect(judge(r)).toMatchObject({ suggest: false, why: 'small' });
+    r.brief.stoppedAt = T - 45 * MIN;
+    expect(judge(r)).toMatchObject({ suggest: true, beforeCompaction: true });
+  });
+
+  test('work in progress with no wait reported is a boundary inside the window', () => {
+    const r = waitingOnItself(45);
+    r.backgroundTasks = []; r.reason = null; r.brief.wait = null;
+    expect(judge(r)).toMatchObject({ suggest: true, beforeCompaction: true });
+    r.brief.stoppedAt = T - 20 * MIN;
+    expect(judge(r)).toMatchObject({ suggest: false, why: 'no-boundary' });
+  });
+
+  test('a wait on the person, a menu or a usage cap still blocks', () => {
+    for (const reason of [{ kind: 'you', text: 'which?', source: 'reported' }, { kind: 'menu', text: '', source: 'screen' },
+      { kind: 'self', text: 'usage cap', source: 'usage-limit' }]) {
+      const r = waitingOnItself(45);
+      r.reason = reason;
+      expect(judge(r).suggest, JSON.stringify(reason)).toBe(false);
+    }
+  });
+
+  test('a caller's own terms (#525 dispatcher, closed with no wrap-up) are not widened', () => {
+    const r = waitingOnItself(45);
+    expect(judge(r, { terms: { ctxThreshold: 300_000, block: null } })).toMatchObject({ suggest: false, why: 'reason-self', beforeCompaction: false });
+    r.reason = null; r.backgroundTasks = [];
+    expect(judge(r, { terms: { ctxThreshold: 300_000, block: null } })).toMatchObject({ suggest: false, why: 'small' });
+  });
+
+  test('without a declared idle compaction nothing changes', () => {
+    const r = waitingOnItself(45);
+    r.metrics.budget = BUDGET;
+    expect(judge(r)).toMatchObject({ suggest: false, why: 'reason-self', beforeCompaction: false });
+  });
+
+  test('the wrap-up says a running job dies with the session', () => {
+    expect(H.wrapUpPrompt({ briefFile: 'b.md', scriptPath: 's.js' })).toMatch(/background job or agent still running stops when this session closes/);
   });
 });
 
