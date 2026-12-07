@@ -26,6 +26,7 @@ import 'ask_view.dart';
 import 'lines_view.dart' show showMoveToLineSheet;
 import 'now_view.dart';
 import 'subject_widgets.dart';
+import '../../services/ui_events.dart';
 
 /// The line "Pause this subject" sends (the server puts its tag in front). One line, no
 /// control characters, well under the gated prompt's 511 bytes.
@@ -226,7 +227,9 @@ class _McSubjectScreenState extends State<McSubjectScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UiScreen(name: 'mc-subject', child: _buildUiScreen(context));
+
+  Widget _buildUiScreen(BuildContext context) {
     final s = _subject;
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);

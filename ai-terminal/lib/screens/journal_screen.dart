@@ -32,6 +32,7 @@ import '../widgets/brief_item_row.dart' show briefStateLabel;
 import '../widgets/empty_state.dart';
 import '../widgets/format_utils.dart' show clockTime, relativeTime;
 import '../widgets/session_action_sheet.dart' show confirmAndKillSession;
+import '../services/ui_events.dart';
 
 /// What History's search matches: name, machine, goal, headline, what it did and every
 /// item ref, case-insensitively. Empty [query] matches everything.
@@ -175,7 +176,9 @@ class _JournalScreenState extends State<JournalScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UiScreen(name: 'journal', child: _buildUiScreen(context));
+
+  Widget _buildUiScreen(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !widget.embedded,

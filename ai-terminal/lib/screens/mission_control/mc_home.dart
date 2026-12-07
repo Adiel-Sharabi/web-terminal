@@ -54,6 +54,7 @@ import 'question_panel.dart';
 import 'running_view.dart';
 import 'sessions_home_view.dart';
 import 'start_work_sheet.dart';
+import '../../services/ui_events.dart';
 
 /// Every place Mission Control can show. Desktop shows [desktopTabs], a phone [phoneTabs].
 enum McTab {
@@ -128,6 +129,9 @@ class MissionControlHome extends StatefulWidget {
 class _MissionControlHomeState extends State<MissionControlHome> {
   McTab _tab = McTab.now;
   final GlobalKey<McProjectsNavigatorState> _projects = GlobalKey<McProjectsNavigatorState>();
+  // #608 - the body's screen claim moves between the wide and narrow layouts: remounted, it would
+  // be newer than the page open inside it and be counted as the screen instead.
+  final GlobalKey _bodyScreen = GlobalKey();
 
   List<ServerConfig> _servers() => (widget.servers ?? () => AppConfig.servers)();
   ApiClient _client(ServerConfig s) => (widget.clientFactory ?? ApiClient.new)(s);
@@ -364,7 +368,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       return;
     }
     try {
-      final r = await _client(target.server).promptSession(s.id, text);
+      final r = await _client(target.server).promptSession(s.id, text, card: 'say');
       _say(r.delivered ? 'Sent to ${s.label}' : '${s.label}: ${r.text}');
     } on ApiException catch (e) {
       _say('Not sent to ${s.label}: ${e.message}');
@@ -587,7 +591,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _buildUiScreen(context);
+
+  Widget _buildUiScreen(BuildContext context) {
     // #510 - every question card below (Now, a subject) opens its panel through this.
     return McQuestionScope(
         analyst: _analyst,
@@ -611,7 +617,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       final shown = _tab == McTab.projects || tabs.contains(_tab) ? _tab : McTab.now;
       final index = tabs.indexOf(shown == McTab.projects ? _exitTo : shown);
       // The Sessions board and the Projects navigator bring their own bars.
-      final body = shown == McTab.sessions || shown == McTab.projects
+      final page = shown == McTab.sessions || shown == McTab.projects
           ? _body(shown)
           : Scaffold(
               appBar: AppBar(
@@ -621,6 +627,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
               ),
               body: _body(shown),
             );
+      // #608 - named by the tab on screen, which is not always the one chosen (above).
+      final body = UiScreen(key: _bodyScreen, name: 'mc-${shown.name}', child: page);
       if (wide) {
         return Scaffold(
           key: const ValueKey('mc-home-wide'),

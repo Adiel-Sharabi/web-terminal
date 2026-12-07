@@ -25,6 +25,7 @@ import 'now_view.dart';
 import 'running_view.dart' show McEffortScreen;
 import 'subject_screen.dart';
 import 'subject_widgets.dart';
+import '../../services/ui_events.dart';
 
 /// The Projects tab. [actions] go on the list page's bar (the way back to the sessions
 /// home, settings); [onAnswer] and [onOpenSession] are Mission Control's own.
@@ -345,7 +346,9 @@ class _McProjectScreenState extends State<McProjectScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UiScreen(name: 'mc-project', child: _buildUiScreen(context));
+
+  Widget _buildUiScreen(BuildContext context) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
     final p = _project;

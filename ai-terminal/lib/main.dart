@@ -25,6 +25,7 @@ import 'services/resource_monitor.dart';
 export 'screens/session_screen.dart' show sessionRouteName, resolveNotificationStack;
 import 'services/session_repository.dart';
 import 'services/session_selection.dart';
+import 'services/ui_events.dart';
 import 'theme/app_theme.dart';
 import 'util/open_inbox.dart';
 
@@ -202,6 +203,7 @@ class _AiTerminalAppState extends State<AiTerminalApp>
       });
     }
     SessionRepository.instance.startForeground();
+    unawaited(UiEvents.instance.start()); // #608 - screen visits and push opens, sent every minute
     if (pushSupported) {
       _tapSub = NotificationService.onNotificationTap.listen(_openTap);
       // Foreground/background taps arrive on the stream above; a tap that
@@ -229,6 +231,8 @@ class _AiTerminalAppState extends State<AiTerminalApp>
   }
 
   void _openTap(NotificationTap tap) {
+    // #608 - a push opened (FCM on a phone, a desktop toast): counted by kind, nothing else.
+    UiEvents.instance.pushOpened(tap.kind, via: pushSupported ? 'push' : 'toast');
     final nav = navigatorKey.currentState;
     if (nav == null) return;
     handleNotificationTap(nav, tap, openSession: _openSession);
@@ -257,6 +261,9 @@ class _AiTerminalAppState extends State<AiTerminalApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // #608 - a screen visit never spans the background.
+    final onView = uiForegroundFor(state);
+    if (onView != null) UiEvents.instance.setForeground(onView);
     switch (state) {
       case AppLifecycleState.resumed:
         SessionRepository.instance.startForeground();

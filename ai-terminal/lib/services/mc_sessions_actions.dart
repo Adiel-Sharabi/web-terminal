@@ -77,7 +77,7 @@ class McSessionsActions {
       return (delivered: false, said: 'This app does not know $label${server == null ? '' : ' on $server'}: nothing was sent');
     }
     try {
-      final r = await client(target.server).promptSession(sessionId, text);
+      final r = await client(target.server).promptSession(sessionId, text, card: 'send');
       return (delivered: r.delivered, said: r.delivered ? 'Sent to $label' : '$label: ${r.text}');
     } on ApiException catch (e) {
       return (delivered: false, said: 'Not sent to $label: ${e.message}');

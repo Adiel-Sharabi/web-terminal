@@ -76,7 +76,7 @@ else {
 if (process.env.WT_SESSION_BRIEFS_FILE) reset(process.env.WT_SESSION_BRIEFS_FILE, '#298');
 if (process.env.WT_DEVICE_OPS_FILE) reset(process.env.WT_DEVICE_OPS_FILE, '#311');
 // #425 - the usage logs (and the one rotated generation of each).
-for (const v of ['WT_HANDOFF_SKIPS_FILE', 'WT_SESSION_COST_FILE', 'WT_DEVICE_VIEWS_FILE']) {
+for (const v of ['WT_HANDOFF_SKIPS_FILE', 'WT_SESSION_COST_FILE', 'WT_DEVICE_VIEWS_FILE', 'WT_UI_EVENTS_FILE']) {
   if (process.env[v]) { reset(process.env[v], '#425'); reset(`${process.env[v]}.1`, '#425'); }
 }
 // #612 - the operations recorders: a run's start line must be this run's, not the last one's.

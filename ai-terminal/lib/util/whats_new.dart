@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.121.0', [
+    'The app now tells your server which screen you are on and how long you stay there, which notification you opened, and from which screen you answered a session. Only screen names, the kind of device and the app version are sent, never what you type, so you can see later which screens you actually use.',
+  ]),
   WhatsNewEntry('1.120.0', [
     'Mission Control has a new Missions tab: the home of your sessions, grouped by mission. It says how many things wait for you, shows each one with where it came from (mission, child, grandchild) and the item it is about, and lets you answer on the spot.',
     'Under that, each mission shows what it is doing, who asks you, its open work by stage, and how much is finished. Tap one to see its page, its sessions by generation, and a box to write to its main session.',

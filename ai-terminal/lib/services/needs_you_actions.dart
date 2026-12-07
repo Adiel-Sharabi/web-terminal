@@ -31,6 +31,7 @@ import '../widgets/question_answer_panel.dart' show quickAnswerable;
 import '../widgets/question_overlay.dart' show AnswerFrame, answerIsVerifiable, answerNeedsConfirm, buildAnswerFrames, deliverAnswer;
 import 'question_draft_store.dart';
 import 'session_input.dart';
+import 'ui_events.dart';
 import 'session_repository.dart';
 
 /// What the re-check just before an answer's first key says (#383).
@@ -383,8 +384,9 @@ class NeedsYouActions extends ChangeNotifier {
   /// one frame (#44). Only while [still] holds for [s]'s row read again first
   /// ([_stillThere]); [movedOn] says why not. Refused while the agent is not at its
   /// composer (#147), as the compose bar refuses it.
+  /// [card]: the kind of card that was answered, for the answer log (#608).
   Future<bool> reply(Session s, String text,
-      {required bool Function(Session fresh) still, required String movedOn}) async {
+      {required bool Function(Session fresh) still, required String movedOn, String card = 'wait'}) async {
     final val = text.replaceFirst(RegExp(r'[\r\n]+$'), '');
     if (val.trim().isEmpty) return false;
     final sent = await _exclusive(s, () async {
@@ -395,7 +397,9 @@ class NeedsYouActions extends ChangeNotifier {
         return false;
       }
       final sentAt = DateTime.now().millisecondsSinceEpoch;
-      if (!await _send(fresh, (send) async => send(buildComposeSubmission(val)))) return false;
+      if (!await UiEvents.answering(card, () => _send(fresh, (send) async => send(buildComposeSubmission(val))))) {
+        return false;
+      }
       // Delivered to an ATTACHED session (see services/session_input.dart). Whether
       // the agent then took it is #179's verdict, watched in [checkUnconfirmedReplies].
       _pendingReply[keyOf(s)] = (text: val, at: sentAt);

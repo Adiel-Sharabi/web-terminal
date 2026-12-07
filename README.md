@@ -824,7 +824,12 @@ text, each rolled over at 20 MB: `handoffs/handoff-skips.jsonl` (a session the a
 hand-off scan passed over, with the gate that said no), `logs/session-cost.jsonl` (the
 status line's `cost` and context size, sampled per session), and `logs/device-views.jsonl`
 (a client attaching to, switching mode on, and leaving a session, keyed by tailnet address
-like the line above). `node scripts/phone-usage-snapshot.js --device <host:port>` keeps the
+like the line above), and `logs/ui-events.jsonl` (#608: which companion screen was on view and
+for how long per device, which surface - route, screen and card - answered a wait, each `you`
+wait's start and wait-to-answer, each push sent and opened; the companion sends screen names
+and its device kind in an `X-WT-UI` header (a `?ui=` on the short socket a card replies over)
+and batches visits to `POST /api/usage/ui-events`; names and counts only; the usage report sums
+it for the fleet). `node scripts/phone-usage-snapshot.js --device <host:port>` keeps the
 companion's daily foreground time from a phone over adb in `logs/phone-usage.jsonl`.
 
 **Mission Control, server side (#501)** — the API a cluster-wide Mission Control view reads:
@@ -1025,7 +1030,8 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
 - **How I work (#611):** the same report ends with a week-by-week picture of the owner - prompts typed against
   automated ones, how long sessions waited and how fast they were answered, which device was used, card answers,
   wake-ups, hand-offs against compactions, Opus share - and what each work item took (time to done, sessions, units,
-  how often you were asked). The server's own logs are rolled up into counts that replicate with the ledger.
+  how often you were asked). It also shows which companion screens are used and which surface answers a wait
+  (#608). The server's own logs are rolled up into counts that replicate with the ledger.
 
 **Companion app** — a native Android + Windows client with the chat lens and push that
 works while the app is closed.

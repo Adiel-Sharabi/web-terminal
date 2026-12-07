@@ -29,6 +29,7 @@ import '../util/supervisor_session.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/format_utils.dart' show clockTime, relativeTime;
 import 'journal_screen.dart' show journalRefreshPeriod;
+import '../services/ui_events.dart';
 
 /// The dispatcher in one line, from the server's own word for it and its open cases.
 String supervisorStateLine(SupervisorDispatcher? d, int openCases) {
@@ -231,7 +232,9 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UiScreen(name: 'supervisor', child: _buildUiScreen(context));
+
+  Widget _buildUiScreen(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !widget.embedded,
