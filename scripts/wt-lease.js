@@ -19,6 +19,10 @@
 // `heartbeat <id>` at least every --heartbeat seconds or it is released after three
 // misses. `--wait` keeps a queued request in line until granted (exit 0) or the minutes
 // run out; without it, or when the minutes run out, a queued request leaves the queue (exit 1).
+// While there is time left a failure that may pass - no answer, a 5xx, an answer with no lease
+// in it - is tried again (#622); a 4xx is the answer and ends the wait. The first request is
+// repeated only for a session holder, whose second ask gets the same lease back; with
+// --no-session it could make a second one. Still failing when the time runs out: exit 2.
 //
 // Only a lease's HOLDER may heartbeat or release it (403 otherwise): its machine - so run
 // these against your own server, like acquire - and its session, which is $WT_SESSION_ID
@@ -58,6 +62,30 @@ function needsFromFlags() {
   return Object.keys(needs).length ? needs : undefined;
 }
 
+// How often a waiter asks again (the env override is for tests).
+const POLL_MS = Number(process.env.WT_LEASE_POLL_MS) || 15000;
+
+/** One ask for a lease (the request, or a waiter's heartbeat) -> {lease} as READ from the
+ *  answer, {refused} (a 4xx: asking again cannot change it) or {failed: why} (it may). */
+async function askLease(t, route, body) {
+  let r;
+  try { r = await call(t, 'POST', route, body); } catch (e) { return { failed: (e.cause && e.cause.code) || e.message }; }
+  const l = r.json && r.json.lease;
+  if (r.status === 200 && l && l.id && l.holder && (l.state === 'held' || l.state === 'queued')) return { lease: l };
+  if (r.status >= 400 && r.status < 500) return { refused: r };
+  return { failed: (r.json && r.json.error) || `HTTP ${r.status}${r.status === 200 ? ' with no lease' : ''}` };
+}
+
+/** Take a queued request out of the line, and say so - or how to, when that failed too. */
+async function leaveQueue(t, lease, as, why) {
+  let left = false;
+  // 404: it has already ended, so it is not in the line either.
+  try { left = [200, 404].includes((await call(t, 'DELETE', `/api/leases/${lease.id}`, as)).status); } catch { /* said below */ }
+  // The hint names the holder as this run did: only the holder may release (403 otherwise).
+  const who = as.holderSessionId ? `--session ${as.holderSessionId}` : '--no-session';
+  console.error(`${t.url}: ${why}; ${left ? 'left the queue' : `could NOT leave the queue - run: wt-lease.js release ${lease.id} ${who}`}`);
+}
+
 /** The session this call is made for: --session <id>, else $WT_SESSION_ID; none with --no-session. */
 function holderSession() {
   if (args.includes('--no-session')) return null;
@@ -87,32 +115,33 @@ async function main() {
     if (meta !== undefined && meta !== true) body.meta = JSON.parse(meta);
     const needs = needsFromFlags();
     if (needs) body.needs = needs;
-    let r = await call(t, 'POST', '/api/leases', body);
-    if (r.status !== 200) return fail(t, r);
-    let lease = r.json.lease;
     const w = flag('--wait');
     const until = w ? Date.now() + (w === true ? 60 : Number(w)) * 60000 : 0;
+    let lease = null;
     let last = '';
+    let failing = '';
     for (;;) {
-      const out = asJson ? JSON.stringify(lease, null, 2) : line(lease);
-      if (out !== last) { console.log(out); last = out; }
-      if (lease.state === 'held') return 0;
-      if (!until) {
+      const a = lease ? await askLease(t, `/api/leases/${lease.id}/heartbeat`, as) : await askLease(t, '/api/leases', body);
+      if (a.refused) return fail(t, a.refused);
+      if (a.lease) {
+        lease = a.lease;
+        failing = '';
+        const out = asJson ? JSON.stringify(lease, null, 2) : line(lease);
+        if (out !== last) { console.log(out); last = out; }
+        if (lease.state === 'held') return 0;
         // Nobody will be waiting for it: a request left in line would be granted, later, to an
         // agent that moved on, and hold the resource for its whole TTL.
-        await call(t, 'DELETE', `/api/leases/${lease.id}`, as);
-        console.error(`${t.url}: ${lease.resource} is taken; left the queue (use --wait to stay in line)`);
-        return 1;
+        if (!until) { await leaveQueue(t, lease, as, `${lease.resource} is taken (use --wait to stay in line)`); return 1; }
+        if (Date.now() > until) { await leaveQueue(t, lease, as, 'still queued after the wait'); return 1; }
+      } else {
+        if (!until || (!lease && !sid) || Date.now() > until) {
+          if (lease) await leaveQueue(t, lease, as, `gave up waiting: ${a.failed}`);
+          else console.error(`${t.url}: ${a.failed}${until ? ' - the request may be in the queue; check: wt-lease.js list' : ''}`);
+          return 2;
+        }
+        if (a.failed !== failing) { console.error(`${t.url}: ${a.failed} - trying again`); failing = a.failed; }
       }
-      if (Date.now() > until) {
-        await call(t, 'DELETE', `/api/leases/${lease.id}`, as);
-        console.error(`${t.url}: still queued after the wait; left the queue`);
-        return 1;
-      }
-      await new Promise((res) => setTimeout(res, 15000));
-      r = await call(t, 'POST', `/api/leases/${lease.id}/heartbeat`, as);
-      if (r.status !== 200) return fail(t, r);
-      lease = r.json.lease;
+      await new Promise((res) => setTimeout(res, POLL_MS));
     }
   }
   if (cmd === 'heartbeat' || cmd === 'release') {
