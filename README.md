@@ -665,7 +665,10 @@ controllers and build turns (`slot:`, `vm:`, `controller:`, `build:`), so two se
 machines cannot take the same VM and a crashed session cannot hold one forever. ONE server is the
 authority (`leases.authority` in `config.json`); every other server forwards lease calls to it
 with its cluster token. `node scripts/wt-lease.js acquire vm:X [--wait]` from inside a session
-asks YOUR machine's server, which is granted or queued (FIFO, with its position). The lease ends
+asks YOUR machine's server, which is granted or queued (FIFO, with its position). With `--wait` a
+failure that may pass (no answer, a 5xx, an answer with no lease in it — a server or the authority
+restarting) is tried again until the minutes run out; a `4xx` ends the wait at once (and with
+`--no-session` the first request is never repeated, as it could make a second lease). The lease ends
 on `release`, at its TTL, after three missed heartbeats (only a lease without a session needs
 them), or when its holder session ends — closed, reaped or crashed: its server tells the
 authority at once, and the authority confirms every holder's session against its machine each
