@@ -318,6 +318,27 @@ test.describe('#443 check-in - server', () => {
     expect(logOf(ext).filter((l) => l.event === 'sent')).toHaveLength(1);
   });
 
+  // #609 - the scan reads an external wait's target itself: a target still pending (a time to
+  // come, a session on THIS server that has not moved) holds the check-in and logs why; one that
+  // has happened is asked as before.
+  test('#609 an external wait whose target is still pending is held; one whose target came is asked', async () => {
+    const stamp = Date.now();
+    const later = new Date(Date.now() + 24 * 3600e3).toISOString();
+    const timeHeld = await endedTurn(`checkin-tpend-${stamp}`, { on: 'external', what: 'the nightly window', target: { kind: 'time', until: later } });
+    const sessHeld = await endedTurn(`checkin-spend-${stamp}`, { on: 'external', what: 'the other session', target: { kind: 'session', id: timeHeld } });
+    const came = await endedTurn(`checkin-tcame-${stamp}`, { on: 'external', what: 'the morning window', target: { kind: 'time', until: new Date(Date.now() - 60e3).toISOString() } });
+    await setConfig({ ...FAST, checkIn: { ...FAST.checkIn, externalMin: 0.01 } });
+    await until(async () => (await rowOf(came))?.checkIn, 'a check-in on the wait whose time came');
+    for (const id of [timeHeld, sessHeld]) await until(async () => skipsOf(id).find((l) => l.reason === 'target-pending'), `the target-pending skip of ${id}`);
+    await sleep(3000); // many scans, every 300 ms
+    for (const id of [timeHeld, sessHeld]) {
+      expect((await rowOf(id)).checkIn).toBeNull();
+      expect(await scrollback(id)).not.toContain(TAG);
+      expect(logOf(id)).toHaveLength(0);
+      expect(skipsOf(id).filter((l) => l.reason === 'target-pending')).toHaveLength(1); // logged once, not per scan
+    }
+  });
+
   test('the per-session and the fleet off switches each mean none at all', async () => {
     const id = await endedTurn(`checkin-off-${Date.now()}`, { on: 'self', what: 'x' });
     expect((await ctx.patch(`/api/sessions/${id}/brief`, { data: { checkInOff: 'yes' } })).status()).toBe(400);

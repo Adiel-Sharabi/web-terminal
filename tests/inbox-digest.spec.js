@@ -107,6 +107,19 @@ test.describe('finding the CLI', () => {
     // A configured PATH-like command that does not exist is `no-cli`, not a spawn error later.
     expect(d.resolveCommand(['/nope/claude.exe'], env, () => false)).toBeNull();
   });
+  // #609 - an npm install puts only a shim on PATH (claude.cmd on Windows, which spawn cannot run
+  // without a shell) and the native binary in the package beside it. ShoshanaNew is installed so:
+  // every pre-check there failed `no-cli` and 137 check-ins were typed without one.
+  test('an npm install: the native binary inside the package next to the PATH folder', () => {
+    const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
+    const inPkg = path.join('/n', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', exe);
+    const onPath = path.join('/p', exe);
+    const env = { PATH: ['/q', '/n', '/p'].join(path.delimiter), HOME: '/home/u', USERPROFILE: '/home/u' };
+    expect(d.resolveCommand(undefined, env, exists(new Set([inPkg])))).toEqual([inPkg]);
+    // PATH order still decides: the npm folder comes before /p here.
+    expect(d.resolveCommand(undefined, env, exists(new Set([inPkg, onPath])))).toEqual([inPkg]);
+    expect(d.resolveCommand(undefined, { ...env, PATH: ['/p', '/n'].join(path.delimiter) }, exists(new Set([inPkg, onPath])))).toEqual([onPath]);
+  });
 });
 
 test.describe('the wait\'s identity', () => {

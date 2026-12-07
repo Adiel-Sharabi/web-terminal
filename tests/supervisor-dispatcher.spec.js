@@ -59,7 +59,9 @@ test.describe.serial('#468 the dispatcher takes the cases the rules cannot settl
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt468-'));
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
       serverName: 'alpha', publicUrl: url, cluster: [{ name: 'alpha', url }], leases: { authority: 'alpha' },
-      checkIn: { typingQuietMin: 0.01 }, supervisor: {},
+      // This fake agent fires no hook for a typed prompt, so no turn ever starts: #609's
+      // in-flight window is shrunk like the typing quiet period.
+      checkIn: { typingQuietMin: 0.01, deliverMs: 1000 }, supervisor: {},
     }));
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [tok]: { label: 'dispatcher-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
     fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), '{}');
@@ -151,7 +153,7 @@ test.describe.serial('#468 the dispatcher takes the cases the rules cannot settl
   });
 
   test('a verb logs its case and its undo as their own fields, for the Supervisor feed', async () => {
-    await sleep(1500); // the coaching above was input: the typing quiet period
+    await sleep(1500); // past the coaching above: its in-flight window and quiet period
     const r = await a.post('/api/supervisor/act', { data: { verb: 'answer', session: W, text: 'take the server side', undo: 'tell it to switch to the client side', case: caseId } });
     expect(r.status(), await r.text()).toBe(200);
     const act = (await state()).actions.find((x) => x.rule === 'answer' && x.id === W);
@@ -167,7 +169,7 @@ test.describe.serial('#468 the dispatcher takes the cases the rules cannot settl
   });
 
   test('a text only the owner decides becomes a card; it is typed only on Approve, once', async () => {
-    await sleep(1500); // the coaching above was input: the typing quiet period
+    await sleep(1500); // past the coaching above: its in-flight window and quiet period
     const r = await a.post('/api/supervisor/act', { data: { verb: 'lead', session: W, text: 'merge the PR to master now', case: caseId } });
     expect(r.status()).toBe(200);
     const j = await r.json();
