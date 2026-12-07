@@ -150,7 +150,7 @@ test.describe('#498 a card says who proposes what, to whom, and what Approve doe
     expect(cases.refusalText('unreachable', 'Office')).toBe('Office did not answer, so nothing was sent.');
     expect(cases.refusalText('draft')).toMatch(/unsent text in its box/);
     expect(cases.refusalText('not-idle')).toMatch(/working/);
-    for (const code of ['busy', 'typing', 'capped', 'agent-gone', 'restart-hold', 'check-in', 'api-error', 'stale', 'worker-unavailable', 'no stored token', 'no-such-server', 'budget']) {
+    for (const code of ['busy', 'typing', 'capped', 'agent-gone', 'restart-hold', 'check-in', 'in-flight', 'api-error', 'stale', 'worker-unavailable', 'no stored token', 'no-such-server', 'budget']) {
       const t = cases.refusalText(code, 'Office');
       expect(t, code).not.toBe(code);
       expect(t, code).toMatch(/\.$/);

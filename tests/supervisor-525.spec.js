@@ -100,12 +100,22 @@ test.describe('#525 the dispatcher hands off between cases', () => {
     // A small start keeps the configured point.
     expect(cases.dispatcherHandoffTerms(cfg, st(), T, { id: 'd1', tokens: 30000 }, 'd1').ctxThreshold).toBe(100000);
     expect(cases.dispatcherHandoffTerms(cfg, st(), T, { id: 'd1', tokens: 'x' }, 'd1').ctxThreshold).toBe(100000);
-    // The record: once per id, only after its first turn ended, only from a reading.
-    expect(cases.dispatcherStartRecord(null, 'd1', { turnEnded: true, ctxTokens: 106194.4 })).toEqual({ id: 'd1', tokens: 106194 });
-    expect(cases.dispatcherStartRecord(null, 'd1', { turnEnded: false, ctxTokens: 20000 })).toBeNull();
-    expect(cases.dispatcherStartRecord(null, 'd1', { turnEnded: true, ctxTokens: null })).toBeNull();
-    expect(cases.dispatcherStartRecord(start, 'd1', { turnEnded: true, ctxTokens: 250000 })).toBeNull();
-    expect(cases.dispatcherStartRecord(start, 'd2', { turnEnded: true, ctxTokens: 90000 })).toEqual({ id: 'd2', tokens: 90000 });
+    // The record: once per id, only for a CLEAN start (no case on its command line, none handed
+    // to it since), only after its first turn ended, only from a reading.
+    const clean = (id, over = {}) => ({ dispatcherCleanStartId: id, dispatcherStartedAt: T - 5 * MIN, ...over });
+    const ended = (tok) => ({ turnEnded: true, ctxTokens: tok });
+    expect(cases.dispatcherStartRecord(clean('d1'), 'd1', ended(106194.4), st())).toEqual({ id: 'd1', tokens: 106194 });
+    expect(cases.dispatcherStartRecord(clean('d1'), 'd1', { turnEnded: false, ctxTokens: 20000 }, st())).toBeNull();
+    expect(cases.dispatcherStartRecord(clean('d1'), 'd1', ended(null), st())).toBeNull();
+    expect(cases.dispatcherStartRecord(clean('d1', { dispatcherStartCtx: start }), 'd1', ended(250000), st())).toBeNull();
+    expect(cases.dispatcherStartRecord(clean('d2', { dispatcherStartCtx: start }), 'd2', ended(90000), st())).toEqual({ id: 'd2', tokens: 90000 });
+    // Started with cases on its command line (at boot, after a death), or another id's clean start: none.
+    expect(cases.dispatcherStartRecord(clean(null), 'd1', ended(90000), st())).toBeNull();
+    expect(cases.dispatcherStartRecord(clean('d0'), 'd1', ended(90000), st())).toBeNull();
+    expect(cases.dispatcherStartRecord({ dispatcherCleanStartId: 'd1' }, 'd1', ended(90000), st())).toBeNull();
+    // A case handed to it since it started: its size holds that case's work.
+    expect(cases.dispatcherStartRecord(clean('d1'), 'd1', ended(90000), st(c({ deliveredAt: T - MIN })))).toBeNull();
+    expect(cases.dispatcherStartRecord(clean('d1'), 'd1', ended(90000), st(c({ deliveredAt: T - 9 * MIN })))).toEqual({ id: 'd1', tokens: 90000 });
   });
 
   test('#609: the measured fresh dispatcher is not recycled; one grown past twice its start is', () => {

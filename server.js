@@ -9549,7 +9549,9 @@ async function dispatcherStart(dcfg, untaken) {
     const id = crypto.randomUUID();
     const autoCommand = `${dcfg.autoCommand} "${DISPATCHER_START_PROMPT}"`;
     const created = await workerClient.rpc('createSession', { id, cwd: dcfg.cwd, name: dcfg.name, autoCommand, agent: 'claude' });
-    supSettingsSet({ dispatcherId: id, dispatcherStartedAt: Date.now() });
+    // #609 - a start with no case on its command line is a CLEAN one: its first turn's size is what a
+    // fresh dispatcher costs (supCases.dispatcherStartRecord).
+    supSettingsSet({ dispatcherId: id, dispatcherStartedAt: Date.now(), dispatcherCleanStartId: (untaken || []).length ? null : id });
     maintUpdate((h) => maintLib.trackSession(h, { id, name: dcfg.name, agent: 'claude' }));
     // No spawn record: the #351 reaper must never close it. No check-ins: it waits for cases.
     dispatcherQuiet(id);
@@ -9579,8 +9581,8 @@ async function dispatcherRecycle(disp, dcfg) {
   try { row = await handoffRowFor(disp.id); } catch { return false; }
   // #609 - its size when its first turn ended is what a fresh one costs: recycling below twice
   // that only starts another one as big (dispatcherHandoffTerms).
-  const started = supCases.dispatcherStartRecord(supSettings().dispatcherStartCtx, disp.id, {
-    turnEnded: handoffLib.turnEndedAt(row.brief) !== null, ctxTokens: contextBudgetLib.occupancy(row.metrics) });
+  const started = supCases.dispatcherStartRecord(supSettings(), disp.id, {
+    turnEnded: handoffLib.turnEndedAt(row.brief) !== null, ctxTokens: contextBudgetLib.occupancy(row.metrics) }, _disp.state);
   if (started) supSettingsSet({ dispatcherStartCtx: started });
   const terms = supCases.dispatcherHandoffTerms(dcfg, _disp.state, now, supSettings().dispatcherStartCtx, disp.id);
   const cfg = handoffCfg();
@@ -9594,7 +9596,10 @@ async function dispatcherRecycle(disp, dcfg) {
   const turnAt = (getBriefEntry(disp.id) || {}).turnAt || null;
   if (lastInputAt(disp.id) !== inputAt || composerHasDraft(disp.id) || turnAt !== ((row.brief && row.brief.turnAt) || null)
     || supCases.caseInHand(_disp.state, Date.now())) return false;
-  supervisorLog({ event: 'dispatcher-recycle', id: disp.id, ctxTokens: h.ctxTokens, at: terms.ctxThreshold });
+  // The point that applied: its own, or the #393 budget's when that is lower (handoffCandidate).
+  const general = handoffLib.ctxThresholdFor(cfg, row.metrics);
+  supervisorLog({ event: 'dispatcher-recycle', id: disp.id, ctxTokens: h.ctxTokens,
+    at: Number.isFinite(general) ? Math.min(terms.ctxThreshold, general) : terms.ctxThreshold });
   try { await killLocalSession(disp.id, 'closed'); } catch (err) {
     supervisorLog({ event: 'dispatcher-recycle-failed', id: disp.id, why: String((err && err.message) || err).slice(0, 200) });
     return false;

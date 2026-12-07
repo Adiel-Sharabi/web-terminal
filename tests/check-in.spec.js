@@ -631,6 +631,18 @@ test.describe('an external wait whose target is still pending is not asked (#609
     expect(block(ext(90, { checkBy: 60 }), { targetState: 'pending' })).toBeNull(); // 60 min, idle 90: overdue
     expect(block(ext(90, { target: null }), { targetState: 'pending' })).toBeNull();
     expect(C.targetPending({ on: 'self', target: { kind: 'time' }, at: T }, 'pending', T)).toBe(false);
+    // No checkBy: held at most the longest checkBy (a week), since some pendings only mean "not started".
+    const week = WT.CHECK_BY_MAX_MIN * MIN;
+    expect(C.targetPending({ on: 'external', target: { kind: 'ci' }, at: T - week + MIN }, 'pending', T)).toBe(true);
+    expect(C.targetPending({ on: 'external', target: { kind: 'ci' }, at: T - week - MIN }, 'pending', T)).toBe(false);
+  });
+
+  test('an API error that cut the turn is asked about, whatever the target reads', () => {
+    const r = ext(90);
+    r.apiError = true; r.apiErrorAt = T - 70 * MIN;
+    r.brief = { ...r.brief, stoppedAt: null, turnAt: T - 80 * MIN };
+    expect(C.checkInReading(r, { now: T })).toBe('api-error');
+    expect(block(r, { targetState: 'pending' })).toBeNull();
   });
 
   test('a self wait keeps every #456 backstop, whatever its target reads', () => {
