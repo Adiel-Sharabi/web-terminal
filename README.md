@@ -247,6 +247,15 @@ Tune it with a `handoff` block in `config.json` (`ctxThreshold`, default: the se
 context budget; `idleMin`, default 10; `staleSelfMin`, default 30: a reported "wake myself" wait with nothing running that could wake it (a background command, async subagent, Monitor, pending wake-up or cron job, or a live child session, #443) is stale after that long idle, so the hand-off takes it; `auto: false` to go back to the button only;
 `enabled: false` for neither), read live. Claude only: another agent is offered nothing.
 
+**Before Claude's idle compaction (#610).** Claude compacts a conversation of 200k tokens or more
+on its own once it has been idle 54-55 minutes (before its one-hour prompt cache expires), whatever
+it was waiting on: 62% of the fleet's compactions in Nov 26-Dec 7. So from 15 minutes before
+that point (`preCompactLeadMin`, default 15; 0 turns it off) such a session is handed off at that
+200k bar even while it waits on its own background command or Monitor, or reported no boundary.
+A wait on you, an open menu, a usage cap, or a live child session, subagent, wake-up or cron job
+still holds it, and the wrap-up still keeps a session whose running job would be lost.
+The log line says `beforeCompaction: true`.
+
 **Check-in on an idle session (#443, #458, #461)** — a session that said it would resume on its own
 (`wait: self`) can lose whatever was meant to wake it: a watcher killed by a restart, a timer
 cut off by a compaction, a report another session never posts. Once such a session has been
@@ -1004,6 +1013,15 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   file and copies the others' through the cluster, so any machine answers; nothing is ever sent to a model and
   no prompt text is stored. `node scripts/usage-report.js --days 7`, `GET /api/usage/report`, and
   [docs/USAGE-LEDGER.md](docs/USAGE-LEDGER.md).
+- **Operations recorders (#612):** each machine also keeps what the weekly retrospective needs and nothing
+  recorded before: every test run (duration, failing and slowest specs), lease waits and holds (on the lease
+  authority), input the server could not deliver or confirm, a start line per server start and an hourly
+  health sample (version, restarts, error lines, free memory and disk), and review findings per change
+  (`node scripts/review-log.js`). Counts, names and times only: [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md).
+- **How I work (#611):** the same report ends with a week-by-week picture of the owner - prompts typed against
+  automated ones, how long sessions waited and how fast they were answered, which device was used, card answers,
+  wake-ups, hand-offs against compactions, Opus share - and what each work item took (time to done, sessions, units,
+  how often you were asked). The server's own logs are rolled up into counts that replicate with the ledger.
 
 **Companion app** — a native Android + Windows client with the chat lens and push that
 works while the app is closed.
@@ -1022,6 +1040,7 @@ Full list: **[docs/FEATURES.md](docs/FEATURES.md)**.
 | **[docs/COMPANION.md](docs/COMPANION.md)** | The Android + Windows companion app |
 | **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** | Known symptoms and dev tooling |
 | **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | How the three-process design works |
+| **[docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md)** | The weekly retrospective: the operations recorders (test runs, leases, delivery, health, reviews) and the report |
 | **[docs/USAGE-LEDGER.md](docs/USAGE-LEDGER.md)** | The fleet usage ledger: what is recorded, replication, work versus private, the report, quality by context, size |
 | **[docs/mission-control.md](docs/mission-control.md)** | Mission Control's wire contract: work-item details, projects and areas, stage, subjects and runs, Answer now and My to-do, Ask, Start work, questions with context, lines of work |
 | **[AGENTS.md](AGENTS.md)** | Point an AI agent at this repo and it can install and operate it |

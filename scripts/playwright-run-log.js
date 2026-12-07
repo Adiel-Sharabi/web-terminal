@@ -1,0 +1,60 @@
+'use strict';
+// Playwright reporter (#612): one line per run to the production checkout's
+// logs/test-runs.jsonl (lib/usage-ops.js testRunRecord owns the line), so a run in a
+// worktree that is deleted afterwards is still counted. `WT_TEST_RUNS_FILE` redirects it.
+// Best effort: a reporter that throws would fail the run it only watches, so every step
+// here is guarded and a write failure prints one line and nothing else.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const ops = require('../lib/usage-ops');
+
+function git(args, cwd) {
+  try { return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
+}
+
+class RunLogReporter {
+  onBegin(config, suite) {
+    this.rootDir = (config && config.configFile) ? path.dirname(config.configFile) : process.cwd();
+    this.suite = suite;
+  }
+
+  onEnd(result) {
+    try {
+      const root = this.rootDir || process.cwd();
+      const tests = [];
+      let ran = false;
+      for (const t of (this.suite ? this.suite.allTests() : [])) {
+        if ((t.results || []).length) ran = true;
+        const ms = (t.results || []).reduce((a, r) => a + (r.duration || 0), 0);
+        tests.push({
+          file: path.relative(root, t.location.file).split(path.sep).join('/'),
+          line: t.location.line, title: t.title, outcome: t.outcome(), ms,
+        });
+      }
+      // `--list` also builds the reporters and calls onEnd ("passed", nothing run): not a run.
+      if (!ran) return;
+      const rec = ops.testRunRecord({
+        machine: os.hostname(),
+        branch: process.env.GITHUB_HEAD_REF || git(['rev-parse', '--abbrev-ref', 'HEAD'], root),
+        commit: git(['rev-parse', '--short', 'HEAD'], root),
+        ci: !!process.env.CI,
+        status: result && result.status,
+        startedAt: result && result.startTime ? result.startTime.getTime() : null,
+        durationMs: result && result.duration,
+        tests,
+      }, Date.now());
+      // Synchronous: the runner exits right after onEnd, and an async append could be lost.
+      const file = process.env.WT_TEST_RUNS_FILE || path.join(ops.mainLogsDir(root), 'test-runs.jsonl');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.appendFileSync(file, `${JSON.stringify(rec)}\n`);
+    } catch (e) {
+      console.error(`playwright-run-log: not recorded (${e.message})`);
+    }
+  }
+
+  printsToStdio() { return false; }
+}
+
+module.exports = RunLogReporter;

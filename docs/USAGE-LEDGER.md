@@ -25,7 +25,8 @@ under the Claude home, read by a worker thread so the server never waits on it:
 Other record types: `bh-item` (one per bug-hunter work item: outcome, band, attempts, gate and review
 verdict counts, measured complexity, the worker sessions), `inventory` (the project names found on a machine)
 and `settings` (the context/effort regime in force: auto-compact window, effort, default model, hand-off
-thresholds), `classify` (a work/private override) and `monitor` (below).
+thresholds), `classify` (a work/private override), `monitor` (below), and `week` / `work-item` (the server's own
+logs rolled up, see "How I work").
 
 ### The alert monitor's state (`monitor`, #596)
 
@@ -152,6 +153,63 @@ compactions; where the time goes (active / waiting on you / idle, median and 90t
 the most expensive sessions; the **bug hunter** (per item: outcome, attempts, gate failures, worker units,
 the orchestrator's overhead); and **quality by context**.
 
+### How I work (#611)
+
+The report ends with two sections about the **owner**, not the projects.
+
+**Weekly rows.** Every Monday-UTC week the window touches, each summed in full (so a week reads the same whichever
+day the report is run; `*` marks the week that is not over). They cover **all projects**: `--work` / `--private`
+do not cut them, because the server logs carry no project. `--machine` does.
+
+| Column | Meaning |
+|---|---|
+| you / auto | Prompts typed by a person, and typed by automation |
+| cards / asked | Answers given from a question card (`Answer to "..." [ask:id]:`), and `AskUserQuestion` calls |
+| sessions, wait/sess h, median min | Sessions with a typed prompt, the hours each waited for you, and the middle wait |
+| units M, opus %, corr | Units spent; Opus's share of the Opus + Sonnet + Haiku units; corrections |
+| phone / tablet / desktop | Prompts sent, and hours a terminal was watched, per device kind |
+| wakes, auto, wake M | Wake-ups, those caused by automation, and what they cost |
+| hand-offs, failed, compactions | Automatic hand-offs against compactions |
+| check-ins, skipped, answered, sup. sent, refused | Check-ins typed, skipped by the pre-check, answered; supervisor prompts delivered and refused |
+
+The definitions are those of the 2026-12-07 usage review: units by the session's days, every other session figure in
+the week the session **started** (so the latest weeks still move while their sessions live), a median is the middle
+value (the upper of two), viewer time is that of sockets in the foreground when they closed. `--json` also carries
+the units per typed prompt, the median peak context, the routine units, sessions opened, items reported and the
+statusline's dollar total. That total is the review's: each Claude session's LAST reading, in the week of that
+reading. A resumed session restarts its counter, so it is a floor, not a bill.
+
+**Work items.** Each item the window touched: when it was first reported, hours to the first `done`, the
+web-terminal sessions that reported it, their units, how often you were asked, and how often they stopped until you
+typed. Joined by web-terminal session id; **a session that reported several items is shared evenly** between them.
+An item none of whose sessions the ledger can tie to a transcript shows unknown units, never zero. Under
+`--work` / `--private` such an item cannot be classed: it is left out, and counted in a line.
+
+**Where it comes from.** Two record types, written by the collector from the server's own logs
+(`lib/usage-week.js`) and replicated like the rest:
+
+- `week` (key `<origin>|week|<monday>`): prompts and viewer milliseconds per source address with each address's
+  device kind, check-ins, automatic hand-offs, supervisor prompts, sessions opened, items reported, statusline cost.
+  Logs read: `device-ops`, `device-views`, `session-cost`, `sessions-journal`, `work-items`, and the
+  `check-in`, `handoff` and `supervisor` logs.
+- `work-item` (key `<origin>|item|<key>`): the item's key, first report, first `done`, last day, web-terminal ids.
+  Only a reference (`#12`, `owner/repo#12`, `ado:12`) is recorded, never a free-text key.
+
+The card answers, questions and check-in prompts are counted from the transcripts into the session record
+(`weekly`); history is read once more for them. **Counts, times and ids only: no word of a prompt, title, note,
+session name or reason.**
+
+- A **device kind** is decided on the machine that wrote the week, from `tailscale status` (Android/iOS is a phone,
+  else a desktop) and that machine's `deviceClasses` (name the tablet there). A configured class on **any** machine
+  beats a guess on another. An address no machine could name is `other`.
+- A log that **rotates** drops old lines: a recorded week keeps what it had rather than shrink to what is left, and
+  so does a figure whose log is missing or unreadable. The open week is rewritten at most every 2 hours.
+- A machine whose server is older writes no `week` records; the section names it (`NO log records from ...`).
+- A card answered while the agent was mid-turn is stored by Claude as a queued command, not a user turn, and is not
+  counted (3 of 24 on one machine when this was written), like the prompts count itself.
+- **Another log** is added in `lib/usage-week.js` (its time field and its figures) plus its path in the `logs`
+  server.js hands the service; `lib/usage-how.js` sums and prints it.
+
 ### Machines (#596)
 
 The report has a Machines section (after the totals line): one row per machine (every origin the ledger holds a
@@ -214,6 +272,9 @@ compacted; a record is capped at 64 KB.
 - A session that ran before the agent-session map existed cannot be tied to its web-terminal session, so it
   is classed by its first prompt.
 - A cluster-wide classification needs every machine on this version; an older peer is skipped, not broken. The
-  same holds for the `monitor` record: an older server does not know its type, so it stops copying that
-  machine's file at the first one (it is "skipped", and catches up once updated).
+  same holds for the `monitor`, `week` and `work-item` records: an older server does not know its type, so it stops copying that
+  machine's file at the first one (it is "skipped", and catches up once updated). **Until then it also copies none of
+  that machine's later records, sessions included, so its report undercounts that machine, and it fetches the same page
+  again every round: update the machines together.** A machine rolled back to an older server cuts its OWN file at the
+  first such record (a `.corrupt-*` copy is kept) and gets the rest back from its peers once updated again.
 - A bug-hunter item run twice is two records (one per run); each carries only its own run's events.

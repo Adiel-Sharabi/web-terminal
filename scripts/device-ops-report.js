@@ -16,7 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { summarize } = require('../lib/device-ops');
+const { summarize, tailscaleExe, parseTailnetStatus } = require('../lib/device-ops');
 
 const ROOT = path.join(__dirname, '..');
 const args = process.argv.slice(2);
@@ -38,20 +38,12 @@ function readRecords(file) {
 }
 
 function tailnetDevices() {
-  const exe = process.env.TAILSCALE_EXE
-    || (process.platform === 'win32' ? 'C:\\Program Files\\Tailscale\\tailscale.exe' : 'tailscale');
-  const map = new Map();
   try {
-    const st = JSON.parse(execFileSync(exe, ['status', '--json'], { encoding: 'utf8', windowsHide: true }));
-    for (const node of [st.Self, ...Object.values(st.Peer || {})]) {
-      if (!node) continue;
-      const host = String(node.DNSName || '').split('.')[0] || node.HostName;
-      for (const ip of node.TailscaleIPs || []) map.set(ip, { host, os: node.OS || '' });
-    }
+    return new Map(Object.entries(parseTailnetStatus(JSON.parse(execFileSync(tailscaleExe(), ['status', '--json'], { encoding: 'utf8', windowsHide: true })))));
   } catch (e) {
     console.error(`(tailscale status unavailable: ${e.message.split('\n')[0]}; devices are shown by address)`);
+    return new Map();
   }
-  return map;
 }
 
 function readConfig() {

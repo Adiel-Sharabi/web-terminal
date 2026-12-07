@@ -96,6 +96,10 @@ device-ops.test.jsonl
 handoff-skips.test.jsonl*
 session-cost.test.jsonl*
 device-views.test.jsonl*
+# #612 - the operations recorders' test redirects
+delivery.test.jsonl*
+health.test.jsonl*
+lease-log.test.jsonl*
 # The work-item event log (#413): the suite's copy (production's is under logs/).
 work-items.test.jsonl
 work-items.test.jsonl.1
