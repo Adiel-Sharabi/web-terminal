@@ -247,6 +247,15 @@ Tune it with a `handoff` block in `config.json` (`ctxThreshold`, default: the se
 context budget; `idleMin`, default 10; `staleSelfMin`, default 30: a reported "wake myself" wait with nothing running that could wake it (a background command, async subagent, Monitor, pending wake-up or cron job, or a live child session, #443) is stale after that long idle, so the hand-off takes it; `auto: false` to go back to the button only;
 `enabled: false` for neither), read live. Claude only: another agent is offered nothing.
 
+**Before Claude's idle compaction (#610).** Claude compacts a conversation of 200k tokens or more
+on its own once it has been idle 54-55 minutes (before its one-hour prompt cache expires), whatever
+it was waiting on: 62% of the fleet's compactions in Nov 26-Dec 7. So from 15 minutes before
+that point (`preCompactLeadMin`, default 15; 0 turns it off) such a session is handed off at that
+200k bar even while it waits on its own background command or Monitor, or reported no boundary.
+A wait on you, an open menu, a usage cap, or a live child session, subagent, wake-up or cron job
+still holds it, and the wrap-up still keeps a session whose running job would be lost.
+The log line says `beforeCompaction: true`.
+
 **Check-in on an idle session (#443, #458, #461)** — a session that said it would resume on its own
 (`wait: self`) can lose whatever was meant to wake it: a watcher killed by a restart, a timer
 cut off by a compaction, a report another session never posts. Once such a session has been
