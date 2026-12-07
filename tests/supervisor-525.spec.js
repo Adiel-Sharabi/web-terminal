@@ -89,6 +89,37 @@ test.describe('#525 the dispatcher hands off between cases', () => {
     expect(cases.dispatcherConfig({ dispatcher: { handoffTokens: 'x' } }).handoffTokens).toBe(100000);
   });
 
+  // #609 - a fresh dispatcher read ~106k after its first turn, above the 100k point, so it was
+  // recycled at its first idle (~50 a day on Office). Its point is twice its own start size.
+  test('#609: its point is at least twice its own start size, read once its first turn ended', () => {
+    const cfg = cases.dispatcherConfig(null);
+    const start = { id: 'd1', tokens: 106194 };
+    expect(cases.dispatcherHandoffTerms(cfg, st(), T, start, 'd1').ctxThreshold).toBe(212388);
+    // Another dispatcher's reading (its predecessor's) never applies.
+    expect(cases.dispatcherHandoffTerms(cfg, st(), T, start, 'd2').ctxThreshold).toBe(100000);
+    // A small start keeps the configured point.
+    expect(cases.dispatcherHandoffTerms(cfg, st(), T, { id: 'd1', tokens: 30000 }, 'd1').ctxThreshold).toBe(100000);
+    expect(cases.dispatcherHandoffTerms(cfg, st(), T, { id: 'd1', tokens: 'x' }, 'd1').ctxThreshold).toBe(100000);
+    // The record: once per id, only after its first turn ended, only from a reading.
+    expect(cases.dispatcherStartRecord(null, 'd1', { turnEnded: true, ctxTokens: 106194.4 })).toEqual({ id: 'd1', tokens: 106194 });
+    expect(cases.dispatcherStartRecord(null, 'd1', { turnEnded: false, ctxTokens: 20000 })).toBeNull();
+    expect(cases.dispatcherStartRecord(null, 'd1', { turnEnded: true, ctxTokens: null })).toBeNull();
+    expect(cases.dispatcherStartRecord(start, 'd1', { turnEnded: true, ctxTokens: 250000 })).toBeNull();
+    expect(cases.dispatcherStartRecord(start, 'd2', { turnEnded: true, ctxTokens: 90000 })).toEqual({ id: 'd2', tokens: 90000 });
+  });
+
+  test('#609: the measured fresh dispatcher is not recycled; one grown past twice its start is', () => {
+    const terms = cases.dispatcherHandoffTerms(cases.dispatcherConfig(null), st(), T, { id: 'd1', tokens: 106194 }, 'd1');
+    const BUDGET1M = contextBudget({ ctxWindow: 1_000_000, autoCompactWindow: 400_000 });
+    const row = (tok) => ({ agent: 'claude', status: 'idle', waitingFor: null, compacting: false, agentReady: true,
+      usageLimit: null, backgroundTasks: [], reason: null,
+      metrics: { ctx: 27, ctxWindow: 1_000_000, ctxTokens: tok, budget: BUDGET1M },
+      brief: { hidden: false, turnAt: T - 40 * MIN, stoppedAt: T - 30 * MIN, handoff: null } });
+    const j = (r) => H.handoffCandidate(r, { now: T, cfg: H.handoffConfig(null), supported: true, terms });
+    expect(j(row(111867))).toMatchObject({ suggest: false, why: 'small' });
+    expect(j(row(215000))).toMatchObject({ suggest: true });
+  });
+
   // The live dispatcher: idle 30 min, no report at all (it reports nothing between cases),
   // 26% of a 1M window under a 400k auto-compact window: 260k, short of the 300k #393 point.
   const BUDGET = contextBudget({ ctxWindow: 1_000_000, autoCompactWindow: 400_000 });

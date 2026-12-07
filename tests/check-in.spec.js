@@ -606,6 +606,47 @@ test.describe('an external wait idle an hour is asked too (#458)', () => {
   });
 });
 
+// #609 - 88 check-ins in three weeks asked an external wait whose target was still pending
+// (55 of them no-ops). The server reads the target itself; a positive 'pending' holds it.
+test.describe('an external wait whose target is still pending is not asked (#609)', () => {
+  const WT = require('../lib/wait-target');
+  function ext(idleMin, wait = {}) {
+    const r = candidate(idleMin);
+    r.brief.wait = { on: 'external', what: 'CI on PR 12', at: T - idleMin * MIN - 1000,
+      target: { kind: 'pr', provider: 'github', repo: 'o/r', number: 12 }, ...wait };
+    return { ...r, reason: sessionReason(r) };
+  }
+
+  test('a positive pending holds it; every other reading asks (fails closed)', () => {
+    expect(block(ext(90), { targetState: 'pending' })).toBe('target-pending');
+    for (const s of ['resolved', 'gone', 'unknown', null, undefined]) expect(block(ext(90), { targetState: s }), String(s)).toBeNull();
+    // Before externalMin it is not asked anyway, and the reading is still the one that says so.
+    expect(block(ext(30), { targetState: 'pending' })).toBe('not-stale');
+    expect(C.skipWorthLogging('target-pending')).toBe(true);
+  });
+
+  test('only until the wait is overdue (checkBy), and never for a wait with no target', () => {
+    const due = ext(90, { checkBy: 120 });
+    expect(block(due, { targetState: 'pending' })).toBe('target-pending');
+    expect(block(ext(90, { checkBy: 60 }), { targetState: 'pending' })).toBeNull(); // 60 min, idle 90: overdue
+    expect(block(ext(90, { target: null }), { targetState: 'pending' })).toBeNull();
+    expect(C.targetPending({ on: 'self', target: { kind: 'time' }, at: T }, 'pending', T)).toBe(false);
+  });
+
+  test('a self wait keeps every #456 backstop, whatever its target reads', () => {
+    const r = candidate(120);
+    r.brief.wait = { on: 'self', what: 'x', at: T - 120 * MIN - 1000, target: { kind: 'time', until: new Date(T + 3600e3).toISOString() } };
+    expect(block({ ...r, reason: sessionReason(r) }, { targetState: 'pending' })).toBeNull();
+  });
+
+  test('a lookup only a baseline could read says so, and the check-in does not take it as pending', () => {
+    const t = { kind: 'pr', provider: 'ado', repo: 'p/r', number: 5 };
+    expect(WT.fromLookup('ado-pr', { status: 'active', reviewers: [] }, { target: t, baseline: null })).toMatchObject({ state: 'pending', noBaseline: true });
+    expect(WT.fromLookup('ado-pr', { status: 'active', reviewers: [] }, { target: t, baseline: 'active|' }).noBaseline).toBeUndefined();
+    expect(WT.fromLookup('gh-pr', { state: 'OPEN', reviews: [] }, { target: t, since: T }).noBaseline).toBeUndefined();
+  });
+});
+
 test.describe('a turn an API error cut, with nothing retrying it, is asked (#461)', () => {
   const ERR = 'API Error: Connection lost mid-response. The response above may be incomplete.';
   /** A session whose turn began [idleMin + 2] min ago and was cut by an API error [idleMin]
