@@ -153,6 +153,18 @@ test.describe('#466 supervisor phase 1 - server', () => {
       expect(await d.json()).toEqual({ delivered: true });
       await until(async () => (await (await ctx.get(`/api/sessions/${id}/scrollback`)).text()).includes(`${TAG} your wait changed`), 'the prompt in the terminal');
       expect(supLog(id).map((l) => l.event)).toContain('prompt-delivered');
+      // #609 - typed, its turn not started yet: a second one would land in that turn.
+      const early = await ctx.post(`/api/sessions/${id}/prompt`, { data: { text: 'second too soon' } });
+      expect(await early.json()).toEqual({ delivered: false, refused: 'in-flight' });
+      // Its turn ran and ended: the next prompt is delivered. It used to be refused as 'typing' for
+      // the whole quiet period (10 min by default; 15 s here), the route reading its own prompt as a person's keys.
+      fs.writeFileSync(CFG_FILE, JSON.stringify({ ...(cfgBefore ? JSON.parse(cfgBefore) : {}), checkIn: { typingQuietMin: 0.25 } }, null, 2));
+      expect(await hook(id, 'UserPromptSubmit', { session_id: conv, prompt: `${TAG} your wait changed` })).toBe(200);
+      expect(await hook(id, 'Stop', { session_id: conv })).toBe(200);
+      await until(async () => (await rowOf(id))?.status === 'idle', 'the session to go idle again');
+      await sleep(5500); // past LIVE_CONFIG_TTL: a 15 s quiet period, which the old code counted from its own prompt
+      const again = await ctx.post(`/api/sessions/${id}/prompt`, { data: { text: 'your wait changed again' } });
+      expect(await again.json()).toEqual({ delivered: true });
     } finally {
       fs.writeFileSync(CFG_FILE, cfgBefore === null ? '{}' : cfgBefore);
       await sleep(5500);

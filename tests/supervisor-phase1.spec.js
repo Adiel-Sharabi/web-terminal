@@ -456,6 +456,8 @@ test.describe('#466 the gated prompt', () => {
       ['check-in', ok, { brief: { checkIn: { sentAt: T0 - 10 * MIN } }, cfg: checkInConfig({ typingQuietMin: 10, deliverMs: 20 * MIN }) }],
       ['typing', ok, { inputAt: T0 - 9 * MIN }],
       ['typing', ok, { startedAt: T0 - MIN }],
+      // #609: a prompt this route typed a minute ago whose turn has not started.
+      ['in-flight', ok, { serverPromptAt: T0 - MIN }],
     ];
     for (const [why, row, over] of cases) expect(SP.promptRefusal(row, { ...ctx, ...over }), why).toBe(why);
     for (const [why] of cases) expect(SP.REASONS).toContain(why);
@@ -467,5 +469,8 @@ test.describe('#466 the gated prompt', () => {
     expect(SP.promptRefusal({ ...ok, apiError: true, apiErrorAt: T0 - 61 * MIN, brief: { turnAt: T0 - 70 * MIN } }, ctx)).toBeNull();
     expect(SP.promptRefusal({ ...ok, apiError: true, apiErrorAt: T0 - 5 * MIN, brief: { turnAt: T0 - 9 * MIN, stoppedAt: T0 - 2 * MIN } }, ctx)).toBeNull();
     expect(SP.promptRefusal(ok, { ...ctx, brief: { checkIn: { sentAt: T0 - 10 * MIN } } })).toBeNull();
+    // #609: the route's own prompt is not a person typing - once its turn started, or past deliverMs, no block.
+    expect(SP.promptRefusal(ok, { ...ctx, serverPromptAt: T0 - MIN, brief: { turnAt: T0 - MIN + 500, stoppedAt: T0 - 1000 } })).toBeNull();
+    expect(SP.promptRefusal(ok, { ...ctx, serverPromptAt: T0 - 4 * MIN })).toBeNull();
   });
 });
