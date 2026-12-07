@@ -63,5 +63,25 @@ test.describe('the retrospective page', () => {
     for (const slug of [undefined, '', 'bad slug"; rm', 'x']) {
       await expect(script.publish({ slug, file: 'f', outDir: 'nowhere' })).rejects.toThrow(/slug/);
     }
+    // the page holds titles other people wrote: the brief never sends the session to read it
+    expect(b).not.toMatch(/read .*index\.html/i);
+  });
+
+  test('the publishing session gets the two artifact calls, reading, and the marker file only', () => {
+    const tools = script.publisherTools(require('path').join('C:', 'dev', 'x', 'published.json')).split(',');
+    expect(tools.slice(0, 3)).toEqual(['mcp__claude-artifacts__get_artifact', 'mcp__claude-artifacts__publish_files', 'Read']);
+    expect(tools[3]).toMatch(/^Edit\(\/\/C:\/dev\/x\/published\.json\)$/);
+    expect(tools).toHaveLength(4);
+  });
+
+  test('one publisher at a time: the lock is refused while held, taken over once stale', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const file = require('path').join(fs.mkdtempSync(require('path').join(os.tmpdir(), 'retro-lock-')), 'publish.lock');
+    expect(script.takeLock(file, 1000)).toBe(true);
+    expect(script.takeLock(file, 1000)).toBe(false);
+    const old = new Date(Date.now() - 5 * 60e3);
+    fs.utimesSync(file, old, old);
+    expect(script.takeLock(file, 1000)).toBe(true);
   });
 });
