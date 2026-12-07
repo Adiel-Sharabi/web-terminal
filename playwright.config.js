@@ -103,6 +103,10 @@ process.env.WT_DEVICE_OPS_FILE = path.join(__dirname, 'device-ops.test.jsonl');
 process.env.WT_HANDOFF_SKIPS_FILE = path.join(__dirname, 'handoff-skips.test.jsonl');
 process.env.WT_SESSION_COST_FILE = path.join(__dirname, 'session-cost.test.jsonl');
 process.env.WT_DEVICE_VIEWS_FILE = path.join(__dirname, 'device-views.test.jsonl');
+// #612 - the operations recorders (lib/usage-ops.js), never into production's logs/.
+process.env.WT_DELIVERY_LOG_FILE = path.join(__dirname, 'delivery.test.jsonl');
+process.env.WT_HEALTH_LOG_FILE = path.join(__dirname, 'health.test.jsonl');
+process.env.WT_LEASE_LOG_FILE = path.join(__dirname, 'lease-log.test.jsonl');
 // #351 - the spawn reaper's verdicts, and its classify window: 60 s, generous on purpose. A spec
 // that needs a viewer INSIDE the window has 60 s of slack on a host whose processes stall for
 // seconds at a time (a bare Node timer measured 8 s late on Home), and one that needs it PASSED
@@ -163,6 +167,9 @@ module.exports = defineConfig({
   retries: 0,
   workers: 1,
   testIgnore: ['**/diagnostic*', '**/mobile-debug*', '**/paste-diag*'],
+  // #612 - Playwright's own default (dot in CI, list otherwise) plus one line per run in
+  // the production checkout's logs/test-runs.jsonl. A `--reporter` flag replaces both.
+  reporter: [[process.env.CI ? 'dot' : 'list'], [path.join(__dirname, 'scripts', 'playwright-run-log.js')]],
   // #177: sweep Codex rollout fixtures an interrupted earlier run left in the
   // real ~/.codex/sessions tree. They match on cwd and are the newest rollouts
   // on disk, so they answer for specs asserting "no transcript" until removed.
