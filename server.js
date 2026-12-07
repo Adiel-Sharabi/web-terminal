@@ -9090,7 +9090,7 @@ function retroNotify(data) {
   postNtfy(notifyPush.ntfyTarget(retroConfig().ntfy), msg, { kind: 'retro', week: data.week, ...msg });
 }
 
-function runRetroNow(week) {
+function runRetroNow(week, { notify = true } = {}) {
   if (_retroRun) {
     if (_retroRun.week === week) return _retroRun.promise;
     return Promise.reject(Object.assign(new Error('another week is being built'), { busy: true }));
@@ -9105,7 +9105,7 @@ function runRetroNow(week) {
       limit: () => usageRetro.freshestLimit([...claudeStatusMetrics.values()]),
       workSource: fleetUsage.configFrom(liveConfig('usageLedger', null)).workSource,
     });
-    retroNotify(data);
+    if (notify) retroNotify(data);
     return data;
   })().finally(() => { _retroRun = null; });
   _retroRun = { week, promise };
@@ -9115,8 +9115,10 @@ function runRetroNow(week) {
 async function retroTick() {
   if (retroConfig().enabled !== true || _retroRun || Date.now() - _retroFailedAt < RETRO_RETRY_MS) return;
   const week = usageRetro.dueWeek(Date.now());
-  if (usageRetro.hasRetro(RETRO_DIR, week)) return;
-  try { await runRetroNow(week); } catch (e) { _retroFailedAt = Date.now(); console.error(`[retro] ${week} not built: ${e.message}`); }
+  const saved = usageRetro.readRetro(RETRO_DIR, week);
+  if (!usageRetro.needsBuild(saved, Date.now())) return;
+  // one push per week: a rebuild after a failed model or GitHub call is silent
+  try { await runRetroNow(week, { notify: !saved || saved.partial === true }); } catch (e) { _retroFailedAt = Date.now(); console.error(`[retro] ${week} not built: ${e.message}`); }
 }
 // A real server only: a suite asks for a build with the route below.
 if (process.env.WT_TEST !== '1') {
@@ -9133,7 +9135,7 @@ app.get(['/usage/retro', '/usage/retro/:week'], (req, res) => {
 });
 app.post('/api/usage/retro/run', async (req, res) => {
   const week = req.query.week === undefined ? usageRetro.dueWeek(Date.now()) : String(req.query.week);
-  if (!usageRetro.isWeek(week) || Date.parse(`${week}T00:00:00Z`) > Date.now()) return res.status(400).json({ error: 'week must be a Monday that has begun, as YYYY-MM-DD' });
+  if (!usageRetro.isWeek(week) || usageRetro.weekEndAt(week, Date.now()) >= Date.now()) return res.status(400).json({ error: 'week must be a Monday of a week that is over, as YYYY-MM-DD' });
   try {
     const data = await runRetroNow(week);
     res.json({ ok: true, week, judgement: Boolean(data.judgement), modelError: data.modelError, url: `/usage/retro/${week}` });

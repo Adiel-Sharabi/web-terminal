@@ -45,6 +45,13 @@ test.describe('week records: the operations logs', () => {
     expect(wk.mergeWeek(null, weeks[OLD], meta, OLD)).not.toHaveProperty('delivery');
   });
 
+  test('a week in which recording began more than a day late says so', () => {
+    const logs = allLogs({ health: log([{ t: '2026-12-03T00:00:00Z', event: 'start' }]) });
+    const { weeks, meta } = wk.rollupLogs(logs);
+    expect(wk.mergeWeek(null, weeks[NEW], meta, NEW).opsLate).toEqual(['delivery', 'health']);
+    expect(wk.mergeWeek(null, { health: weeks[NEW].health }, meta, '2026-12-07')).not.toHaveProperty('opsLate');
+  });
+
   test('crashes of a monitor that started in the week count from zero', () => {
     const { weeks } = wk.rollupLogs(allLogs({ health: log([sample('2026-12-01T01:00:00Z', { monitor: { startedAt: '2026-12-01T00:00:00Z', web: { crashes: 3 } } })]) }));
     expect(weeks[NEW].health.webCrashes).toBe(3);
@@ -95,6 +102,33 @@ test.describe('the scorecard and the due week', () => {
     expect(of('flaky')).toMatchObject({ value: null, mean: null, trend: null });
     expect(retro.trendOf(10, 20, 'up')).toBe('worse');
     expect(retro.trendOf(101, 100, 'down')).toBe('same');
+  });
+
+  test('an operations figure is compared only with whole weeks the same machines recorded', async () => {
+    const health = { starts: 2, errors: 0, webCrashes: 0, coldRestarts: 0, minMemFreeGb: 1, minDiskFreeGb: 1 };
+    const week = (w, origin, extra = {}) => ({ type: 'week', origin, at: '2026-12-21T00:00:00Z', week: w, health, ...extra });
+    const records = [
+      week('2026-11-23', 'Home'), week('2026-11-23', 'Office'),
+      week('2026-11-30', 'Home'),
+      week('2026-12-07', 'Home', { opsLate: ['health'] }), week('2026-12-07', 'Office'),
+      week('2026-12-14', 'Home'), week('2026-12-14', 'Office'),
+    ];
+    const data = await retro.buildRetro('2026-12-14', { records, now: Date.parse('2026-12-21T12:00:00Z'), gh: null, model: null, waiting: null, limit: null });
+    // of the three earlier weeks only 11-23 was recorded whole by both
+    expect(data.card.find((m) => m.id === 'server_starts')).toMatchObject({ value: 4, mean: 4, weeks: 1 });
+  });
+
+  test('a saved week is built again when it was partial or failed, a few times and not at once', () => {
+    const now = Date.parse('2026-12-07T12:00:00Z');
+    const saved = (extra) => ({ partial: false, modelError: null, attempts: 1, generatedAt: new Date(now - 2 * 36e5).toISOString(), sources: { githubErrors: [] }, ...extra });
+    expect(retro.needsBuild(null, now)).toBe(true);
+    expect(retro.needsBuild(saved(), now)).toBe(false);
+    expect(retro.needsBuild(saved({ modelError: 'not asked' }), now)).toBe(false);
+    expect(retro.needsBuild(saved({ partial: true }), now)).toBe(true);
+    expect(retro.needsBuild(saved({ modelError: 'timeout' }), now)).toBe(true);
+    expect(retro.needsBuild(saved({ sources: { githubErrors: ['x'] } }), now)).toBe(true);
+    expect(retro.needsBuild(saved({ modelError: 'timeout', attempts: 3 }), now)).toBe(false);
+    expect(retro.needsBuild(saved({ modelError: 'timeout', generatedAt: new Date(now - 60e3).toISOString() }), now)).toBe(false);
   });
 
   test('every metric and loss is in docs/WEEKLY-RETRO.md', () => {
@@ -235,7 +269,7 @@ test.describe('building a week', () => {
 });
 
 test.describe.serial('the routes', () => {
-  const WEEK = retro.addDays(retro.dueWeek(Date.now()), 0);
+  const WEEK = retro.dueWeek(Date.now());
 
   test('the page and the run sit behind auth', async () => {
     const anon = await noAuthCtx();
@@ -251,7 +285,8 @@ test.describe.serial('the routes', () => {
   test('a week is built, saved and shown; a bad week is refused', async () => {
     const ctx = await authCtx();
     try {
-      for (const bad of ['2026-12-01', '..%2Fx', '2099-01-05']) expect((await ctx.post(`/api/usage/retro/run?week=${bad}`)).status(), bad).toBe(400);
+      const running = retro.addDays(retro.dueWeek(Date.now()), 14); // a week that is not over
+      for (const bad of ['2026-12-01', '..%2Fx', '2099-01-05', running]) expect((await ctx.post(`/api/usage/retro/run?week=${bad}`)).status(), bad).toBe(400);
       const r = await ctx.post(`/api/usage/retro/run?week=${WEEK}`);
       expect(r.status()).toBe(200);
       expect(await r.json()).toMatchObject({ ok: true, week: WEEK, modelError: null, judgement: true });

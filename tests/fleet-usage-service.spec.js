@@ -36,7 +36,7 @@ function rig(o = {}) {
     store, worker, claudeDir, statePath: path.join(dir, 'state.json'), now: () => clock,
     agentSessions: agents,
     getConfig: () => (o.configFn ? o.configFn() : o.config || null), defaultRoots: () => ['r'], readConfig: () => null, log: o.log,
-    getPeers: () => o.peers || [], getJson: o.getJson || (async () => ({ status: 404, json: null })),
+    getPeers: () => o.peers || [], getJson: o.getJson || (async () => ({ status: 404, json: null })), logs: o.logs,
     setTimer: (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; }, clearTimer: (t) => { if (t) t.cleared = true; },
   });
   return { svc, store, calls, timers, dir, claudeDir, agents, advance: (ms) => { clock += ms; }, setSettings: (j) => fs.writeFileSync(path.join(claudeDir, 'settings.json'), JSON.stringify(j)) };
@@ -45,6 +45,17 @@ const scanOf = (...sess) => () => ({ sessions: sess, left: 0, projectCache: {} }
 const sess = (sid, units, sig = 's1') => ({ sid, sig, summary: summary(units) });
 
 test.describe('a collection pass', () => {
+  test('#612: a work item keeps its last state when the lines that said it have rolled out of the log', async () => {
+    let state = 'blocked';
+    const item = () => ({ item: '#5', first: '2026-03-01T00:00:00.000Z', done: null, lastDay: '2026-03-09', sessions: [], ...(state ? { state } : {}) });
+    const r = rig({ logs: { workItems: 'x' }, script: { weeks: () => ({ weeks: {}, items: [item()], meta: {} }) } });
+    await r.svc.collectOnce();
+    state = null;
+    r.advance(3 * 3600e3);
+    await r.svc.collectOnce();
+    expect(r.store.records('work-item')).toMatchObject([{ item: '#5', state: 'blocked' }]);
+  });
+
   test('a session is recorded once; rescanned with the same summary it is not written again; a changed summary is', async () => {
     let cur = sess('a', 100);
     const r = rig({ script: { scan: () => ({ sessions: [cur], left: 0, projectCache: {} }) } });

@@ -70,6 +70,12 @@ machine's `config.json`:
 operations figures exist only from the week each recorder first wrote a line. Lease waits come from the lease
 authority alone. Operations figures from a peer appear once it runs this version.
 
+An operations figure is averaged only over earlier weeks recorded whole (recording began no more than a day
+late) by the same machines, so a rollout week never reads as "worse".
+
+A week whose model or GitHub call failed is built again an hour later, at most three times; the push goes out
+once. Only a week that is over can be built from the route.
+
 **Last week's proposals** are saved with the number they were meant to move; the next report prints that number
 then and now.
 
