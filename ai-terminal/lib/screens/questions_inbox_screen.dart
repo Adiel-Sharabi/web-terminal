@@ -74,6 +74,7 @@ import '../widgets/terminal_tail_strip.dart';
 import '../widgets/timed_snack_bar.dart';
 import 'session_screen.dart' show questionSignature;
 import 'work_board_screen.dart' show BoardPalette;
+import '../services/ui_events.dart';
 
 /// The width of the list beside the focused item on a wide pane.
 const double kInboxListWidth = 360;
@@ -1410,6 +1411,7 @@ class _QuestionsInboxScreenState extends State<QuestionsInboxScreen> with Widget
   Future<bool> _replyProse(Session s, String text) => _replied(
       s,
       _needs.reply(s, text,
+          card: 'prose',
           still: (fresh) => fresh.status == 'idle' && fresh.lastActivity == s.lastActivity,
           movedOn: '"${s.name}" has moved on since - nothing was sent'));
 
@@ -1427,6 +1429,7 @@ class _QuestionsInboxScreenState extends State<QuestionsInboxScreen> with Widget
   Future<bool> _replyDecision(Session s, BriefDecision d, String label) => _replied(
       s,
       _needs.reply(s, 'Decision: $label',
+          card: 'decision',
           still: (fresh) => replyStillWanted(fresh) && d.sameAsk(fresh.brief?.decision),
           movedOn: '"${s.name}" asks something else now - nothing was sent'));
 
@@ -1628,7 +1631,9 @@ class _QuestionsInboxScreenState extends State<QuestionsInboxScreen> with Widget
   // ---- build ---------------------------------------------------------------------
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UiScreen(name: 'questions', child: _buildUiScreen(context));
+
+  Widget _buildUiScreen(BuildContext context) {
     final theme = Theme.of(context);
     final items = _queue;
     final blocking = items.where((i) => i.blocking).toList();

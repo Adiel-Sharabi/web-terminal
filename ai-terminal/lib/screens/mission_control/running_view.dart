@@ -21,6 +21,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/format_utils.dart';
 import 'effort_sheets.dart';
 import 'now_view.dart';
+import '../../services/ui_events.dart';
 
 /// The colour of an effort's state: red needs you, amber is stuck, green moves, grey waits.
 Color mcEffortColor(String state) => switch (state) {
@@ -568,7 +569,9 @@ class _McEffortScreenState extends State<McEffortScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UiScreen(name: 'mc-effort', child: _buildUiScreen(context));
+
+  Widget _buildUiScreen(BuildContext context) {
     return ListenableBuilder(
       listenable: feed,
       builder: (context, _) {

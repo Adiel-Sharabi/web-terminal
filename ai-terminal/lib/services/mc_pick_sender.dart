@@ -126,6 +126,7 @@ class McPickSender {
           return false;
         }
         return actions.reply(s, 'Decision: $words',
+            card: card.kind,
             still: (fresh) => replyStillWanted(fresh) && d.sameAsk(fresh.brief?.decision),
             movedOn: '"${s.name}" asks something else now - nothing was sent');
       case 'ask':
@@ -137,6 +138,7 @@ class McPickSender {
           return false;
         }
         return actions.reply(s, '$prefix$words',
+            card: card.kind,
             still: (fresh) => fresh.brief?.asks.any((a) => a.id == askId) ?? false,
             movedOn: '"${s.name}" no longer asks that - nothing was sent');
       case 'possible-ask':
@@ -146,6 +148,7 @@ class McPickSender {
         }
         final quoted = card.what;
         return actions.reply(s, words,
+            card: card.kind,
             still: (fresh) => quoted != null && fresh.brief?.possibleAsk?.text == quoted,
             movedOn: '"${s.name}" no longer asks that - nothing was sent');
       case 'wait':
@@ -154,6 +157,7 @@ class McPickSender {
           return false;
         }
         return actions.reply(s, words,
+            card: card.kind,
             still: replyStillWanted, movedOn: '"${s.name}" is no longer waiting on you - nothing was sent');
       case 'question':
         final PendingQuestion? q;

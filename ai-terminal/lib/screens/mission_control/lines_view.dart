@@ -16,6 +16,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/app_bottom_sheet.dart';
 import 'now_view.dart';
 import 'project_view.dart' show mcSubjectRows;
+import '../../services/ui_events.dart';
 
 /// A line's counts in one line: who needs the person, the live sessions, the machines.
 String mcLineCountsLine(McLine l) {
@@ -238,7 +239,9 @@ class _McLineScreenState extends State<McLineScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UiScreen(name: 'mc-line', child: _buildUiScreen(context));
+
+  Widget _buildUiScreen(BuildContext context) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
     final l = _line;

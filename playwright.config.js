@@ -103,6 +103,8 @@ process.env.WT_DEVICE_OPS_FILE = path.join(__dirname, 'device-ops.test.jsonl');
 process.env.WT_HANDOFF_SKIPS_FILE = path.join(__dirname, 'handoff-skips.test.jsonl');
 process.env.WT_SESSION_COST_FILE = path.join(__dirname, 'session-cost.test.jsonl');
 process.env.WT_DEVICE_VIEWS_FILE = path.join(__dirname, 'device-views.test.jsonl');
+// #608 - companion screens, answer surfaces, `you` waits, pushes.
+process.env.WT_UI_EVENTS_FILE = path.join(__dirname, 'ui-events.test.jsonl');
 // #612 - the operations recorders (lib/usage-ops.js), never into production's logs/.
 process.env.WT_DELIVERY_LOG_FILE = path.join(__dirname, 'delivery.test.jsonl');
 process.env.WT_HEALTH_LOG_FILE = path.join(__dirname, 'health.test.jsonl');

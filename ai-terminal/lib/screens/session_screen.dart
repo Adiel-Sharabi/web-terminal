@@ -63,6 +63,7 @@ import '../widgets/terminal_tail_strip.dart';
 import '../widgets/terminal_key_strip.dart';
 import '../widgets/app_bottom_sheet.dart';
 import '../widgets/session_family.dart' show FamilyStrip;
+import '../services/ui_events.dart';
 
 /// #194 Part 1 -- how often the chat lens's terminal-tail strip may recompute.
 /// A ceiling on a hot path, not a delay anyone can perceive: the strip exists
@@ -4382,7 +4383,9 @@ class _SessionScreenState extends State<SessionScreen>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UiScreen(name: 'session-$_activeLens', child: _buildUiScreen(context));
+
+  Widget _buildUiScreen(BuildContext context) {
     final session = _session;
     final theme = Theme.of(context);
 

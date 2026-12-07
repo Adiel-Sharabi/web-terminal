@@ -73,7 +73,7 @@ test.describe('what a transcript says about the owner', () => {
 /** A set of logs in a temp folder, with the paths the service and the worker are given. */
 function logSet(rows = {}) {
   const dir = mk('wt-how-logs-');
-  const names = { deviceOps: 'device-ops', deviceViews: 'device-views', sessionCost: 'session-cost', journal: 'journal', workItems: 'work-items', checkIn: 'check-in', handoff: 'handoff', supervisor: 'supervisor' };
+  const names = { deviceOps: 'device-ops', deviceViews: 'device-views', sessionCost: 'session-cost', journal: 'journal', workItems: 'work-items', checkIn: 'check-in', handoff: 'handoff', supervisor: 'supervisor', uiEvents: 'ui-events' };
   const files = Object.fromEntries(Object.entries(names).map(([k, n]) => [k, path.join(dir, `${n}.jsonl`)]));
   for (const [k, v] of Object.entries(rows)) jsonl(files[k], v);
   return { dir, files };
@@ -302,5 +302,104 @@ test.describe('the How I work section', () => {
     expect(text).toMatch(/2026-10-26/);
     expect(text).toContain('me/app#1');
     expect(/^[\x20-\x7e\n]*$/.test(text)).toBe(true);
+  });
+});
+
+// --- #608: companion screens, answer surfaces, `you` waits and pushes -------------------
+
+const dev = (kind) => ({ kind, platform: kind === 'desktop' ? 'windows' : 'android', app: '1.121.0' });
+const UI_ROWS = [
+  { t: '2026-11-24T08:00:00Z', event: 'screen', screen: 'sessions', ms: 60000, device: dev('phone'), src: PHONE },
+  { t: '2026-11-24T08:05:00Z', event: 'screen', screen: 'sessions', ms: 30000, device: dev('phone'), src: PHONE },
+  { t: '2026-11-24T08:06:00Z', event: 'screen', screen: 'mission-control', ms: 120000, device: dev('desktop'), src: DESK, text: 'secret-608' },
+  { t: '2026-11-24T08:07:00Z', event: 'screen', screen: 'sessions', ms: 5000, device: null, src: PHONE },
+  { t: '2026-11-24T09:00:00Z', event: 'wait', phase: 'start', id: 's1' },
+  { t: '2026-11-24T09:00:00Z', event: 'wait', phase: 'start', id: 's1' }, // a restart wrote it again
+  { t: '2026-11-24T09:10:00Z', event: 'answer', id: 's1', route: 'question', screen: 'session', card: null, device: dev('phone'), src: PHONE },
+  { t: '2026-11-24T09:10:00Z', event: 'wait', phase: 'answered', id: 's1', ms: 600000, route: 'question', screen: 'session', device: dev('phone'), src: PHONE },
+  { t: '2026-11-24T10:00:00Z', event: 'answer', id: 's2', route: 'typed', screen: null, card: null, device: null, src: TABLET },
+  { t: '2026-11-24T11:00:00Z', event: 'wait', phase: 'start', id: 's2' },
+  { t: '2026-11-24T11:30:00Z', event: 'wait', phase: 'ended', id: 's2', ms: 1800000 },
+  { t: '2026-11-24T11:00:00Z', event: 'push', id: 's2', kind: 'waiting', via: ['fcm'] },
+  { t: '2026-11-24T11:01:00Z', event: 'push', id: 's2', kind: 'constructor', via: [] },
+  { t: '2026-11-24T11:02:00Z', event: 'push-open', kind: 'waiting', via: 'push', device: dev('phone'), src: PHONE },
+];
+const UI_FIGURES = {
+  screens: { 'phone/sessions': { n: 2, ms: 90000 }, 'desktop/mission-control': { n: 1, ms: 120000 }, 'other/sessions': { n: 1, ms: 5000 } },
+  answers: { 'question@session|phone': 1, [`typed@-|src:${TABLET}`]: 1 },
+  youWaits: { started: 2, answered: 1, ended: 1, min: { 'question@session': [10] } },
+  pushes: { sent: { waiting: 1, constructor: 1 }, opened: { waiting: 1 } },
+};
+
+test.describe('companion use, per week (#608)', () => {
+  test('screens, answers by surface, you waits (each once) and pushes become counts', () => {
+    const { files } = logSet({ uiEvents: UI_ROWS });
+    const r = wk.rollupLogs(wk.readLogs(files));
+    expect(r.weeks[W]).toEqual(UI_FIGURES);
+    expect(JSON.stringify(r)).not.toContain('secret-608');
+  });
+
+  test('a client that makes up names cannot grow the week record past what the ledger takes', () => {
+    const rows = [];
+    for (let i = 0; i < 3000; i++) {
+      const name = `x${i}`.padEnd(40, 'y');
+      rows.push({ t: '2026-11-24T08:00:00Z', event: 'screen', screen: name, ms: 1, device: dev('phone') },
+        { t: '2026-11-24T08:00:00Z', event: 'answer', id: 'a', route: 'card', screen: name, src: `203.0.113.${i}` },
+        { t: new Date(Date.parse('2026-11-24T08:00:00Z') + i * 1000).toISOString(), event: 'wait', phase: 'answered', id: 'a', ms: 6e8, route: 'card', screen: name },
+        { t: '2026-11-24T08:00:00Z', event: 'push-open', kind: name });
+    }
+    const { files } = logSet({ uiEvents: rows });
+    const week = wk.rollupLogs(wk.readLogs(files)).weeks[W];
+    expect(Buffer.byteLength(JSON.stringify(week))).toBeLessThan(32 * 1024);
+    // nothing is lost from the totals: what has no room of its own is counted as "other"
+    expect(Object.values(week.screens).reduce((a, v) => a + v.n, 0)).toBe(3000);
+    expect(Object.values(week.answers).reduce((a, v) => a + v, 0)).toBe(3000);
+    expect(week.youWaits.answered).toBe(3000);
+    expect(Object.values(week.pushes.opened).reduce((a, v) => a + v, 0)).toBe(3000);
+    expect(Object.keys(week.pushes.opened)).toContain('(other)'); // not a name a screen or a push can have
+  });
+
+  test('the collection pass records the device kind of an answer known only by its address', async () => {
+    const { files } = logSet({ uiEvents: UI_ROWS });
+    const dir = mk('wt-how-svc-');
+    const store = createUsageStore({ dir: path.join(dir, 'ledger'), origin: 'Alpha' });
+    const inline = createInlineWorker();
+    const svc = createUsageService({
+      store, worker: { call: async (op, req) => (op === 'weeks' ? inline.call(op, req) : op === 'scan' ? { sessions: [], left: 0, projectCache: {} } : op === 'bh' ? { items: [] } : { projects: [] }) },
+      claudeDir: null, statePath: path.join(dir, 'state.json'), agentSessions: createAgentSessionMap({ load: () => [], append: () => {} }),
+      getConfig: () => null, defaultRoots: () => [], readConfig: () => ({ deviceClasses: { 'my-tablet': 'tablet' } }),
+      getPeers: () => [], getJson: async () => ({ status: 404 }), logs: files, tailnetDevices: async () => TAILNET,
+    });
+    await svc.collectOnce();
+    expect(store.get(`Alpha|week|${W}`).devices).toEqual({ [TABLET]: { k: 'tablet', set: true } });
+  });
+
+  const uiRecords = () => [
+    rec('Alpha', 'week', `Alpha|week|${W}`, { week: W, ...UI_FIGURES, devices: { [TABLET]: { k: 'tablet', set: true } } }),
+    rec('Beta', 'week', `Beta|week|${W}`, { week: W, screens: { 'phone/sessions': { n: 1, ms: 3600000 } }, answers: { 'question@session|desktop': 2 },
+      youWaits: { started: 2, answered: 2, ended: 0, min: { 'question@session': [2, 4] } }, pushes: { sent: { waiting: 3 }, opened: {} }, devices: {} }),
+  ];
+
+  test('the report sums every machine before it takes a median', () => {
+    const app = buildReport(uiRecords(), { now: NOW, days: 14 }).howIWork.app;
+    expect(app.screens).toEqual([
+      { screen: 'sessions', visits: 4, hours: { phone: 1, tablet: 0, desktop: 0, other: 0 } },
+      { screen: 'mission-control', visits: 1, hours: { phone: 0, tablet: 0, desktop: 0, other: 0 } },
+    ]);
+    expect(app.answers).toEqual([
+      { surface: 'question@session', answers: { phone: 1, tablet: 0, desktop: 2, other: 0 }, waits: 3, medianMin: 4 },
+      { surface: 'typed@-', answers: { phone: 0, tablet: 1, desktop: 0, other: 0 }, waits: 0, medianMin: null },
+    ]);
+    expect(app.weeks).toEqual([{ week: W, partial: false, started: 4, answered: 3, ended: 1, medianMin: 4, sent: 5, opened: 1 }]);
+    const text = renderText(buildReport(uiRecords(), { now: NOW, days: 14 }));
+    expect(text).toContain('mission-control');
+    expect(text).toContain('question@session');
+    expect(/^[\x20-\x7e\n]*$/.test(text)).toBe(true);
+  });
+
+  test('with nothing recorded about the app, the report says nothing about it', () => {
+    const rep = buildReport(fixture(), { now: NOW, days: 14 });
+    expect(rep.howIWork.app).toBeNull();
+    expect(renderText(rep)).not.toContain('companion screens');
   });
 });

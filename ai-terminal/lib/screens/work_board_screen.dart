@@ -60,6 +60,7 @@ import '../widgets/reply_box.dart';
 import '../widgets/server_badge.dart';
 import '../widgets/status_dot.dart';
 import '../widgets/timed_snack_bar.dart';
+import '../services/ui_events.dart';
 export '../util/needs_you.dart';
 export '../widgets/brief_item_row.dart' show briefStateColors, briefStateLabel;
 
@@ -699,7 +700,9 @@ class _WorkBoardScreenState extends State<WorkBoardScreen> with SupervisorListWa
       [...Session.pinnedOrder(list), ...list.where((s) => !s.favorite)];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UiScreen(name: 'board', child: _buildUiScreen(context));
+
+  Widget _buildUiScreen(BuildContext context) {
     final pal = BoardPalette.of(context);
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: pal.idle);

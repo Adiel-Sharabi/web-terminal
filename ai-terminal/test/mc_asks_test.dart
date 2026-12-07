@@ -15,6 +15,7 @@ import 'package:ai_terminal/screens/mission_control/now_view.dart';
 import 'package:ai_terminal/services/mc_pick_sender.dart';
 import 'package:ai_terminal/services/needs_you_actions.dart';
 import 'package:ai_terminal/services/server_store.dart';
+import 'package:ai_terminal/services/ui_events.dart';
 import 'package:ai_terminal/services/session_repository.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -243,6 +244,7 @@ void main() {
   group('the reply, through the existing path', () {
     const server = ServerConfig(name: 'Home', baseUrl: 'http://h:7681', bearerToken: 'tok');
     late List<String> typed;
+    late List<String?> cards;
     late List<String> said;
     // The brief the server's row for the session carries now.
     late List<Map<String, dynamic>> asksNow;
@@ -281,6 +283,7 @@ void main() {
         repository: repo,
         client: client,
         input: (s, body) async {
+          cards.add(UiEvents.answeringCard); // #608: the socket this opens names the card
           await body((keys) => typed.add(keys));
           return true;
         },
@@ -298,6 +301,7 @@ void main() {
 
     setUp(() {
       typed = [];
+      cards = [];
       said = [];
       asksNow = [_briefAsk()];
       possibleNow = null;
@@ -315,6 +319,7 @@ void main() {
       // Behind the prefix it is words, whatever they start with.
       expect(await s.send(card, '/clear the old table'), isTrue, reason: said.join('|'));
       expect(typed, ['$_prefix/clear the old table\r']);
+      expect(cards, ['ask', 'ask', 'ask']);
       expect(said, isEmpty);
     });
 

@@ -172,6 +172,12 @@ do not cut them, because the server logs carry no project. `--machine` does.
 | hand-offs, failed, compactions | Automatic hand-offs against compactions |
 | check-ins, skipped, answered, sup. sent, refused | Check-ins typed, skipped by the pre-check, answered; supervisor prompts delivered and refused |
 
+**Companion use (#608)**, shown once any machine has recorded some: the screens (visits and hours on view per device
+kind) and the answers by surface (`route@screen`: how many per device kind, the `you` waits it ended and the middle
+minutes they had stood), both over all the weeks shown; then per week the `you` waits started, answered and ended
+with no answer seen, and the pushes sent and opened. `-` as a screen is a reply the app did not name one for (the
+web page, an older app). A median is taken after every machine's minutes are put together.
+
 The definitions are those of the 2026-12-07 usage review: units by the session's days, every other session figure in
 the week the session **started** (so the latest weeks still move while their sessions live), a median is the middle
 value (the upper of two), viewer time is that of sockets in the foreground when they closed. `--json` also carries
@@ -189,8 +195,9 @@ An item none of whose sessions the ledger can tie to a transcript shows unknown 
 (`lib/usage-week.js`) and replicated like the rest:
 
 - `week` (key `<origin>|week|<monday>`): prompts and viewer milliseconds per source address with each address's
-  device kind, check-ins, automatic hand-offs, supervisor prompts, sessions opened, items reported, statusline cost.
-  Logs read: `device-ops`, `device-views`, `session-cost`, `sessions-journal`, `work-items`, and the
+  device kind, check-ins, automatic hand-offs, supervisor prompts, sessions opened, items reported, statusline cost,
+  and the companion's screens, answers, waits and pushes (a name past the 60th of a kind counts as `(other)`).
+  Logs read: `device-ops`, `device-views`, `session-cost`, `sessions-journal`, `work-items`, `ui-events`, and the
   `check-in`, `handoff` and `supervisor` logs.
 - `work-item` (key `<origin>|item|<key>`): the item's key, first report, first `done`, last day, web-terminal ids.
   Only a reference (`#12`, `owner/repo#12`, `ado:12`) is recorded, never a free-text key.

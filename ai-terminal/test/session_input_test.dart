@@ -15,6 +15,7 @@ import 'dart:async';
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/services/session_input.dart';
+import 'package:ai_terminal/services/ui_events.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _server = ServerConfig(name: 'Home', baseUrl: 'http://h:7681', bearerToken: 'tok');
@@ -94,6 +95,23 @@ void main() {
     expect(frames.where((f) => !f.startsWith('{')).toList(), ['positions 6 and 8\r'], reason: 'one write, one frame');
     expect(frames.where((f) => f.contains('"resize"') || f.contains('"cols"') || f.contains('"rows"')), isEmpty,
         reason: 'a board press must never vote on the PTY size (#146)');
+  });
+
+  test('#608: the reply socket names the device and the card it was answered on', () async {
+    UiEvents.instance.deviceOverride = const UiDevice(kind: 'phone', platform: 'android', app: '1.0.0');
+    addTearDown(() => UiEvents.instance.deviceOverride = null);
+    final uris = <Uri>[];
+    TerminalSocket capture(Uri uri) {
+      uris.add(uri);
+      return factory(uri);
+    }
+
+    Future<bool> send() => runWithSessionInput(_session, (send) async => send('x\r'), socketFactory: capture, linger: Duration.zero);
+    await UiEvents.answering('ask', send);
+    await send();
+    expect(Uri.splitQueryString(uris[0].queryParameters['ui']!), {'card': 'ask', 'kind': 'phone', 'platform': 'android', 'app': '1.0.0'});
+    expect(Uri.splitQueryString(uris[1].queryParameters['ui']!)['card'], 'reply');
+    expect(uris[0].queryParameters['token'], isNotNull);
   });
 
   test('two writes are two frames, in order', () async {

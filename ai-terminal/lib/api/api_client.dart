@@ -14,6 +14,7 @@ import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../services/ui_events.dart';
 import 'mc_ask_models.dart';
 import 'mc_models.dart';
 import 'models.dart';
@@ -408,7 +409,8 @@ class ApiClient {
   Future<Map<String, dynamic>> decideSupervisorCase(String id,
       {required String action, String? text, String? note, num? hours, String? how}) async {
     final res = await _send('POST', '/api/supervisor/cases/${Uri.encodeComponent(id)}',
-        body: {'action': action, 'text': ?text, 'note': ?note, 'hours': ?hours, 'how': ?how}, alsoAccept: const {400, 409});
+        body: {'action': action, 'text': ?text, 'note': ?note, 'hours': ?hours, 'how': ?how}, alsoAccept: const {400, 409},
+        uiCard: 'supervisor-case');
     final m = _asMap(_decode(res));
     if (res.statusCode == 409 || res.statusCode == 400) {
       final why = m['reason'] ?? m['refused'] ?? m['error'];
@@ -434,7 +436,8 @@ class ApiClient {
           'dontAsk': ?dontAsk,
           'hours': ?hours,
         },
-        alsoAccept: const {400, 409});
+        alsoAccept: const {400, 409},
+        uiCard: 'supervisor-card');
     final m = _asMap(_decode(res));
     if (res.statusCode == 409 || res.statusCode == 400) {
       final why = m['reason'] ?? m['refused'] ?? m['error'];
@@ -511,12 +514,12 @@ class ApiClient {
   /// #522: tells the session of action card [cardId] the person did it
   /// (`POST /api/mc/actions/done`), once, through the gated prompt.
   Future<McTodoResult> mcActionDone(String cardId) async =>
-      McTodoResult.fromDone(await _mcPost('/api/mc/actions/done', {'cardId': cardId}));
+      McTodoResult.fromDone(await _mcPost('/api/mc/actions/done', {'cardId': cardId}, uiCard: 'action'));
 
   /// #547: tells the session of wait card [cardId] that the person answered it in another session
   /// (`POST /api/mc/tell`), once, through the gated prompt.
   Future<McTodoResult> mcTell(String cardId) async =>
-      McTodoResult.fromTell(await _mcPost('/api/mc/tell', {'cardId': cardId}));
+      McTodoResult.fromTell(await _mcPost('/api/mc/tell', {'cardId': cardId}, uiCard: 'answered-elsewhere'));
 
   /// Hides card [cardId] for [hours] (1-24); it comes back only if still pending.
   Future<Map<String, dynamic>> mcLater(String cardId, int hours) =>
@@ -551,9 +554,11 @@ class ApiClient {
   /// (`POST /api/sessions/:id/prompt`, `lib/safe-prompt.js`): the server types it only
   /// when every gate says it is safe, else answers why not. A refusal (409) and a text it
   /// will not take (400) are answers, never thrown; a transport failure is thrown.
-  Future<McPromptResult> promptSession(String id, String text) async {
+  ///
+  /// [card] (#608) names where the person typed it (`say`, `tell`, `send`): a name, never text.
+  Future<McPromptResult> promptSession(String id, String text, {String? card}) async {
     final res = await _send('POST', '/api/sessions/${Uri.encodeComponent(id)}/prompt',
-        body: {'text': text}, alsoAccept: const {400, 404, 409, 503});
+        body: {'text': text}, alsoAccept: const {400, 404, 409, 503}, uiCard: card);
     dynamic body;
     try {
       body = _decode(res);
@@ -644,8 +649,8 @@ class ApiClient {
     return _mcAnswer(res);
   }
 
-  Future<Map<String, dynamic>> _mcPost(String path, Map<String, Object?> body, {Duration? timeout}) async {
-    final res = await _send('POST', path, body: body, timeout: timeout, alsoAccept: const {400, 409});
+  Future<Map<String, dynamic>> _mcPost(String path, Map<String, Object?> body, {Duration? timeout, String? uiCard}) async {
+    final res = await _send('POST', path, body: body, timeout: timeout, alsoAccept: const {400, 409}, uiCard: uiCard);
     return _mcAnswer(res);
   }
 
@@ -820,6 +825,15 @@ class ApiClient {
     }
     final ms = _asMap(_decode(res))['ms'];
     return ms is int ? ms : 0;
+  }
+
+  /// #608: sends a batch of screen visits and notification opens (`POST /api/usage/ui-events`,
+  /// shape in [UiEvents]). True when the server took it, null when the server is too old for
+  /// the route (a bare 404), false on any other answer; a transport failure throws.
+  Future<bool?> postUiEvents(Map<String, Object?> body) async {
+    final res = await _send('POST', '/api/usage/ui-events', body: body, alsoAccept: const {400, 404});
+    if (res.statusCode == 404) return null;
+    return res.statusCode == 200;
   }
 
   /// Reads the per-session push level (`GET /api/sessions/:id/notify-level`),
@@ -1324,7 +1338,12 @@ class ApiClient {
   /// desktop is watching then renders desktop-width output, torn, until some
   /// unrelated relayout happens to fire a resize.
   TerminalConnection openTerminal(String sessionId, {int? cols, int? rows}) =>
-      TerminalConnection(server, sessionId, cols: cols, rows: rows);
+      TerminalConnection(server, sessionId,
+          cols: cols,
+          rows: rows,
+          // #608: this socket lives on the session screen; no card, so the server counts what is
+          // typed on it as an answer only when the session was waiting on one.
+          ui: uiHeaderValue(screen: 'session', device: UiEvents.instance.device));
 
   /// Closes the underlying HTTP client. Call when this client is discarded.
   void close() => _http.close();
@@ -1339,6 +1358,7 @@ class ApiClient {
     Map<String, String>? extraHeaders,
     Duration? timeout,
     Set<int> alsoAccept = const {},
+    String? uiCard,
   }) async {
     // Per-call deadline, defaulting to the shared one. [alsoAccept]: error statuses
     // whose body is an answer the caller reads, not a failure.
@@ -1348,6 +1368,8 @@ class ApiClient {
     final headers = <String, String>{
       'Authorization': 'Bearer ${server.bearerToken}',
       if (body != null) 'Content-Type': 'application/json',
+      // #608: the screen on view and the device (names only; the server logs it on answers).
+      'X-WT-UI': UiEvents.instance.headerValue(card: uiCard),
       ...?extraHeaders,
     };
     final payload = body == null ? null : jsonEncode(body);
@@ -1517,6 +1539,7 @@ class TerminalConnection {
   final ServerConfig _server;
   final String _sessionId;
   final String _browserId = _randomId();
+  final String? _ui;
   final TerminalSocketFactory _socketFactory;
   final List<Duration> _backoff;
   final Duration _heartbeatInterval;
@@ -1650,7 +1673,9 @@ class TerminalConnection {
     TerminalSocketFactory? socketFactory,
     List<Duration>? reconnectBackoff,
     Duration heartbeatInterval = const Duration(seconds: 25),
-  })  : _lastCols = cols,
+    String? ui,
+  })  : _ui = ui, // ignore: prefer_initializing_formals
+        _lastCols = cols,
         _lastRows = rows,
         _socketFactory = socketFactory ?? _defaultTerminalSocketFactory,
         _backoff = reconnectBackoff ??
@@ -1907,7 +1932,7 @@ class TerminalConnection {
     if (_closed || _takenOver) return;
     late final TerminalSocket socket;
     try {
-      socket = _socketFactory(_wsUri(_server, '/ws/$_sessionId'));
+      socket = _socketFactory(_wsUri(_server, '/ws/$_sessionId', ui: _ui));
       _socket = socket;
       await socket.ready;
     } catch (_) {
@@ -2162,13 +2187,15 @@ class _NotifyConnection {
 
 /// Builds the `ws://` / `wss://` URI for [path] on [server], deriving the scheme
 /// from the server's HTTP base URL and appending the bearer token as `?token=`.
-Uri _wsUri(ServerConfig server, String path) {
+/// [ui]: the `X-WT-UI` value of a terminal socket (#608). A query parameter, which an older
+/// server ignores; a new socket MESSAGE would be typed into the terminal by one.
+Uri _wsUri(ServerConfig server, String path, {String? ui}) {
   final base = Uri.parse(server.baseUrl);
   final scheme = base.scheme == 'https' ? 'wss' : 'ws';
   return base.replace(
     scheme: scheme,
     path: path,
-    queryParameters: {'token': server.bearerToken},
+    queryParameters: {'token': server.bearerToken, 'ui': ?ui},
   );
 }
 

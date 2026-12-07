@@ -35,6 +35,7 @@ import '../services/server_store.dart';
 import '../services/speech_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_bottom_sheet.dart';
+import '../services/ui_events.dart';
 
 /// The SharedPreferences key holding the global terminal font size, shared
 /// with `session_screen.dart`'s font-size dialog.
@@ -52,7 +53,9 @@ class SettingsScreen extends StatelessWidget {
   final ProbeFn _probe;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UiScreen(name: 'settings', child: _buildUiScreen(context));
+
+  Widget _buildUiScreen(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),

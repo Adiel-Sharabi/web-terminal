@@ -58,6 +58,7 @@ import 'session_screen.dart';
 import 'settings_screen.dart';
 import '../util/open_inbox.dart';
 import 'work_board_screen.dart';
+import '../services/ui_events.dart';
 
 // #180 — `favoriteToggleAllowed` and the toggle itself moved to
 // `services/favorite_toggle.dart` when the session's own meta bar became a SECOND
@@ -577,7 +578,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UiScreen(name: 'sessions', fallback: true, child: _buildUiScreen(context));
+
+  Widget _buildUiScreen(BuildContext context) {
     return StreamBuilder<List<ServerConfig>>(
       stream: AppConfig.serversStream,
       initialData: AppConfig.servers,

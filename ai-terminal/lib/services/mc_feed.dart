@@ -566,7 +566,7 @@ class McFeed extends ChangeNotifier {
         continue;
       }
       try {
-        out.add((s, await client(sv).promptSession(s.id, text)));
+        out.add((s, await client(sv).promptSession(s.id, text, card: 'tell')));
       } on ApiException catch (e) {
         out.add((s, McPromptResult(error: e.message)));
       } catch (e) {

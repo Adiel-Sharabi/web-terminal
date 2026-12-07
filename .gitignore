@@ -96,6 +96,7 @@ device-ops.test.jsonl
 handoff-skips.test.jsonl*
 session-cost.test.jsonl*
 device-views.test.jsonl*
+ui-events.test.jsonl*
 # #612 - the operations recorders' test redirects
 delivery.test.jsonl*
 health.test.jsonl*

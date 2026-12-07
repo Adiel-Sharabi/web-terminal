@@ -31,6 +31,7 @@ import 'dart:async';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
+import 'ui_events.dart';
 
 /// Runs [body] with a `send` that writes keys into [session]'s PTY. Completes with
 /// false when the session could not be reached and attached in time (nothing was
@@ -53,7 +54,9 @@ Future<bool> runWithSessionInput(
   Duration linger = const Duration(milliseconds: 600),
 }) async {
   // No cols/rows: this socket never votes on the PTY's size (#146).
-  final conn = TerminalConnection(session.server, session.id, socketFactory: socketFactory);
+  // #608: every write through here is a card or a list acting on a session it does not show.
+  final conn = TerminalConnection(session.server, session.id,
+      socketFactory: socketFactory, ui: UiEvents.instance.headerValue(card: UiEvents.answeringCard ?? 'reply'));
   try {
     // Subscribe before anything can arrive: the first connect is asynchronous. The
     // first output IS the scrollback replay, sent only after the worker attach.

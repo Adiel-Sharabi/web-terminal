@@ -13,6 +13,7 @@ import 'package:ai_terminal/screens/mission_control/home_view.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/session_selection.dart';
+import 'package:ai_terminal/services/ui_events.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -570,6 +571,21 @@ void main() {
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(_k('mc-home-list'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#608 crossing the wide/narrow breakpoint keeps the open sub-page as the screen', (tester) async {
+      await pump(tester);
+      await tester.tap(_k('mc-home-mission-open-e-ask'));
+      await tester.pumpAndSettle();
+      expect(UiEvents.instance.current, 'mc-effort');
+      for (final width in [600.0, 1400.0]) {
+        tester.view.physicalSize = Size(width, 2400);
+        await tester.pumpAndSettle();
+        expect(_k(width < 900 ? 'mc-home-narrow' : 'mc-home-wide'), findsOneWidget);
+        expect(_k('mc-effort-page'), findsOneWidget);
+        expect(UiEvents.instance.current, 'mc-effort', reason: 'at $width px');
+      }
       await tester.pumpWidget(const SizedBox());
     });
   });
