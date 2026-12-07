@@ -141,6 +141,27 @@ test.describe('handoffCandidate (#340)', () => {
     expect(judge(r).suggest).toBe(true);
   });
 
+  test('an automatic successor is not handed off again until it has GROWN since it started', () => {
+    const born = { autoSuccessor: { startTokens: null } };
+    // Its start size is the first reading above zero, and is never moved after that.
+    expect(H.noteStartSize(born, 0)).toBe(born);
+    expect(H.noteStartSize(born, null)).toBe(born);
+    const e = H.noteStartSize(born, 105_000);
+    expect(e.autoSuccessor.startTokens).toBe(105_000);
+    expect(H.noteStartSize(e, 300_000)).toBe(e);
+    // A session that is not an automatic successor records nothing.
+    const plain = { pinned: [] };
+    expect(H.noteStartSize(plain, 105_000)).toBe(plain);
+    const grown = H.SUCCESSOR_MIN_GROWTH_TOKENS;
+    expect(H.autoBlock(e, cfg, { now: T, ctxTokens: 105_000 + grown - 1 })).toBe('not-grown');
+    expect(H.autoBlock(e, cfg, { now: T, ctxTokens: 105_000 + grown })).toBeNull();
+    expect(H.autoBlock(plain, cfg, { now: T, ctxTokens: 105_000 })).toBeNull();
+    // Never held past the budget's own hand-off point, however high it started.
+    const late = H.noteStartSize(born, 340_000);
+    expect(H.autoBlock(late, cfg, { now: T, ctxTokens: 340_000, handoffAt: 300_000 })).toBeNull();
+    expect(H.autoBlock(e, cfg, { now: T, ctxTokens: 120_000, handoffAt: 300_000 })).toBe('not-grown');
+  });
+
   test('config: thresholds are live values; a bad one falls back to the default', () => {
     expect(H.handoffConfig({ ctxThreshold: 700_000, idleMin: 5 })).toMatchObject({ ctxThreshold: 700_000, idleMin: 5, enabled: true });
     // #393 - no ctxThreshold default: unset (or bad) leaves it to the session's budget.

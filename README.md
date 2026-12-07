@@ -238,7 +238,9 @@ written outside the session's folder, so a session that asks before writing file
 **It also happens on its own.** About once a minute the server hands off, one at a time, any
 session the board would offer it for, with no press. The successor is named like the old
 session with a number after it, `name (2)`. A **Cancel** or **Dismiss**, or an attempt that ended
-kept or failed, stops it trying that session again until you type into it. Every start and every
+kept or failed, stops it trying that session again until you type into it. A successor the server
+started is not handed off on its own again until its context has grown 50k past what it started
+with. Every start and every
 outcome (closed, kept, failed, cancelled) is appended to `handoffs/handoff-log.jsonl`, with who
 started it, the context size, the verdict and the successor, so the automatic hand-offs can be
 judged afterwards. The briefs are kept for a week.
@@ -608,7 +610,9 @@ setting says, not at the model's window: at 400k it compacts at about 367k, whic
 1M window. The server reads that setting from `~/.claude/settings.json` (a change applies within
 seconds, no restart) and publishes each session's **context budget** on its metrics: warn at
 250k at 400k (5/6 of the hand-off point), hand off at 75% of the window (300k; never above 500k), compact at the window minus 33k.
-With the setting unset, the model's window is the limit. The companion colours the ctx figure on
+With the setting unset, the model's window is the limit. The size compared is never above the token
+count of the session's last request (Claude computes its percentage against the auto-compact
+window, not the model's). The companion colours the ctx figure on
 the session card and the meta bar against it: green, amber from the warn point, red from the
 hand-off point. It also shows how many times the conversation has compacted (`↻3`), counted
 from the transcript. An older server publishes no budget and the colour keeps its old % rule.

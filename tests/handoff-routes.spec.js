@@ -239,7 +239,45 @@ test.describe('#340 hand-off — server', () => {
       // ...and let the cache (LIVE_CONFIG_TTL, 5s) expire before the next test.
       await new Promise((r) => setTimeout(r, 6000));
     }
-  });  test('a plain shell has no hand-off at all', async () => {
+  });  test('an automatic successor is not handed off again on the size it started with', async () => {
+    const cfgFile = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'config.test.json');
+    const before = fs.existsSync(cfgFile) ? fs.readFileSync(cfgFile, 'utf8') : null;
+    const base = before ? JSON.parse(before) : {};
+    fs.writeFileSync(cfgFile, JSON.stringify({ ...base, handoff: { idleMin: 0.001, autoEveryMs: 300, ctxThreshold: 100_000 } }, null, 2));
+    const name = `handoff-loop-${Date.now()}`; made.push(name);
+    const conv = crypto.randomUUID();
+    const size = async (tokens) => expect((await ctx.post('/api/claude-status', { data: { session_id: conv,
+      context_window: { context_window_size: 1_000_000, used_percentage: 80, total_input_tokens: tokens } } })).status()).toBe(200);
+    try {
+      const id = await bigIdleSession(ctx, name);
+      await until(async () => (await rowOf(ctx, id))?.handoff?.run?.state === 'wrapping', 'an automatic start', 20000);
+      writeBrief(id);
+      expect((await agentPost(id, 'handoff-report', { canClose: true, why: 'all pushed' })).status).toBe(200);
+      const succ = await until(async () => (await rows(ctx)).find((s) => s.name === `${name} (2)`), 'the successor');
+      await until(async () => (await rowOf(ctx, id))?.handoff?.run?.state === 'verifying', 'the successor prompt');
+      await until(async () => (await rowOf(ctx, succ.id))?.agentReady === true, 'the successor to be ready');
+      expect(await hook(succ.id, 'UserPromptSubmit', { session_id: conv, prompt: 'read the brief' })).toBe(200);
+      await until(async () => !(await rowOf(ctx, id)), 'the old session to close');
+      // It starts already over the threshold, and its reading lands only AFTER its last hook:
+      // the board offers a hand-off, the server does not start one.
+      expect(await hook(succ.id, 'Stop', { session_id: conv })).toBe(200);
+      await size(105_000);
+      expect((await agentPost(succ.id, 'report', { items: [{ ref: '#1', title: 'x', state: 'in-progress' }], wait: { on: 'external', what: 'PR review' } })).status).toBe(200);
+      await until(async () => (await rowOf(ctx, succ.id))?.handoff?.suggest === true, 'the offer', 20000);
+      await new Promise((r) => setTimeout(r, 8000));
+      expect((await rowOf(ctx, succ.id)).handoff).toMatchObject({ suggest: true, run: null });
+      // Grown since it started: the same session, same config, is now handed off.
+      await size(160_000);
+      const run = await until(async () => (await rowOf(ctx, succ.id))?.handoff?.run, 'a start once it has grown', 20000);
+      expect(run).toMatchObject({ state: 'wrapping', trigger: 'auto' });
+      expect((await ctx.delete(`/api/sessions/${succ.id}/handoff`)).status()).toBe(200);
+    } finally {
+      fs.writeFileSync(cfgFile, before === null ? '{}' : before);
+      await new Promise((r) => setTimeout(r, 6000));
+    }
+  });
+
+  test('a plain shell has no hand-off at all', async () => {
     const name = `handoff-shell-${Date.now()}`; made.push(name);
     const r = await ctx.post('/api/sessions', { data: { name } });
     const id = (await r.json()).id;
