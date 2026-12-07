@@ -159,8 +159,9 @@ test.describe('#467 wait resolvers', () => {
   test('"its state changed" needs a baseline: the first answer is pending, a different later one resolves', () => {
     const wi = { kind: 'workitem', ref: 'o/r#5' };
     const first = WT.fromLookup('gh-issue', { state: 'OPEN' }, { target: wi });
-    expect(first).toEqual({ state: 'pending', fact: '', sig: 'OPEN' });
-    expect(WT.fromLookup('gh-issue', { state: 'OPEN' }, { target: wi, baseline: 'OPEN' }).state).toBe('pending');
+    // #609 - and says so: a reader with no baseline must not take it as "not happened".
+    expect(first).toEqual({ state: 'pending', fact: '', sig: 'OPEN', noBaseline: true });
+    expect(WT.fromLookup('gh-issue', { state: 'OPEN' }, { target: wi, baseline: 'OPEN' })).toEqual({ state: 'pending', fact: '', sig: 'OPEN' });
     expect(WT.fromLookup('gh-issue', { state: 'CLOSED' }, { target: wi, baseline: 'OPEN' })).toMatchObject({ state: 'resolved', fact: 'o/r#5 is now closed' });
     const adoWi = { kind: 'workitem', ref: 'ado:9' };
     expect(WT.fromLookup('ado-wi', { fields: { 'System.State': 'Committed' } }, { target: adoWi, baseline: 'In Progress' }).fact).toBe('ado:9 is now Committed');

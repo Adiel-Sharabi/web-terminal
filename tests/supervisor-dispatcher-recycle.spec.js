@@ -136,7 +136,16 @@ test.describe.serial('#525 the dispatcher is replaced by a fresh one between cas
   });
 
   test('the next case is handed to the fresh dispatcher, once', async () => {
-    await turn(fresh, { on: 'external', what: 'the next case' });
+    // #609 - a clean start (no case on its command line): its first turn's size, 90k, is what a fresh
+    // one costs, and its point is twice that. Past its configured 50k it is NOT recycled at this
+    // idle (it used to be, at every first idle, ~50 times a day).
+    await turn(fresh, { on: 'external', what: 'the next case' }, 9);
+    const settings = () => JSON.parse(fs.readFileSync(path.join(dir, 'handoffs', 'supervisor-settings.json'), 'utf8'));
+    await until(async () => (settings().dispatcherStartCtx || {}).id === fresh, 'its start size recorded');
+    expect(settings().dispatcherStartCtx).toEqual({ id: fresh, tokens: 90000 });
+    await sleep(3000); // many supervisor scans
+    expect(await rowOf(fresh)).toBeTruthy();
+    expect(supLog().filter((e) => e.event === 'dispatcher-recycle' && e.id === fresh)).toHaveLength(0);
     const W2 = await stuckWorker('w525b');
     const c2 = (await openCase(W2)).id;
     await until(async () => (await state()).cases.find((x) => x.id === c2).deliveredAt, 'the case handed to it');

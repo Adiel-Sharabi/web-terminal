@@ -66,7 +66,9 @@ test.describe.serial('#498 supervisor cards explain themselves, offer more, and 
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt498-'));
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
       serverName: 'alpha', publicUrl: url, cluster: [{ name: 'alpha', url }], leases: { authority: 'alpha' },
-      checkIn: { typingQuietMin: 0.01 }, supervisor: {},
+      // This fake agent fires no hook for a typed prompt, so no turn ever starts: #609's
+      // in-flight window is shrunk like the typing quiet period.
+      checkIn: { typingQuietMin: 0.01, deliverMs: 1000 }, supervisor: {},
     }));
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [tok]: { label: 'cards-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
     fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), '{}');
@@ -96,7 +98,7 @@ test.describe.serial('#498 supervisor cards explain themselves, offer more, and 
   });
 
   test('Edit, then send: the owner\'s own text is typed through the gated prompt, and closes the card', async () => {
-    await sleep(1500); // the wake above was input: the typing quiet period
+    await sleep(1500); // past the wake above: its in-flight window and quiet period
     const cid = await cardFor(W);
     expect((await decide(cid, { decision: 'send', text: 'a\nb' })).status()).toBe(400); // the gated prompt's own rule
     const r = await decide(cid, { decision: 'send', text: 'hold the merge until I look at it' });

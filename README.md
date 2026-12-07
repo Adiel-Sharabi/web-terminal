@@ -1017,6 +1017,11 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   file and copies the others' through the cluster, so any machine answers; nothing is ever sent to a model and
   no prompt text is stored. `node scripts/usage-report.js --days 7`, `GET /api/usage/report`, and
   [docs/USAGE-LEDGER.md](docs/USAGE-LEDGER.md).
+- **Operations recorders (#612):** each machine also keeps what the weekly retrospective needs and nothing
+  recorded before: every test run (duration, failing and slowest specs), lease waits and holds (on the lease
+  authority), input the server could not deliver or confirm, a start line per server start and an hourly
+  health sample (version, restarts, error lines, free memory and disk), and review findings per change
+  (`node scripts/review-log.js`). Counts, names and times only: [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md).
 - **How I work (#611):** the same report ends with a week-by-week picture of the owner - prompts typed against
   automated ones, how long sessions waited and how fast they were answered, which device was used, card answers,
   wake-ups, hand-offs against compactions, Opus share - and what each work item took (time to done, sessions, units,
@@ -1039,6 +1044,7 @@ Full list: **[docs/FEATURES.md](docs/FEATURES.md)**.
 | **[docs/COMPANION.md](docs/COMPANION.md)** | The Android + Windows companion app |
 | **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** | Known symptoms and dev tooling |
 | **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | How the three-process design works |
+| **[docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md)** | The weekly retrospective: the operations recorders (test runs, leases, delivery, health, reviews) and the report |
 | **[docs/USAGE-LEDGER.md](docs/USAGE-LEDGER.md)** | The fleet usage ledger: what is recorded, replication, work versus private, the report, quality by context, size |
 | **[docs/mission-control.md](docs/mission-control.md)** | Mission Control's wire contract: work-item details, projects and areas, stage, subjects and runs, Answer now and My to-do, Ask, Start work, questions with context, lines of work |
 | **[AGENTS.md](AGENTS.md)** | Point an AI agent at this repo and it can install and operate it |
