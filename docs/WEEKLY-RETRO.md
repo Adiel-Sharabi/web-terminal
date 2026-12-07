@@ -39,6 +39,10 @@ hand-off skips (`handoffs/check-in-skips.jsonl`, `handoff-skips.jsonl`) and gate
 
 ### Test redirects
 
+A test run and a review are logged on every machine that runs this version, so a machine with no such file while
+its health log runs counts as zero (#629), as delivery does; the lease log lives on the authority alone, so no file
+there stays "not recorded".
+
 Under the suite, `WT_DELIVERY_LOG_FILE`, `WT_HEALTH_LOG_FILE` and `WT_LEASE_LOG_FILE` point to
 `*.test.jsonl` files in the checkout. `tests/usage-ops.spec.js` pins the line shapes and each writer.
 
@@ -79,7 +83,28 @@ once. Only a week that is over can be built from the route.
 **Last week's proposals** are saved with the number they were meant to move; the next report prints that number
 then and now.
 
+**Stuck work items (#629)** are the items first reported over 7 days ago, touched in the last 14, whose dashboard
+state is still planning, in progress or blocked. Each one's title and state are then read from its tracker through
+the one tracker client (`lib/tracker-meta.js`, the same as Mission Control's): an item its tracker calls closed,
+merged, committed, ready for test or not reproducible leaves the list and is counted as "closed in the tracker, never
+reported". The first check found 29 of 56 "in progress" items in that state. Titles appear on the page only; the
+model never sees them.
+
 **Not measured:** which tool outputs fill the context.
+
+## Step 3: the owner's page (#629)
+
+`lib/retro-artifact.js` turns a saved week into one short page with charts: five weeks of units by model family
+and by kind of token (re-reading, writing and output), the problems with their fixes and verdicts, the stuck items
+grouped by what they wait on, and what is not recorded yet. It computes no figure of its own: the series come from
+`buildReport` and `weekValues`. An optional notes file, `logs/retro/notes-<Monday>.json` (never in the repo), holds
+what a person or a review wrote about the week; without it the page says what the saved week says.
+
+`node scripts/retro-artifact.js [--week <Monday>] [--publish]` writes `logs/retro/artifact/index.html`. The artifact
+tools exist only in an interactive Claude session, not in `claude -p`, so `--publish` writes a short brief beside
+the page, starts a Haiku session on this server through its API to publish it, waits for the version it records,
+and closes that session. With `"retro": { "artifact": { "slug": "<the artifact's slug>" } }` the server runs it after
+every build, detached, logging to `logs/retro/artifact/publish.log`.
 
 ### Metrics
 

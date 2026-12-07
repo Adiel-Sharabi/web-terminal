@@ -1040,7 +1040,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   last week's moved their numbers, and a preview of the week ahead (weekly limit, sessions waiting for you, open
   and stuck work). Read it at `/usage/retro`; the phone gets a notification. Scripts compute every number; a
   Sonnet call writes only the judgement. Off until `config.json` has `retro.enabled`:
-  [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md).
+  [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md). Stuck work items are named, with their title and state read from
+  their tracker (#629). With `retro.artifact.slug` set, a short visual version with charts is also published to
+  your private claude.ai artifact after each build; `node scripts/retro-artifact.js --publish` refreshes it on demand.
 
 **Companion app** — a native Android + Windows client with the chat lens and push that
 works while the app is closed.
