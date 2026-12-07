@@ -271,3 +271,38 @@ On 2026-11-03 every Office/XPS/office-tests link answered 401 on one day: all pe
 - **A failed call between servers leaves a line (#429).** On 2026-11-05 one heartbeat through Home came back `503` after about 5 s and neither Home's nor Office's log said why: `forward()` dropped the `callPeer` error. Now the calling server logs every failed forward, holder-ended notice and liveness read: the call, the lease (id8), resource or session, the peer, `unreachable (<error>)` (timeout, refused, reset, DNS), a `5xx` (with its `error` text), or an answer that is not JSON (a proxy's page, a branch without the routes), and the elapsed ms. A `4xx` with a JSON error (`404` ended lease, `403` not the holder, `409`, `400`) is the authority ANSWERING - normal traffic its caller sees - and is never logged; the liveness read is the exception (any answer without a session list means nobody could be judged). No token, no body; caller and peer text pass through the spawner-label sanitiser. At most one line per (peer, call, outcome) per minute; the next line counts the ones held back. The authority also logs a 5xx it answers to a FORWARDED call (`x-wt-lease-hop`). Status codes and bodies to the caller are unchanged. Pinned in `tests/lease-broker.spec.js` (#429 block).
 - **An unreadable lease table refuses every call** (like #264's config rule): an empty table would grant every held resource again and make every peer clean up its holders on the next reconcile. Same for an invalid `leases.resources` registry - a typo must not turn `neverLease` off.
 - Verified end to end by `tests/lease-routes.spec.js`: two isolated servers (authority + peer), one grant + one queued across them, holder session killed -> waiter granted, ghost holder released by one sweep, recorded pid killed and an unrelated one alive, authority stopped -> `503` and the holder's process untouched, authority restarted -> lease still held.
+
+## Usage freeze (2026-12-07)
+
+**Incident.** On ShoshanaNew, 2026-12-07, a detached pre-PR review script started about 189 `claude -p` Opus
+calls between 14:46 and 15:26. The usage monitor then ran every 30 min and alerted at 15:35, after the burst
+had ended. The burner was not a web-terminal session, so a restart hold alone would not have stopped it. The
+owner's rule: pause first, then tell.
+
+**Design.** The freeze is one file, `~/.claude/usage-freeze.json`; its contract is in claude-memory
+`docs/global-reference.md`. The monitor writes it even when web-terminal is down. The am8 review script and
+the bug-hunter check it. This server and the worker read it fresh at every decision. The server keeps only
+the list of sessions it told, keyed on the file's `since` (`usage-freeze-state.json`), so a hot reload does
+not tell them again. The freeze stayed a sibling of the restart hold, not a kind of hold: the hold's rules
+(yes/no/later answers, `restarted()` clearing, the "back" notice) are the opposite of a freeze, which waits for
+no answer and is never cleared by a restart. Shared pieces are reused: `maintDeliver` (the "lifted" notice)
+and `typePrompt` with its draft backstop. The tell rule is the hold's `promptBlock` with one difference (a working
+agent may be told) plus capped, API-error cut and agent-gone rows.
+
+**Gate review (2026-12-07), what it changed:** the monitor counts only what is spent after a resume (before, the
+burst that froze the machine was still in the window and froze it again a minute after every resume); a hand-off
+already running holds its successor while frozen; the check-in scan re-reads the freeze before its model
+pre-check and before typing; an idle session is told to start nothing ("finish your step" read as "continue"),
+and only sessions told mid-turn get "carry on" at the resume; an unconfirmed report re-types the notice only when
+it can be about it (not after its delivery hook, not older than it); the freeze file is written whole and linked
+into place; a failed wt-freeze call reaches ntfy only as fixed words. Not pinned by a test: the check-in and
+automatic hand-off scans' one-line freeze returns, and the running hand-off's hold (no rig drives a hand-off to
+its spawning step under a freeze).
+
+**Thresholds, measured on ShoshanaNew** (7 days, 1,106 ten-minute windows, 5-min steps): p50 0.9M, p90 3.6M,
+p99 9.8M weighted units. The highest normal interactive window was 8.5M. Only two episodes went over 10M:
+today's burst (peak 23.7M) and 2026-12-01 19:51-21:16 (peak 20.2M), both `headless`. Replaying today
+against the defaults: the fast window (10 min, over 10M) fires at 15:15, the 30-min window (over 25M) at
+15:20. The owner set the monitor to run every minute (#620); replayed minute by minute, the first freeze comes at 15:15 (fast window 10.7M), 20 minutes before the old alert at 15:35. A lower
+`maxFastM` would freeze earlier (7.6M at 15:00), but it would also freeze ordinary headless review runs
+(8-9.6M on Dec 2-4). A run every minute cannot re-read the day: the scan is incremental, with per-file offsets and today's deduped rows in `~/.claude/usage-monitor-cache.json`. Measured on ShoshanaNew (5,247 transcripts): a cold run takes 1.1-1.4 s and reads 335 MB; a warm run takes about 0.2 s wall-clock and reads about 10 KB. Walking and stat-ing the tree costs about 150 ms of that. The day total matches the old full scan (127.1M).
