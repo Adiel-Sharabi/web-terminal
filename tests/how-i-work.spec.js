@@ -146,6 +146,15 @@ test.describe('the logs of one machine, per week', () => {
     expect(wk.mergeItem(prev, next)).toEqual({ item: 'me/app#1', first: prev.first, done: prev.done, lastDay: '2026-11-20', sessions: ['wt-0', 'wt-1'] });
   });
 
+  test('only a reference is an item key - free text never becomes a record; every session of a busy item is kept', () => {
+    const line = (key, sessionId) => ({ at: '2026-11-24T08:00:00Z', key, event: 'reported', state: 'planning', sessionId });
+    const lines = [line('#lost-secret-words', 'wt-1'), ...Array.from({ length: 45 }, (_, i) => line('ado:123', `wt-${i}`))];
+    const { items } = wk.rollupLogs({ workItems: { state: 'ok', from: null, lines } });
+    expect(items.map((i) => i.item)).toEqual(['ado:123']);
+    expect(items[0].sessions).toHaveLength(45);
+    expect(wk.mergeItem(items[0], { ...items[0], sessions: ['wt-new'] }).sessions).toHaveLength(46);
+  });
+
   test('a source address is a phone, a tablet or a desktop from the tailnet and the config', () => {
     expect(wk.deviceKinds([PHONE, TABLET, DESK, 'local', '203.0.113.99'], TAILNET, { 'my-tablet': 'tablet' })).toEqual({
       [PHONE]: { k: 'phone' }, [TABLET]: { k: 'tablet', set: true }, [DESK]: { k: 'desktop' }, local: { k: 'desktop' },
@@ -156,7 +165,7 @@ test.describe('the logs of one machine, per week', () => {
 });
 
 test.describe('a collection pass writes them', () => {
-  function rig({ files, tailnet = TAILNET, state, claudeDir = null } = {}) {
+  function rig({ files, tailnet = TAILNET, state, claudeDir = null, log, tailnetDevices } = {}) {
     const dir = mk('wt-how-svc-');
     if (state) fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state));
     let clock = Date.parse('2026-12-02T12:00:00Z');
@@ -169,7 +178,7 @@ test.describe('a collection pass writes them', () => {
       agentSessions: createAgentSessionMap({ load: () => [], append: () => {} }),
       getConfig: () => null, defaultRoots: () => [], readConfig: () => ({ deviceClasses: { 'my-tablet': 'tablet' } }),
       getPeers: () => [], getJson: async () => ({ status: 404 }),
-      logs: files, tailnetDevices: async () => tailnet,
+      logs: files, log, tailnetDevices: tailnetDevices || (async () => tailnet),
     });
     return { svc, store, scans, dir, advance: (ms) => { clock += ms; } };
   }
@@ -190,6 +199,15 @@ test.describe('a collection pass writes them', () => {
     expect(r.store.get('Alpha|week|2026-11-30').prompts).toEqual({ [DESK]: 2 });
     fs.appendFileSync(files.deviceOps, `${JSON.stringify({ t: '2026-11-24T10:00:00Z', src: DESK })}\n`); // a closed week is written at once
     expect(await r.svc.collectOnce()).toMatchObject({ weeks: 1 });
+  });
+
+  test('a machine without tailscale says so once, not on every pass', async () => {
+    const lines = [];
+    const { files } = logSet({ deviceOps: ROWS.deviceOps });
+    const r = rig({ files, log: (m) => lines.push(m), tailnetDevices: async () => { throw new Error('no tailscale'); } });
+    await r.svc.collectOnce();
+    await r.svc.collectOnce();
+    expect(lines.filter((l) => l.includes('tailnet'))).toHaveLength(1);
   });
 
   test('a device the tailnet no longer lists keeps the kind already recorded', async () => {
@@ -261,12 +279,15 @@ test.describe('the How I work section', () => {
     const work = buildReport(recs, { now: NOW, days: 14, scope: 'work' });
     expect(work.howIWork.weeks[0].humanPrompts).toBe(5);
     expect(work.howIWork.logsMissing).toEqual(['Beta']);
+    // an item no session can class is left out of --work, and said so
+    expect(work.howIWork.workItems.unclassed).toBe(1);
+    expect(renderText(work)).toContain('1 more could not be classed');
     expect(buildReport(recs, { now: NOW, days: 14, machine: 'alpha' }).howIWork.weeks[0]).toMatchObject({ humanPrompts: 4, opened: 5 });
   });
 
   test('a work item: its sessions\' units shared between the items they reported, start to done, how often the owner was asked', () => {
     const items = buildReport(fixture(), { now: NOW, days: 14 }).howIWork.workItems;
-    expect(items).toMatchObject({ worked: 3, done: 2, noSessions: 1, medianStartToDoneH: 24, medianUnitsM: 7 });
+    expect(items).toMatchObject({ worked: 3, done: 2, noSessions: 1, unclassed: 0, medianStartToDoneH: 24, medianUnitsM: 7 });
     expect(items.list).toEqual([
       { item: 'me/app#1', started: '2026-11-23', startToDoneH: 24, sessions: 2, unitsM: 7, asked: 2, waited: 2.5 },
       { item: 'me/app#2', started: '2026-11-24', startToDoneH: null, sessions: 1, unitsM: 3, asked: 2, waited: 1.5 },
