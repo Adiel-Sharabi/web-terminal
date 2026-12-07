@@ -31,6 +31,15 @@ function candidate() {
 const judge = (row, over = {}) => H.handoffCandidate(row, { now: T, cfg, supported: true, ...over });
 
 test.describe('handoffCandidate (#340)', () => {
+  // 26095: a fresh successor (84,642 tokens = 21% of the 400k budget, window 1M) read as 210k and
+  // handed off again every ten idle minutes, 60 times, against a 200k ctxThreshold.
+  test('a fresh session is small, not 210k, when percent is of a smaller budget than the window', () => {
+    const r = candidate();
+    r.metrics = { ctx: 21, ctxWindow: 1_000_000, ctxTokens: 84_642, budget: BUDGET };
+    const j = judge(r, { cfg: H.handoffConfig({ ctxThreshold: 200_000 }) });
+    expect(j).toMatchObject({ suggest: false, why: 'small', ctxTokens: 84_642 });
+  });
+
   test('the perfect candidate is suggested, with its occupancy', () => {
     expect(judge(candidate())).toEqual({ suggest: true, why: null, ctxTokens: 320_000, run: null });
   });
@@ -124,6 +133,7 @@ test.describe('handoffCandidate (#340)', () => {
 
   test('occupancy is percent x window, never the cumulative ctxTokens', () => {
     expect(H.occupancy({ ctx: 50, ctxWindow: 1_000_000, ctxTokens: 9_999_999 })).toBe(500_000);
+    expect(H.occupancy({ ctx: 21, ctxWindow: 1_000_000, ctxTokens: 84_642 })).toBe(84_642);
     expect(H.occupancy({ ctx: 50 })).toBeNull();
     // Exactly the threshold qualifies.
     const r = candidate();
