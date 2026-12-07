@@ -2,6 +2,9 @@ const { defineConfig } = require('@playwright/test');
 const crypto = require('crypto');
 const path = require('path');
 
+// #616 - at module scope on purpose: every worker re-loads this file, and each one needs it.
+require('./tests/no-pooled-sockets');
+
 // Issue #18: test-run-scoped handshake token shared by server.js and the
 // pty-worker it spawns (WT_SPAWN_WORKER=1). Unique per run so parallel/
 // previous-run stragglers can't accidentally authenticate.
