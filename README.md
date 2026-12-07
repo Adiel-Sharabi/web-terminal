@@ -248,11 +248,12 @@ context budget; `idleMin`, default 10; `staleSelfMin`, default 30: a reported "w
 `enabled: false` for neither), read live. Claude only: another agent is offered nothing.
 
 **Before Claude's idle compaction (#610).** Claude compacts a conversation of 200k tokens or more
-on its own once it has been idle 55 minutes (before its one-hour prompt cache expires), whatever
+on its own once it has been idle 54-55 minutes (before its one-hour prompt cache expires), whatever
 it was waiting on: 62% of the fleet's compactions in Nov 26-Dec 7. So from 15 minutes before
-that point (`preCompactLeadMin`, default 15) such a session is handed off even while it waits on
-its own background job or reported no boundary, at that 200k bar. A wait on you, an open menu or a
-usage cap still holds it, and the wrap-up still keeps a session whose running job would be lost.
+that point (`preCompactLeadMin`, default 15; 0 turns it off) such a session is handed off at that
+200k bar even while it waits on its own background command or Monitor, or reported no boundary.
+A wait on you, an open menu, a usage cap, or a live child session, subagent, wake-up or cron job
+still holds it, and the wrap-up still keeps a session whose running job would be lost.
 The log line says `beforeCompaction: true`.
 
 **Check-in on an idle session (#443, #458, #461)** — a session that said it would resume on its own
