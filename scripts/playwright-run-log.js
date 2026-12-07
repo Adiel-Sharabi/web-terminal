@@ -24,13 +24,17 @@ class RunLogReporter {
     try {
       const root = this.rootDir || process.cwd();
       const tests = [];
+      let ran = false;
       for (const t of (this.suite ? this.suite.allTests() : [])) {
+        if ((t.results || []).length) ran = true;
         const ms = (t.results || []).reduce((a, r) => a + (r.duration || 0), 0);
         tests.push({
           file: path.relative(root, t.location.file).split(path.sep).join('/'),
           line: t.location.line, title: t.title, outcome: t.outcome(), ms,
         });
       }
+      // `--list` also builds the reporters and calls onEnd ("passed", nothing run): not a run.
+      if (!ran) return;
       const rec = ops.testRunRecord({
         machine: os.hostname(),
         branch: process.env.GITHUB_HEAD_REF || git(['rev-parse', '--abbrev-ref', 'HEAD'], root),

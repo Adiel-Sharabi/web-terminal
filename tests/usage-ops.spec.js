@@ -63,13 +63,15 @@ test.describe('#612 operations recorders - line shapes', () => {
     expect(ops.deliveryRecord('typed-text', { id: 'x' }, T0)).toBeNull();
     const r = ops.deliveryRecord('input-dropped', { id: 's1', reason: 'over-cap', bytes: 300000, text: 'secret words' }, T0);
     expect(r).toEqual({ t: new Date(T0).toISOString(), event: 'input-dropped', id: 's1', reason: 'over-cap', bytes: 300000 });
+    // The cluster proxy's id comes from a URL: anything but a session id is not kept.
+    expect(ops.deliveryRecord('input-dropped', { id: 'hello there, words', reason: 'buffer-full' }, T0).id).toBeNull();
   });
 
   test('health: the sample carries numbers only - the monitor crash text never comes along', () => {
     const monitor = ops.monitorNumbers({
       monitorStartedAt: '2026-12-05T02:20:49.984Z',
       worker: { pid: 14996, startedAt: '2026-12-05T02:20:49.988Z', restarts: 0, totalCrashes: 0, lastCrash: null },
-      web: { pid: 17360, startedAt: '2026-12-07T08:27:29.677Z', restarts: 1, totalCrashes: 1, lastCrash: { error: 'at C:\\Users\\someone\\secret.js' } },
+      web: { pid: 17360, startedAt: '2026-12-07T08:27:29.677Z', restarts: 1, totalCrashes: 1, lastCrash: { error: 'at C:\\Users\\x\\secret.js' } },
     });
     expect(JSON.stringify(monitor)).not.toContain('secret');
     expect(monitor.web).toEqual({ pid: 17360, startedAt: '2026-12-07T08:27:29.677Z', restarts: 1, crashes: 1 });
@@ -156,6 +158,11 @@ test.describe('#612 operations recorders - writers', () => {
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatchObject({ event: 'test-run', status: 'failed', tests: 2, passed: 1, failed: 1, failing: ['tests/y.spec.js:9 breaks'], durationMs: 2000 });
       expect(lines[0].slowest).toEqual([{ file: 'tests/x.spec.js', ms: 120 }, { file: 'tests/y.spec.js', ms: 70 }]);
+      // `playwright test --list` builds the reporters too and ends "passed" with nothing run.
+      const listing = new RunLogReporter();
+      listing.onBegin({ configFile: path.join(ROOT, 'playwright.config.js') }, { allTests: () => [mk('tests/x.spec.js', 7, 'works', 'skipped', [])] });
+      listing.onEnd({ status: 'passed', startTime: new Date(T0), duration: 5 });
+      expect(linesOf(file)).toHaveLength(1);
       const broken = new RunLogReporter();
       broken.onBegin({ configFile: path.join(ROOT, 'playwright.config.js') }, { allTests: () => { throw new Error('boom'); } });
       expect(() => broken.onEnd({ status: 'passed' })).not.toThrow();
@@ -163,6 +170,23 @@ test.describe('#612 operations recorders - writers', () => {
     } finally {
       if (prev === undefined) delete process.env.WT_TEST_RUNS_FILE; else process.env.WT_TEST_RUNS_FILE = prev;
     }
+  });
+
+  test('a worktree run logs into the MAIN checkout, which outlives the worktree', () => {
+    const git = (args, cwd) => {
+      const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+      if (r.status !== 0) throw new Error(`setup failed: git ${args.join(' ')}: ${r.stderr}`); // a probe aborts on setup failure
+      return r.stdout.trim();
+    };
+    const main = path.join(dir, 'main');
+    fs.mkdirSync(main);
+    git(['init', '-q'], main);
+    git(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x'], main);
+    git(['worktree', 'add', '-q', path.join(dir, 'wt'), '-b', 'side'], main);
+    const real = (p) => fs.realpathSync.native(p).toLowerCase();
+    expect(real(path.dirname(ops.mainLogsDir(path.join(dir, 'wt'))))).toBe(real(main));
+    expect(real(path.dirname(ops.mainLogsDir(main)))).toBe(real(main));
+    expect(path.basename(ops.mainLogsDir(path.join(dir, 'wt')))).toBe('logs');
   });
 
   test('the review CLI records counts and refuses a bad argument without writing', () => {

@@ -7179,13 +7179,18 @@ async function readMachineProfile({ withOs = true } = {}) {
 // (version, commit: which version ran from when), then an hourly sample (worker pid - a
 // change is a cold restart -, monitor restarts and crashes, error lines, memory, free disk).
 // The machine numbers come from readMachineProfile, their one owner. Best effort.
+// The same path monitor.js writes (its STATUS_FILE): kept in step by hand, since sharing a
+// module with monitor.js would make every change to it a cold restart.
 const MONITOR_STATUS_FILE = process.env.WT_MONITOR_STATUS_FILE || path.join(__dirname, 'monitor-status.json');
 function readMonitorNumbers() {
   try { return usageOps.monitorNumbers(JSON.parse(fs.readFileSync(MONITOR_STATUS_FILE, 'utf8'))); } catch { return null; }
 }
-usageLog.appendRecord(HEALTH_LOG_FILE, usageOps.healthStartRecord({
-  machine: getServerName(), version: SERVER_VERSION, commit: (_getGitInfo() || {}).hash, pid: process.pid, node: process.version,
-}, Date.now()));
+/** Called once the server LISTENS: a web that exits on a taken port never served its version. */
+function logHealthStart() {
+  usageLog.appendRecord(HEALTH_LOG_FILE, usageOps.healthStartRecord({
+    machine: getServerName(), version: SERVER_VERSION, commit: (_getGitInfo() || {}).hash, pid: process.pid, node: process.version,
+  }, Date.now()));
+}
 async function sampleHealth() {
   try {
     const profile = await readMachineProfile({ withOs: true });
@@ -12651,6 +12656,7 @@ const HOST = process.env.WT_HOST || config.host || '127.0.0.1';
     // #425 - a process that exits (or crashes) leaves its viewers' `attach` lines with no `detach`;
     // this marks where one server run ended and the next began, so analysis can close them.
     usageLog.appendRecord(DEVICE_VIEWS_FILE, { t: new Date().toISOString(), event: 'start', server: getServerName() });
+    try { logHealthStart(); } catch { /* #612 - best effort */ }
     console.log(`Web Terminal running at http://${HOST}:${PORT}`);
     console.log(`Sessions: http://${HOST}:${PORT}/`);
     console.log(`Auth: ${_USER}:***`);
