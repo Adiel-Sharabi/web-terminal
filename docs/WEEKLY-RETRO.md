@@ -44,8 +44,101 @@ Under the suite, `WT_DELIVERY_LOG_FILE`, `WT_HEALTH_LOG_FILE` and `WT_LEASE_LOG_
 
 ## Step 2: the report
 
-This step is built on #611's week records and #608's screen and answer events, once both are merged. The
-week records gain these five logs as counts. `scripts/weekly-retro.js` builds the scorecard from
-`lib/usage-*`, and a Sonnet one-shot writes the losses and the proposals. A scheduled task on one machine
-runs it every Monday morning with no window on the desktop. It publishes a private page that keeps one
-address and sends a phone notification.
+`lib/usage-retro.js` owns it: the metric table, the loss list, the model's prompt and answer, the preview and
+the page. Numbers come from `lib/usage-report.js` (the same `buildReport` the usage routes run, once per week
+for the reviewed week and the four before it) and from GitHub. The model writes a judgement and at most three
+proposed changes; it writes no number, and it is given labels and numbers only, never a title, a session name
+or a path.
+
+**Where to read it:** `/usage/retro` on the server that builds it (the latest week), `/usage/retro/<Monday>`
+for an older one. Both need a login.
+
+**When it runs:** the server builds the previous week after Monday 07:00 local time, if its file
+(`logs/retro/<Monday>.json`) is not there yet, so a machine that was off catches up. Turn it on in one
+machine's `config.json`:
+
+```json
+"retro": { "enabled": true, "model": "sonnet", "ntfy": { "topic": "<your ntfy topic>" } }
+```
+
+`model` is optional (default `sonnet`); `ntfy` is optional, and the push says only that the week is ready.
+
+**By hand:** `POST /api/usage/retro/run?week=<Monday>` (also sends the push), or
+`node scripts/weekly-retro.js [--week <Monday>] [--no-model] [--json] [--ledger <dir>] [--out <dir>]`.
+
+**Not recorded is not zero.** A figure with no data for a week says so, and is left out of the average. The
+operations figures exist only from the week each recorder first wrote a line. Lease waits come from the lease
+authority alone. Operations figures from a peer appear once it runs this version.
+
+An operations figure is averaged only over earlier weeks recorded whole (recording began no more than a day
+late) by the same machines, so a rollout week never reads as "worse".
+
+A week whose model or GitHub call failed is built again an hour later, at most three times; the push goes out
+once. Only a week that is over can be built from the route.
+
+**Last week's proposals** are saved with the number they were meant to move; the next report prints that number
+then and now.
+
+**Not measured:** which tool outputs fill the context.
+
+### Metrics
+
+Change is against the mean of the earlier weeks that have the figure; under 5% either way reads as "same".
+
+| area | id | metric | better | source |
+|---|---|---|---|---|
+| Cost | `units` | Units spent (M) | down | fleet usage ledger and week records |
+| Cost | `units_per_item` | Units per finished work item (median) (M) | down | fleet usage ledger and week records |
+| Cost | `units_per_prompt` | Units per prompt you typed (M) | down | fleet usage ledger and week records |
+| Cost | `opus_share` | Share spent on Opus (%) | down | fleet usage ledger and week records |
+| Cost | `routine_opus` | Opus in child, hand-off, review and automation sessions (M) | down | fleet usage ledger and week records |
+| Cost | `wake_units` | Re-reading after a pause over 1 h (M) | down | fleet usage ledger and week records |
+| Cost | `automation_units` | Hand-offs and automated checks (M) | down | fleet usage ledger and week records |
+| Cost | `peak_ctx` | Median peak context (k) | down | fleet usage ledger and week records |
+| Cost | `compactions` | Compactions | down | fleet usage ledger and week records |
+| Quality | `corrections` | Times you corrected Claude | down | fleet usage ledger and week records |
+| Quality | `ci_first_try` | Pull requests green on the first CI run (%) | up | GitHub, through `gh` |
+| Quality | `red_runs_pct` | Local test runs that failed (%) | down | operations recorders (step 1) |
+| Quality | `flaky` | Flaky tests seen | down | operations recorders (step 1) |
+| Quality | `review_findings` | Must and should findings per review | down | operations recorders (step 1) |
+| Quality | `reopened` | Issues reopened | down | GitHub, through `gh` |
+| Quality | `reverts` | Revert commits | down | GitHub, through `gh` |
+| Quality | `bh_first_pass` | Bug hunter first-pass yield (%) | up | fleet usage ledger and week records |
+| Speed | `items_done` | Work items finished | up | fleet usage ledger and week records |
+| Speed | `hours_to_done` | Hours from start to done (median) (h) | down | fleet usage ledger and week records |
+| Speed | `pr_merge_h` | Hours from pull request to merge (median) (h) | down | GitHub, through `gh` |
+| Speed | `ci_median_min` | CI wall time per commit (median) (min) | down | GitHub, through `gh` |
+| Speed | `ci_failed_h` | Hours of failed CI runs (h) | down | GitHub, through `gh` |
+| Speed | `test_hours` | Hours of local test runs (h) | down | operations recorders (step 1) |
+| Speed | `red_test_h` | Hours of failed test runs (h) | down | operations recorders (step 1) |
+| Speed | `lease_wait_h` | Hours queued for a shared resource (h) | down | operations recorders (step 1) |
+| Your time | `prompts` | Prompts you typed | down | fleet usage ledger and week records |
+| Your time | `asked` | Questions put to you | down | fleet usage ledger and week records |
+| Your time | `wait_you_h` | Session hours waiting for you (h) | down | fleet usage ledger and week records |
+| Your time | `wait_you_median` | Median wait for you (min) | down | fleet usage ledger and week records |
+| Reliability | `server_starts` | Server starts | down | operations recorders (step 1) |
+| Reliability | `server_errors` | Server error lines | down | operations recorders (step 1) |
+| Reliability | `web_crashes` | Web server crashes | down | operations recorders (step 1) |
+| Reliability | `cold_restarts` | Terminal worker restarts | down | operations recorders (step 1) |
+| Reliability | `undelivered` | Input not delivered or not confirmed | down | operations recorders (step 1) |
+| Reliability | `handoffs_failed` | Automatic hand-offs that failed | down | fleet usage ledger and week records |
+| Reliability | `min_disk` | Lowest free disk on any machine (GB) | up | operations recorders (step 1) |
+| Reliability | `min_mem` | Lowest free memory on any machine (GB) | up | operations recorders (step 1) |
+
+### Losses the model may name
+
+| id | loss | checked by |
+|---|---|---|
+| `wake` | Re-reading context after a pause over an hour | `wake_units` |
+| `routine_opus` | Opus in child, hand-off, review and automation sessions | `routine_opus` |
+| `automation` | Units spent on hand-offs and automated checks | `automation_units` |
+| `waiting` | Sessions waiting for you | `wait_you_h` |
+| `red_tests` | Failed local test runs | `red_test_h` |
+| `queue` | Queueing for a shared resource | `lease_wait_h` |
+| `failed_ci` | Failed CI runs | `ci_failed_h` |
+
+### The week records
+
+`lib/usage-week.js` rolls the five operations logs into each machine's `week` record as counts: `testRuns`,
+`leases`, `delivery`, `health`, `reviews`. A `work-item` record also carries the state last reported, so the
+preview can list the items still planning, in progress or blocked.

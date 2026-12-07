@@ -40,7 +40,7 @@ const ROOT = process.env.WT_RESET_ROOT ? path.resolve(process.env.WT_RESET_ROOT)
 // protected but never narrow it: setting WT_RESET_ROOT elsewhere does not make the real
 // checkout's store deletable.
 const PRODUCTION = new Set([CHECKOUT, ROOT].flatMap((dir) =>
-  ['api-tokens.json', 'config.json', 'cluster-tokens.json', 'push-devices.json', path.join('logs', 'work-items.jsonl'), path.join('logs', 'work-items.jsonl.1'), 'mc-tracker-cache.json'].map((f) => path.resolve(dir, f).toLowerCase())));
+  ['api-tokens.json', 'config.json', 'cluster-tokens.json', 'push-devices.json', path.join('logs', 'work-items.jsonl'), path.join('logs', 'work-items.jsonl.1'), 'mc-tracker-cache.json', path.join('logs', 'test-runs.jsonl'), path.join('logs', 'reviews.jsonl')].map((f) => path.resolve(dir, f).toLowerCase())));
 
 function reset(file, issue) {
   const abs = path.resolve(ROOT, file);
@@ -80,7 +80,7 @@ for (const v of ['WT_HANDOFF_SKIPS_FILE', 'WT_SESSION_COST_FILE', 'WT_DEVICE_VIE
   if (process.env[v]) { reset(process.env[v], '#425'); reset(`${process.env[v]}.1`, '#425'); }
 }
 // #612 - the operations recorders: a run's start line must be this run's, not the last one's.
-for (const v of ['WT_DELIVERY_LOG_FILE', 'WT_HEALTH_LOG_FILE', 'WT_LEASE_LOG_FILE']) {
+for (const v of ['WT_DELIVERY_LOG_FILE', 'WT_HEALTH_LOG_FILE', 'WT_LEASE_LOG_FILE', 'WT_TEST_RUNS_FILE', 'WT_REVIEWS_FILE']) {
   if (process.env[v]) { reset(process.env[v], '#612'); reset(`${process.env[v]}.1`, '#612'); }
 }
 // #413 - the work-item event log (and its one rotated generation).
@@ -95,7 +95,7 @@ if (process.env.WT_SESSIONS_JOURNAL_FILE) {
 }
 // #529 - the fleet usage ledger: a run starts with an empty ledger, an empty fixture tree and no remembered
 // Claude sessions. The two directories are removed only when their name ends in `.test` (never a real ledger).
-for (const d of [process.env.WT_FLEET_USAGE_DIR, process.env.WT_FLEET_USAGE_CLAUDE_DIR]) {
+for (const d of [process.env.WT_FLEET_USAGE_DIR, process.env.WT_FLEET_USAGE_CLAUDE_DIR, process.env.WT_RETRO_DIR]) {
   if (!d) continue;
   if (!path.basename(d).endsWith('.test')) { console.error(`[test-reset] REFUSED: ${path.basename(d)} is not a .test directory (#529)`); process.exitCode = 1; continue; }
   try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { console.warn(`[test-reset] could not remove ${path.basename(d)}:`, e.message); }
