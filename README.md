@@ -238,9 +238,9 @@ written outside the session's folder, so a session that asks before writing file
 **It also happens on its own.** About once a minute the server hands off, one at a time, any
 session the board would offer it for, with no press. The successor is named like the old
 session with a number after it, `name (2)`. A **Cancel** or **Dismiss**, or an attempt that ended
-kept or failed, stops it trying that session again until you type into it. A successor the server
-started is not handed off on its own again until its context has grown 50k past what it started
-with. Every start and every
+kept or failed, stops it trying that session again until you type into it. The successor of an
+automatic hand-off is not handed off on its own again until its context has grown 50k past its size
+at the end of its first turn, or has reached its budget's own hand-off point. Every start and every
 outcome (closed, kept, failed, cancelled) is appended to `handoffs/handoff-log.jsonl`, with who
 started it, the context size, the verdict and the successor, so the automatic hand-offs can be
 judged afterwards. The briefs are kept for a week.

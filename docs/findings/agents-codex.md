@@ -817,5 +817,5 @@ successor started at about 72k, crossed the line again within minutes, and was h
 
 **Rules.** `occupancy()` takes the smaller of percent x window and the token count (#607), so
 neither a window mismatch nor a running total inflates it. An automatic successor is not handed off automatically again until it has
-grown `SUCCESSOR_MIN_GROWTH_TOKENS` past its first reading (`lib/handoff.js` `autoBlock`
+grown `SUCCESSOR_MIN_GROWTH_TOKENS` past its size at the end of its first turn (`lib/handoff.js` `autoBlock`
 `not-grown`), nor ever past its budget's hand-off point; a person's press is not held to that.

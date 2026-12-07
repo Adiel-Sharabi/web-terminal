@@ -2898,8 +2898,11 @@ function foldBriefHook(id, event, body) {
   // #443 - then the check-in (delivery, and its answer at that turn's Stop), on the SAME
   // clock, after the brief: it reads this hook's turnAt, stoppedAt and reported wait.
   const folded = checkInLib.noteHook(briefLib.foldHook(prev, event, body, now), event, body, now);
-  // An automatic successor's start size, from the first reading its hooks see.
-  const next = handoffLib.noteStartSize(folded, contextBudgetLib.occupancy(getStatusMetrics(body && body.session_id)));
+  // An automatic successor's start size, read at the end of its first turn (what it read to get
+  // going is part of the start, not growth).
+  const next = event === 'Stop'
+    ? handoffLib.noteStartSize(folded, contextBudgetLib.occupancy(getStatusMetrics(body && body.session_id)))
+    : folded;
   if (next !== prev) setBriefEntry(id, next);
   const ci = next && next.checkIn;
   if (ci && Number.isFinite(ci.endedAt) && !(prev && prev.checkIn && Number.isFinite(prev.checkIn.endedAt))) {
