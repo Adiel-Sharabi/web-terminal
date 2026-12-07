@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { createUsageStore } = require('../lib/usage-store');
 const { createUsageService } = require('../lib/usage-service');
+const { HOW_REV } = require('../lib/usage-collector');
 const { createAgentSessionMap } = require('../lib/usage-agent-sessions');
 const sync = require('../lib/usage-sync');
 
@@ -61,7 +62,7 @@ test.describe('a collection pass', () => {
 
   test('#597 a session recorded before the entrypoint was read is read again once, re-classed headless when it was a script, and then left alone', async () => {
     // What an older build left: one session per class, none with the `ev` marker. The transcripts never change (sig s1).
-    const old = (cls) => ({ sig: 's1', at: Date.parse('2026-03-10T11:00:00Z'), hash: `h-${cls}`, cls });
+    const old = (cls) => ({ sig: 's1', at: Date.parse('2026-03-10T11:00:00Z'), hash: `h-${cls}`, cls, hv: HOW_REV }); // already read for #611: this is about `ev` alone
     const state = { v: 1, sessions: { script: old('interactive'), term: old('interactive'), review: old('pr-review'), succ: old('handoff') }, projectCache: {}, bh: {}, inventoryAt: Date.parse('2026-03-10T11:00:00Z'), inventoryHash: '' };
     const launched = { script: 'sdk-cli', term: 'cli', succ: 'sdk-cli' };
     const asked = [];
