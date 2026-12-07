@@ -281,6 +281,7 @@ test.describe("before the idle compaction of Claude (#610)", () => {
 
   test('the wrap-up says a running command stops with the session and how to go on', () => {
     expect(H.wrapUpPrompt({ briefFile: 'b.md', scriptPath: 's.js' })).toMatch(/background command or monitor still running stops when this session closes: say in the brief how to start it again/);
+    expect(H.wrapUpPrompt({ briefFile: 'b.md', scriptPath: 's.js' })).toMatch(/subagent, child session, wake-up or cron job still running is lost or orphaned when this session closes: canClose false/);
   });
 });
 
