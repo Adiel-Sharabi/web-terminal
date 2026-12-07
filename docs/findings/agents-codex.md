@@ -808,6 +808,34 @@ is still open; the server-side half is the gated prompt's `agent-gone` refusal.
 Pinned by `tests/supervisor-phase5.spec.js` (each gate mutated alone) and
 `tests/supervisor-replace-e2e.spec.js` (the process snapshot is a WT_TEST lever there).
 
+## Context occupancy is the last request's tokens, never percent x window (2026-12-07)
+
+**Measured, claude 2.1.337** (`scripts/rig/probe-statusline-ctx.js`, sonnet, real agent):
+
+| `autoCompactWindow` | `context_window_size` | `total_input_tokens` | `used_percentage` |
+|---|---|---|---|
+| 400000 | 1000000 | 38940 | 10 |
+| 200000 | 1000000 | 38940 | 19 |
+
+- `used_percentage` is against the **auto-compact window**; `context_window_size` stays the
+  model's. A stored mirror of 181 live readings on one machine: all matched 400k, none 1M.
+- `total_input_tokens` equals `current_usage` input + cache creation + cache read, exactly: the
+  last request, not a running total. Checked against transcripts too.
+- Right after `/compact`: `used_percentage`, `total_input_tokens` and every `current_usage` count
+  are 0. Before the first request: `used_percentage` null, `current_usage` null, total 0.
+- A user `PreCompact` hook can block `/compact`; the probe leaves user settings out.
+
+**What it cost.** `occupancy()` returned `ctx% x ctxWindow`, 2.5x too big. A machine with
+`handoff.ctxThreshold` 200000 handed off sessions holding 92-105k, logged as 220-260k; each
+successor started at about 72k, crossed the line again within minutes, and was handed off again.
+
+**Rules.** `occupancy()` takes the smaller of percent x window and the token count (#607), so
+neither a window mismatch nor a running total inflates it. An automatic successor is not handed off automatically again until it has
+grown `SUCCESSOR_MIN_GROWTH_TOKENS` past its size at the end of its first turn (`lib/handoff.js` `autoBlock`
+`not-grown`), nor ever past its budget's hand-off point; a person's press is not held to that.
+A successor held this way that reaches the idle-compaction size (#610, below) is compacted, not
+handed off.
+
 ## Claude compacts an idle session before its cache expires; the hand-off goes first (#610)
 
 Measured Nov 26-Dec 7 on Home, Office and ShoshanaNew (claude 2.1.325-2.1.337; XPS had none),
