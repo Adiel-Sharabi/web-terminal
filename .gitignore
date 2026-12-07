@@ -98,6 +98,9 @@ session-cost.test.jsonl*
 device-views.test.jsonl*
 ui-events.test.jsonl*
 # #612 - the operations recorders' test redirects
+retro.test/
+test-runs.test.jsonl*
+reviews.test.jsonl*
 delivery.test.jsonl*
 health.test.jsonl*
 lease-log.test.jsonl*

@@ -1035,6 +1035,12 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   wake-ups, hand-offs against compactions, Opus share - and what each work item took (time to done, sessions, units,
   how often you were asked). It also shows which companion screens are used and which surface answers a wait
   (#608). The server's own logs are rolled up into counts that replicate with the ledger.
+- **Weekly retrospective (#612):** every Monday the server reviews the week before - cost, quality, speed, your
+  time and reliability against the four weeks before it - with up to three proposed changes, a check of whether
+  last week's moved their numbers, and a preview of the week ahead (weekly limit, sessions waiting for you, open
+  and stuck work). Read it at `/usage/retro`; the phone gets a notification. Scripts compute every number; a
+  Sonnet call writes only the judgement. Off until `config.json` has `retro.enabled`:
+  [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md).
 
 **Companion app** — a native Android + Windows client with the chat lens and push that
 works while the app is closed.

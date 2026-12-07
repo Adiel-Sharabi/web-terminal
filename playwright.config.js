@@ -112,6 +112,9 @@ process.env.WT_UI_EVENTS_FILE = path.join(__dirname, 'ui-events.test.jsonl');
 process.env.WT_DELIVERY_LOG_FILE = path.join(__dirname, 'delivery.test.jsonl');
 process.env.WT_HEALTH_LOG_FILE = path.join(__dirname, 'health.test.jsonl');
 process.env.WT_LEASE_LOG_FILE = path.join(__dirname, 'lease-log.test.jsonl');
+// #612 - the weekly retrospective's files and its model: the suite's own folder and a fake CLI.
+process.env.WT_RETRO_DIR = path.join(__dirname, 'retro.test');
+process.env.WT_RETRO_COMMAND = JSON.stringify([process.execPath, path.join(__dirname, 'tests', 'fixtures', 'fake-retro-cli.js')]);
 // #351 - the spawn reaper's verdicts, and its classify window: 60 s, generous on purpose. A spec
 // that needs a viewer INSIDE the window has 60 s of slack on a host whose processes stall for
 // seconds at a time (a bare Node timer measured 8 s late on Home), and one that needs it PASSED
@@ -195,6 +198,10 @@ module.exports = defineConfig({
       // real config.test.json would never be reset (#240 reopening, green) and one
       // under that directory would be deleted instead. `undefined` is dropped by spawn.
       WT_RESET_ROOT: undefined,
+      // #612 - for the server only: set process-wide, WT_TEST_RUNS_FILE would also redirect the run-log
+      // reporter, and this run would not be recorded.
+      WT_TEST_RUNS_FILE: path.join(__dirname, 'test-runs.test.jsonl'),
+      WT_REVIEWS_FILE: path.join(__dirname, 'reviews.test.jsonl'),
       WT_PORT: '17681',
       WT_USER: 'testuser',
       WT_PASS: 'testpass:colon',

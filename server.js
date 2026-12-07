@@ -59,6 +59,10 @@ const _errorLines = usageOps.errorCounter(console); // first: every later consol
 const DELIVERY_LOG_FILE = process.env.WT_DELIVERY_LOG_FILE || path.join(__dirname, 'logs', 'delivery.jsonl');
 const HEALTH_LOG_FILE = process.env.WT_HEALTH_LOG_FILE || path.join(__dirname, 'logs', 'health.jsonl');
 const LEASE_LOG_FILE = process.env.WT_LEASE_LOG_FILE || path.join(__dirname, 'logs', 'lease-log.jsonl');
+// Written by scripts/playwright-run-log.js and scripts/review-log.js; the weekly roll-up reads them.
+const TEST_RUNS_LOG_FILE = process.env.WT_TEST_RUNS_FILE || path.join(__dirname, 'logs', 'test-runs.jsonl');
+const REVIEWS_LOG_FILE = process.env.WT_REVIEWS_FILE || path.join(__dirname, 'logs', 'reviews.jsonl');
+const usageRetro = require('./lib/usage-retro'); // #612 - the weekly retrospective
 function logDelivery(event, fields) {
   const rec = usageOps.deliveryRecord(event, fields, Date.now());
   if (rec) usageLog.appendRecord(DELIVERY_LOG_FILE, rec);
@@ -9001,6 +9005,7 @@ function usageService() {
     logs: {
       deviceOps: DEVICE_OPS_FILE, deviceViews: DEVICE_VIEWS_FILE, sessionCost: SESSION_COST_FILE, journal: SESSIONS_JOURNAL_FILE,
       workItems: WORK_ITEMS_LOG_FILE, checkIn: CHECKIN_LOG, handoff: HANDOFF_LOG, supervisor: SUPERVISOR_LOG_FILE, uiEvents: UI_EVENTS_FILE,
+      testRuns: TEST_RUNS_LOG_FILE, leaseLog: LEASE_LOG_FILE, delivery: DELIVERY_LOG_FILE, health: HEALTH_LOG_FILE, reviews: REVIEWS_LOG_FILE,
     },
     tailnetDevices: usageTailnetDevices,
     log: (m) => console.error(`[usage-ledger] ${m}`),
@@ -9043,6 +9048,101 @@ app.post('/api/usage/classify', express.json({ limit: '2kb' }), (req, res) => {
 // Run a collection / a sync pass now (the timers do it on their own).
 app.post('/api/usage/collect', async (req, res) => res.json(await usageService().collectOnce()));
 app.post('/api/usage/sync', async (req, res) => res.json(await usageService().syncOnce()));
+
+// --- #612 - the weekly retrospective (lib/usage-retro.js): one file per week, rendered on request ----------
+// This server builds it, not a scheduled task: it already holds gh, the tools-off model runner and ntfy, and a
+// machine that was off on Monday morning catches up when it returns. Only where config `retro.enabled` is true.
+const RETRO_DIR = process.env.WT_RETRO_DIR || path.join(__dirname, 'logs', 'retro');
+const RETRO_EVERY_MS = 10 * 60e3;
+const RETRO_RETRY_MS = 60 * 60e3;
+let _retroRun = null;   // {week, promise} - one build at a time
+let _retroModel = null;
+let _retroFailedAt = 0;
+const retroConfig = () => liveConfig('retro', null) || {};
+
+function retroModel() {
+  const cfg = retroConfig();
+  let command = cfg.command;
+  if (process.env.WT_TEST === '1') {
+    // the suite never calls the real model
+    try { command = JSON.parse(process.env.WT_RETRO_COMMAND || '["no-such-retro-model.test"]'); } catch { command = ['no-such-retro-model.test']; }
+  }
+  if (_retroModel) _retroModel.shutdown();
+  _retroModel = usageRetro.createModel({ command, model: typeof cfg.model === 'string' && cfg.model ? cfg.model : usageRetro.DEFAULT_MODEL });
+  return _retroModel;
+}
+
+/** The sessions that wait on the owner right now, across the cluster: names and work items, never the words. */
+async function retroWaiting() {
+  const v = await cachedMcView(_USER);
+  if (v.error) throw new Error(v.error);
+  return v.nodes
+    .filter((n) => !n.closed && !mcSubjects.isSupervisor(n) && mcSubjects.sessionWaitOn(n, null) === 'you')
+    .map((n) => ({ server: n.server || null, name: n.name || String(n.id).slice(0, 8), refs: (n.items || []).filter((it) => it && it.state !== 'done' && it.ref).map((it) => it.ref).slice(0, 4) }));
+}
+
+function retroNotify(data) {
+  const pub = liveConfig('publicUrl', null);
+  const msg = {
+    title: 'Weekly retrospective', message: `The week of ${data.week} is ready to read.`, priority: 3, tags: ['bar_chart'],
+    click: pub ? `${String(pub).replace(/\/+$/, '')}/usage/retro` : undefined,
+  };
+  postNtfy(notifyPush.ntfyTarget(retroConfig().ntfy), msg, { kind: 'retro', week: data.week, ...msg });
+}
+
+function runRetroNow(week) {
+  if (_retroRun) {
+    if (_retroRun.week === week) return _retroRun.promise;
+    return Promise.reject(Object.assign(new Error('another week is being built'), { busy: true }));
+  }
+  const promise = (async () => {
+    // the newest figures this machine and its peers have; a failed pass leaves what the ledger already holds
+    try { await usageService().collectOnce(); await usageService().syncOnce(); } catch (e) { console.error(`[retro] ledger not refreshed: ${e.message}`); }
+    const data = await usageRetro.runRetro(week, RETRO_DIR, {
+      records: usageStore().records(), now: Date.now(), model: retroModel(),
+      gh: process.env.WT_TEST === '1' ? null : usageRetro.createGh(__dirname),
+      waiting: retroWaiting,
+      limit: () => usageRetro.freshestLimit([...claudeStatusMetrics.values()]),
+      workSource: fleetUsage.configFrom(liveConfig('usageLedger', null)).workSource,
+    });
+    retroNotify(data);
+    return data;
+  })().finally(() => { _retroRun = null; });
+  _retroRun = { week, promise };
+  return promise;
+}
+
+async function retroTick() {
+  if (retroConfig().enabled !== true || _retroRun || Date.now() - _retroFailedAt < RETRO_RETRY_MS) return;
+  const week = usageRetro.dueWeek(Date.now());
+  if (usageRetro.hasRetro(RETRO_DIR, week)) return;
+  try { await runRetroNow(week); } catch (e) { _retroFailedAt = Date.now(); console.error(`[retro] ${week} not built: ${e.message}`); }
+}
+// A real server only: a suite asks for a build with the route below.
+if (process.env.WT_TEST !== '1') {
+  setTimeout(retroTick, 2 * 60e3).unref();
+  setInterval(retroTick, RETRO_EVERY_MS).unref();
+}
+
+app.get(['/usage/retro', '/usage/retro/:week'], (req, res) => {
+  const weeks = usageRetro.listWeeks(RETRO_DIR);
+  const data = usageRetro.readRetro(RETRO_DIR, req.params.week === undefined ? weeks[0] : req.params.week);
+  res.set('Cache-Control', 'no-store');
+  if (!data) return res.status(404).type('html').send('<!doctype html><meta charset="utf-8"><title>Weekly retrospective</title><p>No retrospective for that week yet.</p>');
+  res.type('html').send(usageRetro.renderHtml(data, weeks));
+});
+app.post('/api/usage/retro/run', async (req, res) => {
+  const week = req.query.week === undefined ? usageRetro.dueWeek(Date.now()) : String(req.query.week);
+  if (!usageRetro.isWeek(week) || Date.parse(`${week}T00:00:00Z`) > Date.now()) return res.status(400).json({ error: 'week must be a Monday that has begun, as YYYY-MM-DD' });
+  try {
+    const data = await runRetroNow(week);
+    res.json({ ok: true, week, judgement: Boolean(data.judgement), modelError: data.modelError, url: `/usage/retro/${week}` });
+  } catch (e) {
+    if (e.busy) return res.status(409).json({ error: e.message });
+    console.error(`[retro] ${week}: ${e.message}`);
+    res.status(500).json({ error: 'the retrospective could not be built' });
+  }
+});
 
 // This server's own journal, after [since] (epoch ms, exclusive). The supervisor pages it.
 app.get('/api/journal', (req, res) => {
@@ -12795,6 +12895,8 @@ async function gracefulShutdown(signal) {
   try { mcAnalystService.shutdown(); } catch {}
   // The check-in pre-check's run (#540), the same way.
   try { checkInPrecheckService.shutdown(); } catch {}
+  // The weekly retrospective's run (#612).
+  try { if (_retroModel) _retroModel.shutdown(); } catch {}
   console.log(`[${new Date().toISOString()}] Exiting.`);
   process.exit(0);
 }
