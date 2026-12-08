@@ -163,11 +163,14 @@ a follow-up fix. `lib/usage-landed.js` counts per landed work item instead.
 | term | meaning |
 |---|---|
 | fix | A work item whose dashboard state reached committed, ready for test or done, or a bug-hunter item that ended fixed. Features count: the ledger does not know the type |
-| its model | The model that made at least 80% of its commits; else `mixed`; no commit seen = `not attributed` |
-| its cost | The sessions that reported it (a session that reported several is shared evenly), orchestrators left out |
+| its model | The model that made at least 80% of its commits; else `mixed`; no commit seen = `not attributed`. A lead's commits count only when nobody it ran made any; a bug-hunter item nobody else committed is its workers' |
+| its cost | Every session that reported it, the lead included (a session that reported several is shared evenly). A lead is a bug-hunter orchestrator or a session that started another one; its part is also shown ("of which lead") |
 | thrown away | An attempt another model took over: recorded with `fix-log.js takeover`, or a bug-hunter item whose later worker ran on another model without a hand-off |
 | follow-up | Recorded with `fix-log.js caused-by`: its cost belongs to the fix that caused it, and it is not a fix of its own |
 | all-in | (cost of the model's fixes + its thrown-away attempts + the follow-ups of its fixes) / fixes |
+
+An item is one however it was written: `owner/repo#N` and the bare `#N` of a session in that repo are the same.
+A recorded take-over that matches no counted item or no session in the ledger is counted and said, not dropped.
 
 It never gives a verdict. Only fixes landed since 2026-12-08 are counted (nothing recorded take-overs before),
 and until 21 days of recording, or for a model with under 5 fixes, every figure is printed with its n and

@@ -98,6 +98,25 @@ test.describe('what a session produced', () => {
     expect(long.models['haiku-5-5'].long.cr).toBe(200000);
   });
 
+  test('what is counted: a brace block, a quoted -c value, and a copied line only once', () => {
+    const twice = call(2, bash('c1', 'if ($?) { git commit -m x }'), 'ok');
+    const s = run([...twice, ...twice, ...call(3, bash('c2', 'git -c user.name="a b" commit -m y'), 'ok')]);
+    expect(s.made).toEqual({ commits: 2, prs: [] });
+  });
+
+  test('a long or odd command does not stall the collector', () => {
+    const started = Date.now();
+    run([
+      ...call(2, bash('c1', `git${' -C "a"'.repeat(60)}`), 'ok'),
+      ...call(3, bash('c2', `x${'\r\n'.repeat(100000)}y`), 'ok'),
+    ]);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  test('a session recorded before this is read once more', () => {
+    expect(col.needsHowRead({ prev: { hash: 'x', hv: 1 } })).toBe(true);
+  });
+
   test('the record carries them, and a session with none is written exactly as before', () => {
     const rec = (summary) => col.buildSessionRecord({ origin: 'Home', sid: 's', summary, entry: null });
     const withMade = rec(run(call(2, bash('c1', 'git commit -m x'), 'ok')));
@@ -153,6 +172,18 @@ test.describe('the take-over and caused-by recorder', () => {
     expect(weeks['2026-12-07'].fixEvents).toEqual([{ t: rec.t, kind: 'caused-by', ref: 'ado:2', by: 'ado:1' }]);
     expect(weeks['2026-11-30']).not.toHaveProperty('fixEvents');
   });
+
+  test('only the two known kinds, with item keys, reach the week record', () => {
+    const t = new Date(T0).toISOString();
+    const absent = { state: 'absent', lines: [], from: null, first: null };
+    const logs = Object.fromEntries(Object.keys(wk.TIME_FIELD).map((k) => [k, absent]));
+    logs.fixEvents = { state: 'ok', from: null, first: T0, lines: [
+      { t, event: 'fix', kind: 'redo', ref: 'ado:2' },
+      { t, event: 'fix', kind: 'caused-by', ref: 'ado:2', by: 'some words' },
+      { t, event: 'fix', kind: 'caused-by', ref: 'ado:3', by: 'ado:1' },
+    ] };
+    expect(wk.rollupLogs(logs).weeks['2026-12-07'].fixEvents).toEqual([{ t, kind: 'caused-by', ref: 'ado:3', by: 'ado:1' }]);
+  });
 });
 
 // --- the report -----------------------------------------------------------------------------
@@ -173,19 +204,82 @@ const report = (records, days = 30) => buildReport(records, { now: NOW, days }).
 const rowOf = (l, model) => l.models.find((r) => r.model === model);
 
 test.describe('cost per landed fix, by model', () => {
-  test('an item is its author model\'s; orchestrators are left out of its cost; two authors are mixed', () => {
+  test('an item is its author model\'s, its cost includes the lead, and one lead commit does not flip it', () => {
+    for (const leadCommits of [0, 1]) {
+      const l = report([
+        session(1, 'sonnet-5-5', { units: 2e6, extra: { parentWt: WT(2) } }),
+        session(2, 'opus-5-5', { units: 50e6, commits: leadCommits, extra: { cls: 'interactive' } }), // the lead
+        item('ado:1', [1, 2]),
+      ]);
+      expect(l.models.map((r) => r.model), `lead commits ${leadCommits}`).toEqual(['sonnet-5-5']);
+      expect(rowOf(l, 'sonnet-5-5')).toMatchObject({ fixes: 1, medianUnitsM: 52, allInUnitsM: 52, leadUnitsM: 50 });
+      expect(landed.renderLanded(l).join('\n')).toContain('of which lead');
+    }
+  });
+
+  test('a lead that committed alone is the author; two authors are mixed', () => {
     const l = report([
-      session(1, 'sonnet-5-5', { units: 2e6 }),
-      session(2, 'opus-5-5', { units: 50e6, commits: 0 }),                      // the lead: started session 1
-      { ...session(3, 'opus-5-5', { units: 1e6 }) },
-      session(4, 'sonnet-5-5', { units: 1e6 }),
-      session(5, 'opus-5-5', { units: 1e6, commits: 0, extra: { parentWt: WT(2) } }), // makes 2 a parent
+      session(1, 'sonnet-5-5', { commits: 0, extra: { parentWt: WT(2) } }),
+      session(2, 'opus-5-5', { extra: { cls: 'interactive' } }),
+      session(3, 'opus-5-5'), session(4, 'sonnet-5-5'),
       item('ado:1', [1, 2]),
       item('ado:3', [3, 4]),
     ]);
-    expect(rowOf(l, 'sonnet-5-5')).toMatchObject({ fixes: 1, medianUnitsM: 2, medianUsd: 4, allInUnitsM: 2 });
+    expect(rowOf(l, 'opus-5-5').fixes).toBe(1);
     expect(rowOf(l, landed.MIXED).fixes).toBe(1);
-    expect(l.orchestratorUnitsM).toBe(50);
+  });
+
+  test('a bare #N is the same item as owner/repo#N of its repo, and two repos\' #N stay two', () => {
+    const linked = report([
+      session(1, 'sonnet-5-5', { units: 2e6 }), session(2, 'opus-5-5', { units: 6e6 }),
+      item('#12', [1]), item('#13', [2]), item('o/p#13', [2]),
+      week([{ t: `${DAY}T09:00:00Z`, kind: 'caused-by', ref: 'o/p#13', by: 'o/p#12' }]),
+    ]);
+    expect(linked.fixes).toBe(1);
+    // session 2 wrote #13 both ways: one item, so all of the session is its
+    expect(rowOf(linked, 'sonnet-5-5')).toMatchObject({ followUps: { n: 1, unitsM: 6 }, allInUnitsM: 8 });
+
+    const two = report([session(3, 'opus-5-5'), session(4, 'opus-5-5', { extra: { project: 'q' } }), item('#12', [3, 4])]);
+    expect(rowOf(two, 'opus-5-5')).toMatchObject({ fixes: 2, medianUnitsM: 1 });
+  });
+
+  test('a take-over of a session that never reported the item counts; one that matches nothing is said', () => {
+    const l = report([
+      session(1, 'sonnet-5-5', { units: 3e6 }), session(2, 'opus-5-5', { units: 1e6 }),
+      item('o/p#1', [2]),
+      week([
+        { t: `${DAY}T09:00:00Z`, kind: 'takeover', ref: 'o/p#1', session: WT(1), from: 'sonnet' },
+        { t: `${DAY}T09:00:00Z`, kind: 'takeover', ref: 'o/p#1', session: WT(77) },   // no such session
+        { t: `${DAY}T09:00:00Z`, kind: 'takeover', ref: 'ado:999', session: WT(2) },  // no such item
+      ]),
+    ]);
+    // the measured model names the row, not the short name that was typed
+    expect(l.models.map((r) => r.model).sort()).toEqual(['opus-5-5', 'sonnet-5-5']);
+    expect(rowOf(l, 'sonnet-5-5').thrownAway).toEqual({ n: 1, unitsM: 3 });
+    expect(l.takeovers).toMatchObject({ n: 1, unmatched: 2 });
+    expect(l.takeovers.list[0].item).toBe('o/p#1');
+    expect(landed.renderLanded(l).join('\n')).toContain('2 more recorded take-over(s) are not shown');
+  });
+
+  test('a "caused by" loop loses neither item', () => {
+    const l = report([
+      session(1, 'opus-5-5'), session(2, 'opus-5-5'), item('ado:1', [1]), item('ado:2', [2]),
+      week([
+        { t: `${DAY}T09:00:00Z`, kind: 'caused-by', ref: 'ado:2', by: 'ado:1' },
+        { t: `${DAY}T09:00:00Z`, kind: 'caused-by', ref: 'ado:1', by: 'ado:2' },
+      ]),
+    ]);
+    expect(l.fixes).toBe(2);
+    expect(l.followUps).toEqual({ linked: 0, ofOlderWork: 0 });
+  });
+
+  test('a taken-over session that reported another item is shared between the two, not counted twice', () => {
+    const l = report([
+      session(1, 'sonnet-5-5', { units: 3e6 }), session(2, 'opus-5-5', { units: 1e6 }),
+      item('ado:1', [2]), item('ado:2', [1]),
+      week([{ t: `${DAY}T09:00:00Z`, kind: 'takeover', ref: 'ado:1', session: WT(1) }]),
+    ]);
+    expect(rowOf(l, 'sonnet-5-5')).toMatchObject({ fixes: 1, medianUnitsM: 1.5, thrownAway: { n: 1, unitsM: 1.5 } });
   });
 
   test('landed means committed, ready for test or done - not planned, in progress or blocked', () => {
@@ -223,6 +317,17 @@ test.describe('cost per landed fix, by model', () => {
     expect(rowOf(l, 'sonnet-5-5')).toMatchObject({ fixes: 1, medianUnitsM: 2, followUps: { n: 1, unitsM: 6 }, allInUnitsM: 8 });
     expect(rowOf(l, 'opus-5-5').fixes).toBe(1);
     expect(l.followUps).toEqual({ linked: 1, ofOlderWork: 1 });
+  });
+
+  test('a chain of hand-offs throws nothing away; a worker that never committed is still the author', () => {
+    const bh = (n, model, o = {}) => session(n, model, { ...o, extra: { cls: 'bh-worker', bh: { item: 8, role: 'worker' }, name: 'BH worker #8', ...(o.extra || {}) } });
+    const bhItem = record({ type: 'bh-item', key: 'Home|bh|r|8', item: 8, outcome: 'fixed', startedAt: `${DAY}T00:00:00Z`, finishedAt: `${DAY}T10:00:00Z`, workers: [WT(1), WT(2), WT(3)], reviews: {} });
+    const chain = report([bh(1, 'sonnet-5-5'), bh(2, 'sonnet-5-5', { extra: { replaces: [WT(1)] } }), bh(3, 'opus-5-5', { extra: { replaces: [WT(2)] } }), bhItem]);
+    expect(chain.takeovers.n).toBe(0);
+    // no worker committed; the orchestrator landed it: the item is the workers', not the lead's
+    const lead = session(9, 'opus-5-5', { units: 40e6, extra: { cls: 'bh-orchestrator', bh: { item: null, role: 'orchestrator' } } });
+    const silent = report([bh(1, 'sonnet-5-5', { commits: 0 }), lead, item('ado:8', [9]), bhItem]);
+    expect(silent.models.map((r) => r.model)).toEqual(['sonnet-5-5']);
   });
 
   test('a bug-hunter item fixed by a later worker on another model: the earlier one was thrown away', () => {
