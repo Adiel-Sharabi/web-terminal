@@ -80,7 +80,7 @@ for (const v of ['WT_HANDOFF_SKIPS_FILE', 'WT_SESSION_COST_FILE', 'WT_DEVICE_VIE
   if (process.env[v]) { reset(process.env[v], '#425'); reset(`${process.env[v]}.1`, '#425'); }
 }
 // #612 - the operations recorders: a run's start line must be this run's, not the last one's.
-for (const v of ['WT_DELIVERY_LOG_FILE', 'WT_HEALTH_LOG_FILE', 'WT_LEASE_LOG_FILE', 'WT_TEST_RUNS_FILE', 'WT_REVIEWS_FILE', 'WT_FIX_EVENTS_FILE']) {
+for (const v of ['WT_DELIVERY_LOG_FILE', 'WT_HEALTH_LOG_FILE', 'WT_LEASE_LOG_FILE', 'WT_TEST_RUNS_FILE', 'WT_REVIEWS_FILE', 'WT_FIX_EVENTS_FILE', 'WT_CHANGES_FILE']) {
   if (process.env[v]) { reset(process.env[v], '#612'); reset(`${process.env[v]}.1`, '#612'); }
 }
 // #413 - the work-item event log (and its one rotated generation).

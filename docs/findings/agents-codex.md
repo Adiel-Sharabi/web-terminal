@@ -836,6 +836,23 @@ grown `SUCCESSOR_MIN_GROWTH_TOKENS` past its size at the end of its first turn (
 A successor held this way that reaches the idle-compaction size (#610, below) is compacted, not
 handed off.
 
+## Why child sessions run past 200k: they are rarely idle at a boundary (#630)
+
+Measured 2026-12-08 over 188 child sessions (a session with a lead) that passed 200k since Nov 30, on
+three machines, from their transcripts, the hand-off log and the hand-off skip log:
+
+- The size setting was already 200k on the machines where most of them ran, and until #607 (Dec 7) the
+  reading was 2.5x high, which only made hand-offs EARLIER.
+- The server hands off only an idle session, 10 minutes after its turn, at a boundary it reported. After a
+  child passed 200k, 71% of its turn ends (928 of 1302) got another prompt within 10 minutes (its own
+  background work waking it), and of the 374 longer pauses 52% were a wait on itself, 36% reported no wait,
+  10% were `done` or `external`.
+- 60% of the cache reads above 200k came before the child's first 10-minute pause of any kind, and 98%
+  before its first such pause at `done` or `external`.
+- So a size setting cannot by itself hand a working child off. `handoff.childCtxThreshold` (200k) only
+  covers the machines whose general size was higher (one at 500k, two unset at 300k); catching a child
+  mid-work needs a different trigger, which is an open decision on #630.
+
 ## Claude compacts an idle session before its cache expires; the hand-off goes first (#610)
 
 Measured Nov 26-Dec 7 on Home, Office and ShoshanaNew (claude 2.1.325-2.1.337; XPS had none),
