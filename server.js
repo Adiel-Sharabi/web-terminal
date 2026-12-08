@@ -3189,9 +3189,29 @@ app.post('/api/session/:id/report', express.json({ limit: '32kb' }), async (req,
   if (!v.report.partial) workItemsReported(id, prev && prev.reported && prev.reported.items, entry);
   // #633 - said open about a delivered item, without "reopen": the item did not move, and the agent is told.
   const held = v.report.partial ? [] : workItems.heldItems(entry.reported.items, { get: recordedItem }, (ref) => briefLib.globalKey(ref, origin));
-  res.json({ ok: true, brief: sessionBriefOf(entry, {
-    reporting: briefLib.reportingEnabled(entry, dashboardConfig()), origin }), ...(held.length ? { held } : {}) });
+  const brief = sessionBriefOf(entry, { reporting: briefLib.reportingEnabled(entry, dashboardConfig()), origin });
+  // #646 - two or more items in progress that are not one unit: taken as sent, and the agent is told.
+  const open = v.report.partial ? [] : workItems.inProgressOf(entry.reported.items, held, (ref) => briefLib.globalKey(ref, origin));
+  const inProgress = open.length > 1 ? workItems.separateItems(open, await trackerParentKeys(open.map((o) => o.key))) : [];
+  res.json({ ok: true, brief, ...(held.length ? { held } : {}), ...(inProgress.length ? { inProgress } : {}) });
 });
+
+// #646 - how long a report waits for a tracker to say whose child an item is; wt-report.js gives up at 5 s.
+const REPORT_PARENT_WAIT_MS = 1500;
+/** `key -> parent key` for those of [keys] whose tracker details name a parent: the cache first, an item never read
+ *  asked for at most REPORT_PARENT_WAIT_MS. A read that is later lands in the cache for the next report. */
+async function trackerParentKeys(keys) {
+  const refs = keys.map((k) => trackerMeta.parseRef(k)).filter((r) => r && !r.unqualified);
+  let timer;
+  await Promise.race([
+    mcTrackerMeta.getMany(refs).catch((e) => console.error(`[report] tracker parents: ${e.message}`)),
+    new Promise((r) => { timer = setTimeout(r, REPORT_PARENT_WAIT_MS); }),
+  ]);
+  clearTimeout(timer);
+  const out = new Map();
+  for (const m of await Promise.all(refs.map((r) => mcTrackerMeta.peek(r)))) if (m.parent) out.set(m.key, m.parent.key);
+  return out;
+}
 
 // #469 - the close-out answer (scripts/wt-closeout.js), as STATE: clean, or blocked with what
 // is left (lib/closeout.js). Hook token ONLY, like the report beside it: a clean answer lets the
