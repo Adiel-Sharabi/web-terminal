@@ -202,6 +202,7 @@ module.exports = defineConfig({
       // reporter, and this run would not be recorded.
       WT_TEST_RUNS_FILE: path.join(__dirname, 'test-runs.test.jsonl'),
       WT_REVIEWS_FILE: path.join(__dirname, 'reviews.test.jsonl'),
+      WT_FIX_EVENTS_FILE: path.join(__dirname, 'fix-events.test.jsonl'),
       WT_CHANGES_FILE: path.join(__dirname, 'changes.test.jsonl'),
       WT_PORT: '17681',
       WT_USER: 'testuser',

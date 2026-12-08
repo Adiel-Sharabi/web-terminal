@@ -22,6 +22,7 @@ written: in the background, never throwing, at most 20 MB plus one rolled-over c
 | `health.jsonl` | `server.js` | server start (once it listens), then one sample an hour (the first after 2 min) | start: version, commit, pid, node. Sample: uptime, host uptime, worker pid (a new one means a cold restart), the monitor's restarts and crash counts, error lines since the last sample, rss and heap, free memory and commit, free disk per drive, CPU, sessions |
 | `reviews.jsonl` | `scripts/review-log.js`, run after the final review (CLAUDE.md gate 6) | recorded review | ref, PR, repo, reviewer, round, must/should/nit counts, fixed, verdict |
 | `reviews.jsonl` | `scripts/review-log.js --outcome ...`, called by an automated reviewer after each run (#631) | review run (`review-run`) | work item (or none), PR, repo, reviewer, outcome, diff hash, blocking and nit counts, passes, chunks, weighted units (null when the run reported no token count). Calls whose output is plain text (a read-only fix checker) report none and are not in the units. `passes` counts the runs whose answer stands; units count every run |
+| `fix-events.jsonl` (#632) | `scripts/fix-log.js`, run by whoever replaced an attempt or filed a follow-up | take-over or "caused by" link | kind, item key, the causing item, or the thrown-away session id and the two models |
 
 Some refusals already have a log of their own, so they are not recorded again here: check-in and
 hand-off skips (`handoffs/check-in-skips.jsonl`, `handoff-skips.jsonl`) and gated-prompt refusals
@@ -91,7 +92,11 @@ merged, committed, ready for test or not reproducible leaves the list and is cou
 reported". The first check found 29 of 56 "in progress" items in that state. Titles appear on the page only; the
 model never sees them.
 
-**Not measured:** rework. Which tool outputs fill the context is measured since #630 (below).
+**What a landed fix took, by model (#632)** is a table on the page, counted from 2026-12-08 up to the end of the
+reviewed week (one week holds too few fixes). Terms and limits: `docs/USAGE-LEDGER.md`. It prints n and "too
+few" until there is enough, never a verdict, and the model that writes the judgement is not given it.
+
+**Not measured:** rework (the table above counts only the follow-up fixes someone recorded). Which tool outputs fill the context is measured since #630 (below).
 
 ## Step 3: the owner's page (#629)
 

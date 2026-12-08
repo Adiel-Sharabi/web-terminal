@@ -1041,6 +1041,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   file and copies the others' through the cluster, so any machine answers; nothing is ever sent to a model and
   no prompt text is stored. `node scripts/usage-report.js --days 7`, `GET /api/usage/report`, and
   [docs/USAGE-LEDGER.md](docs/USAGE-LEDGER.md).
+- **What a landed fix took, by model (#632):** the report and the weekly page count cost per landed work item by
+  the model that wrote it - thrown-away attempts and follow-up fixes included, with published list price beside
+  the units - and print "too few" instead of a conclusion until there is enough data. Record a take-over or a
+  "caused by" link with `node scripts/fix-log.js`.
 - **Operations recorders (#612):** each machine also keeps what the weekly retrospective needs and nothing
   recorded before: every test run (duration, failing and slowest specs), lease waits and holds (on the lease
   authority), input the server could not deliver or confirm, a start line per server start and an hourly
