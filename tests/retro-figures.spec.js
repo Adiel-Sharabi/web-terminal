@@ -49,6 +49,17 @@ test.describe('counted in the week it happened', () => {
     const rows = Object.fromEntries(buildReport([old], { now: NOW, days: 14 }).howIWork.weeks.map((w) => [w.week, w]));
     expect(rows[W1]).toMatchObject({ humanPrompts: 2, corrections: 1 });
     expect(rows[NOWW]).toMatchObject({ humanPrompts: 6, corrections: 3, medianPeakCtxK: 200 });
+    // its one whole-life peak is not pushed into every week it touched, only into the one it mostly ran in
+    expect(rows[W1].medianPeakCtxK).toBeNull();
+  });
+
+  test('waiting per session divides a week\'s waits by the sessions that began in it', () => {
+    const rows = Object.fromEntries(buildReport([
+      session('a', '2026-12-01', { hw: 2, prompts: { human: 1, auto: 0 }, weekly: { [W1]: { human: 1 } }, time: { waitYouMs: 10 * 36e5 } }),
+      // began the week before and was only prompted in this one: its waits are booked to its first week
+      session('b', '2026-11-24', { hw: 2, units: 2e6, byDay: { '2026-11-24': 1e6, '2026-12-01': 1e6 }, prompts: { human: 2, auto: 0 }, weekly: { [W2]: { human: 1 }, [W1]: { human: 1 } } }),
+    ], { now: NOW, days: 14 }).howIWork.weeks.map((w) => [w.week, w]));
+    expect(rows[W1]).toMatchObject({ sessionsWithHuman: 2, waitYouPerSessionH: 10 });
   });
 });
 
@@ -62,6 +73,15 @@ test.describe('finished work items', () => {
     expect(it).toMatchObject({ delivered: '2026-12-02T10:00:00.000Z', done: '2026-12-05T10:00:00.000Z' });
     expect(wk.mergeItem({ ...it, delivered: '2026-12-01T00:00:00.000Z' }, it).delivered).toBe('2026-12-01T00:00:00.000Z');
     expect(wk.rollupItems([{ at: '2026-12-01T10:00:00Z', key: '#2', state: 'blocked', sessionId: 's' }])[0]).not.toHaveProperty('delivered');
+  });
+
+  test('an item delivered just after local Monday midnight counts in that week, though its UTC day is the Sunday', async () => {
+    // lastDay is a UTC date and the week window is local days
+    const data = await build([
+      session('a', '2026-12-08'),
+      item('#1', { first: '2026-12-06T10:00:00.000Z', lastDay: '2026-12-06', delivered: new Date(2026, 11, 7, 0, 30).toISOString() }),
+    ]);
+    expect(of(data, 'items_done').value).toBe(1);
   });
 
   test('only items delivered inside the week count, and units per item is the week\'s units over them', async () => {
@@ -93,7 +113,7 @@ test.describe('what a figure counts', () => {
   });
 
   test('routine Opus, automated checks and review sessions do not overlap, and a hand-off successor is work', async () => {
-    const data = await build([
+    const records = [
       session('1', '2026-12-08', { cls: 'child', units: 4e6 }),
       session('2', '2026-12-08', { cls: 'headless', units: 1e6 }),
       session('3', '2026-12-08', { cls: 'pr-review', units: 7e6 }),
@@ -101,11 +121,29 @@ test.describe('what a figure counts', () => {
       session('5', '2026-12-08', { cls: 'wt-automation', units: 3e6 }),
       session('6', '2026-12-08', { cls: 'wt-automation', units: 5e6, replaces: ['wt-0'] }),
       session('7', '2026-12-08', { cls: 'handoff', units: 6e6, replaces: ['wt-1'] }),
-    ]);
-    expect(of(data, 'routine_opus')).toMatchObject({ value: 5, n: 2 });
+      // a child's hand-off successor is still the child's work, on a model somebody chose
+      session('8', '2026-12-08', { cls: 'handoff', units: 2e6, parentWt: 'wt-lead', replaces: ['wt-2'] }),
+    ];
+    const data = await build(records);
+    expect(of(data, 'routine_opus')).toMatchObject({ value: 7, n: 3 });
+    expect(buildReport(records, { now: NOW, days: 7 }).howIWork.weeks.find((w) => w.week === NOWW).routineUnitsM).toBe(7);
     expect(of(data, 'automation_units')).toMatchObject({ value: 5, n: 2 });
     expect(of(data, 'review_units')).toMatchObject({ value: 7, n: 1 });
     expect(data.losses.map((l) => l.id)).toEqual(expect.arrayContaining(['routine_opus', 'automation', 'reviews']));
+  });
+
+  test('routine Opus is the main model only: the Opus reviewer a Sonnet child spawns is not in it', () => {
+    const call = (id, model) => ({ type: 'assistant', timestamp: '2026-12-08T10:00:00Z', requestId: `r-${id}`, message: { id, model, usage: { output_tokens: 1e6 }, content: [] } });
+    const routine = (mainModel) => {
+      const acc = createSessionAccumulator();
+      acc.main(call('m', mainModel));
+      acc.sub(call('s', 'claude-opus-5-5'), 'review-high', 'a1');
+      const rec = col.buildSessionRecord({ origin: 'Home', sid: 'x', summary: { ...acc.finish(), project: 'p' }, entry: null });
+      return buildReport([{ ...rec, cls: 'child', origin: 'Home', at: '2026-12-09T00:00:00Z' }], { now: NOW, days: 7 }).routine;
+    };
+    expect(routine('claude-sonnet-5-5').opusUnitsM).toBe(0);
+    const opus = routine('claude-opus-5-5');
+    expect(opus.opusSharePct).toBe(50);
   });
 
   test('reverts and reopens are gone, and every GitHub figure says it is this repository only', () => {
@@ -150,6 +188,12 @@ test.describe('comparing with earlier weeks', () => {
       weekRec(NOWW, { testRuns: runs(20, 2) }),
     ]);
     expect(of(data, 'red_runs_pct')).toMatchObject({ value: 10, n: 20, mean: 10, baseN: 20, trend: 'same' });
+  });
+
+  test('the cases behind a median\'s average are a week\'s worth, not all the base weeks added up', () => {
+    const m = retro.scorecard({ peak_ctx: 100 }, [{ peak_ctx: 200 }, { peak_ctx: 200 }], { peak_ctx: { n: 20 } }, [{ peak_ctx: { n: 4 } }, { peak_ctx: { n: 4 } }])
+      .find((x) => x.id === 'peak_ctx');
+    expect(m).toMatchObject({ mean: 200, baseN: 4, trend: 'few' });
   });
 
   test('no verdict on few cases, and a difference inside the noise is "same"', () => {

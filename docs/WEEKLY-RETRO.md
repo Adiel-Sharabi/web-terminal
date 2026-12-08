@@ -114,7 +114,7 @@ every build, detached, logging to `logs/retro/artifact/publish.log`.
 | Cost | `units_per_item` | Units spent per work item finished (M) | down | ratio | fleet usage ledger and week records |
 | Cost | `units_per_prompt` | Units spent per message you sent (M) | down | ratio | fleet usage ledger and week records |
 | Cost | `opus_share` | Share of units on Opus (%) | down | share | fleet usage ledger and week records |
-| Cost | `routine_opus` | Opus in child and scripted sessions (M) | down | amount | fleet usage ledger and week records |
+| Cost | `routine_opus` | Opus as main model in child and scripted sessions (M) | down | amount | fleet usage ledger and week records |
 | Cost | `wake_units` | Re-reading after a pause over 1 h (M) | down | amount | fleet usage ledger and week records |
 | Cost | `automation_units` | Automated checks and watchers (M) | down | amount | fleet usage ledger and week records |
 | Cost | `review_units` | Pull request review sessions (M) | down | amount | fleet usage ledger and week records |
@@ -167,9 +167,10 @@ every build, detached, logging to `logs/retro/artifact/publish.log`.
 - Prompts, corrections and peak context count in the week they happened, not the week the session began. A
   session read before that was counted is split by where its units fell. Corrections are a local reading of
   how a prompt opens, in any session.
-- **Opus in child and scripted sessions**, **automated checks and watchers** (pipeline checks, and web-terminal
+- **Opus as main model in child and scripted sessions**, **automated checks and watchers** (pipeline checks, and web-terminal
   prompted sessions that replaced no other) and **review sessions** do not overlap. A hand-off successor is work
-  and is in none of them.
+  and is in none of them, except a child's successor, which is still a child's. The Opus figure counts the
+  session's own model, not its subagents (the gate reviewer is meant to be Opus).
 - **CI and merge figures cover this repository only.** Reverts and reopened issues are not shown: merges are
   squashed and follow-ups are filed as new issues, so both read near zero by construction. Rework is not measured.
 
@@ -178,7 +179,7 @@ every build, detached, logging to `logs/retro/artifact/publish.log`.
 | id | loss | checked by |
 |---|---|---|
 | `wake` | Re-reading context after a pause over an hour | `wake_units` |
-| `routine_opus` | Opus in child and scripted sessions | `routine_opus` |
+| `routine_opus` | Opus as main model in child and scripted sessions | `routine_opus` |
 | `automation` | Units spent on automated checks and watchers | `automation_units` |
 | `reviews` | Units spent in pull request review sessions | `review_units` |
 | `waiting` | Sessions waiting for a reply | `wait_you_h` |

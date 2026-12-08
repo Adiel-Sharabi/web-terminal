@@ -56,6 +56,17 @@ test.describe('a collection pass', () => {
     expect(r.store.records('work-item')).toMatchObject([{ item: '#5', state: 'blocked' }]);
   });
 
+  test('#634: a work item keeps when it was first delivered after that line has rolled out of the log', async () => {
+    let delivered = '2026-03-02T00:00:00.000Z';
+    const item = () => ({ item: '#6', first: '2026-03-01T00:00:00.000Z', done: null, delivered, lastDay: '2026-03-09', sessions: [] });
+    const r = rig({ logs: { workItems: 'x' }, script: { weeks: () => ({ weeks: {}, items: [item()], meta: {} }) } });
+    await r.svc.collectOnce();
+    delivered = '2026-03-09T00:00:00.000Z'; // only a later line survives
+    r.advance(3 * 3600e3);
+    await r.svc.collectOnce();
+    expect(r.store.records('work-item')).toMatchObject([{ item: '#6', delivered: '2026-03-02T00:00:00.000Z' }]);
+  });
+
   test('a session is recorded once; rescanned with the same summary it is not written again; a changed summary is', async () => {
     let cur = sess('a', 100);
     const r = rig({ script: { scan: () => ({ sessions: [cur], left: 0, projectCache: {} }) } });

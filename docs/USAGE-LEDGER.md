@@ -163,7 +163,7 @@ do not cut them, because the server logs carry no project. `--machine` does.
 
 | Column | Meaning |
 |---|---|
-| you / auto | Prompts typed by a person, and typed by automation |
+| prompts / auto | Prompts typed by a person, and typed by automation |
 | cards / asked | Answers given from a question card (`Answer to "..." [ask:id]:`), and `AskUserQuestion` calls |
 | sessions, wait/sess h, median min | Sessions with a typed prompt, the hours each waited for you, and the middle wait |
 | units M, opus %, corr | Units spent; Opus's share of the Opus + Sonnet + Haiku units; corrections |
