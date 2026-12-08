@@ -176,6 +176,18 @@ test.describe('the scorecard and the due week', () => {
     expect(retro.needsBuild(saved({ modelError: 'usage-freeze', attempts: 3 }), now)).toBe(true);
   });
 
+  test('a week that has not ended is judged with one reading of the clock', () => {
+    const real = Date.now;
+    let t = real();
+    Date.now = () => t++; // every reading is a millisecond later
+    try {
+      expect(retro.weekRunning('2099-01-05')).toBe(true);
+      expect(retro.weekRunning('2020-01-06')).toBe(false);
+    } finally { Date.now = real; }
+    // the run route asks that owner: its own two readings accepted a week that had not ended
+    expect(fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8')).not.toContain('weekEndAt(');
+  });
+
   test('every metric and loss is in docs/WEEKLY-RETRO.md', () => {
     const doc = fs.readFileSync(path.join(ROOT, 'docs', 'WEEKLY-RETRO.md'), 'utf8');
     for (const m of retro.METRICS) expect(doc, m.id).toContain(`\`${m.id}\``);
