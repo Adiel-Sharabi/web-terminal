@@ -90,7 +90,7 @@ merged, committed, ready for test or not reproducible leaves the list and is cou
 reported". The first check found 29 of 56 "in progress" items in that state. Titles appear on the page only; the
 model never sees them.
 
-**Not measured:** which tool outputs fill the context.
+Which tool outputs fill the context is measured since #630 (below).
 
 ## Step 3: the owner's page (#629)
 
@@ -156,6 +156,9 @@ Change is against the mean of the earlier weeks that have the figure; under 5% e
 | Cost | `automation_units` | Hand-offs and automated checks (M) | down | fleet usage ledger and week records |
 | Cost | `peak_ctx` | Median peak context (k) | down | fleet usage ledger and week records |
 | Cost | `compactions` | Compactions | down | fleet usage ledger and week records |
+| Cost | `big_ctx_units` | Cache cost of calls over 200k context (M) | down | fleet usage ledger and week records |
+| Cost | `big_ctx_share` | Share of cache cost spent over 200k context (%) | down | fleet usage ledger and week records |
+| Cost | `cold_units` | Cold starts (first call of a session or subagent) (M) | down | fleet usage ledger and week records |
 | Quality | `corrections` | Times you corrected Claude | down | fleet usage ledger and week records |
 | Quality | `ci_first_try` | Pull requests green on the first CI run (%) | up | GitHub, through `gh` |
 | Quality | `red_runs_pct` | Local test runs that failed (%) | down | operations recorders (step 1) |
@@ -189,6 +192,8 @@ Change is against the mean of the earlier weeks that have the figure; under 5% e
 
 | id | loss | checked by |
 |---|---|---|
+| `big_context` | Reading and writing contexts over 200k tokens | `big_ctx_units` |
+| `cold_starts` | Cold starts of new sessions and subagents | `cold_units` |
 | `wake` | Re-reading context after a pause over an hour | `wake_units` |
 | `routine_opus` | Opus in child, hand-off, review and automation sessions | `routine_opus` |
 | `automation` | Units spent on hand-offs and automated checks | `automation_units` |
@@ -196,6 +201,15 @@ Change is against the mean of the earlier weeks that have the figure; under 5% e
 | `red_tests` | Failed local test runs | `red_test_h` |
 | `queue` | Queueing for a shared resource | `lease_wait_h` |
 | `failed_ci` | Failed CI runs | `ci_failed_h` |
+
+### Context cost (#630)
+
+The page also has a table of cache reads and writes by the context each call sent (under 100k, 100-200k, over
+200k), the cold starts, and the tools whose results put the most text into the context. The share over 200k shows
+a figure only when the records that carry these counts are at least 90% of the week's units, and the two totals
+(cost over 200k, cold starts) only at 99% or more: a total on part of a week would read as an improvement. Below
+that they read "not recorded" (a machine on an older version, or a transcript that was gone before it could be
+re-read).
 
 ### The week records
 
