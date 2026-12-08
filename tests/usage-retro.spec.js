@@ -86,6 +86,43 @@ test.describe('week records: the operations logs', () => {
   });
 });
 
+test.describe('#631 review runs by work item', () => {
+  const NEW = '2026-11-30';
+  const line = (t, ref, units, must = 0) => ({ t, event: 'review-run', ref, units, must });
+
+  test('they roll up apart from recorded reviews, and a week with none has no figure', () => {
+    const health = log([{ t: '2026-11-30T00:00:00Z', event: 'start' }]);
+    expect(wk.rollupLogs(allLogs({ health })).weeks[NEW]).not.toHaveProperty('reviewRuns');
+    const reviews = log([line('2026-12-01T10:00:00Z', 'ado:5', 2e6, 1), line('2026-12-01T11:00:00Z', 'ado:5', null), line('2026-12-01T12:00:00Z', null, 1e6), line('2026-12-01T13:00:00Z', 'C:\\a path', 5)]);
+    const { weeks } = wk.rollupLogs(allLogs({ health, reviews }));
+    expect(weeks[NEW].reviews.n).toBe(0);
+    expect(weeks[NEW].reviewRuns).toEqual({ n: 4, units: 3000005, unknown: 1, must: 1, byRef: {
+      'ado:5': { n: 2, units: 2e6, unknown: 1, must: 1 }, '(none)': { n: 2, units: 1000005, unknown: 0, must: 0 },
+    } });
+  });
+
+  test('past the cap the DEAREST items keep their names, whenever they ran', () => {
+    const cheap = Array.from({ length: 70 }, (_, i) => line('2026-12-01T10:00:00Z', `ado:${i + 1}`, 10));
+    const { weeks } = wk.rollupLogs(allLogs({ reviews: log([...cheap, line('2026-12-02T10:00:00Z', 'ado:999', 5e6)]) }));
+    const { byRef } = weeks[NEW].reviewRuns;
+    expect(byRef['ado:999'].units).toBe(5e6);
+    expect(byRef['(other)']).toMatchObject({ n: 11, units: 110 });
+    expect(Object.keys(byRef)).toHaveLength(61);
+  });
+
+  test('machines are summed per item and the page lists them, only when there are any', async () => {
+    const runs = (units) => ({ n: 1, units, unknown: 0, must: 1, byRef: { 'ado:5': { n: 1, units, unknown: 0, must: 1 } } });
+    const week = (origin, figures) => ({ type: 'week', origin, at: '2026-12-07T00:00:00Z', week: NEW, ...figures });
+    const records = [week('Home', { reviewRuns: runs(2e6) }), week('Office', { reviewRuns: runs(3e6) })];
+    const now = Date.parse('2026-12-07T12:00:00Z');
+    const io = { records, now, gh: null, model: null, previous: null, waiting: null, limit: null };
+    const data = await retro.buildRetro(NEW, io);
+    expect(data.reviewCost).toMatchObject({ runs: 2, unitsM: 5, blocking: 2, items: [{ ref: 'ado:5', runs: 2, unitsM: 5 }] });
+    expect(retro.renderHtml(data)).toContain('Review cost by item');
+    expect(retro.renderHtml(await retro.buildRetro(NEW, { ...io, records: [] }))).not.toContain('Review cost by item');
+  });
+});
+
 test.describe('the scorecard and the due week', () => {
   test('the week to review is the one before the last local Monday 07:00', () => {
     const at = (y, m, d, h, min = 0) => new Date(y, m - 1, d, h, min).getTime();

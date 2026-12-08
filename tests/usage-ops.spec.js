@@ -202,6 +202,21 @@ test.describe('#612 operations recorders - writers', () => {
     expect(typeof lines[0].repo).toBe('string'); // the checkout's repo name, never a path
     expect(lines[0].repo).not.toMatch(/[\\/:]/);
   });
+
+  test('#631: a review RUN is its own line, in units, and never counted as a recorded review', () => {
+    const file = path.join(dir, 'review-runs.jsonl');
+    const run = (args) => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'review-log.js'), ...args], { env: { ...process.env, WT_REVIEWS_FILE: file }, encoding: 'utf8', cwd: ROOT, windowsHide: true });
+    const base = ['--reviewer', 'pre-pr', '--outcome', 'FIX', '--repo', 'demo'];
+    // 100 input + 10 output*5 + 1000 read*0.1 + (400-100) five-minute writes*1.25 + 100 one-hour writes*2
+    expect(run([...base, '--ref', 'ado:5', '--diff', 'abc123def', '--must', '2', '--nit', '1', '--passes', '3', '--chunks', '1', '--tokens', '100,10,1000,400,100']).status).toBe(0);
+    expect(run([...base, '--ref', 'none']).status).toBe(0);
+    for (const bad of [['--tokens', '1,2,3'], ['--diff', 'C:/x'], ['--passes', 'many'], ['--fixed', '1']]) expect(run([...base, ...bad]).status, bad.join(' ')).toBe(2);
+    expect(run(['--ref', '#1', '--reviewer', 'opus', '--passes', '3']).status).toBe(2);
+    const lines = linesOf(file);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatchObject({ event: 'review-run', ref: 'ado:5', reviewer: 'pre-pr', outcome: 'FIX', diff: 'abc123def', must: 2, nit: 1, passes: 3, chunks: 1, units: 825, repo: 'demo' });
+    expect(lines[1]).toMatchObject({ event: 'review-run', ref: null, units: null, passes: null });
+  });
 });
 
 test.describe('#612 operations recorders - the server', () => {
