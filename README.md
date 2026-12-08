@@ -1045,6 +1045,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   your private claude.ai artifact after each build; `node scripts/retro-artifact.js --publish` refreshes it on demand.
   Each figure says how many cases it rests on, is compared only with weeks that recorded the same things, and
   gets no verdict on a handful of cases (#634).
+- **Change log (#638):** record a change meant to move a figure (`node scripts/change-log.js add`, then `live`), and
+  the retrospective shows that figure before and in each whole week since, what is due for review, and no trend
+  across a figure whose definition changed.
 
 **Companion app** — a native Android + Windows client with the chat lens and push that
 works while the app is closed.

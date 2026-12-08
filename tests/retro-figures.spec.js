@@ -229,3 +229,35 @@ test.describe('what is shown and what the model is told', () => {
     expect(retro.renderHtml(data)).toContain('n=1');
   });
 });
+
+// #638's change log reads the same metric table
+test.describe('the figures a recorded change names', () => {
+  const live = { t: '2026-11-30T00:00:00.000Z', ref: '#9', repo: 'web-terminal' };
+  const change = (id, base) => weekRec(W1, { changes: [
+    { ...live, event: 'change', kind: 'behaviour', title: 'x', figures: [{ id, base }] },
+    { ...live, event: 'change-live', at: live.t },
+  ] });
+  const weekOfChange = async (recordedIn) => {
+    const data = await build([
+      session('a', '2026-12-08', { units: 10e6, prompts: { human: 50, auto: 0 } }),
+      change('units_per_prompt', 1),
+      weekRec(recordedIn, { prompts: { local: 40 } }),
+      weekRec(NOWW, { prompts: { local: 5 } }),
+    ]);
+    return data.changes.live[0].figures[0].weeks.find((w) => w.week === NOWW);
+  };
+
+  test('every figure has one definition and says how it is compared', () => {
+    const all = [...retro.METRICS, ...retro.WATCHED];
+    expect(new Set(all.map((m) => m.id)).size).toBe(all.length);
+    for (const m of all) expect(['count', 'amount', 'share', 'ratio', 'median', 'low'], m.id).toContain(m.kind);
+  });
+
+  test('it rests on the same cases as the scorecard, and gets no verdict on a handful', async () => {
+    expect(await weekOfChange(W3)).toMatchObject({ value: 2, n: 5, of: 'messages', trend: 'few', note: null });
+  });
+
+  test('a value from before its recorder began is not compared', async () => {
+    expect(await weekOfChange(NOWW)).toMatchObject({ trend: null, note: 'recorded differently' });
+  });
+});
