@@ -325,12 +325,11 @@ test.describe('building a week', () => {
     const gh = async (args) => {
       if (args[0] === 'run') return JSON.stringify([runRow('a', 'success', 40), runRow('a', 'success', 5), runRow('c', 'failure', 60, 'pull_request', 'b2')]);
       if (args[0] === 'pr') throw new Error('boom');
-      if (args[0] === 'issue') return '[]';
-      return args[1].includes('events') ? JSON.stringify([{ event: 'reopened', created_at: '2026-12-02T00:00:00Z' }]) : JSON.stringify([{ commit: { message: 'Revert "x"', committer: { date: '2026-12-02T00:00:00Z' } } }]);
+      return '[]';
     };
     const out = await retro.collectGithub(gh, ['2026-11-23', '2026-11-30'], Date.parse('2026-12-07T00:00:00Z'));
-    expect(out.byWeek['2026-11-30']).toEqual({ ciMedianMin: 60, ciFirstTryPct: 50, ciFailedH: 1, reopened: 1, reverts: 1 });
-    expect(out.byWeek['2026-11-23']).toEqual({ reopened: 0, reverts: 0 });
+    expect(out.byWeek['2026-11-30']).toEqual({ ciMedianMin: { v: 60, n: 2 }, ciFirstTryPct: { v: 50, n: 2, num: 100, den: 2 }, ciFailedH: { v: 1, n: 1 } });
+    expect(out.byWeek['2026-11-23']).toEqual({});
     expect(out.errors).toEqual(['pull requests: boom']);
   });
 });

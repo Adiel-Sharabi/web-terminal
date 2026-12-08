@@ -17,6 +17,9 @@ under the Claude home, read by a worker thread so the server never waits on it:
 | `time` | Active time (gaps up to `activeGapMin`), time waiting on a person (a longer gap ending in a human prompt after the agent finished), idle time, and each individual wait (minutes, capped at 200) |
 | `wakes` | A **wake-up** is the first main-agent call after more than an hour idle; its cost is the cache re-write it caused |
 | `prompts`, `compactions`, `peakCtx` | Human and automatic prompts, compactions, the largest context the session reached |
+| `ctxBands` | Calls, cache reads and cache writes by the context each call sent (`under100k`, `to200k`, `over200k`), main and subagent calls alike (#630) |
+| `cold` | Cold starts: the first call of the session and of each subagent, and the cache-write units they paid (#630) |
+| `toolOut` | Characters of text each tool's results put into the main context: the 12 biggest tools and `other`. Sizes only, never the text; images are not counted (#630) |
 | `cls`, `project`, `branch` | What the session was (below), the repository it worked in, its branch |
 | `wtId`, `name`, `parentWt`, `spawnedBy`, `replaces` | The web-terminal session that ran it and who started it (see "Who started it") |
 | `quality` | Counts only: tool calls, tool errors, tools the person refused, the same tool failing twice in a row, human corrections, compactions in the middle of a task |
@@ -163,7 +166,7 @@ do not cut them, because the server logs carry no project. `--machine` does.
 
 | Column | Meaning |
 |---|---|
-| you / auto | Prompts typed by a person, and typed by automation |
+| prompts / auto | Prompts typed by a person, and typed by automation |
 | cards / asked | Answers given from a question card (`Answer to "..." [ask:id]:`), and `AskUserQuestion` calls |
 | sessions, wait/sess h, median min | Sessions with a typed prompt, the hours each waited for you, and the middle wait |
 | units M, opus %, corr | Units spent; Opus's share of the Opus + Sonnet + Haiku units; corrections |

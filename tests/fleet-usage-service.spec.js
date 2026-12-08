@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 const { createUsageStore } = require('../lib/usage-store');
 const { createUsageService } = require('../lib/usage-service');
-const { HOW_REV } = require('../lib/usage-collector');
+const { HOW_REV, CONTEXT_REV } = require('../lib/usage-collector');
 const { createAgentSessionMap } = require('../lib/usage-agent-sessions');
 const sync = require('../lib/usage-sync');
 
@@ -56,6 +56,28 @@ test.describe('a collection pass', () => {
     expect(r.store.records('work-item')).toMatchObject([{ item: '#5', state: 'blocked' }]);
   });
 
+  test('#634: a work item keeps when it was first delivered after that line has rolled out of the log', async () => {
+    let delivered = '2026-03-02T00:00:00.000Z';
+    const item = () => ({ item: '#6', first: '2026-03-01T00:00:00.000Z', done: null, delivered, lastDay: '2026-03-09', sessions: [] });
+    const r = rig({ logs: { workItems: 'x' }, script: { weeks: () => ({ weeks: {}, items: [item()], meta: {} }) } });
+    await r.svc.collectOnce();
+    delivered = '2026-03-09T00:00:00.000Z'; // only a later line survives
+    r.advance(3 * 3600e3);
+    await r.svc.collectOnce();
+    expect(r.store.records('work-item')).toMatchObject([{ item: '#6', delivered: '2026-03-02T00:00:00.000Z' }]);
+  });
+
+  test('#638: a new change event is written at once, inside the open week rewrite limit', async () => {
+    const changes = [{ t: '2026-03-10T10:00:00.000Z', event: 'change', ref: '#1', kind: 'behaviour', title: 'x', figures: [] }];
+    const meta = { changes: { state: 'ok', from: null, first: null } };
+    const r = rig({ logs: { changes: 'x' }, script: { weeks: () => ({ weeks: { '2026-03-09': { changes: [...changes] } }, items: [], meta }) } });
+    await r.svc.collectOnce();
+    changes.push({ t: '2026-03-10T11:00:00.000Z', event: 'change-live', ref: '#1', at: '2026-03-10T11:00:00.000Z' });
+    r.advance(60e3);
+    await r.svc.collectOnce();
+    expect(r.store.records('week')[0].changes.map((e) => e.event)).toEqual(['change', 'change-live']);
+  });
+
   test('a session is recorded once; rescanned with the same summary it is not written again; a changed summary is', async () => {
     let cur = sess('a', 100);
     const r = rig({ script: { scan: () => ({ sessions: [cur], left: 0, projectCache: {} }) } });
@@ -73,7 +95,7 @@ test.describe('a collection pass', () => {
 
   test('#597 a session recorded before the entrypoint was read is read again once, re-classed headless when it was a script, and then left alone', async () => {
     // What an older build left: one session per class, none with the `ev` marker. The transcripts never change (sig s1).
-    const old = (cls) => ({ sig: 's1', at: Date.parse('2026-03-10T11:00:00Z'), hash: `h-${cls}`, cls, hv: HOW_REV }); // already read for #611: this is about `ev` alone
+    const old = (cls) => ({ sig: 's1', at: Date.parse('2026-03-10T11:00:00Z'), hash: `h-${cls}`, cls, hv: HOW_REV, cv: CONTEXT_REV }); // already read for #611 and #630: this is about `ev` alone
     const state = { v: 1, sessions: { script: old('interactive'), term: old('interactive'), review: old('pr-review'), succ: old('handoff') }, projectCache: {}, bh: {}, inventoryAt: Date.parse('2026-03-10T11:00:00Z'), inventoryHash: '' };
     const launched = { script: 'sdk-cli', term: 'cli', succ: 'sdk-cli' };
     const asked = [];
