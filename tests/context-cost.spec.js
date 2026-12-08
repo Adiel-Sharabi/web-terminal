@@ -116,6 +116,31 @@ test.describe('the weekly retro (#630)', () => {
     expect(v.cold_units).toBeNull();
   });
 
+  // A total on part of a week is short by what is missing, which next week reads as an improvement.
+  test('a week short of a few records keeps the share and drops the totals', () => {
+    const rest = record('s2', { units: 80_000, byDay: { '2026-12-01': 80_000 } });
+    const v = values([record('s1', measured()), rest]); // 92.6% of the units carry the figures
+    expect(v.big_ctx_share).toBe(19.1);
+    expect(v.big_ctx_units).toBeNull();
+    expect(v.cold_units).toBeNull();
+  });
+
+  test('a gap too small to move a trend keeps the totals', () => {
+    const rest = record('s2', { units: 5_000, byDay: { '2026-12-01': 5_000 } });
+    const v = values([record('s1', measured()), rest]); // 99.5%
+    expect(v.big_ctx_units).toBe(0);
+    expect(v.cold_units).toBe(0.1);
+  });
+
+  test("the page escapes a tool's name", async () => {
+    const odd = { ...measured(), toolOut: { '<img src=x>': 8000, constructor: 4000 } };
+    const d = await retro.buildRetro(week, { records: [record('s1', odd)], now: NOW, gh: null, model: null, previous: null, waiting: null, limit: null });
+    expect(d.context.toolOut).toEqual([{ tool: '<img src=x>', kTok: 2 }, { tool: 'constructor', kTok: 1 }]);
+    const html = retro.renderHtml(d);
+    expect(html).toContain('&lt;img src=x&gt;');
+    expect(html).not.toContain('<img src=x>');
+  });
+
   test('the page shows the bands, and a week saved before them still renders', async () => {
     const d = await retro.buildRetro(week, { records: [record('s1', measured())], now: NOW, gh: null, model: null, previous: null, waiting: null, limit: null });
     const html = retro.renderHtml(d);

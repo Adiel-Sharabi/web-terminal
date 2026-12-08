@@ -90,7 +90,7 @@ merged, committed, ready for test or not reproducible leaves the list and is cou
 reported". The first check found 29 of 56 "in progress" items in that state. Titles appear on the page only; the
 model never sees them.
 
-**Not measured:** which tool outputs fill the context.
+Which tool outputs fill the context is measured since #630 (below).
 
 ## Step 3: the owner's page (#629)
 
@@ -170,9 +170,11 @@ Change is against the mean of the earlier weeks that have the figure; under 5% e
 ### Context cost (#630)
 
 The page also has a table of cache reads and writes by the context each call sent (under 100k, 100-200k, over
-200k), the cold starts, and the tools whose results put the most text into the context. The three context metrics
-show a figure only when the records that carry these counts are at least 90% of the week's units; below that they
-read "not recorded" (a machine on an older version, or a transcript that was gone before it could be re-read).
+200k), the cold starts, and the tools whose results put the most text into the context. The share over 200k shows
+a figure only when the records that carry these counts are at least 90% of the week's units, and the two totals
+(cost over 200k, cold starts) only at 99% or more: a total on part of a week would read as an improvement. Below
+that they read "not recorded" (a machine on an older version, or a transcript that was gone before it could be
+re-read).
 
 ### The week records
 

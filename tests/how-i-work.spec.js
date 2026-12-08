@@ -226,7 +226,7 @@ test.describe('a collection pass writes them', () => {
   });
 
   test('a session recorded before these counts were read is read once more', async () => {
-    const r = rig({ files: logSet().files, claudeDir: mk('wt-how-claude-'), state: { v: 1, sessions: { old: { sig: 's', at: 1, hash: 'h', cls: 'pr-review', ev: col.ENTRYPOINT_REV }, done: { sig: 's', at: 1, hash: 'h', cls: 'pr-review', ev: col.ENTRYPOINT_REV, hv: col.HOW_REV, cv: col.CONTEXT_REV } } } });
+    const r = rig({ files: logSet().files, claudeDir: mk('wt-how-claude-'), state: { v: 1, sessions: { old: { sig: 's', at: 1, hash: 'h', cls: 'pr-review', ev: col.ENTRYPOINT_REV }, preContext: { sig: 's', at: 1, hash: 'h', cls: 'pr-review', ev: col.ENTRYPOINT_REV, hv: col.HOW_REV }, done: { sig: 's', at: 1, hash: 'h', cls: 'pr-review', ev: col.ENTRYPOINT_REV, hv: col.HOW_REV, cv: col.CONTEXT_REV } } } });
     await r.svc.collectOnce();
     expect(r.scans[0]).toEqual(['done']);
   });
