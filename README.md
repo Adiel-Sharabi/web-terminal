@@ -246,7 +246,9 @@ started it, the context size, the verdict and the successor, so the automatic ha
 judged afterwards. The briefs are kept for a week.
 
 Tune it with a `handoff` block in `config.json` (`ctxThreshold`, default: the session's
-context budget; `idleMin`, default 10; `staleSelfMin`, default 30: a reported "wake myself" wait with nothing running that could wake it (a background command, async subagent, Monitor, pending wake-up or cron job, or a live child session, #443) is stale after that long idle, so the hand-off takes it; `auto: false` to go back to the button only;
+context budget; `childCtxThreshold`, default 200000: the size for a session that has a lead (it was started
+with `parentId`), used when it is smaller than the general one, so raising `ctxThreshold` never raises the
+children's (#630); `idleMin`, default 10; `staleSelfMin`, default 30: a reported "wake myself" wait with nothing running that could wake it (a background command, async subagent, Monitor, pending wake-up or cron job, or a live child session, #443) is stale after that long idle, so the hand-off takes it; `auto: false` to go back to the button only;
 `enabled: false` for neither), read live. Claude only: another agent is offered nothing.
 
 **Before Claude's idle compaction (#610).** Claude compacts a conversation of 200k tokens or more
@@ -1031,7 +1033,8 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
 - Shapes and rules: [docs/mission-control.md](docs/mission-control.md).
 
 - **Fleet usage ledger (#529):** what every Claude session on every machine cost - tokens and weighted units
-  per day, model and subagent, the cost of wake-ups after an idle hour, active versus waiting-on-you time, who
+  per day, model and subagent, the cost of wake-ups after an idle hour, cache reads and writes by context
+  size, cold starts and which tools filled the context (#630), active versus waiting-on-you time, who
   started it (a person, a hand-off, a script such as `claude -p`) and what it was for, per project (work or private), plus the bug hunter per work item and a
   "quality by context" section (does a smaller context give better results?), and a "Machines" section (#596:
   each machine's last record and its usage alert monitor's state and version). Each machine appends to its own
@@ -1056,6 +1059,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md). Stuck work items are named, with their title and state read from
   their tracker (#629). With `retro.artifact.slug` set, a short visual version with charts is also published to
   your private claude.ai artifact after each build; `node scripts/retro-artifact.js --publish` refreshes it on demand.
+- **Change log (#638):** record a change meant to move a figure (`node scripts/change-log.js add`, then `live`), and
+  the retrospective shows that figure before and in each whole week since, what is due for review, and no trend
+  across a figure whose definition changed.
 
 **Companion app** — a native Android + Windows client with the chat lens and push that
 works while the app is closed.
