@@ -253,6 +253,31 @@ test.describe('#633 delivered items and probe sessions - server', () => {
     expect((await view(ref)).state).toBe('in-progress');
   });
 
+  test('a delivery only the usage ledger knows holds too (another machine, or rotated out of the log)', async () => {
+    const ref = adoRef();
+    const a = await open({});
+    expect((await report(a, ref, 'planning')).status).toBe(200); // the server has now read its log
+    // a delivery its in-memory fold never saw, brought to the ledger by a collection pass
+    fs.appendFileSync(process.env.WT_WORK_ITEMS_LOG_FILE, `${JSON.stringify({ at: new Date(Date.now() + 1000).toISOString(), event: 'reported', key: ref, ref, sessionId: 'elsewhere', state: 'done' })}
+`);
+    expect((await ctx.post('/api/usage/collect')).status()).toBe(200);
+    const b = await open({});
+    const held = await report(b, ref, 'in-progress');
+    expect(held.json.held).toEqual([expect.objectContaining({ ref, state: 'done' })]);
+    expect(held.json.brief.items[0]).toMatchObject({ state: 'done', said: 'in-progress' });
+  });
+
+  test("the closed list keeps a person's pinned state over the delivered one", async () => {
+    const ref = adoRef();
+    const a = await open({});
+    expect((await report(a, ref, 'committed')).status).toBe(200);
+    const b = await open({});
+    expect((await ctx.patch(`/api/sessions/${b}/brief`, { data: { pinned: [{ ref, state: 'blocked' }] } })).status()).toBe(200);
+    await ctx.delete(`/api/sessions/${b}`);
+    const rec = await until(async () => (await (await ctx.get('/api/dashboard/closed')).json()).closed.find((c) => c.id === b), 'the closed record');
+    expect(rec.items[0].state).toBe('blocked');
+  });
+
   test('a probe session, and one it opens, write nothing to the work-item log', async () => {
     const ref = adoRef();
     expect((await ctx.post('/api/sessions', { data: { name: 'wi633-bad', probe: 'yes' } })).status()).toBe(400);

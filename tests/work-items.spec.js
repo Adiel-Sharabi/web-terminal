@@ -258,6 +258,12 @@ test.describe('#413 running the configured command', () => {
 
 // #633 - one rule for the state an item is in: delivered stays delivered unless a report says "reopen".
 test.describe('#633 an item delivered stays delivered', () => {
+  test('an event line keeps what the session said, never the floored state', () => {
+    const line = require('../lib/work-items').eventRecord({ event: 'closed', item: { key: 'ado:1', ref: 'ado:1', state: 'done', said: 'in-progress' },
+      sessionId: 's', sessionName: 'n', machine: 'm', brief: {}, at: 1000 });
+    expect(line.state).toBe('in-progress');
+  });
+
   const line = (min, state, extra = {}) => ({ key: 'ado:7', at: new Date(T + min * 60000).toISOString(), event: 'reported', state, sessionName: `s${min}`, ...extra });
   const stateOf = (lines) => W.foldItemStates(lines).get('ado:7').state;
 

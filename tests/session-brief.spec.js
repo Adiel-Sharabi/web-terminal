@@ -1031,6 +1031,12 @@ test.describe('#633 reopen and the held state', () => {
     const floor = (key, state) => (key === 'ado:1' && state === 'in-progress' ? 'committed' : state);
     expect(B.buildBrief(e, { reporting: true, floor }).items[0].state).toBe('committed');
     expect(B.buildBrief(e, { reporting: true }).items[0].state).toBe('in-progress');
+    // what the session said travels beside the floored state, and only where they differ
+    expect(B.buildBrief(e, { reporting: true, floor }).items[0].said).toBe('in-progress');
+    expect(B.buildBrief(e, { reporting: true }).items[0].said).toBeUndefined();
+    const pinned = { ...e, pinned: [{ ref: 'ado:1', title: '', state: 'blocked' }] };
+    expect(B.buildBrief(pinned, { reporting: true, floor }).items[0]).toMatchObject({ state: 'blocked' });
+    expect(B.buildBrief(pinned, { reporting: true, floor }).items[0].said).toBeUndefined();
     expect(B.instructionText(e, 'cmd', null, floor)).toContain('"state":"committed"');
   });
 });

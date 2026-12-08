@@ -129,6 +129,9 @@ test.describe('handoffCandidate (#340)', () => {
     expect(judge(r).why).toBe('no-boundary');
     r.brief.items = [];
     expect(judge(r).why).toBe('no-boundary');
+    // #633 - shown delivered, but this session says it is still on it: not a boundary.
+    r.brief.items = [{ ref: 'ado:1', state: 'committed', said: 'in-progress' }];
+    expect(judge(r).why).toBe('no-boundary');
   });
 
   test('occupancy is percent x window, never the cumulative ctxTokens', () => {

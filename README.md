@@ -613,10 +613,12 @@ dashboard, the board, `GET /api/work-items/<ref>/events` (`state`), the usage le
 retrospective keep the delivered state, and `wt-report.js` says so. To reopen it on purpose, the report
 carries `"reopen": true` on that item. The log keeps what each session said, so older rows read the
 same way. A bare `#12` names no particular repo and is never held.
+A delivery made on another machine holds here too, once the usage ledger has brought it over.
 
 **Probe sessions** — a session opened to test or measure the server takes `"probe": true` on
 `POST /api/sessions` (a session it opens, and its hand-off successor, are probes too). Its work items go
 to `logs/work-items.probe.jsonl`, which nothing else reads, and no `workItemHook` runs for it.
+The mark is per server: a child a probe opens on ANOTHER machine must send `"probe": true` itself.
 
 **What each machine is for** — `machineCapabilities` in `config.json` is a short static list
 (`["builds", "flutter", "adb"]`, `["controllers", "host:ci-vm-1", "avoid:heavy-builds"]`):

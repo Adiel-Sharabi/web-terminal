@@ -68,6 +68,7 @@ function logDelivery(event, fields) {
   if (rec) usageLog.appendRecord(DELIVERY_LOG_FILE, rec);
 }
 const fleetUsage = require('./lib/usage-service'); // #529 - the fleet usage ledger
+const usageWeek = require('./lib/usage-week'); // #633 - the key of a work item's ledger record
 const fleetUsageStore = require('./lib/usage-store');
 const fleetUsageSync = require('./lib/usage-sync');
 const fleetUsageReport = require('./lib/usage-report');
@@ -2832,19 +2833,32 @@ function itemStates() {
   if (!_itemStates) _itemStates = workItems.foldItemStates(workItemLog.readLines(WORK_ITEMS_LOG_FILE));
   return _itemStates;
 }
+/** What is recorded about item [key]: this machine's log, and every machine's ledger record of it (#529), so a
+ *  delivery made on another machine, or rotated out of the log, holds here too. */
+function recordedItem(key) {
+  let cur = itemStates().get(key) || null;
+  try {
+    const store = usageStore();
+    for (const origin of Object.keys(store.heads())) {
+      const r = store.get(usageWeek.itemKey(origin, key));
+      if (r && r.state) cur = workItems.mergeStates(key, cur, { state: r.state, stateAt: r.stateAt || r.lastDay, reopened: r.reopened });
+    }
+  } catch (err) { console.error(`[work-items] ledger not read: ${err.message}`); }
+  return cur;
+}
 /** The state to show for item [key] that a session calls [said]. */
 function itemFloor(key, said) {
-  const cur = itemStates().get(key);
+  const cur = recordedItem(key);
   return cur && workItems.holds(key, cur.state, said) ? cur.state : said;
 }
 /** Every brief this server builds shows a delivered item as delivered (#633). */
 function sessionBriefOf(entry, opts) {
   return briefLib.buildBrief(entry, { ...opts, floor: itemFloor });
 }
-/** The closed list likewise: a record kept its items as they were when the session ended. */
+/** The closed list likewise: a record kept its items as they were when the session ended. A person's pin stays. */
 function closedRecords(now) {
   return briefLib.liveClosed(briefStore().closed, now).map((rec) => (Array.isArray(rec.items)
-    ? { ...rec, items: rec.items.map((it) => (it && it.state ? { ...it, state: itemFloor(it.key, it.state) } : it)) } : rec));
+    ? { ...rec, items: rec.items.map((it) => (it && it.state && !(it.source === 'pinned' && it.pin && it.pin.state) ? { ...it, state: itemFloor(it.key, it.state) } : it)) } : rec));
 }
 const _workItemQueue = workItemHook.createQueue();
 // How a kill THIS server asked for was meant, set just before the kill RPC: the exit event
@@ -2925,8 +2939,8 @@ function workItemsReported(id, prevItems, entry) {
   try {
     const origin = originForCwd(entry.cwd);
     const changed = workItems.reportedChanges(prevItems, entry.reported && entry.reported.items, (it) => {
-      const cur = itemStates().get(briefLib.globalKey(it.ref, origin));
-      return Boolean(cur && workItems.holds(briefLib.globalKey(it.ref, origin), cur.state, it.state));
+      const key = briefLib.globalKey(it.ref, origin);
+      return itemFloor(key, it.state) !== it.state;
     });
     if (!changed.length) return;
     const brief = briefLib.buildBrief(entry, { reporting: true, origin });
@@ -3135,7 +3149,7 @@ app.post('/api/session/:id/report', express.json({ limit: '32kb' }), async (req,
   const origin = originForCwd(entry.cwd);
   if (!v.report.partial) workItemsReported(id, prev && prev.reported && prev.reported.items, entry);
   // #633 - said open about a delivered item, without "reopen": the item did not move, and the agent is told.
-  const held = v.report.partial ? [] : workItems.heldItems(entry.reported.items, itemStates(), (ref) => briefLib.globalKey(ref, origin));
+  const held = v.report.partial ? [] : workItems.heldItems(entry.reported.items, { get: recordedItem }, (ref) => briefLib.globalKey(ref, origin));
   res.json({ ok: true, brief: sessionBriefOf(entry, {
     reporting: briefLib.reportingEnabled(entry, dashboardConfig()), origin }), ...(held.length ? { held } : {}) });
 });
