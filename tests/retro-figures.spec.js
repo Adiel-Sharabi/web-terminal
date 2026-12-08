@@ -123,10 +123,12 @@ test.describe('what a figure counts', () => {
       session('7', '2026-12-08', { cls: 'handoff', units: 6e6, replaces: ['wt-1'] }),
       // a child's hand-off successor is still the child's work, on a model somebody chose
       session('8', '2026-12-08', { cls: 'handoff', units: 2e6, parentWt: 'wt-lead', replaces: ['wt-2'] }),
+      // the same when web-terminal started the successor: its first prompt classes it wt-automation
+      session('9', '2026-12-08', { cls: 'wt-automation', units: 1e6, parentWt: 'wt-lead', replaces: ['wt-3'] }),
     ];
     const data = await build(records);
-    expect(of(data, 'routine_opus')).toMatchObject({ value: 7, n: 3 });
-    expect(buildReport(records, { now: NOW, days: 7 }).howIWork.weeks.find((w) => w.week === NOWW).routineUnitsM).toBe(7);
+    expect(of(data, 'routine_opus')).toMatchObject({ value: 8, n: 4 });
+    expect(buildReport(records, { now: NOW, days: 7 }).howIWork.weeks.find((w) => w.week === NOWW).routineUnitsM).toBe(8);
     expect(of(data, 'automation_units')).toMatchObject({ value: 5, n: 2 });
     expect(of(data, 'review_units')).toMatchObject({ value: 7, n: 1 });
     expect(data.losses.map((l) => l.id)).toEqual(expect.arrayContaining(['routine_opus', 'automation', 'reviews']));
