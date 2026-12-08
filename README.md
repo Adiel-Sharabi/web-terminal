@@ -255,8 +255,10 @@ children's (#630); `idleMin`, default 10; `staleSelfMin`, default 30: a reported
 never reaches it. When a session that has a lead passes the child size mid-turn, the server puts one note
 on the answer to one of its own tool hooks, asking it to hand itself off at its next finished step. The
 agent chooses the step: it runs `node scripts/wt-handoff.js ask` and ends its turn, and the ordinary
-hand-off follows (wrap-up, brief, a successor under the same lead, then the close), logged with
-`trigger: "self"`. Nothing is ever typed into a running turn. The note is sent once per session and not for
+hand-off follows about a minute after that turn (wrap-up, brief, a successor under the same lead, then the
+close), logged with `trigger: "self"`. Nothing is ever typed into a running turn. The successor of an
+automatic hand-off is told only once it has also grown 50k since it was first seen, so one that starts near
+the size does not hand off again at once. The note is sent once per session and not for
 a subagent's tool calls, an unknown size, a session without a lead, a hidden one, with automatic hand-off
 off, after a Cancel or Dismiss, during a restart hold or a usage freeze. The ask is refused in the same
 cases, and dropped if another turn starts before the hand-off does. An asked hand-off skips the idle time,

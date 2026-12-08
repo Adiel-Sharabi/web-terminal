@@ -3011,7 +3011,7 @@ function foldBriefHook(id, event, body) {
   // #443 - then the check-in (delivery, and its answer at that turn's Stop), on the SAME
   // clock, after the brief: it reads this hook's turnAt, stoppedAt and reported wait.
   // #630 - and a child's recorded ask for its hand-off: due at this turn's Stop, dropped by a new turn.
-  const folded = handoffLib.noteAskHook(checkInLib.noteHook(briefLib.foldHook(prev, event, body, now), event, body, now), event, now);
+  const folded = handoffLib.noteAskHook(checkInLib.noteHook(briefLib.foldHook(prev, event, body, now), event, body, now), event, body, now);
   // An automatic successor's start size, read at the end of its first turn (what it read to get
   // going is part of the start, not growth).
   const next = event === 'Stop'
@@ -3104,21 +3104,24 @@ function dashboardHookAnswer(id, event, body) {
 async function selfHandoffNoteFor(id, event, body) {
   if (!agentsLib.isHandoffNoteEvent(event)) return null;
   const blocked = () => handoffLib.selfNoteBlock(getBriefEntry(id), handoffCfg(), {
-    body, parentId: (spawnStore.field(id) || {}).parentId || null, dispatcher: isDispatcherSession(id),
-    hold: Boolean(_maint.hold), frozen: Boolean(usageFrozen()),
+    body, parentId: (spawnStore.field(id) || {}).parentId || null, dispatcher: () => isDispatcherSession(id),
+    hold: () => Boolean(_maint.hold), frozen: () => Boolean(usageFrozen()),
   });
   if (blocked()) return null;
   const pushed = getStatusMetrics(body && body.session_id);
   const ctxTokens = contextBudgetLib.occupancy(pushed);
   if (ctxTokens === null) return null;
-  const metrics = await withContextBudget({ id }, pushed);
-  const threshold = handoffLib.sizeThresholdFor(handoffCfg(), { metrics, spawn: spawnStore.field(id) });
-  if (threshold === null || ctxTokens < threshold) return null;
+  const entry = getBriefEntry(id);
+  const seen = handoffLib.noteFirstSize(entry, ctxTokens);
+  if (seen !== entry) setBriefEntry(id, seen);
+  const budget = budgetOf(pushed.agent, pushed);
+  const threshold = handoffLib.sizeThresholdFor(handoffCfg(), { metrics: { budget }, spawn: spawnStore.field(id) });
+  if (!handoffLib.selfNoteSizeDue(seen, ctxTokens, { threshold, handoffAt: budget && budget.handoffAt })) return null;
   const s = await workerClient.rpc('getSession', { id });
   const policy = agentsLib.handoffPolicy(s.agent);
   // Asked again: another hook of this turn may have sent it while this one awaited.
   if (!policy || policy.noteEvent !== event || blocked()) return null;
-  setBriefEntry(id, { ...(getBriefEntry(id) || briefLib.emptyEntry()), selfHandoffNote: { at: Date.now(), ctxTokens } });
+  setBriefEntry(id, { ...(getBriefEntry(id) || briefLib.emptyEntry()), selfHandoffNote: { at: Date.now(), ctxTokens, conversation: body.session_id } });
   console.log(`[handoff] ${id}: told to hand itself off (${Math.round(ctxTokens / 1000)}k ctx)`);
   return handoffLib.selfHandoffNote({ threshold, scriptPath: HANDOFF_SCRIPT });
 }
@@ -3516,13 +3519,14 @@ function startHandoff(id, row, { force = false, trigger = 'manual' } = {}) {
   }
   // ... and, for the scan, a Cancel or a Dismiss (lib/handoff.js autoBlock), or (#630) a new turn
   // that dropped the child's ask.
-  if (trigger === 'self' && !handoffLib.askDue(e)) return { status: 409, error: 'not started: the session has started another turn', why: 'superseded' };
+  if (trigger === 'self' && !handoffLib.askDue(e, Date.now(), handoffCfg())) return { status: 409, error: 'not started: the session has started another turn', why: 'superseded' };
   if (handoffLib.AUTOMATIC_TRIGGERS.includes(trigger)) {
     const seen = handoffLib.noteStartSize(e, h.ctxTokens); // no hook saw a reading yet: this is the first
     if (seen !== e) setBriefEntry(id, seen);
     const budget = row.metrics && row.metrics.budget;
     const no = handoffLib.autoBlock(seen, handoffCfg(), { now: Date.now(), inputAt: lastInputAt(id), draft: composerHasDraft(id),
-      ctxTokens: h.ctxTokens, handoffAt: budget ? budget.handoffAt : null });
+      // #630 - an asked one measured its growth before the note (selfNoteSizeDue).
+      ctxTokens: trigger === 'self' ? null : h.ctxTokens, handoffAt: budget ? budget.handoffAt : null });
     if (no) return { status: 409, error: `not started automatically (${no})`, why: no };
   }
   try { fs.mkdirSync(HANDOFF_DIR, { recursive: true }); } catch { /* the write below reports it */ }
@@ -3773,7 +3777,7 @@ async function autoHandoffScan() {
       let row;
       try { row = await handoffRowFor(s.id); } catch { continue; }
       // #630 - a child that asked for it and whose turn is over: judged as asked (safety gates only).
-      const asked = handoffLib.askDue(getBriefEntry(s.id));
+      const asked = handoffLib.askDue(getBriefEntry(s.id), Date.now(), cfg);
       if (asked) row.handoff = handoffLib.handoffCandidate(row, { now: Date.now(), cfg, supported: true, asked: true });
       if (!(row.handoff && row.handoff.suggest)) {
         // #425 - the reason is the one handoffCandidate named, not a re-derivation.
@@ -5095,13 +5099,17 @@ async function sessionMetrics(s) {
 //                an agent that declares no compaction record
 // The agent is the METRICS' owner first: a pushed status line is Claude's whichever
 // session carries it (#56), so a plain-shell session running claude still gets a budget.
+/** The context budget of [agent] for these metrics, or null when the agent declares none. */
+function budgetOf(agent, metrics) {
+  const policy = agentsLib.contextBudgetPolicy(agent);
+  return policy
+    ? contextBudgetLib.contextBudget({ ctxWindow: metrics.ctxWindow, autoCompactWindow: agentAutoCompactWindow(policy), idleCompact: policy.idleCompact })
+    : null;
+}
 async function withContextBudget(s, metrics) {
   if (!metrics) return metrics;
   const agent = metrics.agent || s.agent || null;
-  const policy = agentsLib.contextBudgetPolicy(agent);
-  const budget = policy
-    ? contextBudgetLib.contextBudget({ ctxWindow: metrics.ctxWindow, autoCompactWindow: agentAutoCompactWindow(policy), idleCompact: policy.idleCompact })
-    : null;
+  const budget = budgetOf(agent, metrics);
   const record = agentsLib.compactionRecord(agent);
   const tpath = record ? await compactionTranscriptPath(s.id) : '';
   return {

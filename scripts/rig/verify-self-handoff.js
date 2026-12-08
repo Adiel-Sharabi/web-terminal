@@ -52,7 +52,9 @@ function transcriptOf(conversationId) {
 
 (async () => {
   const cfgFile = path.join(RIG, 'config.json');
-  const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+  const before = fs.readFileSync(cfgFile, 'utf8');
+  const cfg = JSON.parse(before);
+  process.on('exit', () => { try { fs.writeFileSync(cfgFile, before); } catch { /* the next `rig.js up` rewrites it */ } });
   fs.writeFileSync(cfgFile, JSON.stringify({ ...cfg, handoff: { idleMin: 0.05, autoEveryMs: 2000 } }, null, 2));
   say(`rig ${WS_BASE}, folder ${CWD}, model ${MODEL}`);
   writeProjectHooks(CWD);

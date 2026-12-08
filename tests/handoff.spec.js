@@ -568,20 +568,54 @@ test.describe('a big child hands itself off (#630)', () => {
   });
 
   test('the ask is due when its turn ends, and gone when another turn starts', () => {
-    let e = { handoffAsk: { at: T } };
-    expect(H.askDue(e)).toBe(false);
-    e = H.noteAskHook(e, 'PostToolUse', T + 1);
-    expect(H.askDue(e)).toBe(false);
-    e = H.noteAskHook(e, 'Stop', T + 2);
-    expect(H.askDue(e)).toBe(true);
+    const own = { session_id: 'conv-1' };
+    let e = { selfHandoffNote: { at: T, conversation: 'conv-1' }, handoffAsk: { at: T } };
+    const due = (x, at) => H.askDue(x, at, cfg);
+    expect(due(e, T + 5 * MIN)).toBe(false);
+    e = H.noteAskHook(e, 'PostToolUse', own, T + 1);
+    expect(due(e, T + 5 * MIN)).toBe(false);
+    e = H.noteAskHook(e, 'Stop', own, T + 2);
+    // A short settle: another Stop hook may still hold the turn open.
+    expect(due(e, T + 2)).toBe(false);
+    expect(due(e, T + 2 + MIN)).toBe(true);
     // A second Stop does not move the time it ended.
-    expect(H.noteAskHook(e, 'Stop', T + 9)).toBe(e);
-    e = H.noteAskHook(e, 'UserPromptSubmit', T + 10);
+    expect(H.noteAskHook(e, 'Stop', own, T + 9)).toBe(e);
+    e = H.noteAskHook(e, 'UserPromptSubmit', own, T + 10);
     expect(e.handoffAsk).toBeUndefined();
-    expect(H.askDue(e)).toBe(false);
+    expect(due(e, T + 5 * MIN)).toBe(false);
     const none = { prompt: null };
-    expect(H.noteAskHook(none, 'Stop', T)).toBe(none);
-    expect(H.noteAskHook(null, 'Stop', T)).toBeNull();
+    expect(H.noteAskHook(none, 'Stop', own, T)).toBe(none);
+    expect(H.noteAskHook(null, 'Stop', own, T)).toBeNull();
+  });
+
+  test('only the told conversation ends or drops the ask: a nested claude -p inherits the hook variables', () => {
+    const e = { selfHandoffNote: { at: T, conversation: 'conv-1' }, handoffAsk: { at: T } };
+    expect(H.noteAskHook(e, 'Stop', { session_id: 'nested' }, T + 2)).toBe(e);
+    expect(H.noteAskHook(e, 'UserPromptSubmit', { session_id: 'nested' }, T + 2)).toBe(e);
+    expect(H.noteAskHook(e, 'Stop', { session_id: 'conv-1' }, T + 2).handoffAsk.endedAt).toBe(T + 2);
+  });
+
+  test('the successor of an automatic hand-off is told only once it has grown since it was first seen', () => {
+    const at = { threshold: 200_000, handoffAt: 300_000 };
+    // Any other child: the size alone.
+    expect(H.selfNoteSizeDue({}, 200_000, at)).toBe(true);
+    expect(H.selfNoteSizeDue({}, 199_999, at)).toBe(false);
+    expect(H.selfNoteSizeDue({}, null, at)).toBe(false);
+    expect(H.selfNoteSizeDue({}, 250_000, { threshold: null })).toBe(false);
+    // A successor: its first reading is kept (and stays), and it must grow past it.
+    const fresh = { autoSuccessor: { startTokens: null } };
+    expect(H.selfNoteSizeDue(fresh, 250_000, at)).toBe(false);
+    const seen = H.noteFirstSize(fresh, 190_000);
+    expect(seen.autoSuccessor).toEqual({ startTokens: null, firstTokens: 190_000 });
+    expect(H.noteFirstSize(seen, 999_000)).toBe(seen);
+    expect(H.selfNoteSizeDue(seen, 239_999, at)).toBe(false);
+    expect(H.selfNoteSizeDue(seen, 240_000, at)).toBe(true);
+    // Never held past its budget's own hand-off point; and the size at a later Stop is not the base.
+    expect(H.selfNoteSizeDue(H.noteFirstSize(fresh, 290_000), 300_000, at)).toBe(true);
+    expect(H.selfNoteSizeDue(H.noteStartSize(H.noteFirstSize(fresh, 80_000), 210_000), 210_000, at)).toBe(true);
+    const other = { prompt: null };
+    expect(H.noteFirstSize(other, 100_000)).toBe(other);
+    expect(H.noteFirstSize(fresh, null)).toBe(fresh);
   });
 
   /** Just stopped, nothing reported, small: every JUDGEMENT gate would say no. */
@@ -640,6 +674,8 @@ test.describe('a big child hands itself off (#630)', () => {
     expect(H.AUTOMATIC_TRIGGERS).toEqual(['auto', 'self']);
     // The run keeps its trigger (the rig first recorded 'self' as 'manual': startRun's own list).
     for (const t of ['auto', 'self', 'manual', 'forced', 'supervisor']) expect(H.startRun(T, 'b.md', t).trigger).toBe(t);
+    const journal = require('../lib/session-journal');
+    for (const t of H.AUTOMATIC_TRIGGERS) expect(journal.handoffRecord({ id: 'a', to: 'b', at: T, trigger: t }).trigger).toBe(t);
     expect(H.startRun(T, 'b.md', 'nonsense').trigger).toBe('manual');
     expect(require('../lib/work-items').handoffEvent({ trigger: 'self' })).toBe('context-budget');
   });

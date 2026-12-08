@@ -864,6 +864,11 @@ and it picks the step, so nothing is cut mid-task and no second hand-off path ex
   8-step task, it asked after reading step 1 back and ended its turn; the successor finished all 8 steps.
 - The first run recorded the hand-off as `manual`: `startRun` keeps its own list of triggers. It now takes
   `AUTOMATIC_TRIGGERS` from the same file.
+- Review (before merge): `autoBlock`'s `not-grown` measured from the end of a successor's FIRST turn, which for
+  a child can be the whole task, so a second-generation ask was refused and the child sat idle. The growth
+  check for an asked hand-off is therefore made before the note, from the first reading on a tool hook
+  (`autoSuccessor.firstTokens`). Only the told conversation's Stop makes an ask due (a nested `claude -p`
+  inherits the hook variables).
 - Not measured: whether a child deep in real work asks as readily as one given eight small steps. The
   weekly figures on #630's change-log line (`child_peak_ctx`, `child_compactions`) are what will say.
 

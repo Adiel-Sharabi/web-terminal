@@ -410,7 +410,10 @@ test.describe('#630 a big child hands itself off — server', () => {
       encoding: 'utf8', windowsHide: true,
       env: { ...process.env, WT_SESSION_ID: kid.id, WT_SESSION_PORT: new URL(BASE).port, WT_HOOK_TOKEN: readHookToken() } });
     expect(out).toContain('recorded');
-    await sleep(8000); // several scans: nothing is typed into a running turn
+    // A nested `claude -p` inherits the hook variables: its Stop idles the row but ends no turn of ours.
+    expect(await hook(kid.id, 'Stop', { session_id: crypto.randomUUID() })).toBe(200);
+    await until(async () => (await rowOf(ctx, kid.id))?.status === 'idle', 'the row to go idle');
+    await sleep(8000); // several scans
     expect(await runOf(kid.id)).toBeNull();
 
     expect(await hook(kid.id, 'Stop', { session_id: kid.conv })).toBe(200);
@@ -422,6 +425,36 @@ test.describe('#630 a big child hands itself off — server', () => {
     expect((await ctx.delete(`/api/sessions/${kid.id}/handoff`)).status()).toBe(200);
     const again = await ask(kid.id);
     expect(again).toMatchObject({ status: 409, json: { why: 'declined' } });
+  });
+
+  test('the successor, itself a child, is handed off in its turn - once it has grown since it started', async () => {
+    const lead = await make('lead4');
+    const kid = await working('gen', lead);
+    const name = made[made.length - 1];
+    made.push(`${name} (2)`, `${name} (3)`);
+    expect(noteOf(await toolDone(kid))).toContain('ask');
+    expect((await ask(kid.id)).status).toBe(200);
+    expect(await hook(kid.id, 'Stop', { session_id: kid.conv })).toBe(200);
+    await until(() => runOf(kid.id), 'the first hand-off');
+    writeBrief(kid.id);
+    expect((await agentPost(kid.id, 'handoff-report', { canClose: true, why: 'clean' })).status).toBe(200);
+    const next = await until(async () => (await rows(ctx)).find((s) => s.name === `${name} (2)`), 'the successor');
+    await until(async () => (await runOf(kid.id))?.state === 'verifying', 'its first prompt');
+    const second = { id: next.id, conv: crypto.randomUUID() };
+    expect(await hook(second.id, 'UserPromptSubmit', { session_id: second.conv, prompt: 'continue' })).toBe(200);
+    await until(async () => !(await rowOf(ctx, kid.id)), 'the old session to close');
+
+    // First seen at 190k: past 200k is not enough, it must also have grown 50k.
+    await size(second, 19);
+    expect(noteOf(await toolDone(second))).toBe('');
+    await size(second, 21);
+    expect(noteOf(await toolDone(second))).toBe('');
+    await size(second, 25);
+    expect(noteOf(await toolDone(second))).toContain('ask');
+    // One long first turn: the size at this Stop must not read as "has not grown".
+    expect((await ask(second.id)).status).toBe(200);
+    expect(await hook(second.id, 'Stop', { session_id: second.conv })).toBe(200);
+    expect(await until(() => runOf(second.id), 'the second hand-off')).toMatchObject({ trigger: 'self' });
   });
 
   test('a new turn drops the ask; asking again at the next finished step works', async () => {
