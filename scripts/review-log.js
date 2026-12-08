@@ -5,11 +5,15 @@
 // Run it after the final review of a change, from any repo: `--repo` defaults to the
 // current checkout's folder name. One line goes to the web-terminal production checkout's
 // logs/reviews.jsonl (`WT_REVIEWS_FILE` redirects it). Counts only, never the findings' text.
-const fs = require('fs');
+//
+// An automated reviewer records each of its RUNS the same way (#631); `--outcome` marks it:
+//   node scripts/review-log.js --reviewer pre-pr --outcome READY --ref ado:123 --diff <hash> --must 0 --nit 2 \
+//     --passes 3 --chunks 1 --tokens in,out,cacheRead,cacheWrite,cacheWrite1h --repo name [--pr 12]
 const path = require('path');
 const ops = require('../lib/usage-ops');
+const { appendRecord } = require('../lib/usage-log');
 
-const KEYS = ['ref', 'pr', 'repo', 'reviewer', 'round', 'must', 'should', 'nit', 'fixed'];
+const KEYS = ['ref', 'pr', 'repo', 'reviewer', 'round', 'must', 'should', 'nit', 'fixed', 'outcome', 'diff', 'passes', 'chunks', 'tokens'];
 
 function parseArgs(argv) {
   const out = {};
@@ -29,9 +33,10 @@ function main() {
   const rec = ops.reviewRecord(args, Date.now());
   if (rec.error) { console.error(`review-log: ${rec.error}`); process.exit(2); }
   const file = process.env.WT_REVIEWS_FILE || path.join(ops.mainLogsDir(path.join(__dirname, '..')), 'reviews.jsonl');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, `${JSON.stringify(rec)}\n`);
-  console.log(`review-log: ${rec.ref} ${rec.reviewer}: ${rec.findings} finding(s), ${rec.fixed} fixed (${rec.verdict})`);
+  appendRecord(file, rec); // bounded, best effort: a failed write is reported on stderr
+  console.log(rec.event === 'review-run'
+    ? `review-log: ${rec.ref || 'no item'} ${rec.reviewer}: ${rec.outcome}, ${rec.must} blocking, ${rec.units === null ? 'units unknown' : `${rec.units} units`}`
+    : `review-log: ${rec.ref} ${rec.reviewer}: ${rec.findings} finding(s), ${rec.fixed} fixed (${rec.verdict})`);
 }
 
 if (require.main === module) main();
