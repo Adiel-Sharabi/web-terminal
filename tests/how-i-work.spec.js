@@ -106,6 +106,8 @@ const ROWS = {
   handoff: [
     { at: '2026-11-24T08:00:00Z', event: 'started', trigger: 'auto' }, { at: '2026-11-24T09:00:00Z', event: 'failed', trigger: 'auto', reason: 'x' },
     { at: '2026-11-24T10:00:00Z', event: 'started', trigger: 'manual' },
+    // #630 - a child that asked for its own hand-off is the automation at work, like 'auto'.
+    { at: '2026-11-24T11:00:00Z', event: 'started', trigger: 'self' },
   ],
   supervisor: [{ at: Date.parse('2026-11-24T08:00:00Z'), event: 'prompt-delivered' }, { at: Date.parse('2026-11-24T08:01:00Z'), event: 'prompt-refused' }, { at: Date.parse('2026-11-24T08:02:00Z'), event: 'closed-out' }],
 };
@@ -116,7 +118,7 @@ test.describe('the logs of one machine, per week', () => {
     const r = wk.rollupLogs(wk.readLogs(files));
     expect(r.weeks[W]).toEqual({
       prompts: { [PHONE]: 2, local: 1 }, viewMs: { [PHONE]: 3600000, [DESK]: 1800000 }, costUsd: 7.4, opened: 1, items: 2,
-      checkins: { sent: 1, answered: 1, skipped: 1 }, handoffs: { started: 1, failed: 1 }, supervisor: { delivered: 1, refused: 1 },
+      checkins: { sent: 1, answered: 1, skipped: 1 }, handoffs: { started: 2, failed: 1 }, supervisor: { delivered: 1, refused: 1 },
     });
     expect(r.weeks['2026-11-30'].prompts).toEqual({ [DESK]: 1 });
     expect(r.weeks['2026-11-30'].checkins).toEqual({ sent: 0, answered: 0, skipped: 0 });

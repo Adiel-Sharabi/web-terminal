@@ -76,6 +76,7 @@ test.describe('#413 work items - how a session ended', () => {
 
   test('a hand-off the server started on its own is the context-budget one (#393)', () => {
     expect(W.handoffEvent({ trigger: 'auto' })).toBe('context-budget');
+    expect(W.handoffEvent({ trigger: 'self' })).toBe('context-budget');
     expect(W.handoffEvent({ trigger: 'manual' })).toBe('handoff');
     expect(W.handoffEvent({ trigger: 'forced' })).toBe('handoff');
     expect(W.handoffEvent(null)).toBe('handoff');

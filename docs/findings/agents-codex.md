@@ -851,7 +851,21 @@ three machines, from their transcripts, the hand-off log and the hand-off skip l
   before its first such pause at `done` or `external`.
 - So a size setting cannot by itself hand a working child off. `handoff.childCtxThreshold` (200k) only
   covers the machines whose general size was higher (one at 500k, two unset at 300k); catching a child
-  mid-work needs a different trigger, which is an open decision on #630.
+  mid-work needs a different trigger.
+
+**The trigger (owner, 2026-12-08): the child hands itself off.** Past the child size the server tells it once
+and it picks the step, so nothing is cut mid-task and no second hand-off path exists: the note rides on a
+`PostToolUse` answer, the agent runs `wt-handoff.js ask`, and the #340 run starts when that turn ends
+(`lib/handoff.js`: `selfNoteBlock`, `askBlock`, `noteAskHook`, and `handoffCandidate`'s `asked`).
+
+- MEASURED 2026-12-08, real claude on the rig (`scripts/rig/verify-self-handoff.js`, sonnet, two runs): an
+  `http` hook's `hookSpecificOutput.additionalContext` on `PostToolUse` is written to the transcript as a
+  `hook_additional_context` attachment and reaches the model in the same turn. Told after step 1 of an
+  8-step task, it asked after reading step 1 back and ended its turn; the successor finished all 8 steps.
+- The first run recorded the hand-off as `manual`: `startRun` keeps its own list of triggers. It now takes
+  `AUTOMATIC_TRIGGERS` from the same file.
+- Not measured: whether a child deep in real work asks as readily as one given eight small steps. The
+  weekly figures on #630's change-log line (`child_peak_ctx`, `child_compactions`) are what will say.
 
 ## Claude compacts an idle session before its cache expires; the hand-off goes first (#610)
 

@@ -251,6 +251,18 @@ with `parentId`), used when it is smaller than the general one, so raising `ctxT
 children's (#630); `idleMin`, default 10; `staleSelfMin`, default 30: a reported "wake myself" wait with nothing running that could wake it (a background command, async subagent, Monitor, pending wake-up or cron job, or a live child session, #443) is stale after that long idle, so the hand-off takes it; `auto: false` to go back to the button only;
 `enabled: false` for neither), read live. Claude only: another agent is offered nothing.
 
+**A big child hands itself off (#630).** A child on one long task is rarely idle, so the scan above
+never reaches it. When a session that has a lead passes the child size mid-turn, the server puts one note
+on the answer to one of its own tool hooks, asking it to hand itself off at its next finished step. The
+agent chooses the step: it runs `node scripts/wt-handoff.js ask` and ends its turn, and the ordinary
+hand-off follows (wrap-up, brief, a successor under the same lead, then the close), logged with
+`trigger: "self"`. Nothing is ever typed into a running turn. The note is sent once per session and not for
+a subagent's tool calls, an unknown size, a session without a lead, a hidden one, with automatic hand-off
+off, after a Cancel or Dismiss, during a restart hold or a usage freeze. The ask is refused in the same
+cases, and dropped if another turn starts before the hand-off does. An asked hand-off skips the idle time,
+boundary and size gates, and a wait on itself holds it only for work a successor could not start again; every
+safety gate still applies. Claude only.
+
 **Before Claude's idle compaction (#610).** Claude compacts a conversation of 200k tokens or more
 on its own once it has been idle 54-55 minutes (before its one-hour prompt cache expires), whatever
 it was waiting on: 62% of the fleet's compactions in Nov 26-Dec 7. So from 15 minutes before
