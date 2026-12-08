@@ -1043,6 +1043,8 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md). Stuck work items are named, with their title and state read from
   their tracker (#629). With `retro.artifact.slug` set, a short visual version with charts is also published to
   your private claude.ai artifact after each build; `node scripts/retro-artifact.js --publish` refreshes it on demand.
+  Each figure says how many cases it rests on, is compared only with weeks that recorded the same things, and
+  gets no verdict on a handful of cases (#634).
 
 **Companion app** — a native Android + Windows client with the chat lens and push that
 works while the app is closed.
