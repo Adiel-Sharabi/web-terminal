@@ -149,6 +149,11 @@ test.describe('what the retrospective says', () => {
     ];
     const data = await build('2026-12-14', [...SESSIONS, weekRecord('2026-12-07', noBase), weekRecord('2026-11-30', definition, 'b')], '2026-12-21T09:00:00Z');
     expect(data.changes.live.find((c) => c.ref === '#1').figures[0].weeks[0]).toMatchObject({ value: 4, trend: null, note: 'definition changed 2026-12-09' });
+    // a value written down long before it went live: a change of meaning between the two counts too
+    const early = [add('2026-11-03T10:00:00Z', { baselineWeek: undefined }), live('2026-12-08T10:00:00Z')];
+    const older = [add('2026-11-03T10:00:00Z', { ref: '#2', kind: 'definition', title: 'Counted another way' }), live('2026-11-11T10:00:00Z', { ref: '#2' })];
+    const then = await build('2026-12-14', [...SESSIONS, weekRecord('2026-12-07', early), weekRecord('2026-11-09', older, 'b')], '2026-12-21T09:00:00Z');
+    expect(then.changes.live.find((c) => c.ref === '#1').figures[0].weeks[0]).toMatchObject({ trend: null, note: 'definition changed 2026-11-11' });
   });
 
   test('a definition change switched off and on again breaks at every switch; a corrected time does not add one', () => {
@@ -232,10 +237,17 @@ test.describe('the command', () => {
 
   test('an event takes the recorded change\'s repo exactly, none included', () => {
     fromPeer(add('2026-12-08T10:00:00Z', { ref: '#7', repo: undefined }), add('2026-12-08T10:00:01Z', { ref: 'ado:55', repo: undefined }));
-    expect(run('live', '--ref', '#7', '--repo', 'demo').out).toContain('no change recorded');
+    expect(run('live', '--ref', '#7', '--repo', 'demo').out).toContain('leave --repo out');
     expect(run('live', '--ref', '#7').code).toBe(0);
     expect(run('live', '--ref', 'ado:55', '--repo', 'demo').code).toBe(0);
     expect(lines().map((l) => l.repo)).toEqual([undefined, undefined]);
+  });
+
+  test('with no --part, the change recorded without one is meant', () => {
+    fromPeer(add('2026-12-08T10:00:00Z', { ref: 'ado:9' }), add('2026-12-08T10:00:01Z', { ref: 'ado:9', part: 'second' }));
+    expect(run('live', '--ref', 'ado:9').code).toBe(0);
+    expect(run('live', '--ref', 'ado:9', '--part', 'second').code).toBe(0);
+    expect(lines().map((l) => l.part)).toEqual([undefined, 'second']);
   });
 
   test('a bare #N is this checkout\'s; another repo\'s needs --repo', () => {

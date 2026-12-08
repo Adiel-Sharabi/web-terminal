@@ -67,7 +67,10 @@ function find(changes, args, here) {
   const ref = String(args.ref || '');
   let hits = changes.filter((c) => c.ref === ref && (!args.part || c.part === args.part));
   if (ref.startsWith('#')) {
-    if (args.repo) hits = hits.filter((c) => c.repo === args.repo);
+    if (args.repo) {
+      if (hits.length && hits.every((c) => !c.repo)) return { error: `${ref} is recorded with no repo: leave --repo out` };
+      hits = hits.filter((c) => c.repo === args.repo);
+    }
     else if (hits.length) {
       const own = hits.filter((c) => c.repo && c.repo === here);
       const none = hits.filter((c) => !c.repo);
@@ -75,6 +78,8 @@ function find(changes, args, here) {
       hits = own.length ? own : none;
     }
   }
+  // no --part names the change recorded without one, when there is such
+  if (!args.part && hits.some((c) => !c.part)) hits = hits.filter((c) => !c.part);
   if (hits.length > 1) return { error: `${args.ref} names ${hits.length} changes: say which with --repo or --part` };
   return { change: hits[0] || null };
 }
