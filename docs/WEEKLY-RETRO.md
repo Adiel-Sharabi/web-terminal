@@ -21,6 +21,7 @@ written: in the background, never throwing, at most 20 MB plus one rolled-over c
 | `delivery.jsonl` | `server.js` | input not delivered or not confirmed | `submit-unconfirmed` (no hook after a CR, #179); `input-dropped` with `over-cap`, `buffer-full` or `peer-unreachable` and the wire's size figure (UTF-16 units for over-cap; `peer-unreachable` is the whole outage's loss, so it includes an earlier `buffer-full` write - never add the two); `prompt-refused` at `typePrompt` (`draft`, `worker-down`) |
 | `health.jsonl` | `server.js` | server start (once it listens), then one sample an hour (the first after 2 min) | start: version, commit, pid, node. Sample: uptime, host uptime, worker pid (a new one means a cold restart), the monitor's restarts and crash counts, error lines since the last sample, rss and heap, free memory and commit, free disk per drive, CPU, sessions |
 | `reviews.jsonl` | `scripts/review-log.js`, run after the final review (CLAUDE.md gate 6) | recorded review | ref, PR, repo, reviewer, round, must/should/nit counts, fixed, verdict |
+| `fix-events.jsonl` (#632) | `scripts/fix-log.js`, run by whoever replaced an attempt or filed a follow-up | take-over or "caused by" link | kind, item key, the causing item, or the thrown-away session id and the two models |
 
 Some refusals already have a log of their own, so they are not recorded again here: check-in and
 hand-off skips (`handoffs/check-in-skips.jsonl`, `handoff-skips.jsonl`) and gated-prompt refusals
@@ -89,6 +90,10 @@ the one tracker client (`lib/tracker-meta.js`, the same as Mission Control's): a
 merged, committed, ready for test or not reproducible leaves the list and is counted as "closed in the tracker, never
 reported". The first check found 29 of 56 "in progress" items in that state. Titles appear on the page only; the
 model never sees them.
+
+**What a landed fix took, by model (#632)** is a table on the page, counted from 2026-12-08 up to the end of the
+reviewed week (one week holds too few fixes). Terms and limits: `docs/USAGE-LEDGER.md`. It prints n and "too
+few" until there is enough, never a verdict, and the model that writes the judgement is not given it.
 
 **Not measured:** which tool outputs fill the context.
 

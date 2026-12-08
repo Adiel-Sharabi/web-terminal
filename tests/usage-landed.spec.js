@@ -270,6 +270,23 @@ test.describe('cost per landed fix, by model', () => {
     expect(text).toContain(prices.SOURCE.read);
   });
 
+  test('the weekly page carries it, counted up to the week, escaped; the judging model is not given it', async () => {
+    const retro = require('../lib/usage-retro');
+    const records = [session(1, 'opus-5-5<b>'), item('ado:1', [1])];
+    let asked = '';
+    const data = await retro.buildRetro('2027-01-04', { records, now: NOW, gh: null, waiting: null, limit: null, model: async (prompt) => { asked = prompt; return { ok: false, reason: 'off' }; } });
+    expect(data.landed.fixes).toBe(1);
+    const html = retro.renderHtml(data, []);
+    expect(html).toContain('What a landed fix took, by model');
+    expect(html).toContain('opus-5-5&lt;b&gt;');
+    expect(html).not.toContain('opus-5-5<b>');
+    expect(html).toContain('too few');
+    expect(asked).not.toMatch(/landed|ado:1/);
+    // a week saved before this existed has no section
+    const { landed: _gone, ...old } = data;
+    expect(retro.renderHtml(old, [])).not.toContain('What a landed fix took');
+  });
+
   test('roles: who wrote, who reviewed, who ran the others', () => {
     const l = report([
       session(1, 'sonnet-5-5'),

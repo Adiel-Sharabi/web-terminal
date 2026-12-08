@@ -21,6 +21,8 @@ under the Claude home, read by a worker thread so the server never waits on it:
 | `wtId`, `name`, `parentWt`, `spawnedBy`, `replaces` | The web-terminal session that ran it and who started it (see "Who started it") |
 | `quality` | Counts only: tool calls, tool errors, tools the person refused, the same tool failing twice in a row, human corrections, compactions in the middle of a task |
 | `bh` | For the bug hunter: the work item and role (`worker` / `orchestrator`) |
+| `made` | (#632) Commits the session made (a `git commit` command that did not fail; one made inside a script is not seen) and the ids of the pull requests it opened; absent when none |
+| `mainModels`, `models.*.tok`, `models.*.long` | (#632) Units per model of the main transcript alone (only when it had subagents); each model's own tokens (only when there are two or more); the part in requests over a model's long-context price |
 
 Other record types: `bh-item` (one per bug-hunter work item: outcome, band, attempts, gate and review
 verdict counts, measured complexity, the worker sessions), `inventory` (the project names found on a machine)
@@ -151,7 +153,38 @@ Reads this machine's copy of the ledger directly (read-only, so it works with th
 class, project (top 10) and model; the cost of **wake-ups** and how many of them there were; routine work;
 compactions; where the time goes (active / waiting on you / idle, median and 90th percentile of the waits);
 the most expensive sessions; the **bug hunter** (per item: outcome, attempts, gate failures, worker units,
-the orchestrator's overhead); and **quality by context**.
+the orchestrator's overhead); **quality by context**; and **what a landed fix took, by model** (below).
+
+### What a landed fix took, by model (#632)
+
+Cost per token cannot say whether a cheaper model is cheaper: it may need a second attempt, more review rounds or
+a follow-up fix. `lib/usage-landed.js` counts per landed work item instead.
+
+| term | meaning |
+|---|---|
+| fix | A work item whose dashboard state reached committed, ready for test or done, or a bug-hunter item that ended fixed. Features count: the ledger does not know the type |
+| its model | The model that made at least 80% of its commits; else `mixed`; no commit seen = `not attributed` |
+| its cost | The sessions that reported it (a session that reported several is shared evenly), orchestrators left out |
+| thrown away | An attempt another model took over: recorded with `fix-log.js takeover`, or a bug-hunter item whose later worker ran on another model without a hand-off |
+| follow-up | Recorded with `fix-log.js caused-by`: its cost belongs to the fix that caused it, and it is not a fix of its own |
+| all-in | (cost of the model's fixes + its thrown-away attempts + the follow-ups of its fixes) / fixes |
+
+It never gives a verdict. Only fixes landed since 2026-12-08 are counted (nothing recorded take-overs before),
+and until 21 days of recording, or for a model with under 5 fixes, every figure is printed with its n and
+"too few". It also lists sessions by role (author, reviewer, orchestrator, worker, other) and model.
+
+**Record the two things only you know**, from any repo (`#N` = the current GitHub repo's issue, else
+`owner/repo#N` or `ado:N`):
+
+```
+node scripts/fix-log.js takeover  --ref '#12' --session <id of the attempt thrown away | me> [--from sonnet-5-5] [--to opus-5-5]
+node scripts/fix-log.js caused-by --ref '#15' --by '#12'
+```
+
+**List price.** `lib/model-prices.js` holds the published list prices with the page and the date they were read,
+and the report shows them as a second column beside the units, which are unchanged. It is not what a subscription
+pays. A price is computed from tokens, not units: a cache read costs 0.05x of input on Opus 5.5 and Sonnet 5.5
+where a unit assumes 0.1x. A model that is not listed has no price.
 
 ### How I work (#611)
 
@@ -285,3 +318,5 @@ compacted; a record is capped at 64 KB.
   again every round: update the machines together.** A machine rolled back to an older server cuts its OWN file at the
   first such record (a `.corrupt-*` copy is kept) and gets the rest back from its peers once updated again.
 - A bug-hunter item run twice is two records (one per run); each carries only its own run's events.
+- (#632) A record written before it, whose transcript is gone, has no commits and, with two models, no per-model
+  tokens: its item reads as `not attributed` and its price is left out.

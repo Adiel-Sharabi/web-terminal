@@ -101,6 +101,7 @@ ui-events.test.jsonl*
 retro.test/
 test-runs.test.jsonl*
 reviews.test.jsonl*
+fix-events.test.jsonl*
 delivery.test.jsonl*
 health.test.jsonl*
 lease-log.test.jsonl*
