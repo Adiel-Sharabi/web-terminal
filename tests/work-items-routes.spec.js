@@ -212,3 +212,82 @@ test.describe('#413 work-item resume - server', () => {
     expect(bad.capabilitiesError).toMatch(/Bad Cap|capabilit/);
   });
 });
+
+// #633 - the server applies the item-state rule at the report door, and keeps a probe session out of the log.
+test.describe('#633 delivered items and probe sessions - server', () => {
+  test.describe.configure({ mode: 'serial' });
+  test.setTimeout(120000);
+  /** @type {import('@playwright/test').APIRequestContext} */
+  let ctx;
+  /** @type {string[]} */
+  let ids = [];
+  const open = async (data) => {
+    const r = await ctx.post('/api/sessions', { data: { name: `wi633-${Date.now()}-${ids.length}`, ...data } });
+    expect(r.status()).toBe(200);
+    const id = (await r.json()).id;
+    ids.push(id);
+    return id;
+  };
+  const report = (id, ref, state, extra = {}) => agentPost(id, 'report', { items: [{ ref, title: 't', state, ...extra }] });
+  const view = async (ref) => (await (await ctx.get(`/api/work-items/${enc(ref)}/events`)).json());
+
+  test.beforeEach(async () => { ctx = await authCtx(); ids = []; });
+  test.afterEach(async () => {
+    for (const id of ids) await ctx.delete(`/api/sessions/${id}`);
+    await ctx.dispose();
+  });
+
+  test('a later session does not re-open a delivered item until it says so', async () => {
+    const ref = adoRef();
+    const a = await open({});
+    expect((await report(a, ref, 'committed')).status).toBe(200);
+    const b = await open({});
+    const held = await report(b, ref, 'in-progress');
+    expect(held.json.held).toEqual([expect.objectContaining({ ref, state: 'committed' })]);
+    expect(held.json.brief.items[0].state).toBe('committed');
+    expect((await view(ref)).state).toBe('committed');
+    // the same state again, now on purpose: the item opens
+    const re = await report(b, ref, 'in-progress', { reopen: true });
+    expect(re.json.held).toBeUndefined();
+    expect(re.json.brief.items[0].state).toBe('in-progress');
+    expect((await view(ref)).state).toBe('in-progress');
+  });
+
+  test('a delivery only the usage ledger knows holds too (another machine, or rotated out of the log)', async () => {
+    const ref = adoRef();
+    const a = await open({});
+    expect((await report(a, ref, 'planning')).status).toBe(200); // the server has now read its log
+    // a delivery its in-memory fold never saw, brought to the ledger by a collection pass
+    fs.appendFileSync(process.env.WT_WORK_ITEMS_LOG_FILE, `${JSON.stringify({ at: new Date(Date.now() + 1000).toISOString(), event: 'reported', key: ref, ref, sessionId: 'elsewhere', state: 'done' })}
+`);
+    expect((await ctx.post('/api/usage/collect')).status()).toBe(200);
+    const b = await open({});
+    const held = await report(b, ref, 'in-progress');
+    expect(held.json.held).toEqual([expect.objectContaining({ ref, state: 'done' })]);
+    expect(held.json.brief.items[0]).toMatchObject({ state: 'done', said: 'in-progress' });
+  });
+
+  test("the closed list keeps a person's pinned state over the delivered one", async () => {
+    const ref = adoRef();
+    const a = await open({});
+    expect((await report(a, ref, 'committed')).status).toBe(200);
+    const b = await open({});
+    expect((await ctx.patch(`/api/sessions/${b}/brief`, { data: { pinned: [{ ref, state: 'blocked' }] } })).status()).toBe(200);
+    await ctx.delete(`/api/sessions/${b}`);
+    const rec = await until(async () => (await (await ctx.get('/api/dashboard/closed')).json()).closed.find((c) => c.id === b), 'the closed record');
+    expect(rec.items[0].state).toBe('blocked');
+  });
+
+  test('a probe session, and one it opens, write nothing to the work-item log', async () => {
+    const ref = adoRef();
+    expect((await ctx.post('/api/sessions', { data: { name: 'wi633-bad', probe: 'yes' } })).status()).toBe(400);
+    const p = await open({ probe: true });
+    const child = await open({ parentId: p });
+    for (const id of [p, child]) expect((await report(id, ref, 'in-progress')).status).toBe(200);
+    await ctx.delete(`/api/sessions/${p}`);
+    const probeLog = `${(process.env.WT_WORK_ITEMS_LOG_FILE || '').replace(/\.jsonl$/, '')}.probe.jsonl`;
+    await until(() => fs.existsSync(probeLog) && fs.readFileSync(probeLog, 'utf8').split('\n').some((x) => x.includes(p) && x.includes('"closed"')), 'the close in the probe log');
+    expect((await view(ref)).events).toEqual([]);
+    expect(fs.readFileSync(probeLog, 'utf8')).toContain(child);
+  });
+});

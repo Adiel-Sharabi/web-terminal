@@ -121,7 +121,7 @@ test.describe('the logs of one machine, per week', () => {
     expect(r.weeks['2026-11-30'].prompts).toEqual({ [DESK]: 1 });
     expect(r.weeks['2026-11-30'].checkins).toEqual({ sent: 0, answered: 0, skipped: 0 });
     expect(JSON.stringify(r)).not.toContain('secret-611');
-    expect(r.items.find((i) => i.item === 'me/app#1')).toEqual({ item: 'me/app#1', first: '2026-11-24T08:00:00.000Z', done: '2026-11-25T08:00:00.000Z', delivered: '2026-11-25T08:00:00.000Z', lastDay: '2026-11-25', sessions: ['wt-1'], state: 'done' });
+    expect(r.items.find((i) => i.item === 'me/app#1')).toEqual({ item: 'me/app#1', first: '2026-11-24T08:00:00.000Z', done: '2026-11-25T08:00:00.000Z', delivered: '2026-11-25T08:00:00.000Z', lastDay: '2026-11-25', sessions: ['wt-1'], state: 'done', stateAt: '2026-11-25T08:00:00.000Z' });
     // `state` is the one word of a log line that is kept, so only a known state name may pass.
     const odd = wk.rollupLogs({ workItems: { state: 'ok', from: null, lines: [{ at: '2026-11-24T08:00:00Z', key: 'me/app#1', event: 'reported', state: 'secret-611', sessionId: 'wt-1' }] } });
     expect(odd.items).toHaveLength(1);
