@@ -96,7 +96,7 @@ test.describe('#646 the report route and wt-report.js', () => {
   test.beforeAll(async () => {
     await tracker.start();
     ctx = await authCtx();
-    const r = await ctx.post('/api/sessions', { data: { name: `wi646-${Date.now()}`, probe: true } });
+    const r = await ctx.post('/api/sessions', { data: { name: `wi646-${Date.now()}` } });
     expect(r.ok()).toBeTruthy();
     id = (await r.json()).id;
   });
@@ -131,6 +131,13 @@ test.describe('#646 the report route and wt-report.js', () => {
   test('a wait-only report holds no items, so it is not warned about', async () => {
     const r = await report({ wait: { on: 'self', what: 'ci' } });
     expect(r.status).toBe(200);
+    expect(r.json.inProgress).toBeUndefined();
+  });
+
+  test('an item the log holds as delivered is not counted by the route', async () => {
+    expect((await report({ items: [item(CHILD, 'committed')] })).status).toBe(200);
+    const r = await report({ items: [item(CHILD), item(OTHER)] });
+    expect(r.json.held.map((h) => h.ref)).toEqual([CHILD]);
     expect(r.json.inProgress).toBeUndefined();
   });
 
