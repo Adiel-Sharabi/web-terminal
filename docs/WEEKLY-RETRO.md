@@ -123,6 +123,7 @@ list after this paragraph); `--figure 'name=value'` names one it does not, and i
 review. A metric with no value gets the baseline week's. `--at` gives the time it took effect (default: now),
 `--review-after` the day to judge it (default: three weeks after it went live), `--part` tells apart two changes
 under one issue. Titles and figure names are plain words: a path, an address or a credential is refused.
+A bare `#N` given to `live`, `revert` or `review` means the current checkout's repo; for another repo's, add `--repo`.
 
 Figures only a change names: `review_sessions`, `review_units` (sessions whose job is a pull request review),
 `cache_read_units`, `cache_write_units`, `child_compactions`, `child_peak_ctx` (the peak context 9 in 10 child

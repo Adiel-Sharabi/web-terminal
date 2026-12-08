@@ -61,9 +61,20 @@ function knownEvents(file, ledger) {
 }
 
 /** The recorded change `--ref` (with `--repo`, `--part` when given) names: `{change}`, `{change: null}` when
- *  none is known, or `{error}` when several are. */
-function find(changes, args) {
-  const hits = changes.filter((c) => c.ref === args.ref && (!args.repo || !c.repo || c.repo === args.repo) && (!args.part || c.part === args.part));
+ *  none is known, or `{error}` when several are. A bare `#N` is one repo's: [here] (the current checkout's)
+ *  unless `--repo` says otherwise; `ado:N` and `owner/repo#N` need no repo. */
+function find(changes, args, here) {
+  const ref = String(args.ref || '');
+  let hits = changes.filter((c) => c.ref === ref && (!args.part || c.part === args.part));
+  if (ref.startsWith('#')) {
+    if (args.repo) hits = hits.filter((c) => c.repo === args.repo);
+    else if (hits.length) {
+      const own = hits.filter((c) => c.repo && c.repo === here);
+      const none = hits.filter((c) => !c.repo);
+      if (!own.length && !none.length) return { error: `${ref} is recorded for ${[...new Set(hits.map((c) => c.repo))].join(', ')}, not for this checkout: say which with --repo` };
+      hits = own.length ? own : none;
+    }
+  }
   if (hits.length > 1) return { error: `${args.ref} names ${hits.length} changes: say which with --repo or --part` };
   return { change: hits[0] || null };
 }
@@ -99,11 +110,12 @@ function main() {
   if (action === 'add') {
     if (!fields.repo) fields.repo = here();
   } else {
-    const found = find(changes, args);
+    const found = find(changes, args, here());
     if (found.error) fail(found.error);
     if (found.change) {
-      fields.repo = found.change.repo || fields.repo;
-      fields.part = found.change.part || fields.part;
+      // exactly the recorded change's, none included: any other makes a second change with no title
+      fields.repo = found.change.repo;
+      fields.part = found.change.part;
     } else if (args.force) {
       if (!fields.repo) fields.repo = here();
     } else {

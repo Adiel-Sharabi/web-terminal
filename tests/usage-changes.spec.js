@@ -17,6 +17,7 @@ const SCRIPT = path.join(ROOT, 'scripts', 'change-log.js');
 const at = (s) => Date.parse(s);
 const add = (t, extra = {}) => ops.changeRecord('add', { ref: '#1', repo: 'demo', kind: 'behaviour', title: 'Fewer compactions', figures: [{ id: 'compactions', base: 10 }], baselineWeek: '2026-11-30', ...extra }, at(t));
 const live = (t, extra = {}) => ops.changeRecord('live', { ref: '#1', repo: 'demo', ...extra }, at(t));
+const revert = (t) => ops.changeRecord('revert', { ref: '#1', repo: 'demo' }, at(t));
 
 // one session a week: enough for the ledger's figures of that week
 const session = (week, compactions) => ({
@@ -35,7 +36,7 @@ test.describe('a line of the change log', () => {
       { title: 'see C:/dev/secret' }, { title: 'see C:\\dev' }, { title: 'in /home/someone/notes' }, { title: 'at https://x.test' },
       { title: 'mail someone@example.com' }, { title: `token ghp_${'a1'.repeat(8)}` }, { title: 'two\nlines' }, { title: 'x'.repeat(121) },
       { figures: [{ label: 'in /var/log/x/' }] }, { figures: [{ id: 'compactions', base: 'many' }] }, { kind: 'idea' },
-      { ref: '1' }, { baselineWeek: '2026-12-01' }, { machines: 'a b' },
+      { ref: '1' }, { ref: `${'o'.repeat(60)}/${'r'.repeat(30)}#1` }, { baselineWeek: '2026-12-01' }, { machines: 'a b' },
     ];
     for (const b of bad) expect(add('2026-12-08T10:00:00Z', b), JSON.stringify(b)).toHaveProperty('error');
     expect(ops.changeRecord('add', { ref: '#1', kind: 'definition', title: 'Cache read / write split by context size' }, Date.now())).not.toHaveProperty('error');
@@ -53,10 +54,21 @@ test.describe('the way to the retrospective: the week records', () => {
     k === 'changes' ? { state, lines, from: null, first: null } : { state: 'absent', lines: [], from: null, first: null }]));
 
   test('a week record carries its events, and a week without one is not changed', () => {
-    const rolled = wk.rollupLogs(logsWith([add('2026-12-08T10:00:00Z'), live('2026-12-09T10:00:00Z')]));
+    // another log has a line in the week before, so that week is rolled up with the change log read
+    const other = { state: 'ok', lines: [{ at: '2026-12-01T10:00:00Z', event: 'sent' }], from: null, first: null };
+    const rolled = wk.rollupLogs({ ...logsWith([add('2026-12-08T10:00:00Z'), live('2026-12-09T10:00:00Z')]), checkIn: other });
     const figures = wk.mergeWeek(null, rolled.weeks['2026-12-07'], rolled.meta, '2026-12-07');
     expect(figures.changes.map((e) => e.event)).toEqual(['change', 'change-live']);
-    expect(wk.mergeWeek(null, {}, rolled.meta, '2026-11-30')).not.toHaveProperty('changes');
+    const quiet = wk.mergeWeek(null, rolled.weeks['2026-11-30'], rolled.meta, '2026-11-30');
+    expect(quiet.checkins).toMatchObject({ sent: 1 });
+    expect(quiet).not.toHaveProperty('changes');
+  });
+
+  test('one event read two ways is one event', () => {
+    const had = { changes: [live('2026-12-09T10:00:00Z')] };
+    const now = { changes: [live('2026-12-09T10:00:00Z', { pr: 5 })] };
+    const rolled = wk.rollupLogs(logsWith(now.changes));
+    expect(wk.mergeWeek(had, now, rolled.meta, '2026-12-07').changes).toEqual(now.changes);
   });
 
   test('a recorded event stays when the log loses it', () => {
@@ -129,6 +141,23 @@ test.describe('what the retrospective says', () => {
     expect(judged.lastWeek[0]).toMatchObject({ moved: null, redefined: '2026-12-09' });
   });
 
+  test('with no baseline week named, still no trend across a definition change', async () => {
+    const noBase = [add('2026-12-01T10:00:00Z', { baselineWeek: undefined }), live('2026-12-08T10:00:00Z')];
+    const definition = [
+      add('2026-12-01T10:00:00Z', { ref: '#2', kind: 'definition', title: 'Counted another way' }),
+      live('2026-12-09T10:00:00Z', { ref: '#2' }),
+    ];
+    const data = await build('2026-12-14', [...SESSIONS, weekRecord('2026-12-07', noBase), weekRecord('2026-11-30', definition, 'b')], '2026-12-21T09:00:00Z');
+    expect(data.changes.live.find((c) => c.ref === '#1').figures[0].weeks[0]).toMatchObject({ value: 4, trend: null, note: 'definition changed 2026-12-09' });
+  });
+
+  test('a definition change switched off and on again breaks at every switch; a corrected time does not add one', () => {
+    const daysOf = (events) => changeLog.definitionBreaks(changeLog.foldChanges(events)).get('compactions').map((t) => new Date(t).toISOString().slice(0, 10));
+    const def = add('2026-12-01T10:00:00Z', { kind: 'definition' });
+    expect(daysOf([def, live('2026-12-02T10:00:00Z'), revert('2026-12-09T10:00:00Z'), live('2026-12-16T10:00:00Z')])).toEqual(['2026-12-02', '2026-12-09', '2026-12-16']);
+    expect(daysOf([def, live('2026-12-02T10:00:00Z'), live('2026-12-03T10:00:00Z', { at: '2026-12-01T10:00:00Z' })])).toEqual(['2026-12-01']);
+  });
+
   test('planned changes are named; a live one past its review date is due until it has a verdict', async () => {
     const more = [add('2026-12-01T10:00:00Z', { ref: '#3', title: 'Not yet' })];
     const data = await build('2026-12-28', [...records, weekRecord('2026-11-30', more, 'b')], '2027-01-04T09:00:00Z');
@@ -190,10 +219,33 @@ test.describe('the command', () => {
     expect(run('live', '--ref', '#404', '--force').code).toBe(0);
   });
 
-  test('knows a change another machine recorded, from the ledger', () => {
+  const fromPeer = (...changes) => {
     fs.mkdirSync(env.WT_FLEET_USAGE_DIR, { recursive: true });
-    const rec = { type: 'week', origin: 'peer', seq: 1, at: '2026-12-08T10:00:00Z', key: 'peer|week|2026-12-07', week: '2026-12-07', changes: [add('2026-12-08T10:00:00Z', { ref: 'ado:55' })] };
+    const rec = { type: 'week', origin: 'peer', seq: 1, at: '2026-12-08T10:00:00Z', key: 'peer|week|2026-12-07', week: '2026-12-07', changes };
     fs.writeFileSync(path.join(env.WT_FLEET_USAGE_DIR, 'peer.jsonl'), `${JSON.stringify(rec)}\n`);
+  };
+
+  test('knows a change another machine recorded, from the ledger', () => {
+    fromPeer(add('2026-12-08T10:00:00Z', { ref: 'ado:55' }));
     expect(run('live', '--ref', 'ado:55').code).toBe(0);
+  });
+
+  test('an event takes the recorded change\'s repo exactly, none included', () => {
+    fromPeer(add('2026-12-08T10:00:00Z', { ref: '#7', repo: undefined }), add('2026-12-08T10:00:01Z', { ref: 'ado:55', repo: undefined }));
+    expect(run('live', '--ref', '#7', '--repo', 'demo').out).toContain('no change recorded');
+    expect(run('live', '--ref', '#7').code).toBe(0);
+    expect(run('live', '--ref', 'ado:55', '--repo', 'demo').code).toBe(0);
+    expect(lines().map((l) => l.repo)).toEqual([undefined, undefined]);
+  });
+
+  test('a bare #N is this checkout\'s; another repo\'s needs --repo', () => {
+    const here = ops.repoName(ROOT);
+    fromPeer(add('2026-12-08T10:00:00Z', { ref: '#8' }), add('2026-12-08T10:00:01Z', { ref: '#9' }), add('2026-12-08T10:00:02Z', { ref: '#9', repo: here }));
+    expect(run('live', '--ref', '#8').out).toContain('--repo');
+    expect(run('live', '--ref', '#8', '--force').out).toContain('--repo');
+    expect(fs.existsSync(env.WT_CHANGES_FILE)).toBe(false);
+    expect(run('live', '--ref', '#8', '--repo', 'demo').code).toBe(0);
+    expect(run('live', '--ref', '#9').code).toBe(0);
+    expect(lines().map((l) => l.repo)).toEqual(['demo', here]);
   });
 });
