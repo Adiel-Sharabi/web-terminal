@@ -299,6 +299,19 @@ into place; a failed wt-freeze call reaches ntfy only as fixed words. Not pinned
 automatic hand-off scans' one-line freeze returns, and the running hand-off's hold (no rig drives a hand-off to
 its spawning step under a freeze).
 
+**Two gaps closed after the release (2026-12-08).** (1) The server's own `claude -p` runs were not held: only the
+check-in scan stood in front of its pre-check, so the weekly retrospective, the inbox summary and the Analyst could
+still spend. The hold now sits in `lib/model-cli.js`, the one spawn all four share. The scheduled retrospective
+build waits for the resume, and a build the freeze held uses up none of its three tries. (2) The worker kept every `UserPromptSubmit` text as the "last prompt" for the
+API-error `/compact` replay, so a freeze notice, its "lifted" twin or a check-in could be typed a second time. It
+now keeps only what a person typed (`typedTextOf`, lib/user-turn.js); a turn that web-terminal or the harness began
+drops the older prompt, so the replay is `continue` and not a finished order. "A turn runs" is NOT `status ===
+'working'`: that outlives the turn for the 750 ms idle debounce after a Stop and while a Stop is held for a subagent
+(the gate review found it; both are tested). (2) is worker code: live after a cold restart. Not measured: when Claude
+fires `UserPromptSubmit` for a prompt queued mid-turn. At once, it changes nothing; right after that turn's Stop,
+inside the debounce, it drops the older prompt. Left as is: a background subagent that outlived the next prompt can
+set an idle session back to `working`, so a prompt web-terminal types then keeps the older one.
+
 **Thresholds, measured on ShoshanaNew** (7 days, 1,106 ten-minute windows, 5-min steps): p50 0.9M, p90 3.6M,
 p99 9.8M weighted units. The highest normal interactive window was 8.5M. Only two episodes went over 10M:
 today's burst (peak 23.7M) and 2026-12-01 19:51-21:16 (peak 20.2M), both `headless`. Replaying today

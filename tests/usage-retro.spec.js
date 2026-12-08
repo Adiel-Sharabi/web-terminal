@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const wk = require('../lib/usage-week');
 const retro = require('../lib/usage-retro');
+const freeze = require('../lib/usage-freeze');
 const { buildReport, renderText } = require('../lib/usage-report');
 const { authCtx, noAuthCtx } = require('./test-helpers');
 
@@ -169,6 +170,10 @@ test.describe('the scorecard and the due week', () => {
     expect(retro.needsBuild(saved({ sources: { githubErrors: ['x'] } }), now)).toBe(true);
     expect(retro.needsBuild(saved({ modelError: 'timeout', attempts: 3 }), now)).toBe(false);
     expect(retro.needsBuild(saved({ modelError: 'timeout', generatedAt: new Date(now - 60e3).toISOString() }), now)).toBe(false);
+    // #620 - nothing is built on a frozen machine, and a week the freeze held is owed its judgement
+    // even when a rebuild by hand found every try used
+    for (const d of [null, saved({ partial: true }), saved({ modelError: 'timeout' })]) expect(retro.needsBuild(d, now, { frozen: true })).toBe(false);
+    expect(retro.needsBuild(saved({ modelError: 'usage-freeze', attempts: 3 }), now)).toBe(true);
   });
 
   test('every metric and loss is in docs/WEEKLY-RETRO.md', () => {
@@ -290,6 +295,28 @@ test.describe('building a week', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  test('a build the usage freeze held is saved without a judgement and uses up no retry (#620)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'retro-'));
+    const week = '2026-11-30';
+    const held = io({ model: async () => ({ ok: false, reason: 'usage-freeze' }) });
+    const later = (data) => Date.parse(data.generatedAt) + 2 * 36e5;
+    try {
+      let data;
+      for (let i = 0; i < 5; i++) {
+        data = await retro.runRetro(week, dir, held);
+        expect(data).toMatchObject({ judgement: null, modelError: 'usage-freeze', attempts: 0 });
+        expect(retro.needsBuild(data, later(data)), `held build ${i + 1}`).toBe(true);
+      }
+      // after the resume it still has every try
+      const timeout = io({ model: async () => ({ ok: false, reason: 'timeout' }) });
+      expect((await retro.runRetro(week, dir, timeout)).attempts).toBe(1);
+      expect((await retro.runRetro(week, dir, timeout)).attempts).toBe(2);
+      data = await retro.runRetro(week, dir, timeout);
+      expect(data.attempts).toBe(3);
+      expect(retro.needsBuild(data, later(data))).toBe(false);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   test('the prompt holds labels and numbers, and no title or name', async () => {
     let seen = '';
     await retro.buildRetro('2026-11-30', io({
@@ -353,6 +380,12 @@ test.describe.serial('the routes', () => {
     try {
       const running = retro.addDays(retro.dueWeek(Date.now()), 14); // a week that is not over
       for (const bad of ['2026-12-01', '..%2Fx', '2099-01-05', running]) expect((await ctx.post(`/api/usage/retro/run?week=${bad}`)).status(), bad).toBe(400);
+      // #620 - under a usage freeze the figures are built and the model is not asked
+      freeze.writeFreeze(freeze.freezeRecord({ reason: 'spec', by: 'spec' }));
+      try {
+        const held = await ctx.post(`/api/usage/retro/run?week=${WEEK}`);
+        expect(await held.json()).toMatchObject({ ok: true, week: WEEK, modelError: 'usage-freeze', judgement: false });
+      } finally { freeze.removeFreeze(); }
       const r = await ctx.post(`/api/usage/retro/run?week=${WEEK}`);
       expect(r.status()).toBe(200);
       expect(await r.json()).toMatchObject({ ok: true, week: WEEK, modelError: null, judgement: true });

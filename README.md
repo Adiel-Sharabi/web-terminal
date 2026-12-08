@@ -693,7 +693,11 @@ web-terminal:
 - types nothing that would start spending again: no check-ins, no automatic or supervisor
   hand-off (a run already under way holds before it boots its successor; a person's forced
   hand-off still passes), no replacement, no gated prompt (the answer is `refused: usage-freeze`), no 5-hour
-  auto-resume `continue` (it waits and is sent after the resume), no API-error continue or compact.
+  auto-resume `continue` (it waits and is sent after the resume), no API-error continue or compact;
+- runs no model of its own: the inbox summary, the Mission Control Analyst and the check-in
+  pre-check fail with reason `usage-freeze` (the app shows its usual "could not answer" words).
+  The Monday retrospective waits for the resume (a freeze that lasts into the next one skips that
+  week: build it by hand); one run by hand during a freeze has its figures and no judgement.
 
 `node scripts/wt-freeze.js freeze "<reason>" | resume | status [--server <url|name>]` drives it
 by hand. After a resume, the sessions that were told while mid-turn are told that the freeze is
