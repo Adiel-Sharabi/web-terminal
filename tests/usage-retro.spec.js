@@ -332,3 +332,33 @@ test.describe.serial('the routes', () => {
     } finally { await ctx.dispose(); }
   });
 });
+
+// #633 - the ledger and the retro read an item's state with the same rule as the server, so rows written
+// before it read right too.
+test.describe('#633 work-item state in the ledger and the retro', () => {
+  const l = (at, state, key = 'o/r#1', extra = {}) => ({ at, key, state, event: 'reported', sessionId: 's', ...extra });
+
+  test('the rollup holds a delivered item against a later open line, and drops a #0 placeholder', () => {
+    const items = wk.rollupItems([l('2026-12-01T09:00:00Z', 'committed'), l('2026-12-03T09:00:00Z', 'in-progress'), l('2026-12-03T09:00:00Z', 'in-progress', 'o/r#0')]);
+    expect(items.map((i) => [i.item, i.state, i.lastDay])).toEqual([['o/r#1', 'committed', '2026-12-03']]);
+    const reopened = wk.rollupItems([l('2026-12-01T09:00:00Z', 'committed'), l('2026-12-03T09:00:00Z', 'in-progress', 'o/r#1', { reopen: true })]);
+    expect(reopened[0].state).toBe('in-progress');
+  });
+
+  test('merging with what was recorded: delivered stands unless the newer side reopened it', () => {
+    const rec = (state, lastDay, extra = {}) => ({ item: 'o/r#1', first: '2026-11-01T00:00:00Z', done: null, lastDay, sessions: [], state, ...extra });
+    expect(wk.mergeItem(rec('committed', '2026-12-01'), rec('in-progress', '2026-12-05')).state).toBe('committed');
+    expect(wk.mergeItem(rec('in-progress', '2026-12-05'), rec('committed', '2026-12-05', { stateAt: '2026-12-01T09:00:00Z' })).state).toBe('committed');
+    expect(wk.mergeItem(rec('committed', '2026-12-01'), rec('in-progress', '2026-12-05', { reopened: '2026-12-05T09:00:00Z' })).state).toBe('in-progress');
+  });
+
+  test('stuck items: delivered on one machine is not stuck because another later called it open', () => {
+    const rec = (origin, item, state, lastDay, extra = {}) => ({ type: 'work-item', origin, item, state, first: '2026-11-01T00:00:00Z', lastDay, done: null, ...extra });
+    const out = retro.staleItems([
+      rec('A', 'o/r#1', 'committed', '2026-12-02'), rec('B', 'o/r#1', 'in-progress', '2026-12-05'),
+      rec('A', 'o/r#2', 'committed', '2026-12-02'), rec('B', 'o/r#2', 'in-progress', '2026-12-05', { reopened: '2026-12-05T08:00:00Z' }),
+      rec('A', 'o/r#0', 'in-progress', '2026-12-05'),
+    ], Date.parse('2026-12-08T00:00:00Z'));
+    expect(out.oldest.map((i) => i.item)).toEqual(['o/r#2']);
+  });
+});

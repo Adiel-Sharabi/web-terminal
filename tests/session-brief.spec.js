@@ -1015,3 +1015,22 @@ test.describe('#548 a work item number starts at 1: `#0` names no item', () => {
     expect(b.items.every((i) => !/#0$/.test(i.key))).toBe(true);
   });
 });
+
+// #633 - a report may reopen a delivered item, and a brief shows the state the item is in.
+test.describe('#633 reopen and the held state', () => {
+  const B = require('../lib/session-brief');
+
+  test('"reopen" is kept on an open item only, and anything but a boolean is refused', () => {
+    const v = B.validateReport({ items: [{ ref: 'ado:1', state: 'in-progress', reopen: true }, { ref: 'ado:2', state: 'done', reopen: true }] });
+    expect(v.report.items.map((i) => i.reopen)).toEqual([true, undefined]);
+    expect(B.validateReport({ items: [{ ref: 'ado:1', state: 'in-progress', reopen: 'yes' }] }).error).toContain('reopen');
+  });
+
+  test('a brief and the note quoted to the agent carry the floored state', () => {
+    const e = { ...B.emptyEntry(), reported: { items: [{ ref: 'ado:1', title: 't', state: 'in-progress', note: '' }], headline: null, at: 1 } };
+    const floor = (key, state) => (key === 'ado:1' && state === 'in-progress' ? 'committed' : state);
+    expect(B.buildBrief(e, { reporting: true, floor }).items[0].state).toBe('committed');
+    expect(B.buildBrief(e, { reporting: true }).items[0].state).toBe('in-progress');
+    expect(B.instructionText(e, 'cmd', null, floor)).toContain('"state":"committed"');
+  });
+});

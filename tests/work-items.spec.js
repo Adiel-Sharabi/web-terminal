@@ -255,3 +255,80 @@ test.describe('#413 running the configured command', () => {
     expect(got).toEqual([1, 2]);
   });
 });
+
+// #633 - one rule for the state an item is in: delivered stays delivered unless a report says "reopen".
+test.describe('#633 an item delivered stays delivered', () => {
+  const line = (min, state, extra = {}) => ({ key: 'ado:7', at: new Date(T + min * 60000).toISOString(), event: 'reported', state, sessionName: `s${min}`, ...extra });
+  const stateOf = (lines) => W.foldItemStates(lines).get('ado:7').state;
+
+  test('a later open report or session close does not move it back', () => {
+    for (const open of ['planning', 'in-progress', 'blocked']) {
+      expect(stateOf([line(1, 'committed'), line(2, open)])).toBe('committed');
+      expect(stateOf([line(1, 'done'), line(2, open, { event: 'closed' })])).toBe('done');
+    }
+    expect(stateOf([line(2, 'in-progress'), line(1, 'ready-for-test')])).toBe('ready-for-test'); // time order, not file order
+  });
+
+  test('"reopen": true moves it back, a new delivery holds again, and delivered to delivered is free', () => {
+    const lines = [line(1, 'committed'), line(2, 'in-progress', { reopen: true }), line(3, 'blocked')];
+    expect(stateOf(lines)).toBe('blocked');
+    expect(stateOf([...lines, line(4, 'committed'), line(5, 'in-progress')])).toBe('committed');
+    expect(stateOf([line(1, 'committed'), line(2, 'done')])).toBe('done');
+    expect(stateOf([line(1, 'done'), line(2, 'ready-for-test')])).toBe('ready-for-test');
+  });
+
+  test('a bare #N names no one item, so it is never held', () => {
+    const bare = [line(1, 'done'), line(2, 'in-progress')].map((l) => ({ ...l, key: '#7' }));
+    expect(W.foldItemStates(bare).get('#7').state).toBe('in-progress');
+  });
+
+  test('folding as lines arrive gives the same answer as folding them at once', () => {
+    const lines = [line(1, 'committed'), line(2, 'in-progress'), line(3, 'planning', { reopen: true }), line(4, 'done'), line(5, 'blocked')];
+    const live = new Map();
+    for (const l of lines) W.foldItemStates([l], live);
+    expect(live.get('ado:7')).toEqual(W.foldItemStates(lines).get('ado:7'));
+    // a line written late with an older time (a session found gone after a restart) takes its own place
+    const late = W.foldItemStates([line(5, 'in-progress')]);
+    W.foldItemStates([line(1, 'committed')], late);
+    expect(late.get('ado:7').state).toBe('committed');
+  });
+
+  test('a reopen is an event even when the session said the same state before, and the line carries it', () => {
+    const same = [{ ref: 'ado:7', state: 'in-progress' }];
+    const reopening = [{ ref: 'ado:7', state: 'in-progress', reopen: true }];
+    expect(W.reportedChanges(same, reopening, () => false)).toEqual([]);
+    expect(W.reportedChanges(same, reopening, () => true)).toEqual(reopening);
+    expect(W.eventRecord({ event: 'reported', item: reopening[0], at: T }).reopen).toBe(true);
+    expect(W.eventRecord({ event: 'reported', item: same[0], at: T })).not.toHaveProperty('reopen');
+  });
+
+  test('the view and the resume text give the item state, not the last word said about it', () => {
+    const view = W.workItemView([line(1, 'committed'), line(2, 'in-progress', { event: 'closed' })], 'ado:7');
+    expect(view.state).toBe('committed');
+    expect(W.resumeText(view)).toContain('Item state: committed');
+    const peer = W.peerView({ events: [line(1, 'committed'), line(2, 'in-progress', { reopen: true })] }, 'ado:7');
+    expect(peer.state).toBe('in-progress');
+  });
+
+  test('what the reporting agent is told names the item, its state and how to reopen it', () => {
+    const states = W.foldItemStates([line(1, 'committed')]);
+    expect(W.heldItems([{ ref: 'ado:8', state: 'in-progress' }], states, () => 'ado:8')).toEqual([]);
+    const one = W.heldItems([{ ref: 'AB#7', state: 'in-progress' }, { ref: 'ado:7', state: 'in-progress', reopen: true }], states, () => 'ado:7');
+    expect(one).toEqual([{ ref: 'AB#7', state: 'committed', at: new Date(T + 60000).toISOString() }]);
+    expect(W.heldText(one)[0]).toMatch(/AB#7 stays committed.*"reopen": true/);
+  });
+
+  test('a probe session is remembered through a restart and passed to its successor', () => {
+    const { createSpawnStore } = require('../lib/spawn-store');
+    const file = path.join(scratch(), 'spawned.json');
+    const a = createSpawnStore({ file });
+    a.created('p1', null, null, null, true);
+    a.created('r1', null, null, null);
+    a.inherit('p1', 'p2');
+    const b = createSpawnStore({ file });
+    expect([b.isProbe('p1'), b.isProbe('p2'), b.isProbe('r1')]).toEqual([true, true, false]);
+    expect(b.field('p2').probe).toBe(true);
+    b.forget('p1');
+    expect(createSpawnStore({ file }).isProbe('p1')).toBe(false);
+  });
+});

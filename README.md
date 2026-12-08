@@ -607,6 +607,17 @@ item, the session, the machine, the agent's last report and the session's brief.
 used (a `.bat`/`.cmd` is refused: name the program and pass the script in `args`); a failure is
 logged and never holds up the close. Absent, nothing runs.
 
+**A delivered item stays delivered** — once any session reports an item `ready-for-test`, `committed`
+or `done`, a later session calling it planning, in progress or blocked does not move it back: the
+dashboard, the board, `GET /api/work-items/<ref>/events` (`state`), the usage ledger and the weekly
+retrospective keep the delivered state, and `wt-report.js` says so. To reopen it on purpose, the report
+carries `"reopen": true` on that item. The log keeps what each session said, so older rows read the
+same way. A bare `#12` names no particular repo and is never held.
+
+**Probe sessions** — a session opened to test or measure the server takes `"probe": true` on
+`POST /api/sessions` (a session it opens, and its hand-off successor, are probes too). Its work items go
+to `logs/work-items.probe.jsonl`, which nothing else reads, and no `workItemHook` runs for it.
+
 **What each machine is for** — `machineCapabilities` in `config.json` is a short static list
 (`["builds", "flutter", "adb"]`, `["controllers", "host:ci-vm-1", "avoid:heavy-builds"]`):
 lower-case letters, digits and `. _ : -`. It is returned by `GET /api/machine` (`capabilities`),
