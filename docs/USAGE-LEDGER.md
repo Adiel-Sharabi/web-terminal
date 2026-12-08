@@ -202,7 +202,8 @@ An item none of whose sessions the ledger can tie to a transcript shows unknown 
   and the companion's screens, answers, waits and pushes (a name past the 60th of a kind counts as `(other)`).
   Logs read: `device-ops`, `device-views`, `session-cost`, `sessions-journal`, `work-items`, `ui-events`, and the
   `check-in`, `handoff` and `supervisor` logs.
-- `work-item` (key `<origin>|item|<key>`): the item's key, first report, first `done`, last day, web-terminal ids.
+- `work-item` (key `<origin>|item|<key>`): the item's key, first report, first `done`, last day, web-terminal ids,
+  and its state with `stateAt` (when it got it) and `reopened` (the last explicit reopen), folded by #633's rule.
   Only a reference (`#12`, `owner/repo#12`, `ado:12`) is recorded, never a free-text key.
 
 The card answers, questions and check-in prompts are counted from the transcripts into the session record

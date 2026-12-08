@@ -243,5 +243,7 @@ re-read).
 ### The week records
 
 `lib/usage-week.js` rolls the five operations logs into each machine's `week` record as counts: `testRuns`,
-`leases`, `delivery`, `health`, `reviews`. A `work-item` record also carries the state last reported, so the
-preview can list the items still planning, in progress or blocked.
+`leases`, `delivery`, `health`, `reviews`. A `work-item` record also carries the item's state, so the
+preview can list the items still planning, in progress or blocked. The state is not the last word said: a
+delivered item stays delivered unless a report reopened it, across every machine's record (#633,
+`lib/work-items.js` `mergeStates`). A `#0` placeholder is no item, and probe sessions write no record.

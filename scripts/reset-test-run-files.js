@@ -87,6 +87,9 @@ for (const v of ['WT_DELIVERY_LOG_FILE', 'WT_HEALTH_LOG_FILE', 'WT_LEASE_LOG_FIL
 if (process.env.WT_WORK_ITEMS_LOG_FILE) {
   reset(process.env.WT_WORK_ITEMS_LOG_FILE, '#413');
   reset(`${process.env.WT_WORK_ITEMS_LOG_FILE}.1`, '#413');
+  const probe = `${process.env.WT_WORK_ITEMS_LOG_FILE.replace(/\.jsonl$/, '')}.probe.jsonl`; // #633
+  reset(probe, '#633');
+  reset(`${probe}.1`, '#633');
 }
 // #466 - the sessions journal (and its one rotated generation).
 if (process.env.WT_SESSIONS_JOURNAL_FILE) {
