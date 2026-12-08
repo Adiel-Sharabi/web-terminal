@@ -38,6 +38,14 @@ class AgentCatalog {
     }
   }
 
+  /// [refresh] from the first of [servers] that leaves a catalogue behind.
+  Future<void> loadFrom(Iterable<ServerConfig> servers) async {
+    for (final server in servers) {
+      await refresh(ApiClient(server));
+      if (!isEmpty) break;
+    }
+  }
+
   /// Record one provider learned from any fetch (e.g. the New Session sheet's
   /// picker), so the session-list chips pick it up without a second round-trip.
   void adopt(AgentInfo agent) => _byId[agent.id] = agent;

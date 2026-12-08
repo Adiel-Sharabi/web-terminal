@@ -1,8 +1,8 @@
-// #507 - one build runs both homes: the current sessions home ([AdaptiveHome]) and
+// #507 - one build runs both homes: the sessions home ([AdaptiveHome]) and
 // Mission Control ([MissionControlHome]), side by side.
 //
-// * Which one opens on launch is the person's setting ([LaunchSettings.restoreHome]),
-//   default the sessions home, so nobody's start changes until they choose.
+// * Which one opens on launch is the person's setting ([LaunchSettings.restoreHome]); a
+//   device that never chose opens on Mission Control ([AppHome.unchosen], #513).
 // * Switching keeps state: each home is built the first time it is shown and then kept
 //   (an IndexedStack), so its scroll, filters and folds survive a switch either way.
 // * "Open to the inbox at launch" (#492) belongs to the sessions home: it runs only when
@@ -11,14 +11,21 @@
 //   to show a session or the inbox (a notification tap on a wide window) while Mission
 //   Control is on screen brings the sessions home forward, so the answer is seen - also
 //   when the pane already shows it ([SessionSelection.asked], not the pane's value).
+//   Until the sessions home is first built there is no split: such a tap then opens a
+//   route over Mission Control.
 // * A hidden home keeps its state but not its live parts: the sessions home's detail pane
 //   is empty while hidden (no session socket, keyboard hook or 5 s board poll behind
 //   Mission Control; the selection itself is kept and shown again), and Mission Control
 //   drops its Sessions and Machines tabs while hidden (their pollers stop).
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../api/agent_catalog.dart';
+import '../api/models.dart' show ServerConfig;
+import '../services/app_config.dart';
 import '../services/launch_settings.dart';
 import '../services/session_selection.dart';
 import '../theme/app_theme.dart';
@@ -26,11 +33,15 @@ import 'adaptive_home.dart';
 import 'mission_control/mc_home.dart';
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, this.launchHome, this.sessionsHomeBuilder, this.missionControlBuilder});
+  const HomeShell({super.key, this.launchHome, this.sessionsHomeBuilder, this.missionControlBuilder, this.agentServers});
 
   /// Test seam: the home to open on. Defaults to [LaunchSettings.restoreHome].
   @visibleForTesting
   final Future<AppHome> Function()? launchHome;
+
+  /// Test seam: the servers the agent catalogue is read from. Defaults to [AppConfig.servers].
+  @visibleForTesting
+  final List<ServerConfig> Function()? agentServers;
 
   /// Test seam: builds the sessions home, given whether it runs the launch inbox and how
   /// it switches to Mission Control.
@@ -65,6 +76,11 @@ class HomeShellState extends State<HomeShell> {
       if (!mounted) return;
       setState(() => _launch = home);
       show(home);
+      // #513 - the sessions list loads the agent catalogue when it is built; opening on
+      // Mission Control builds no list, and its session screens need the catalogue too.
+      if (home == AppHome.missionControl) {
+        unawaited(AgentCatalog.instance.loadFrom(widget.agentServers?.call() ?? AppConfig.servers));
+      }
     });
   }
 

@@ -848,7 +848,7 @@ class _HomeSectionState extends State<_HomeSection> {
           ButtonSegment(value: AppHome.sessions, label: Text('Sessions')),
           ButtonSegment(value: AppHome.missionControl, label: Text('Mission Control')),
         ],
-        selected: {_home ?? AppHome.sessions},
+        selected: {_home ?? AppHome.unchosen},
         onSelectionChanged: _home == null
             ? null
             : (v) {
