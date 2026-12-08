@@ -56,6 +56,17 @@ test.describe('a collection pass', () => {
     expect(r.store.records('work-item')).toMatchObject([{ item: '#5', state: 'blocked' }]);
   });
 
+  test('#634: a work item keeps when it was first delivered after that line has rolled out of the log', async () => {
+    let delivered = '2026-03-02T00:00:00.000Z';
+    const item = () => ({ item: '#6', first: '2026-03-01T00:00:00.000Z', done: null, delivered, lastDay: '2026-03-09', sessions: [] });
+    const r = rig({ logs: { workItems: 'x' }, script: { weeks: () => ({ weeks: {}, items: [item()], meta: {} }) } });
+    await r.svc.collectOnce();
+    delivered = '2026-03-09T00:00:00.000Z'; // only a later line survives
+    r.advance(3 * 3600e3);
+    await r.svc.collectOnce();
+    expect(r.store.records('work-item')).toMatchObject([{ item: '#6', delivered: '2026-03-02T00:00:00.000Z' }]);
+  });
+
   test('#638: a new change event is written at once, inside the open week rewrite limit', async () => {
     const changes = [{ t: '2026-03-10T10:00:00.000Z', event: 'change', ref: '#1', kind: 'behaviour', title: 'x', figures: [] }];
     const meta = { changes: { state: 'ok', from: null, first: null } };

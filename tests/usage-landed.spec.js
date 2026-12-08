@@ -293,6 +293,21 @@ test.describe('cost per landed fix, by model', () => {
     expect(l.fixes).toBe(2);
   });
 
+  test('a delivered item stays landed when another machine later calls it in progress (#633, #634)', () => {
+    const later = (key, wt) => ({ ...item(key, [wt], { done: null, state: 'in-progress' }), origin: 'Office', key: `Office|item|${key}`, lastDay: '2027-01-12', stateAt: '2027-01-12T09:00:00Z' });
+    const l = report([
+      session(1, 'opus-5-5'), session(2, 'opus-5-5'), session(3, 'opus-5-5'), session(4, 'opus-5-5'),
+      // the record notes when it was first delivered
+      { ...item('ado:1', [1], { done: null, state: 'committed' }), delivered: `${DAY}T10:00:00Z`, stateAt: `${DAY}T10:00:00Z` },
+      later('ado:1', 2),
+      // a record from a server that does not note it yet: the shared state rule still holds it
+      { ...item('ado:2', [3], { done: null, state: 'committed' }), stateAt: `${DAY}T10:00:00Z` },
+      later('ado:2', 4),
+      item('#0', [4]), // the placeholder an older report wrote is no item
+    ]);
+    expect(l.fixes).toBe(2);
+  });
+
   test('a recorded take-over moves the thrown-away attempt to the model that made it', () => {
     const l = report([
       session(1, 'sonnet-5-5', { units: 3e6 }),

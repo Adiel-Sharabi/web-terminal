@@ -34,7 +34,7 @@ hand-off skips (`handoffs/check-in-skips.jsonl`, `handoff-skips.jsonl`) and gate
 | Which version each machine ran, and from when | `health.jsonl` start lines. Before December, the production checkout's `git reflog` (pulls, kept 90 days) |
 | CI duration and first-try pass | the GitHub Actions API (runs and jobs per PR) |
 | Lead time per item (start, PR, merge, deploy) | `work-items.jsonl`, GitHub PR times, the `health.jsonl` start line that first ran the merge |
-| Rework (follow-up fixes, reverts, reopened items) | git log and GitHub issue events |
+| Rework (follow-up fixes) | not derived yet (#634 removed reverts and reopens: near zero by construction) |
 | Overhead against real work, active hours, night work | the fleet usage ledger and the #611 week records |
 | The weekly limit curve and its projected run-out | the usage alert monitor's readings (`~/.claude/usage-ledger.jsonl`) |
 
@@ -81,8 +81,8 @@ late) by the same machines, so a rollout week never reads as "worse".
 A week whose model or GitHub call failed is built again an hour later, at most three times; the push goes out
 once. Only a week that is over can be built from the route.
 
-**Last week's proposals** are saved with the number they were meant to move; the next report prints that number
-then and now.
+**Last week's proposals** are saved with the figure they were meant to move; the next report prints that figure
+for both weeks.
 
 **Stuck work items (#629)** are the items first reported over 7 days ago, touched in the last 14, whose dashboard
 state is still planning, in progress or blocked. Each one's title and state are then read from its tracker through
@@ -95,7 +95,7 @@ model never sees them.
 reviewed week (one week holds too few fixes). Terms and limits: `docs/USAGE-LEDGER.md`. It prints n and "too
 few" until there is enough, never a verdict, and the model that writes the judgement is not given it.
 
-Which tool outputs fill the context is measured since #630 (below).
+**Not measured:** rework (the table above counts only the follow-up fixes someone recorded). Which tool outputs fill the context is measured since #630 (below).
 
 ## Step 3: the owner's page (#629)
 
@@ -130,7 +130,7 @@ review. A metric with no value gets the baseline week's. `--at` gives the time i
 under one issue. Titles and figure names are plain words: a path, an address or a credential is refused.
 A bare `#N` given to `live`, `revert` or `review` means the current checkout's repo; for another repo's, add `--repo`.
 
-Figures only a change names: `review_sessions`, `review_units` (sessions whose job is a pull request review),
+Figures only a change names: `review_sessions` (sessions whose job is a pull request review),
 `cache_read_units`, `cache_write_units`, `child_compactions`, `child_peak_ctx` (the peak context 9 in 10 child
 sessions stay under).
 
@@ -148,50 +148,74 @@ the records but does not show them.
 
 ### Metrics
 
-Change is against the mean of the earlier weeks that have the figure; under 5% either way reads as "same".
+| area | id | metric | better | kind | source |
+|---|---|---|---|---|---|
+| Cost | `units` | Units spent (M) | down | amount | fleet usage ledger and week records |
+| Cost | `units_per_item` | Units spent per work item finished (M) | down | ratio | fleet usage ledger and week records |
+| Cost | `units_per_prompt` | Units spent per message you sent (M) | down | ratio | fleet usage ledger and week records |
+| Cost | `opus_share` | Share of units on Opus (%) | down | share | fleet usage ledger and week records |
+| Cost | `routine_opus` | Opus as main model in child and scripted sessions (M) | down | amount | fleet usage ledger and week records |
+| Cost | `wake_units` | Re-reading after a pause over 1 h (M) | down | amount | fleet usage ledger and week records |
+| Cost | `automation_units` | Automated checks and watchers (M) | down | amount | fleet usage ledger and week records |
+| Cost | `review_units` | Pull request review sessions (M) | down | amount | fleet usage ledger and week records |
+| Cost | `peak_ctx` | Median peak context of a session given a prompt (k) | down | median | fleet usage ledger and week records |
+| Cost | `compactions` | Compactions | down | count | fleet usage ledger and week records |
+| Cost | `big_ctx_units` | Cache cost of calls over 200k context (M) | down | amount | fleet usage ledger and week records |
+| Cost | `big_ctx_share` | Share of cache cost spent over 200k context (%) | down | share | fleet usage ledger and week records |
+| Cost | `cold_units` | Cold starts (first call of a session or subagent) (M) | down | amount | fleet usage ledger and week records |
+| Quality | `corrections` | Prompts that read as a correction | down | count | fleet usage ledger and week records |
+| Quality | `ci_first_try` | Pull requests green on the first CI run (this repository) (%) | up | share | GitHub, through `gh` |
+| Quality | `red_runs_pct` | Local test runs that failed (%) | down | share | operations recorders (step 1) |
+| Quality | `flaky` | Flaky tests seen | down | count | operations recorders (step 1) |
+| Quality | `review_findings` | Must and should findings per review | down | ratio | operations recorders (step 1) |
+| Quality | `bh_first_pass` | Bug hunter first-pass yield (%) | up | share | fleet usage ledger and week records |
+| Speed | `items_done` | Work items finished (done, committed or ready for test) | up | count | fleet usage ledger and week records |
+| Speed | `hours_to_done` | Hours from first report to finished (median) (h) | down | median | fleet usage ledger and week records |
+| Speed | `pr_merge_h` | Hours from pull request to merge (median) (this repository) (h) | down | median | GitHub, through `gh` |
+| Speed | `ci_median_min` | CI wall time per commit (median) (this repository) (min) | down | median | GitHub, through `gh` |
+| Speed | `ci_failed_h` | Hours of failed CI runs (this repository) (h) | down | amount | GitHub, through `gh` |
+| Speed | `test_hours` | Hours of local test runs (h) | down | amount | operations recorders (step 1) |
+| Speed | `red_test_h` | Hours of failed test runs (h) | down | amount | operations recorders (step 1) |
+| Speed | `lease_wait_h` | Hours queued for a shared resource (h) | down | amount | operations recorders (step 1) |
+| Your time | `prompts` | Messages you sent from your devices | down | count | fleet usage ledger and week records |
+| Your time | `asked` | Questions put to you | down | count | fleet usage ledger and week records |
+| Your time | `wait_you_h` | Session hours waiting for a reply (h) | down | amount | fleet usage ledger and week records |
+| Your time | `wait_you_median` | Median wait for a reply (min) | down | median | fleet usage ledger and week records |
+| Reliability | `server_starts` | Server starts | down | count | operations recorders (step 1) |
+| Reliability | `server_errors` | Server error lines | down | count | operations recorders (step 1) |
+| Reliability | `web_crashes` | Web server crashes | down | count | operations recorders (step 1) |
+| Reliability | `cold_restarts` | Terminal worker restarts | down | count | operations recorders (step 1) |
+| Reliability | `undelivered` | Input not delivered or not confirmed | down | count | operations recorders (step 1) |
+| Reliability | `handoffs_failed` | Automatic hand-offs that failed | down | count | fleet usage ledger and week records |
+| Reliability | `min_disk` | Lowest free disk on any machine (GB) | up | low | operations recorders (step 1) |
+| Reliability | `min_mem` | Lowest free memory on any machine (GB) | up | low | operations recorders (step 1) |
 
-| area | id | metric | better | source |
-|---|---|---|---|---|
-| Cost | `units` | Units spent (M) | down | fleet usage ledger and week records |
-| Cost | `units_per_item` | Units per finished work item (median) (M) | down | fleet usage ledger and week records |
-| Cost | `units_per_prompt` | Units per prompt you typed (M) | down | fleet usage ledger and week records |
-| Cost | `opus_share` | Share spent on Opus (%) | down | fleet usage ledger and week records |
-| Cost | `routine_opus` | Opus in child, hand-off, review and automation sessions (M) | down | fleet usage ledger and week records |
-| Cost | `wake_units` | Re-reading after a pause over 1 h (M) | down | fleet usage ledger and week records |
-| Cost | `automation_units` | Hand-offs and automated checks (M) | down | fleet usage ledger and week records |
-| Cost | `peak_ctx` | Median peak context (k) | down | fleet usage ledger and week records |
-| Cost | `compactions` | Compactions | down | fleet usage ledger and week records |
-| Cost | `big_ctx_units` | Cache cost of calls over 200k context (M) | down | fleet usage ledger and week records |
-| Cost | `big_ctx_share` | Share of cache cost spent over 200k context (%) | down | fleet usage ledger and week records |
-| Cost | `cold_units` | Cold starts (first call of a session or subagent) (M) | down | fleet usage ledger and week records |
-| Quality | `corrections` | Times you corrected Claude | down | fleet usage ledger and week records |
-| Quality | `ci_first_try` | Pull requests green on the first CI run (%) | up | GitHub, through `gh` |
-| Quality | `red_runs_pct` | Local test runs that failed (%) | down | operations recorders (step 1) |
-| Quality | `flaky` | Flaky tests seen | down | operations recorders (step 1) |
-| Quality | `review_findings` | Must and should findings per review | down | operations recorders (step 1) |
-| Quality | `reopened` | Issues reopened | down | GitHub, through `gh` |
-| Quality | `reverts` | Revert commits | down | GitHub, through `gh` |
-| Quality | `bh_first_pass` | Bug hunter first-pass yield (%) | up | fleet usage ledger and week records |
-| Speed | `items_done` | Work items finished | up | fleet usage ledger and week records |
-| Speed | `hours_to_done` | Hours from start to done (median) (h) | down | fleet usage ledger and week records |
-| Speed | `pr_merge_h` | Hours from pull request to merge (median) (h) | down | GitHub, through `gh` |
-| Speed | `ci_median_min` | CI wall time per commit (median) (min) | down | GitHub, through `gh` |
-| Speed | `ci_failed_h` | Hours of failed CI runs (h) | down | GitHub, through `gh` |
-| Speed | `test_hours` | Hours of local test runs (h) | down | operations recorders (step 1) |
-| Speed | `red_test_h` | Hours of failed test runs (h) | down | operations recorders (step 1) |
-| Speed | `lease_wait_h` | Hours queued for a shared resource (h) | down | operations recorders (step 1) |
-| Your time | `prompts` | Prompts you typed | down | fleet usage ledger and week records |
-| Your time | `asked` | Questions put to you | down | fleet usage ledger and week records |
-| Your time | `wait_you_h` | Session hours waiting for you (h) | down | fleet usage ledger and week records |
-| Your time | `wait_you_median` | Median wait for you (min) | down | fleet usage ledger and week records |
-| Reliability | `server_starts` | Server starts | down | operations recorders (step 1) |
-| Reliability | `server_errors` | Server error lines | down | operations recorders (step 1) |
-| Reliability | `web_crashes` | Web server crashes | down | operations recorders (step 1) |
-| Reliability | `cold_restarts` | Terminal worker restarts | down | operations recorders (step 1) |
-| Reliability | `undelivered` | Input not delivered or not confirmed | down | operations recorders (step 1) |
-| Reliability | `handoffs_failed` | Automatic hand-offs that failed | down | fleet usage ledger and week records |
-| Reliability | `min_disk` | Lowest free disk on any machine (GB) | up | operations recorders (step 1) |
-| Reliability | `min_mem` | Lowest free memory on any machine (GB) | up | operations recorders (step 1) |
+### How the figures are compared (#634)
+
+- **n** is how many cases a figure rests on. It is printed beside every figure that is not itself a count.
+- **Earlier weeks that compare.** An operations figure only against weeks the same machines recorded in full. A
+  figure that rests on a record type which did not always exist (child and hand-off sessions, work items, what
+  your devices sent) only against weeks after the one that first wrote it. The page says how many weeks were used.
+- **Ratios and shares are pooled:** all the cases of those weeks together, never a mean of weekly percentages.
+  Other figures are the mean of the weekly figures.
+- **Verdict.** "Same" is within 5%, widened to the chance spread of a count or a share. A share, ratio or median
+  resting on fewer than 10 cases gets no verdict.
+
+### What each definition counts (#634)
+
+- **Messages you sent** are the submits the server took from your devices (`logs/device-ops.jsonl`): a prompt,
+  or Enter on a question. Prompts that agents or scripts typed are not in it.
+- **Finished** is the first time a work item was reported done, committed or ready for test, inside the week.
+  **Units per item** is all of the week's units over the items finished in it; no session is split between items.
+- Prompts, corrections and peak context count in the week they happened, not the week the session began. A
+  session read before that was counted is split by where its units fell. Corrections are a local reading of
+  how a prompt opens, in any session.
+- **Opus as main model in child and scripted sessions**, **automated checks and watchers** (pipeline checks, and web-terminal
+  prompted sessions that replaced no other) and **review sessions** do not overlap. A hand-off successor is work
+  and is in none of them, except a child's successor, which is still a child's. The Opus figure counts the
+  session's own model, not its subagents (the gate reviewer is meant to be Opus).
+- **CI and merge figures cover this repository only.** Reverts and reopened issues are not shown: merges are
+  squashed and follow-ups are filed as new issues, so both read near zero by construction. Rework is not measured.
 
 ### Losses the model may name
 
@@ -200,12 +224,16 @@ Change is against the mean of the earlier weeks that have the figure; under 5% e
 | `big_context` | Reading and writing contexts over 200k tokens | `big_ctx_units` |
 | `cold_starts` | Cold starts of new sessions and subagents | `cold_units` |
 | `wake` | Re-reading context after a pause over an hour | `wake_units` |
-| `routine_opus` | Opus in child, hand-off, review and automation sessions | `routine_opus` |
-| `automation` | Units spent on hand-offs and automated checks | `automation_units` |
-| `waiting` | Sessions waiting for you | `wait_you_h` |
+| `routine_opus` | Opus as main model in child and scripted sessions | `routine_opus` |
+| `automation` | Units spent on automated checks and watchers | `automation_units` |
+| `reviews` | Units spent in pull request review sessions | `review_units` |
+| `waiting` | Sessions waiting for a reply | `wait_you_h` |
 | `red_tests` | Failed local test runs | `red_test_h` |
 | `queue` | Queueing for a shared resource | `lease_wait_h` |
-| `failed_ci` | Failed CI runs | `ci_failed_h` |
+| `failed_ci` | Failed CI runs (this repository) | `ci_failed_h` |
+
+Last week's proposals are checked with both numbers read by today's definitions, so a changed definition is
+never compared with an old one.
 
 ### Context cost (#630)
 
@@ -219,5 +247,7 @@ re-read).
 ### The week records
 
 `lib/usage-week.js` rolls the five operations logs into each machine's `week` record as counts: `testRuns`,
-`leases`, `delivery`, `health`, `reviews`. A `work-item` record also carries the state last reported, so the
-preview can list the items still planning, in progress or blocked.
+`leases`, `delivery`, `health`, `reviews`. A `work-item` record also carries the item's state, so the
+preview can list the items still planning, in progress or blocked. The state is not the last word said: a
+delivered item stays delivered unless a report reopened it, across every machine's record (#633,
+`lib/work-items.js` `mergeStates`). A `#0` placeholder is no item, and probe sessions write no record.

@@ -53,19 +53,19 @@ test.describe('what a transcript says about the owner', () => {
     acc.main(user('2026-12-01T10:06:00Z', `he wrote ${prefix} in the middle`));
     acc.main(user('2026-12-01T10:07:00Z', `${prefix}an injected one`, { isMeta: true }));
     const s = acc.finish();
-    expect(s.weekly).toEqual({ '2026-11-23': { cards: 1, asked: 1, checkins: 1 }, '2026-11-30': { cards: 1, asked: 0, checkins: 0 } });
+    expect(s.weekly).toMatchObject({ '2026-11-23': { cards: 1, asked: 1, checkins: 1 }, '2026-11-30': { cards: 1, asked: 0, checkins: 0 } });
     const rec = col.buildSessionRecord({ origin: 'A', sid: 'x', summary: { ...s, project: 'p' }, entry: null });
     expect(rec.weekly).toEqual(s.weekly);
     expect(JSON.stringify(rec)).not.toContain('secret-611');
   });
 
-  test('a session with none of them carries no weekly field, so its record does not change', () => {
+  test('a session with none of them still counts its prompt in the week it was sent', () => {
     const acc = createSessionAccumulator();
     acc.main(user('2026-11-25T10:00:00Z', 'hello'));
     acc.main(asst('2026-11-25T10:01:00Z', 'm1', []));
     const s = acc.finish();
-    expect(s.weekly).toBeUndefined();
-    expect(JSON.stringify(col.buildSessionRecord({ origin: 'A', sid: 'x', summary: { ...s, project: 'p' }, entry: null }))).not.toContain('weekly');
+    expect(s.weekly).toEqual({ '2026-11-23': { cards: 0, asked: 0, checkins: 0, human: 1, auto: 0, corr: 0, peakCtx: 0 } });
+    expect(col.buildSessionRecord({ origin: 'A', sid: 'x', summary: { ...s, project: 'p' }, entry: null }).weekly).toEqual(s.weekly);
     expect(wanted(JSON.stringify(asst('2026-11-25T10:01:00Z', 'm1', [])))).toBe(true);
   });
 });
@@ -121,7 +121,7 @@ test.describe('the logs of one machine, per week', () => {
     expect(r.weeks['2026-11-30'].prompts).toEqual({ [DESK]: 1 });
     expect(r.weeks['2026-11-30'].checkins).toEqual({ sent: 0, answered: 0, skipped: 0 });
     expect(JSON.stringify(r)).not.toContain('secret-611');
-    expect(r.items.find((i) => i.item === 'me/app#1')).toEqual({ item: 'me/app#1', first: '2026-11-24T08:00:00.000Z', done: '2026-11-25T08:00:00.000Z', lastDay: '2026-11-25', sessions: ['wt-1'], state: 'done' });
+    expect(r.items.find((i) => i.item === 'me/app#1')).toEqual({ item: 'me/app#1', first: '2026-11-24T08:00:00.000Z', done: '2026-11-25T08:00:00.000Z', delivered: '2026-11-25T08:00:00.000Z', lastDay: '2026-11-25', sessions: ['wt-1'], state: 'done', stateAt: '2026-11-25T08:00:00.000Z' });
     // `state` is the one word of a log line that is kept, so only a known state name may pass.
     const odd = wk.rollupLogs({ workItems: { state: 'ok', from: null, lines: [{ at: '2026-11-24T08:00:00Z', key: 'me/app#1', event: 'reported', state: 'secret-611', sessionId: 'wt-1' }] } });
     expect(odd.items).toHaveLength(1);
@@ -267,7 +267,7 @@ test.describe('the How I work section', () => {
     const how = rep.howIWork;
     expect(how.weeks.map((w) => [w.week, w.partial])).toEqual([['2026-11-23', false], ['2026-11-30', false], ['2026-12-07', true]]);
     expect(how.weeks[0]).toMatchObject({
-      unitsM: 12, routineUnitsM: 2, humanPrompts: 5, autoPrompts: 2, sessionsWithHuman: 2, unitsPerHumanPromptM: 2.4,
+      unitsM: 12, routineUnitsM: 0, humanPrompts: 5, autoPrompts: 2, sessionsWithHuman: 2, unitsPerHumanPromptM: 2.4,
       waitYouH: 5, waitYouPerSessionH: 2.5, medianWaitMin: 50, wakes: 3, autoWakes: 1, wakeUnitsM: 2, compactions: 2,
       medianPeakCtxK: 200, opusSharePct: 83, corrections: 1, cards: 2, asked: 4, checkinPrompts: 1,
       prompts: { phone: 2, tablet: 4, desktop: 5, other: 2 }, viewH: { phone: 2, tablet: 0, desktop: 0, other: 0 },

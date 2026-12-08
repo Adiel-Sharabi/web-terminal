@@ -609,6 +609,19 @@ item, the session, the machine, the agent's last report and the session's brief.
 used (a `.bat`/`.cmd` is refused: name the program and pass the script in `args`); a failure is
 logged and never holds up the close. Absent, nothing runs.
 
+**A delivered item stays delivered** — once any session reports an item `ready-for-test`, `committed`
+or `done`, a later session calling it planning, in progress or blocked does not move it back: the
+dashboard, the board, `GET /api/work-items/<ref>/events` (`state`), the usage ledger and the weekly
+retrospective keep the delivered state, and `wt-report.js` says so. To reopen it on purpose, the report
+carries `"reopen": true` on that item. The log keeps what each session said, so older rows read the
+same way. A bare `#12` names no particular repo and is never held.
+A delivery made on another machine holds here too, once the usage ledger has brought it over.
+
+**Probe sessions** — a session opened to test or measure the server takes `"probe": true` on
+`POST /api/sessions` (a session it opens, and its hand-off successor, are probes too). Its work items go
+to `logs/work-items.probe.jsonl`, which nothing else reads, and no `workItemHook` runs for it.
+The mark is per server: a child a probe opens on ANOTHER machine must send `"probe": true` itself.
+
 **What each machine is for** — `machineCapabilities` in `config.json` is a short static list
 (`["builds", "flutter", "adb"]`, `["controllers", "host:ci-vm-1", "avoid:heavy-builds"]`):
 lower-case letters, digits and `. _ : -`. It is returned by `GET /api/machine` (`capabilities`),
@@ -1050,6 +1063,8 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md). Stuck work items are named, with their title and state read from
   their tracker (#629). With `retro.artifact.slug` set, a short visual version with charts is also published to
   your private claude.ai artifact after each build; `node scripts/retro-artifact.js --publish` refreshes it on demand.
+  Each figure says how many cases it rests on, is compared only with weeks that recorded the same things, and
+  gets no verdict on a handful of cases (#634).
 - **Change log (#638):** record a change meant to move a figure (`node scripts/change-log.js add`, then `live`), and
   the retrospective shows that figure before and in each whole week since, what is due for review, and no trend
   across a figure whose definition changed.

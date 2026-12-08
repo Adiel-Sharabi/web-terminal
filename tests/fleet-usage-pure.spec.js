@@ -412,17 +412,15 @@ test.describe('the report', () => {
     // opus: a's 10 + b's 1 + c is sonnet only
     expect(r.totals.opusUnitsM).toBe(11);
     expect(r.byModel[0].model).toBe('opus-5-5');
-    expect(r.routine.unitsM).toBe(4);                  // pr-review is a routine class
-    expect(r.routine.opusUnitsM).toBe(1);
-    expect(r.routine.opusSharePct).toBe(25);
+    expect(r.routine.unitsM).toBe(0);                  // #634: a review session is its own figure, not routine
+    expect(r.routine.opusUnitsM).toBe(0);
   });
   test('#597 headless is a routine class: nobody typed it, and it shows in By class', () => {
     expect(ROUTINE_CLASSES).toContain('headless');
     const recs2 = [...recs, ses({ sid: 'h', cls: 'headless', project: 'beta', units: 2e6, models: { 'opus-5-5': { calls: 1, units: 2e6 } } })];
     const r = buildReport(recs2, { now, days: 7, workSource: 'Office' });
     expect(r.byClass.find((c) => c.cls === 'headless')).toMatchObject({ unitsM: 2, sessions: 1 });
-    expect(r.routine.unitsM).toBe(6);                  // pr-review 4 + headless 2
-    expect(r.routine.opusUnitsM).toBe(3);
+    expect(r.routine).toMatchObject({ unitsM: 2, opusUnitsM: 2, opusSharePct: 100, sessions: 1 });
     expect(renderText(r)).toMatch(/^ {2}headless +2 /m);
   });
   test('wake-ups, compactions, and the wait-on-you median and p90 over the individual waits', () => {

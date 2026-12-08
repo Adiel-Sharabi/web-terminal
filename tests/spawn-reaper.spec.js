@@ -1148,6 +1148,21 @@ test.describe('#374 spawn-store - the parent rides the verdict', () => {
     expect(onDisk()._lineage[id(11)]).toBeUndefined();
     expect(make().field(id(12)).replaces).toEqual([id(11), id(1)]);
   });
+  test('PROBES (#633): the mark survives a restart and a hand-off, and forget and prune drop it', () => {
+    const { s, make, onDisk } = rig();
+    s.markProbe(id(1));
+    expect(make().isProbe(id(1))).toBe(true);
+    s.inherit(id(1), id(11));
+    expect(s.isProbe(id(11))).toBe(true);
+    s.forget(id(1));
+    expect(s.isProbe(id(1))).toBe(false);
+    s.prune(new Set([id(11)]), NOW + 5);
+    expect(s.isProbe(id(11))).toBe(true);
+    s.prune(new Set(), NOW + 5);
+    expect(s.isProbe(id(11))).toBe(false);
+    expect(onDisk()._probes).toBeUndefined();
+  });
+
   test('LINEAGE: forget and prune drop it; junk on disk is dropped on load', () => {
     const { s, file, make } = rig();
     s.inherit(id(1), id(11));
