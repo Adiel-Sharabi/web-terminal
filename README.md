@@ -675,6 +675,37 @@ normal (typed once each is idle at its composer). Routes: `POST /api/maintenance
 `POST /api/maintenance/answer` (`{sessionId, answer, minutes?, reason?}`), `GET
 /api/maintenance/status`, `DELETE /api/maintenance`.
 
+**Usage freeze: the machine pauses its own spending.** When usage rises unusually, the usage
+monitor (`claude-memory/usage-monitor.js`, every minute, reading each transcript incrementally) freezes the machine first and then
+sends the alert. The freeze is one file, `~/.claude/usage-freeze.json` (fields `since`, `reason`,
+`by`, `windowM`, `top`). If the file is there, the machine is frozen, even when the file
+cannot be read. Only a resume removes it, so a restart never clears a freeze. The scripts
+that spend (the AM8 pre-PR review, the bug-hunter) check the same file. While it is there,
+web-terminal:
+- refuses new sessions (`503` with `usageFreeze`; pass `"force": true` to start one yourself);
+- types one short notice into each agent session that existed when the freeze began. A session
+  that is mid-turn (Claude queues it for the next step; that is the session spending) is told to
+  finish only its current step, start no new subagents, sessions, reviews or `claude -p` runs,
+  then wait. An idle one is told to start no work and, if something wakes it, to check
+  `wt-freeze.js status` first. Both say lifting the freeze is the owner's decision. It never goes
+  into a permission prompt, a question, a menu, a session still booting, a capped session, a turn
+  an API error cut, or a shell whose agent exited;
+- types nothing that would start spending again: no check-ins, no automatic or supervisor
+  hand-off (a run already under way holds before it boots its successor; a person's forced
+  hand-off still passes), no replacement, no gated prompt (the answer is `refused: usage-freeze`), no 5-hour
+  auto-resume `continue` (it waits and is sent after the resume), no API-error continue or compact.
+
+`node scripts/wt-freeze.js freeze "<reason>" | resume | status [--server <url|name>]` drives it
+by hand. After a resume, the sessions that were told while mid-turn are told that the freeze is
+lifted and to carry on; an idle one is told nothing (it had nothing to carry on with). The
+resume is logged with who did it.
+Routes: `GET /api/usage-freeze`, `POST /api/usage-freeze` (`{reason}`; an existing freeze is
+never overwritten), `DELETE /api/usage-freeze`. `GET /api/version` carries `usageFreeze` (null,
+or `{since, reason, by, told, pending}`) so the companion can show it. The monitor's thresholds
+live in `config.json` `usageMonitor`: `autoFreeze` (default true), `fastWindowMin`/`maxFastM`
+(10 min / 10M weighted units), `windowMin`/`maxWindowM` (30 / 25M), `freezeGraceMin` (5),
+`escalateM` (5M) and `escalateCooldownMin` (30), `dayBudgetM` (150), `cooldownMin` (120).
+
 **Share scarce resources across the cluster** — one queue for AM8 slots, test VMs, office
 controllers and build turns (`slot:`, `vm:`, `controller:`, `build:`), so two sessions on two
 machines cannot take the same VM and a crashed session cannot hold one forever. ONE server is the

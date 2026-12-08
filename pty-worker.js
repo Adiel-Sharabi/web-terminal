@@ -15,6 +15,7 @@ const pty = require('node-pty');
 const ipc = require('./lib/ipc');
 const { resolveRestoreRunCommand } = require('./lib/restore-command');
 const { claudeProjectDirName } = require('./lib/transcript');
+const usageFreeze = require('./lib/usage-freeze');
 const agents = require('./lib/agents');
 const { splitTrailingCr, bracketLongBody, isEscapeKey, endsBracketedPaste } = require('./lib/submit-frames');
 const { endsInAltScreen } = require('./lib/replay-sanitize');
@@ -33,7 +34,7 @@ const blockingPrompt = require('./lib/blocking-prompt');
 const capSample = require('./lib/cap-sample');
 
 const WORKER_STARTED_AT = Date.now();
-const WORKER_VERSION = '0.9.0'; // 0.9.0: #406 - the ping reply carries `pid` and `startedAt`, so the restart hold (lib/maintenance.js) can tell a new worker from the old one. 0.8.0: #316 - a Claude session whose composer is covered by a panel or menu (/status, /usage, /model, /config, Agent View) publishes `inMenu` (lib/menu-state.js, by the ORDER of the composer marker and a panel footer in the PTY stream). 0.7.0: #179 — a client submit that produces no agent activity within the provider's submitConfirm window is reported as `submitUnconfirmed`, so a prompt swallowed by a TUI that was not at its composer stops vanishing silently. Prior 0.6.2: a session restored from a scrollback that ends mid-alt-screen (Claude killed while in /tui fullscreen, so ?1049l never arrived) gets a corrective ?1049l appended, instead of stranding xterm in the alt buffer showing a frozen frame over a live shell. Prior 0.6.1: the submit gap is measured against the wire, not the frame.
+const WORKER_VERSION = '0.10.0'; // 0.10.0: usage freeze (lib/usage-freeze.js) - while the freeze file is present the worker types nothing that restarts spending: the 5h auto-resume `continue` is deferred (re-armed, never consumed), the API-error continue / compact and the compact replay are skipped. 0.9.0: #406 - the ping reply carries `pid` and `startedAt`, so the restart hold (lib/maintenance.js) can tell a new worker from the old one. 0.8.0: #316 - a Claude session whose composer is covered by a panel or menu (/status, /usage, /model, /config, Agent View) publishes `inMenu` (lib/menu-state.js, by the ORDER of the composer marker and a panel footer in the PTY stream). 0.7.0: #179 — a client submit that produces no agent activity within the provider's submitConfirm window is reported as `submitUnconfirmed`, so a prompt swallowed by a TUI that was not at its composer stops vanishing silently. Prior 0.6.2: a session restored from a scrollback that ends mid-alt-screen (Claude killed while in /tui fullscreen, so ?1049l never arrived) gets a corrective ?1049l appended, instead of stranding xterm in the alt buffer showing a frozen frame over a live shell. Prior 0.6.1: the submit gap is measured against the wire, not the frame.
 
 // --- Optional latency instrumentation (opt-in via WT_LATENCY_DEBUG=1) -----
 const _LATENCY_DEBUG = process.env.WT_LATENCY_DEBUG === '1';
@@ -223,6 +224,8 @@ const AUTO_RESUME_DELAY_MS = usageLimit.autoResumeDelayMs(process.env);
 // reset moment arrives while its composer is not up yet. See fireAutoResume for
 // why that combination exists at all and why the wait is bounded.
 const AUTO_RESUME_READY_RETRY_MS = process.env.WT_AUTO_RESUME_FAST === '1' ? 50 : 2000;
+// Usage freeze: how often a due auto-resume looks again whether the freeze was resumed.
+const AUTO_RESUME_FREEZE_RETRY_MS = process.env.WT_AUTO_RESUME_FAST === '1' ? 50 : 60000;
 
 function autoResumeOnResetEnabled() {
   // Ops/test override wins, then live config (default ON — see docs/CONFIGURATION.md).
@@ -902,6 +905,12 @@ function scheduleAutoContinue(session) {
       log(`api-error: "${s.name}" auto attempt ${attempt} skipped - the turn is no longer cut (status ${s.status})`);
       return;
     }
+    // Usage freeze: a continue or a /compact restarts spending on a machine paused for it.
+    // The error stays highlighted; after the resume the check-in's api-error reading (#461) asks it.
+    if (usageFreeze.isFrozen()) {
+      log(`api-error: "${s.name}" auto attempt ${attempt} skipped - usage freeze on this machine`);
+      return;
+    }
     if (attempt >= API_ERROR_COMPACT_ATTEMPT) {
       // Failed twice — shrink context with /compact, then replay the last
       // prompt once Claude settles (idle hook or fallback timer).
@@ -934,6 +943,7 @@ function doCompactReplay(session, reason) {
   const { text } = s._compactReplay;
   s._compactReplay = null;
   if (s._compactReplayTimer) { clearTimeout(s._compactReplayTimer); s._compactReplayTimer = null; }
+  if (usageFreeze.isFrozen()) { log(`api-error: "${s.name}" compact-replay (${reason}) skipped - usage freeze on this machine`); return; }
   writePromptToTerm(s, text);
   log(`api-error: "${s.name}" compact-replay (${reason}): ${text.slice(0, 80)}`);
   broadcastEvent('apiError', { id: s.id, name: s.name, apiError: !!s.apiError, text: s.apiErrorText || '', autoContinue: API_ERROR_COMPACT_ATTEMPT, action: 'replay-prompt', replayText: text.slice(0, 200) });
@@ -1057,6 +1067,18 @@ function fireAutoResume(session, resetAt) {
     scheduleAutoResume(s, resetAt, Date.now() + AUTO_RESUME_READY_RETRY_MS, AUTO_RESUME_READY_RETRY_MS);
     return;
   }
+  // Usage freeze: likewise DEFER, never skip, and before the one-shot is consumed - the window
+  // still needs its nudge once the freeze is resumed, and the timer still rides
+  // session._autoResumeTimer, so a returning user or a dead PTY cancels it as before.
+  if (usageFreeze.isFrozen()) {
+    if (s._autoResumeFrozenFor !== resetAt) {
+      s._autoResumeFrozenFor = resetAt;
+      log(`auto-resume: "${s.name}" (${s.id}) reset window passed but this machine is under a usage freeze - waiting for resume`);
+    }
+    scheduleAutoResume(s, resetAt, Date.now() + AUTO_RESUME_FREEZE_RETRY_MS, AUTO_RESUME_FREEZE_RETRY_MS);
+    return;
+  }
+  s._autoResumeFrozenFor = null;
   s._autoResumeDeferredFor = null;
   s.autoResumeFiredForResetAt = resetAt; // one-shot: consumed whether or not we act below
   saveSessionConfigs();

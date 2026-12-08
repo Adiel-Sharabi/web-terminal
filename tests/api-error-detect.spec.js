@@ -303,6 +303,32 @@ test.describe('API-error detection + auto-continue', () => {
   }
   const quiet = async (ev, id) => { await sleep(400); return ev.apiActions().filter((e) => e.params.id === id).length; };
 
+  test('usage freeze (#620): a cut turn is never continued while the machine is frozen', async () => {
+    const pipe = workerPipePath();
+    const dataDir = makeTempDataDir();
+    const freezeFile = path.join(dataDir, 'usage-freeze.json');
+    fs.writeFileSync(freezeFile, JSON.stringify({ since: new Date().toISOString(), reason: 'spec', by: 'spec' }));
+    const worker = spawnWorker(pipe, dataDir, { WT_AUTO_CONTINUE_API_ERROR: '1', WT_USAGE_FREEZE_FILE: freezeFile });
+    try {
+      const client = await connectClient(pipe);
+      const ev = makeEventCollector(client);
+      const { id } = await rpc(client, 'createSession', { cwd: os.tmpdir(), name: 'frozen-cut', autoCommand: '' });
+      await rpc(client, 'hookEvent', { id, event: 'UserPromptSubmit' });
+      await inject(client, id, CUT_LINES[0] + '\r\n');
+      await cutIdle(client, id);
+      await ev.waitFor(e => e.event === 'apiError' && e.params.id === id && e.params.apiError === true);
+      // The same steps auto-continue unfrozen (the #461 test above); frozen, nothing is typed.
+      expect(await quiet(ev, id)).toBe(0);
+      expect((await findSession(client, id)).apiError).toBe(true); // still shown
+      ev.stop();
+      await rpc(client, 'killSession', { id });
+      await client.close();
+    } finally {
+      await worker.stop();
+      rmRf(dataDir);
+    }
+  });
+
   test('#461: an error line in a turn that then ends with a Stop is never retried', async () => {
     await ladderCase('echo-then-stop', async (client, id, ev) => {
       await rpc(client, 'hookEvent', { id, event: 'UserPromptSubmit' });

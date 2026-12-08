@@ -113,6 +113,9 @@ if (process.env.WT_SPAWNED_SESSIONS_FILE) reset(process.env.WT_SPAWNED_SESSIONS_
 // #359 - a restart hold an interrupted run left on would refuse every session the next
 // run tries to create.
 if (process.env.WT_MAINTENANCE_FILE) reset(process.env.WT_MAINTENANCE_FILE, '#359');
+// Usage freeze - a freeze an interrupted run left on would refuse every session the next run creates.
+if (process.env.WT_USAGE_FREEZE_FILE) reset(process.env.WT_USAGE_FREEZE_FILE, 'usage-freeze');
+if (process.env.WT_USAGE_FREEZE_STATE_FILE) reset(process.env.WT_USAGE_FREEZE_STATE_FILE, 'usage-freeze');
 // #467 - the push device registry: a run starts with no devices but its own.
 if (process.env.WT_PUSH_DEVICES_FILE) reset(process.env.WT_PUSH_DEVICES_FILE, '#467');
 // #502 - the tracker-details cache: a run starts from no cached work items.

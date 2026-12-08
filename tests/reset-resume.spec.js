@@ -1201,3 +1201,43 @@ test.describe('#137 — the per-session opt-out is not destructive', () => {
     }
   });
 });
+
+// Usage freeze (lib/usage-freeze.js): while the freeze file is present the worker types nothing
+// that restarts spending. A due auto-resume is DEFERRED - re-armed, its one-shot NOT consumed -
+// so the window still gets its continue once the freeze is resumed (the file removed).
+test.describe('usage freeze - the 5h auto-resume waits for resume', () => {
+  test('frozen: a due resume types nothing and stays armed; resumed: exactly one continue', async () => {
+    const pipe = workerPipePath();
+    const dataDir = makeTempDataDir();
+    const freezeFile = path.join(dataDir, 'usage-freeze.json');
+    fs.writeFileSync(freezeFile, JSON.stringify({ since: new Date().toISOString(), reason: 'spec burst', by: 'spec' }));
+    const worker = spawnWorker(pipe, dataDir, { WT_AUTO_RESUME_ON_RESET: '1', WT_USAGE_FREEZE_FILE: freezeFile });
+    try {
+      const client = await connectClient(pipe);
+      const ev = makeEventCollector(client);
+      const { id } = await rpc(client, 'createSession', { cwd: os.tmpdir(), name: 'reset-frozen', agent: 'claude', autoCommand: '' });
+      const resetAt = farReset();
+      await setResetAt(client, id, resetAt);
+
+      await dueNow(client, id);
+      // Deferred, not consumed: still armed, nothing typed, no autoResume event.
+      await sleep(300);
+      expect((await findSession(client, id)).autoResumeArmed).toBe(true);
+      expect(writesOf(await rpc(client, '__testGetWrites', { id })).filter((w) => w === 'continue').length).toBe(0);
+      expect(ev.events.some((e) => e.event === 'autoResume')).toBe(false);
+
+      // Resume: the re-armed timer (50 ms under WT_AUTO_RESUME_FAST) finds no file and types.
+      fs.unlinkSync(freezeFile);
+      const sent = await waitForWrites(client, id, (w) => w.includes('\r'), 'the submit CR after resume');
+      expect(sent.filter((w) => w === 'continue').length).toBe(1);
+      await ev.waitFor((e) => e.event === 'autoResume' && e.params.id === id);
+
+      ev.stop();
+      await rpc(client, 'killSession', { id });
+      await client.close();
+    } finally {
+      await worker.stop();
+      rmRf(dataDir);
+    }
+  });
+});
