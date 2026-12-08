@@ -56,6 +56,17 @@ test.describe('a collection pass', () => {
     expect(r.store.records('work-item')).toMatchObject([{ item: '#5', state: 'blocked' }]);
   });
 
+  test('#638: a new change event is written at once, inside the open week rewrite limit', async () => {
+    const changes = [{ t: '2026-03-10T10:00:00.000Z', event: 'change', ref: '#1', kind: 'behaviour', title: 'x', figures: [] }];
+    const meta = { changes: { state: 'ok', from: null, first: null } };
+    const r = rig({ logs: { changes: 'x' }, script: { weeks: () => ({ weeks: { '2026-03-09': { changes: [...changes] } }, items: [], meta }) } });
+    await r.svc.collectOnce();
+    changes.push({ t: '2026-03-10T11:00:00.000Z', event: 'change-live', ref: '#1', at: '2026-03-10T11:00:00.000Z' });
+    r.advance(60e3);
+    await r.svc.collectOnce();
+    expect(r.store.records('week')[0].changes.map((e) => e.event)).toEqual(['change', 'change-live']);
+  });
+
   test('a session is recorded once; rescanned with the same summary it is not written again; a changed summary is', async () => {
     let cur = sess('a', 100);
     const r = rig({ script: { scan: () => ({ sessions: [cur], left: 0, projectCache: {} }) } });
