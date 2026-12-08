@@ -62,6 +62,7 @@ const LEASE_LOG_FILE = process.env.WT_LEASE_LOG_FILE || path.join(__dirname, 'lo
 // Written by scripts/playwright-run-log.js and scripts/review-log.js; the weekly roll-up reads them.
 const TEST_RUNS_LOG_FILE = process.env.WT_TEST_RUNS_FILE || path.join(__dirname, 'logs', 'test-runs.jsonl');
 const REVIEWS_LOG_FILE = process.env.WT_REVIEWS_FILE || path.join(__dirname, 'logs', 'reviews.jsonl');
+const FIX_EVENTS_LOG_FILE = process.env.WT_FIX_EVENTS_FILE || path.join(__dirname, 'logs', 'fix-events.jsonl'); // #632, scripts/fix-log.js
 const usageRetro = require('./lib/usage-retro'); // #612 - the weekly retrospective
 function logDelivery(event, fields) {
   const rec = usageOps.deliveryRecord(event, fields, Date.now());
@@ -9005,7 +9006,7 @@ function usageService() {
     logs: {
       deviceOps: DEVICE_OPS_FILE, deviceViews: DEVICE_VIEWS_FILE, sessionCost: SESSION_COST_FILE, journal: SESSIONS_JOURNAL_FILE,
       workItems: WORK_ITEMS_LOG_FILE, checkIn: CHECKIN_LOG, handoff: HANDOFF_LOG, supervisor: SUPERVISOR_LOG_FILE, uiEvents: UI_EVENTS_FILE,
-      testRuns: TEST_RUNS_LOG_FILE, leaseLog: LEASE_LOG_FILE, delivery: DELIVERY_LOG_FILE, health: HEALTH_LOG_FILE, reviews: REVIEWS_LOG_FILE,
+      testRuns: TEST_RUNS_LOG_FILE, leaseLog: LEASE_LOG_FILE, delivery: DELIVERY_LOG_FILE, health: HEALTH_LOG_FILE, reviews: REVIEWS_LOG_FILE, fixEvents: FIX_EVENTS_LOG_FILE,
     },
     tailnetDevices: usageTailnetDevices,
     log: (m) => console.error(`[usage-ledger] ${m}`),
