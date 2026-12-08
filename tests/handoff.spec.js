@@ -592,7 +592,11 @@ test.describe('a big child hands itself off (#630)', () => {
     const e = { selfHandoffNote: { at: T, conversation: 'conv-1' }, handoffAsk: { at: T } };
     expect(H.noteAskHook(e, 'Stop', { session_id: 'nested' }, T + 2)).toBe(e);
     expect(H.noteAskHook(e, 'UserPromptSubmit', { session_id: 'nested' }, T + 2)).toBe(e);
-    expect(H.noteAskHook(e, 'Stop', { session_id: 'conv-1' }, T + 2).handoffAsk.endedAt).toBe(T + 2);
+    const ended = H.noteAskHook(e, 'Stop', { session_id: 'conv-1' }, T + 2);
+    expect(ended.handoffAsk.endedAt).toBe(T + 2);
+    // Once the asking turn is over, ANY new prompt is a new turn: after /clear or a relaunch the
+    // session speaks with another conversation id, and the old ask must not hand THAT one off.
+    expect(H.noteAskHook(ended, 'UserPromptSubmit', { session_id: 'after-clear' }, T + 3).handoffAsk).toBeUndefined();
   });
 
   test('the successor of an automatic hand-off is told only once it has grown since it was first seen', () => {
