@@ -106,6 +106,40 @@ the page, starts a Haiku session on this server through its API to publish it, w
 and closes that session. With `"retro": { "artifact": { "slug": "<the artifact's slug>" } }` the server runs it after
 every build, detached, logging to `logs/retro/artifact/publish.log`.
 
+## Step 4: the change log (#638)
+
+A change made to move a usage or quality figure **records itself when it lands**, so a later week can tell its
+effect from ordinary variation (CLAUDE.md gate 7). One command, from any repo:
+
+```bash
+node C:/dev/web-terminal/scripts/change-log.js add --ref '#630' --kind behaviour   --title 'Child sessions hand off at 200k' --metric child_peak_ctx=366 --metric compactions --baseline-week 2026-11-30
+node C:/dev/web-terminal/scripts/change-log.js live --ref '#630' --pr 641 --machines all     # when it is deployed
+node C:/dev/web-terminal/scripts/change-log.js review --ref '#630' --verdict worked --metric child_peak_ctx=205
+node C:/dev/web-terminal/scripts/change-log.js list                                          # and the figure ids
+```
+
+`revert` undoes `live`. `--metric` names a figure the report computes (a scorecard metric below, or one of the
+list after this paragraph); `--figure 'name=value'` names one it does not, and its value is written down at the
+review. A metric with no value gets the baseline week's. `--at` gives the time it took effect (default: now),
+`--review-after` the day to judge it (default: three weeks after it went live), `--part` tells apart two changes
+under one issue. Titles and figure names are plain words: a path, an address or a credential is refused.
+
+Figures only a change names: `review_sessions`, `review_units` (sessions whose job is a pull request review),
+`cache_read_units`, `cache_write_units`, `child_compactions`, `child_peak_ctx` (the peak context 9 in 10 child
+sessions stay under).
+
+**Two kinds.**
+- `behaviour`: the figure should move. The report shows the value before and in each **whole week** that began
+  after the change went live, with how many cases it rests on, and says **too early** until one has passed.
+- `definition`: what a figure means changed. Weeks on the two sides are not comparable: the scorecard leaves them
+  out of its average and says why, last week's proposal about that figure is not judged, and no change's trend
+  crosses it.
+
+**How it travels.** `logs/changes.jsonl` on the machine that ran the command (`lib/usage-ops.js` owns a line);
+the usage collector puts each week's events into that machine's `week` record, so the ledger's own sync brings
+them to the machine that builds the report. `lib/usage-changes.js` folds them. A server older than this carries
+the records but does not show them.
+
 ### Metrics
 
 Change is against the mean of the earlier weeks that have the figure; under 5% either way reads as "same".
