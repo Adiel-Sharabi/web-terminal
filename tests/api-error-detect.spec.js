@@ -14,6 +14,8 @@ const { test, expect } = require('@playwright/test');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const freezeLib = require('../lib/usage-freeze');
+const { CHECKIN_PROMPT_TAG } = require('../lib/user-turn');
 const os = require('os');
 const crypto = require('crypto');
 const ipc = require('../lib/ipc');
@@ -284,10 +286,10 @@ test.describe('API-error detection + auto-continue', () => {
   // #461 - the ladder types into a terminal, so it acts only on a turn the error CUT: the line
   // appeared while the agent worked, and the agent then idled with no Stop. Each negative
   // below breaks exactly one of those, on an otherwise-identical session.
-  async function ladderCase(name, steps, agent) {
+  async function ladderCase(name, steps, agent, env) {
     const pipe = workerPipePath();
     const dataDir = makeTempDataDir();
-    const worker = spawnWorker(pipe, dataDir, { WT_AUTO_CONTINUE_API_ERROR: '1' });
+    const worker = spawnWorker(pipe, dataDir, { WT_AUTO_CONTINUE_API_ERROR: '1', ...env });
     try {
       const client = await connectClient(pipe);
       const ev = makeEventCollector(client);
@@ -328,6 +330,64 @@ test.describe('API-error detection + auto-continue', () => {
       rmRf(dataDir);
     }
   });
+
+  // #620 - what the /compact replay sends is a PERSON's prompt (lib/user-turn.js owns that rule). The
+  // prompts web-terminal types itself arrive by the same hook, and a replayed one repeats a freeze
+  // notice or a check-in nobody asked for twice.
+  async function replayAfterCut(client, id, ev) {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await inject(client, id, CUT_LINES[0] + '\r\n');
+      await cutIdle(client, id);
+      await ev.waitFor((e) => e.event === 'apiError' && e.params.id === id && e.params.autoContinue === attempt);
+      if (attempt < 3) await rpc(client, 'hookEvent', { id, event: 'UserPromptSubmit', prompt: 'continue' });
+    }
+    const replay = await ev.waitFor((e) => e.event === 'apiError' && e.params.id === id && e.params.action === 'replay-prompt');
+    return replay.params.replayText;
+  }
+  const submit = (client, id, prompt) => rpc(client, 'hookEvent', { id, event: 'UserPromptSubmit', prompt });
+  const SERVER_TYPED = [
+    freezeLib.freezePrompt({ working: true }),
+    freezeLib.liftedPrompt(),
+    `${CHECKIN_PROMPT_TAG} You reported a wait. Report where it stands.`,
+  ];
+
+  test('#620: a prompt web-terminal types INTO a running turn leaves the person\'s prompt as the replay', async () => {
+    await ladderCase('typed-mid-turn', async (client, id, ev) => {
+      await submit(client, id, 'finish the refactor in foo.js');
+      for (const p of SERVER_TYPED) await submit(client, id, p); // queued: the person's turn still runs
+      expect(await replayAfterCut(client, id, ev)).toBe('finish the refactor in foo.js');
+    });
+  });
+
+  for (const [i, typed] of SERVER_TYPED.entries()) {
+    test(`#620: a turn web-terminal began (${i}) is never replayed, nor is the finished order before it`, async () => {
+      await ladderCase(`typed-own-turn-${i}`, async (client, id, ev) => {
+        await submit(client, id, 'merge the branch');
+        await rpc(client, 'hookEvent', { id, event: 'Stop' }); // that order is done
+        await sleep(100);
+        await submit(client, id, typed);
+        expect(await replayAfterCut(client, id, ev)).toBe('continue');
+      });
+    });
+  }
+
+  // #620 - the status outlives the turn: `working` holds for the idle debounce after a Stop, and for as
+  // long as a Stop is held for a subagent. A prompt submitted there begins a turn of its own.
+  const ENDED_BUT_WORKING = {
+    'inside the idle debounce': [['Stop']],
+    'while a Stop is held for a subagent': [['SubagentStart', 'sub-1'], ['Stop']],
+  };
+  for (const [when, events] of Object.entries(ENDED_BUT_WORKING)) {
+    test(`#620: a prompt web-terminal types ${when} still drops the finished order`, async () => {
+      await ladderCase('ended-but-working', async (client, id, ev) => {
+        await submit(client, id, 'merge the branch');
+        for (const [event, agentId] of events) await rpc(client, 'hookEvent', { id, event, ...(agentId ? { agentId } : {}) });
+        expect((await findSession(client, id)).status).toBe('working'); // the window under test
+        await submit(client, id, SERVER_TYPED[0]);
+        expect(await replayAfterCut(client, id, ev)).toBe('continue');
+      }, undefined, { WT_HOOK_STOP_DEBOUNCE_MS: '1000' });
+    });
+  }
 
   test('#461: an error line in a turn that then ends with a Stop is never retried', async () => {
     await ladderCase('echo-then-stop', async (client, id, ev) => {
