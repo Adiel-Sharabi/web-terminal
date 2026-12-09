@@ -4,41 +4,81 @@
 
 import 'package:flutter/painting.dart';
 
-/// The direction of [text] (#654): right to left when right-to-left letters make up
-/// at least [kRtlShareMin] of its PROSE letters, else left to right.
+/// The direction of [text]'s PROSE: the words outside code (fenced and inline),
+/// URLs and paths, which are English whatever language surrounds them.
 ///
-/// Not the first strong character (Unicode bidi P2/P3, #383's rule): Hebrew written
-/// here is full of English terms, so a Hebrew sentence often OPENS with one
-/// (`Nano Banana 3 ...`) and P2 laid it out left to right. Prose means the letters
-/// outside code (fenced and inline), URLs and paths, which are English whatever
-/// language surrounds them. The share keeps an English reply that quotes one Hebrew
-/// name left to right: measured on real transcripts, those sit at 0.4-5% Hebrew, and
-/// Hebrew prompts and replies full of terms and paths at 19% and up. Digits,
-/// punctuation, spaces and symbols carry no direction and are not counted. Text with
-/// no right-to-left letter is LTR.
+/// Right to left when the first strong letter of the prose is right-to-left (the
+/// Unicode bidi rule for a paragraph, P2/P3, #383), and ALSO (#654) when the prose
+/// opens with an English letter but holds at least [kRtlWordsMin] right-to-left
+/// words that make up at least [kRtlShareMin] of its letters: Hebrew written here is
+/// full of English terms, so a Hebrew sentence often OPENS with one
+/// (`Nano Banana 3 ...`) and P2 alone laid it out left to right. Both bounds keep
+/// English that quotes a Hebrew name left to right: measured on real transcripts,
+/// such replies sit at 0.4-5% Hebrew, while every Hebrew message that opened with
+/// English held 6 or more Hebrew words; and a short question quoting one name
+/// (`Rename session to '<name>'?`) is a quarter Hebrew but one Hebrew word. Digits,
+/// punctuation, spaces and symbols carry no direction and are not counted. Text
+/// with no strong letter is LTR.
+///
+/// One pass, linear in the text: it runs on every keystroke of the compose bar
+/// and on every build of a chat bubble, and a pasted blob can be 256 KB.
 ///
 /// Right-to-left here is Hebrew, Arabic, Syriac, Thaana, N'Ko and the scripts after
 /// them up to U+08FF, plus the Hebrew and Arabic presentation forms. Strong
 /// left-to-right is any letter outside those (Latin, Greek, Cyrillic, CJK, ...).
 TextDirection textDirectionFor(String text) {
-  var rtl = 0, ltr = 0;
-  for (final r in text.replaceAll(_notProse, ' ').runes) {
-    if (_isRtl(r)) {
-      rtl++;
-    } else if (_isStrongLtr(r)) {
-      ltr++;
+  var rtl = 0, ltr = 0, rtlWords = 0;
+  TextDirection? first;
+  final word = <int>[];
+  void endWord() {
+    // A token holding a slash or a backslash is a URL or a path, not prose.
+    if (word.isNotEmpty && !word.contains(0x2F) && !word.contains(0x5C)) {
+      var rtlWord = false;
+      for (final r in word) {
+        if (_isRtl(r)) {
+          rtl++;
+          rtlWord = true;
+          first ??= TextDirection.rtl;
+        } else if (_isStrongLtr(r)) {
+          ltr++;
+          first ??= TextDirection.ltr;
+        }
+      }
+      if (rtlWord) rtlWords++;
+    }
+    word.clear();
+  }
+
+  for (final r in text.replaceAll(_code, ' ').runes) {
+    if (_isSpace(r)) {
+      endWord();
+    } else {
+      word.add(r);
     }
   }
-  return rtl > 0 && rtl >= kRtlShareMin * (rtl + ltr) ? TextDirection.rtl : TextDirection.ltr;
+  endWord();
+  if (first == TextDirection.rtl) return TextDirection.rtl;
+  return rtlWords >= kRtlWordsMin && rtl >= kRtlShareMin * (rtl + ltr)
+      ? TextDirection.rtl
+      : TextDirection.ltr;
 }
 
-/// The share of right-to-left letters from which [textDirectionFor] reads text right
-/// to left (#654).
+/// The share of right-to-left letters from which prose that opens with an English
+/// letter reads right to left (#654).
 const double kRtlShareMin = 0.1;
 
-/// Code fences (closed or still open), inline code, and any token holding a `/` or
-/// `\` (URLs, paths): text that is not prose, whatever language surrounds it.
-final RegExp _notProse = RegExp(r'```[\s\S]*?(?:```|$)|`[^`\n]*`|\S*[/\\]\S*');
+/// The right-to-left words prose that opens with an English letter needs before it
+/// reads right to left (#654): one quoted Hebrew name is not a Hebrew sentence.
+const int kRtlWordsMin = 3;
+
+/// Code fences (closed or still open) and inline code: not prose, whatever language
+/// surrounds them. Every branch starts at a backtick and ends at the first closing
+/// one, so the scan stays linear (a `\S*`-style branch here was quadratic in the
+/// length of a long word: 4 s for 24 KB of minified JSON).
+final RegExp _code = RegExp(r'```[\s\S]*?(?:```|$)|`[^`\n]*`');
+
+bool _isSpace(int r) =>
+    r <= 0x20 || r == 0xA0 || (r >= 0x2000 && r <= 0x200A) || r == 0x2028 || r == 0x2029 || r == 0x3000;
 
 bool _isRtl(int r) =>
     (r >= 0x0590 && r <= 0x08FF) || // Hebrew .. Arabic Extended-A

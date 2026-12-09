@@ -144,6 +144,27 @@ void main() {
     expect(rightEdge('plain English reply'), lessThan(width * 0.5));
   });
 
+  testWidgets('#654: a queued Hebrew prompt echoes right to left', (tester) async {
+    final he = String.fromCharCodes([0x05E9, 0x05DC, 0x05D5, 0x05DD]);
+    final prompts = StreamController<String>.broadcast();
+    addTearDown(prompts.close);
+    await tester.pumpWidget(_wrap(ConversationView(
+      session: _session(),
+      fetchPage: (id, {before, limit}) async => const TranscriptPage(
+        messages: [TranscriptTurn(role: 'assistant', text: 'hi', toolUses: [], ts: null)],
+        cursor: null,
+        hasMore: false,
+      ),
+      submittedPrompts: prompts.stream,
+    )));
+    await tester.pumpAndSettle();
+    final prompt = 'Deploy $he $he $he';
+    prompts.add(prompt);
+    await tester.pumpAndSettle();
+    expect(find.text('Queued'), findsOneWidget);
+    expect(tester.widget<Text>(find.text(prompt)).textDirection, TextDirection.rtl);
+  });
+
   testWidgets(
     '#83: the inline `code` background is translucent, so a selection '
     'highlight underneath it stays visible',
@@ -1643,6 +1664,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('run the build'), findsOneWidget);
       expect(find.text('Queued'), findsOneWidget);
+      // #654: the echo reads the way its text does (English here: LTR). The
+      // Hebrew case is the next test.
+      expect(tester.widget<Text>(find.text('run the build')).textDirection,
+          TextDirection.ltr);
 
       // The real turn lands: a lastActivity change triggers a transcript refresh
       // → the echo reconciles away, no duplicate.

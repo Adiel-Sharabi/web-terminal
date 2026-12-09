@@ -1926,8 +1926,10 @@ class _TurnBubble extends StatelessWidget {
     // #654: ONE reading direction for the whole message, so a Hebrew reply with
     // English terms, paths and an English `## TL;DR` heading reads right to left
     // throughout instead of switching edge paragraph by paragraph. Code blocks
-    // keep their own left-to-right layout (_CodeBlock).
-    final proseDir = textDirectionFor(displayText);
+    // keep their own left-to-right layout (_CodeBlock). Never read for a body
+    // about to be collapsed into a chip: that costs nothing until it is opened.
+    final proseDir =
+        chipLabel == null ? textDirectionFor(displayText) : TextDirection.ltr;
     Widget inProseDirection(Widget body) {
       if (proseDir == TextDirection.ltr) return body;
       final laidOut = Directionality(textDirection: proseDir, child: body);
