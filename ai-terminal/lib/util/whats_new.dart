@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.122.1', [
+    'A prompt or reply in Hebrew now reads right to left in the chat, aligned right, even when it is full of English words, paths and code. The box you type in follows the same way. English text, and an English reply that only quotes a Hebrew name, stay left to right.',
+  ]),
   WhatsNewEntry('1.122.0', [
     'Mission Control holds still while you answer: a card you answered keeps its "Answered" line, a card answered elsewhere is dimmed, and new cards wait behind a floating "new" button. Nothing moves until you press it, Refresh, or pull down.',
     'Start work has a third choice, Describe: say what it should do, with no work item. The session finds the matching item in the project\'s tracker, or opens one, then does it.',

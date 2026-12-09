@@ -39,6 +39,7 @@ import '../theme/app_theme.dart';
 import '../theme/pulse_clock.dart';
 import '../theme/status_colors.dart';
 import '../util/terminal_links.dart';
+import '../util/text_direction.dart';
 import 'empty_state.dart';
 import 'format_utils.dart';
 import 'pulsing_dots.dart';
@@ -1444,6 +1445,8 @@ class _PendingEchoBubble extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 text,
+                // #654: the same reading direction the landed turn will have.
+                textDirection: textDirectionFor(text),
                 style: theme.textTheme.bodyLarge?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -1920,6 +1923,23 @@ class _TurnBubble extends StatelessWidget {
     // of the chip is that a 140 KB skill body costs nothing until it is asked for.
     final segments =
         chipLabel == null ? _splitCodeBlocks(displayText) : const <_Segment>[];
+    // #654: ONE reading direction for the whole message, so a Hebrew reply with
+    // English terms, paths and an English `## TL;DR` heading reads right to left
+    // throughout instead of switching edge paragraph by paragraph. Code blocks
+    // keep their own left-to-right layout (_CodeBlock). Never read for a body
+    // about to be collapsed into a chip: that costs nothing until it is opened.
+    final proseDir =
+        chipLabel == null ? textDirectionFor(displayText) : TextDirection.ltr;
+    Widget inProseDirection(Widget body) {
+      if (proseDir == TextDirection.ltr) return body;
+      final laidOut = Directionality(textDirection: proseDir, child: body);
+      // An incoming turn's column starts at the LEFT edge; a right-to-left message
+      // starts at the right one. The user's own bubble already ends its column
+      // at the right, and an Align there would widen a short prompt's bubble.
+      return incoming
+          ? Align(alignment: Alignment.topRight, heightFactor: 1, child: laidOut)
+          : laidOut;
+    }
     // #54: user text is full-strength on BOTH sides now — the old "muted on
     // the right" treatment read as *lower* priority, exactly backwards: the
     // user's own turns are the rarer, higher-signal landmark, so they must
@@ -2054,7 +2074,7 @@ class _TurnBubble extends StatelessWidget {
                   else if (seg.content.trim().isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: MarkdownBody(
+                      child: inProseDirection(MarkdownBody(
                         data: seg.content,
                         // Selection is owned by the ancestor SelectionArea (#27);
                         // a self-selectable body would break cross-bubble drags.
@@ -2078,7 +2098,7 @@ class _TurnBubble extends StatelessWidget {
                         extensionSet: md.ExtensionSet.gitHubWeb,
                         onTapLink: (text, href, title) => openChatLink(href),
                         styleSheet: mdStyle,
-                      ),
+                      )),
                     ),
               for (final tool in turn.toolUses)
                 if (tool.subagent != null && subFetch != null)
