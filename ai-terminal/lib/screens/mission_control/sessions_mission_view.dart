@@ -29,6 +29,7 @@ class McMissionView extends StatefulWidget {
     required this.onMoveIn,
     required this.onSent,
     this.now,
+    this.listed = _allListed,
   });
 
   final McSessionRow row;
@@ -49,6 +50,10 @@ class McMissionView extends StatefulWidget {
 
   /// An answer went out: the home reads again soon.
   final VoidCallback onSent;
+
+  /// #649 - whether the latest answer still lists card [id] (the home holds what it shows); default: all.
+  final bool Function(String id) listed;
+  static bool _allListed(String _) => true;
   final DateTime? now;
 
   @override
@@ -103,6 +108,7 @@ class _McMissionViewState extends State<McMissionView> {
             now: widget.now,
             onOpenMission: widget.onOpenMission,
             onSent: widget.onSent,
+            listed: widget.listed(w.card.id),
           ),
         if (ordered.isNotEmpty) const SizedBox(height: 28),
         _progress(r),

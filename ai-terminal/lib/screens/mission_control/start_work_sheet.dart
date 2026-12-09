@@ -1,8 +1,10 @@
 // #512 - Mission Control's one "Start work" entry point.
 //
 // A sheet: the project -> its work items (the server's subjects, ticked, and any refs
-// typed in), or a hunt with no list -> the machine (the server's suggestion, the least
-// loaded healthy one, preselected) -> Start. The SERVER starts the session, names it,
+// typed in), a hunt with no list, or (#650) the task described in words, whose agent finds
+// or opens its work item -> the machine (the server's suggestion, the least loaded healthy
+// one, preselected) -> Start. A first prompt that does not fit the launch command comes
+// back as `firstPrompt` and is pasted into the new session's compose bar. The SERVER starts the session, names it,
 // briefs its agent and binds it to the project and the work items at birth
 // (`POST /api/mc/start`), so it is on its subject before it reports anything; this
 // sheet only collects the choices and then opens the new session.
@@ -14,6 +16,7 @@ import '../../api/mc_models.dart';
 import '../../api/models.dart';
 import '../../services/mc_feed.dart';
 import '../../theme/app_theme.dart';
+import '../../util/session_draft.dart';
 import '../../widgets/app_bottom_sheet.dart';
 
 /// Opens the Start work sheet; on a start, opens the new session with [onOpenSession]
@@ -39,6 +42,12 @@ Future<void> showStartWorkSheet(
   if (mission != null && started.parentId == null) {
     onSay?.call('Started, but this server is too old to put it under ${mission.name}: it runs on its own');
   }
+  // #650 - too long (or too odd) for the launch command: waiting in its compose bar, said so.
+  final paste = started.firstPrompt;
+  if (paste != null) {
+    await stageFirstPrompt(started.sessionId, paste);
+    onSay?.call('The task is in the new session\'s compose bar: send it once Claude is ready');
+  }
   onOpenSession(started.sessionId, feed.startedSession(started));
 }
 
@@ -59,6 +68,13 @@ class McStartMission {
   final String name;
   const McStartMission({required this.id, required this.name});
 }
+
+/// #650 - the longest brief (or described task) one start takes: the server refuses more
+/// (`lib/mc-start.js` BRIEF_MAX; the two are held equal by scripts/check-shared-constants.js).
+const int kMcStartBriefMax = 8000;
+
+/// #512/#650 - what a start is about: work items, a bug hunt, or a task described in words.
+enum McStartMode { items, hunt, describe }
 
 /// The refs typed into the free field: split on commas and blanks.
 List<String> mcTypedRefs(String text) =>
@@ -84,7 +100,8 @@ class _McStartWorkSheetState extends State<McStartWorkSheet> {
   final _refs = TextEditingController();
   final _brief = TextEditingController();
   String? _project;
-  bool _hunt = false;
+  McStartMode _mode = McStartMode.items;
+  bool get _hunt => _mode == McStartMode.hunt;
   final Set<String> _ticked = {};
 
   /// [McStartWorkSheet.subjectKeys] until the first list of the project has been read.
@@ -114,6 +131,7 @@ class _McStartWorkSheetState extends State<McStartWorkSheet> {
     final ps = _projects;
     _project = ps.any((p) => p.id == widget.projectId) ? widget.projectId : (ps.isEmpty ? null : ps.first.id);
     _refs.addListener(() => setState(() {}));
+    _brief.addListener(() => setState(() {}));
     _lineName.addListener(() => setState(() {}));
     _loadSubjects();
     _loadLines();
@@ -214,9 +232,19 @@ class _McStartWorkSheetState extends State<McStartWorkSheet> {
     }
   }
 
-  List<String> get _chosen => [..._ticked, ...mcTypedRefs(_refs.text)];
+  /// The work items sent (a hunt starts from the ticked ones, as ever); none when the task is described
+  /// (its agent finds or opens one).
+  List<String> get _chosen => _mode == McStartMode.describe ? const [] : [..._ticked, ...mcTypedRefs(_refs.text)];
 
-  bool get _canStart => !_busy && _project != null && _server != null && (_hunt || _chosen.isNotEmpty);
+  bool get _canStart =>
+      !_busy &&
+      _project != null &&
+      _server != null &&
+      switch (_mode) {
+        McStartMode.items => _chosen.isNotEmpty,
+        McStartMode.hunt => true,
+        McStartMode.describe => _brief.text.trim().isNotEmpty,
+      };
 
   Future<void> _start() async {
     setState(() {
@@ -282,19 +310,24 @@ class _McStartWorkSheetState extends State<McStartWorkSheet> {
               },
             ),
           const SizedBox(height: 12),
-          SegmentedButton<bool>(
+          SegmentedButton<McStartMode>(
             key: const ValueKey('mc-start-mode'),
             segments: const [
-              ButtonSegment(value: false, label: Text('Work items'), icon: Icon(Icons.task_alt)),
-              ButtonSegment(value: true, label: Text('Hunt'), icon: Icon(Icons.bug_report_outlined)),
+              ButtonSegment(value: McStartMode.items, label: Text('Work items'), icon: Icon(Icons.task_alt)),
+              ButtonSegment(value: McStartMode.hunt, label: Text('Hunt'), icon: Icon(Icons.bug_report_outlined)),
+              ButtonSegment(value: McStartMode.describe, label: Text('Describe'), icon: Icon(Icons.edit_note)),
             ],
-            selected: {_hunt},
-            onSelectionChanged: (s) => setState(() => _hunt = s.first),
+            selected: {_mode},
+            onSelectionChanged: (s) => setState(() => _mode = s.first),
           ),
           const SizedBox(height: 8),
           if (_hunt)
             Text('A bug hunt in the project, with no list: what it finds becomes its own work items.', style: muted),
-          if (!_hunt) ...[
+          if (_mode == McStartMode.describe)
+            Text('Say what it should do. It finds the work item this belongs to in the project\'s tracker, or opens one, '
+                'then does it.',
+                key: const ValueKey('mc-start-describe-note'), style: muted),
+          if (_mode == McStartMode.items) ...[
             if (_subjectsError != null)
               Text('Could not read the work items: $_subjectsError', style: muted)
             else if (_subjects == null && _project != null)
@@ -374,8 +407,14 @@ class _McStartWorkSheetState extends State<McStartWorkSheet> {
           TextField(
             key: const ValueKey('mc-start-brief'),
             controller: _brief,
-            maxLength: 500,
-            decoration: const InputDecoration(labelText: 'Brief for the agent (optional)'),
+            maxLength: kMcStartBriefMax,
+            minLines: _mode == McStartMode.describe ? 3 : 1,
+            maxLines: 8,
+            decoration: InputDecoration(
+              labelText: _mode == McStartMode.describe ? 'What should it do?' : 'Brief for the agent (optional)',
+              helperText: 'Too long for the launch command? It waits in the new session\'s compose bar for you to send.',
+              helperMaxLines: 2,
+            ),
           ),
           if (_error != null)
             Padding(

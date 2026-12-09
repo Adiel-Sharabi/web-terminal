@@ -9,6 +9,8 @@
 //    is never kept under this one's.
 //  - [hurry] re-reads a few times soon after an answer went out: the card leaves the server's list within
 //    seconds, well before the next poll.
+//  - #649 [seenEpoch] changes when the person asks to see the latest (Refresh, a pull, the pill): the tab
+//    holds what it shows until then ([McHold]).
 
 import 'dart:async';
 
@@ -67,6 +69,18 @@ class McSessionsFeed extends ChangeNotifier {
   bool _disposed = false;
   Timer? _timer;
   final List<Timer> _hurry = [];
+  int _seenEpoch = 0;
+  bool _showWanted = false;
+
+  /// #649 - changes whenever the person asks to see what is there NOW ([refresh] with `show`, [showLatest]).
+  int get seenEpoch => _seenEpoch;
+
+  /// #649 - the person asks to see the latest answer already read: no network.
+  void showLatest() {
+    if (_disposed) return;
+    _seenEpoch++;
+    notifyListeners();
+  }
 
   McSessionsStatus get status => _status;
 
@@ -128,9 +142,11 @@ class McSessionsFeed extends ChangeNotifier {
   }
 
   /// Reads the sessions home. [force]: ask even a server that said 404 lately (a refresh button). One read at
-  /// a time; one asked for while another is out runs after it.
-  Future<void> refresh({bool force = false}) async {
+  /// a time; one asked for while another is out runs after it. [show] (#649): the person asked to see the
+  /// latest: once a read that started after this call is back, [seenEpoch] changes with it.
+  Future<void> refresh({bool force = false, bool show = false}) async {
     if (_disposed) return;
+    if (show) _showWanted = true;
     if (_asking) {
       _again = true;
       return;
@@ -150,6 +166,8 @@ class McSessionsFeed extends ChangeNotifier {
     }
     _asking = true;
     _askedAt = DateTime.now();
+    final showThis = _showWanted;
+    _showWanted = false;
     notifyListeners();
     try {
       final home = await client(sv).mcSessions();
@@ -175,6 +193,7 @@ class McSessionsFeed extends ChangeNotifier {
       _failed(sv, 'unreadable answer');
     } finally {
       _asking = false;
+      if (showThis) _seenEpoch++;
       if (!_disposed) {
         if (_again) {
           _again = false;

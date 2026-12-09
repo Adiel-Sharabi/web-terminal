@@ -48,6 +48,13 @@ const SHARED = [
     ],
   },
   {
+    what: 'Start work: the longest brief or described task (#650)',
+    sites: [
+      { file: 'lib/mc-start.js', re: /const\s+BRIEF_MAX\s*=\s*([^;]+);/ },
+      { file: 'ai-terminal/lib/screens/mission_control/start_work_sheet.dart', re: /const\s+int\s+kMcStartBriefMax\s*=\s*([^;]+);/ },
+    ],
+  },
+  {
     what: 'memory headroom: RED threshold (#165)',
     sites: [
       { file: 'app.html', re: /const\s+MEM_HEADROOM_RED_BYTES\s*=\s*([^;]+);/ },

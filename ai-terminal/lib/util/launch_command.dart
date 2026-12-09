@@ -16,8 +16,9 @@
 //    (a pasted bullet, `--resume`). No `--` before it: a resume appends `--resume <id>` after the prompt.
 //
 // The server keeps the first 500 characters of an autoCommand (`POST /api/sessions`) and does not say so,
-// which would cut the closing quote off: a command over the limit is REFUSED here, with the reason, and
-// never shortened to fit (#604 asks for a prompt field instead).
+// which would cut the closing quote off: a command over the limit is never shortened to fit. #650: it
+// starts Claude alone, and the description is pasted into the new session's compose bar instead
+// (`paste`, written as the person wrote it), for the person to send.
 
 /// What the server keeps of an autoCommand (`server.js`, `POST /api/sessions`: `substring(0, 500)`).
 const int kAutoCommandMax = 500;
@@ -34,17 +35,11 @@ String launchPromptText(String text) {
 /// [text] as ONE single-quoted bash argument (see the file header). Total: any string quotes.
 String bashArg(String text) => "'${launchPromptText(text).replaceAll("'", r"'\''")}'";
 
-/// The command for a description, or why there is none: an empty description is no command (the caller
-/// keeps what it had), and one that would not fit the server's limit is refused with the numbers.
-({String? command, String? error}) claudeCommandFor(String description) {
-  if (launchPromptText(description).isEmpty) return (command: null, error: null);
+/// The command for a description: an empty description is no command (the caller keeps what it had). One
+/// that would not fit the server's limit starts Claude alone, with [paste] = the description to paste (#650).
+({String? command, String? paste}) claudeCommandFor(String description) {
+  if (launchPromptText(description).isEmpty) return (command: null, paste: null);
   final command = '$kClaudeLaunch ${bashArg(description)}';
-  if (command.length > kAutoCommandMax) {
-    return (
-      command: null,
-      error: 'Too long for a command line: ${command.length} of $kAutoCommandMax characters once quoted. '
-          'Say it shorter, or point Claude at a file.',
-    );
-  }
-  return (command: command, error: null);
+  if (command.length > kAutoCommandMax) return (command: kClaudeLaunch, paste: description.trim());
+  return (command: command, paste: null);
 }

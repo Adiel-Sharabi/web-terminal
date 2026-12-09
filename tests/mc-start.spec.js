@@ -44,10 +44,13 @@ test.describe('#512 Start work: the request', () => {
     expect(p.value.project.id).toBe('widgets');
   });
 
-  test('a hunt needs no work item; without hunt at least one is required', () => {
+  test('a hunt needs no work item; without hunt at least one is required, or a description (#650)', () => {
     expect(parse({ project: 'widgets', hunt: true, server: 'alpha' }).value).toMatchObject({ hunt: true, subjects: [] });
-    expect(parse({ project: 'widgets', server: 'alpha' }).error).toContain('pick at least one work item');
+    expect(parse({ project: 'widgets', server: 'alpha' }).error).toContain('pick at least one work item, start a hunt, or describe the task');
     expect(parse({ project: 'widgets', subjects: [], hunt: false, server: 'alpha' }).error).toContain('pick at least one');
+    expect(parse({ project: 'widgets', server: 'alpha', brief: '   ' }).error).toContain('describe the task');
+    expect(parse({ project: 'widgets', server: 'alpha', brief: ' Make the export faster ' }).value)
+      .toMatchObject({ hunt: false, subjects: [], brief: 'Make the export faster' });
   });
 
   test('refusals say why: unknown project, no folder, a ref nobody can qualify, a bad ref, no server, too long', () => {
@@ -62,7 +65,11 @@ test.describe('#512 Start work: the request', () => {
     expect(parse({ project: 'widgets', hunt: true }).error).toContain('server is required');
     expect(parse({ project: 'widgets', hunt: 'yes', server: 'a' }).error).toContain('hunt must be');
     expect(parse({ project: 'widgets', hunt: true, server: 'a', name: 'x'.repeat(101) }).error).toContain('name must be');
+    expect(parse({ project: 'widgets', hunt: true, server: 'a', paste: true, brief: 'x'.repeat(S.BRIEF_MAX) }).error).toBeUndefined();
+    expect(parse({ project: 'widgets', hunt: true, server: 'a', paste: true, brief: 'x'.repeat(S.BRIEF_MAX + 1) }).error).toContain('brief must be');
+    // A caller that does not paste (an older companion) keeps the old cap.
     expect(parse({ project: 'widgets', hunt: true, server: 'a', brief: 'x'.repeat(501) }).error).toContain('brief must be');
+    expect(parse({ project: 'widgets', hunt: true, server: 'a', paste: 'yes' }).error).toContain('paste must be');
     expect(parse(null).error).toContain('project is required');
   });
 });
@@ -77,6 +84,7 @@ test.describe('#512 Start work: the session it starts', () => {
     const hunt = S.startPlan(parse({ project: 'widgets', hunt: true, server: 'a', brief: 'Start with the importer' }).value, { command: 'echo' });
     expect(hunt.name).toBe('Widgets hunt');
     expect(hunt.autoCommand).toBe('echo "Bug hunt in project Widgets. Start with the importer"');
+    expect(hunt.firstPrompt).toBeNull();
     const named = S.startPlan(parse({ project: 'widgets', hunt: true, server: 'a', name: 'My run' }).value);
     expect(named.name).toBe('My run');
   });
@@ -99,20 +107,55 @@ test.describe('#512 Start work: the session it starts', () => {
     expect(S.safeText('ab\u{20000}cd', 4)).toBe('ab\u{20000}');
   });
 
-  test('a brief is REFUSED, never changed: a character a shell acts on is named; one too long says by how much', () => {
+  test('without paste (an older caller) a brief that cannot ride in the command is REFUSED, never dropped from it', () => {
     const bad = parse({ project: 'widgets', hunt: true, server: 'a', brief: 'look at C:\\dev and $env:PATH, "quote" it\nnow' });
     expect(bad.error).toContain('cannot contain');
     for (const c of ['\\', '$', '"', 'a line break or control character']) expect(bad.error).toContain(c);
-    expect(parse({ project: 'widgets', hunt: true, server: 'a', brief: 'Keep  it   small' }).value.brief).toBe('Keep it small');
-    // 500 characters pass the field's cap but not the launch command's room beside the task.
-    const v = parse({ project: 'widgets', hunt: true, server: 'a', brief: `${'word '.repeat(99)}END` }).value;
-    const plan = S.startPlan(v);
+    const plan = S.startPlan(parse({ project: 'widgets', hunt: true, server: 'a', brief: `${'word '.repeat(99)}END` }).value);
     expect(plan.error).toMatch(/^the brief is \d+ characters too long for this start/);
     expect(plan.autoCommand).toBeUndefined();
-    // One that fits is delivered whole, and the command stays within the create route's 500.
+    // Edge blanks and line breaks are trimmed from the kept brief, so they are no character to refuse.
+    expect(parse({ project: 'widgets', hunt: true, server: 'a', brief: '  fix it\n' }).error).toBeUndefined();
+  });
+
+  test('#650 with paste a brief is never refused, changed or cut: one that does not fit the command whole is the firstPrompt', () => {
+    // A character a shell acts on: the command is the agent alone, the prompt keeps every character.
+    const raw = 'look at C:\\dev and $env:PATH, "quote" it\nnow';
+    const bad = parse({ project: 'widgets', hunt: true, server: 'a', paste: true, brief: raw });
+    expect(bad.error).toBeUndefined();
+    const badPlan = S.startPlan(bad.value);
+    expect(badPlan.autoCommand).toBe(S.DEFAULT_START_COMMAND);
+    expect(badPlan.firstPrompt).toBe(`Bug hunt in project Widgets. ${raw}`);
+    // Runs of blanks alone still ride in the command (one blank there).
+    const blanks = S.startPlan(parse({ project: 'widgets', hunt: true, server: 'a', paste: true, brief: 'Keep  it   small' }).value);
+    expect(blanks.autoCommand).toBe(`${S.DEFAULT_START_COMMAND} "Bug hunt in project Widgets. Keep it small"`);
+    expect(blanks.firstPrompt).toBeNull();
+    // Too long for the launch command beside the task: pasted whole.
+    const long = `${'word '.repeat(99)}END`;
+    const plan = S.startPlan(parse({ project: 'widgets', hunt: true, server: 'a', paste: true, brief: long }).value);
+    expect(plan.autoCommand).toBe(S.DEFAULT_START_COMMAND);
+    expect(plan.firstPrompt).toBe(`Bug hunt in project Widgets. ${long}`);
+    // One that fits is delivered whole in the command, which stays within the create route's 500.
     const fits = S.startPlan(parse({ project: 'widgets', hunt: true, server: 'a', brief: `${'word '.repeat(60)}END` }).value);
     expect(fits.autoCommand.endsWith('END"')).toBe(true);
     expect(fits.autoCommand.length).toBeLessThanOrEqual(500);
+    expect(fits.firstPrompt).toBeNull();
+  });
+
+  test('#650 a start from a description: the agent finds or opens its work item first; named and aimed by the words', () => {
+    const v = parse({ project: 'widgets', server: 'a', brief: 'Make the export faster' }).value;
+    const plan = S.startPlan(v, { command: 'echo' });
+    expect(plan.name).toBe('Widgets Make the export faster');
+    expect(plan.goal).toBe('Make the export faster');
+    expect(plan.autoCommand).toBe(`echo "${S.describeTask('Widgets')} Make the export faster"`);
+    expect(S.describeTask('Widgets')).toContain('or open one if none exists');
+    expect(plan.firstPrompt).toBeNull();
+    // A long description (say, dictated) is pasted, never cut: the instruction leads it.
+    const words = `${'step '.repeat(200)}done`;
+    const long = S.startPlan(parse({ project: 'widgets', server: 'a', paste: true, brief: words }).value, { command: 'echo' });
+    expect(long.autoCommand).toBe('echo');
+    expect(long.firstPrompt).toBe(`${S.describeTask('Widgets')} ${words}`);
+    expect(long.name.length).toBeLessThanOrEqual(100);
   });
 
   test('config mc.startCommand: a plain command line, else the default', () => {

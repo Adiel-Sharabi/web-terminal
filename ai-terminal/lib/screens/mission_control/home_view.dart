@@ -10,6 +10,8 @@
 //    scrolls the card into view;
 //  - the search bar, a client-side cut of the same answer ([McHome.filtered]): a match keeps its
 //    project and mission visible.
+// #649 - what it draws is HELD ([McHold]): while a card is on screen no card leaves and nothing moves;
+// the latest answer shows on Refresh, a pull, the "N new" pill or coming back to Mission Control.
 // A card is the same card every Mission Control screen shows ([mcWaitCard]: answered in place, its
 // context a tap away), and a mission opens its page ([McEffortScreen]) like the Running home's effort.
 // An authority without the home keeps the Running view - see [McFeed.home].
@@ -18,6 +20,7 @@ import 'package:flutter/material.dart';
 
 import '../../api/mc_models.dart';
 import '../../services/mc_feed.dart';
+import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/format_utils.dart';
 import 'now_view.dart';
@@ -80,6 +83,9 @@ class McHomeViewState extends State<McHomeView> {
   String? _focus;
   final Map<String, GlobalKey> _cardKeys = {};
 
+  /// #649 - the home on screen, held while it shows a card.
+  final McHold<McHome> _hold = McHold((h) => h.cardIds);
+
   @override
   void dispose() {
     _search.dispose();
@@ -127,24 +133,22 @@ class McHomeViewState extends State<McHomeView> {
     return ListenableBuilder(
       listenable: widget.feed,
       builder: (context, _) {
-        final sent = widget.feed.home;
+        final latest = widget.feed.home;
+        final sent = _hold.take(latest, widget.feed.seenEpoch);
         final nowData = widget.feed.now;
         if (sent == null || nowData == null) return const Center(child: CircularProgressIndicator());
         final home = sent.filtered(_query);
         final placed = <String>{};
-        // A card that is gone from the home needs no key any more.
-        final known = {
-          for (final p in sent.projects) ...[
-            for (final c in [...p.cards, ...p.todo]) c.id,
-            for (final m in p.missions) for (final c in m.allCards) c.id,
-          ],
-        };
+        _listed = _hold.listedIn(latest);
+        // A card that is gone from the home on screen needs no key any more.
+        final known = sent.cardIds;
         _cardKeys.removeWhere((id, _) => !known.contains(id));
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _searchBar(context),
           _waitingBar(context, home),
           Expanded(
-            child: RefreshIndicator(
+            child: Stack(children: [
+              Positioned.fill(child: RefreshIndicator(
               onRefresh: () => widget.feed.refresh(show: true),
               child: ListView(
                 key: const ValueKey('mc-home-list'),
@@ -181,10 +185,35 @@ class McHomeViewState extends State<McHomeView> {
                   ),
                 ],
               ),
-            ),
+            )),
+              // Floats over the list: a pill in the flow would push every card down.
+              Positioned(top: 4, left: 0, right: 0, child: _latestPill(latest)),
+            ]),
           ),
         ]);
       },
+    );
+  }
+
+  /// #649 - the ids the latest answer lists, for the build under way; null: every card counts as listed.
+  Set<String>? _listed;
+
+  /// #649 - the cards that arrived or left since the screen last took the latest: one tap shows them.
+  Widget _latestPill(McHome? latest) {
+    final shown = _hold.shown;
+    final a = shown?.generatedAt, b = latest?.generatedAt;
+    final older = a != null && b != null && b.difference(a) >= kMcHoldStale;
+    final label = mcHoldPillLabel(_hold.fresh(latest), _hold.done(latest), older: older);
+    if (label == null) return const SizedBox.shrink();
+    return Center(
+      child: ActionChip(
+        key: const ValueKey('mc-home-latest'),
+        elevation: 4,
+        avatar: const Icon(Icons.arrow_upward, size: 16),
+        label: Text('$label - show the latest'),
+        tooltip: 'The list holds still while you answer; this shows what changed',
+        onPressed: widget.feed.showLatest,
+      ),
     );
   }
 
@@ -286,7 +315,12 @@ class McHomeViewState extends State<McHomeView> {
         decoration: BoxDecoration(
             border: Border.all(color: focused ? AppColors.primary : Colors.transparent, width: 2),
             borderRadius: BorderRadius.circular(14)),
-        child: mcWaitCard(context, widget.feed, c, onAnswer: widget.onAnswer, onOpenSession: widget.onOpenSession, now: widget.now),
+        child: mcWaitCard(context, widget.feed, c,
+            onAnswer: widget.onAnswer,
+            onOpenSession: widget.onOpenSession,
+            now: widget.now,
+            listed: _listed?.contains(c.id) ?? true,
+            held: true),
       ),
     );
   }

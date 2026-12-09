@@ -544,8 +544,8 @@ Machine = { name, url,        // url null = the authority itself
 lowest CPU, then list order (this server first); null when none is ok. The hold is each machine's
 `GET /api/maintenance/status` (3 s); one that cannot be read is listed, never suggested.
 
-`POST /api/mc/start {project, subjects: [ref], hunt: bool, server, name?, brief?, mission?}` ->
-`{server, serverUrl, sessionId, name, agent, agentReady, project, subjects: [key], hunt, mission, parentId, parentName, generatedAt}`.
+`POST /api/mc/start {project, subjects: [ref], hunt: bool, server, name?, brief?, mission?, paste?}` ->
+`{server, serverUrl, sessionId, name, agent, agentReady, project, subjects: [key], hunt, mission, parentId, parentName, firstPrompt, generatedAt}`.
 `mission` (#593) = a mission's id on the home (its lead's session id): the session is created with
 `parentId` = that mission's lead while it runs, else its top live session (the shallowest, then the
 most recently active; `lib/mc-start.js` `missionParent` on the `lib/mc-tree.js` tree, so a lead handed
@@ -553,13 +553,15 @@ off resolves to its successor). A mission that runs no session is `409 {error}` 
 started; a `mission` that is not a session id is a 400. Without `mission`, `parentId` is null. An
 older server ignores `mission` and answers no `parentId`: the companion says the session runs on its own.
 `project` = a configured project id; `subjects` = up to 10 refs (a bare `#N` takes the project's
-first repo; one it cannot qualify is refused); `hunt` = a bug hunt, which needs no subject (without
-it, at least one); `server` = a machine name from `/api/mc/machines` (this server, or a peer of its
-`cluster` config by name - never a url from the body); `name` <= 100, `brief` <= 500. Every refusal
-is `400 {error}` in words meant for a person: an unknown project, one with no `match.paths` ("has no
-folder"), a bad ref, an unknown machine, a brief holding a character a shell acts on (named in the
-answer) or one too long to share the 500-character launch command with the task (by how much). A
-brief is refused, never changed or cut.
+first repo; one it cannot qualify is refused); `hunt` = a bug hunt, which needs no subject; #650: with
+neither a subject nor a hunt the `brief` IS the task (a start "from a description"), and one of the
+three is required; `server` = a machine name from `/api/mc/machines` (this server, or a peer of its
+`cluster` config by name - never a url from the body); `name` <= 100, `brief` <= 8000 with `paste:
+true` (the caller pastes `firstPrompt`, #650; the companion sends it), else <= 500. Every refusal is
+`400 {error}` in words meant for a person: an unknown project, one with no `match.paths` ("has no
+folder"), a bad ref, an unknown machine, and WITHOUT `paste` a brief holding a character a shell acts
+on (named) or one too long to share the launch command with the task (by how much). A brief is never
+changed or cut.
 The session is created through the ordinary create path: this server's own `POST /api/sessions`
 logic, or that route on the peer with the stored cluster token (a peer's 400/404/409 keeps its
 and its 503 restart-hold refusal keep their code; anything else, its 401 included, is a 502 naming
@@ -567,13 +569,20 @@ the peer, the detail in this server's log). It starts in the project's
 `match.paths[0]` (a folder missing on that machine is the create route's own "Folder does not
 exist" refusal), named `<project name> <ref>[ +N] <tracker title>` (`<project name> hunt`; the
 title is the tracker's: a cold read is waited on for at most 1.5 s, as a poll waits, then the cache
-answers), with `goal` = the task and
-`autoCommand` = `<command> "<task>[ <brief>]"` (the task, the server's own words, is shortened to fit): the task is `Fix <keys> (<title>) in project <name>.`
-or `Bug hunt in project <name>[, starting from <keys>].`; `<command>` is config `mc.startCommand`
+answers), with `goal` = the task (from a description: the brief) and
+`autoCommand` = `<command> "<task>[ <brief>]"`: the task is `Fix <keys> (<title>) in project <name>.`,
+`Bug hunt in project <name>[, starting from <keys>].`, or from a description (#650; named `<project name>
+<the brief's first words>`) `Work in project <name>. First find the work item this task belongs to in the
+project's tracker (search open and closed items), or open one if none exists, and report it on the
+dashboard. Then do the task:`. #650: that first prompt rides in the command only when it fits there
+whole (the create route's 500 characters, nothing below dropped but runs of blanks); otherwise
+`autoCommand` = `<command>` alone (only with `paste: true`; without it that is the refusal above) and `firstPrompt` = the prompt, written as the person wrote it, which
+the companion pastes into the new session's compose bar for the person to send (never auto-sent);
+`firstPrompt` is null when it rode in the command. `<command>` is config `mc.startCommand`
 (letters, digits, space and `.:/\=_-` only), else `claude --dangerously-skip-permissions`. Text
 inside the quotes keeps letters and digits in any script and plain punctuation; every character a
 shell acts on inside double quotes (`` ` $ " \ ! % ^ & | < > ``) and every control character is
-dropped from the server's words (a tracker title) and refused in the brief. A restart hold on the chosen machine refuses as its create route does (503, here or on a peer).
+dropped from the server's words (a tracker title); a brief that holds one goes to `firstPrompt` (with `paste: true`; without it the start is refused, naming the character). A restart hold on the chosen machine refuses as its create route does (503, here or on a peer).
 Binding: recorded at birth on the authority (`mc-state.json` `bindings`, by session id:
 `{project, subjects: [{key, ref}], hunt, server, at}`), and the MC caches are dropped, so the next
 `/api/mc/subjects` lists the session under each subject (`SessionRef.bound: true`,

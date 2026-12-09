@@ -1246,6 +1246,10 @@ class McStartResult {
   final String? mission;
   final String? parentId;
   final String? parentName;
+
+  /// #650 - the first prompt when it did not fit the launch command: pasted into the new session's
+  /// compose bar for the person to send. Null: it rode in the command (or an older server).
+  final String? firstPrompt;
   const McStartResult(
       {required this.sessionId,
       this.name,
@@ -1255,7 +1259,8 @@ class McStartResult {
       this.agentReady = true,
       this.mission,
       this.parentId,
-      this.parentName});
+      this.parentName,
+      this.firstPrompt});
 
   static McStartResult? fromJson(dynamic json) {
     final m = _map(json);
@@ -1271,6 +1276,7 @@ class McStartResult {
       mission: _str(m['mission']),
       parentId: _str(m['parentId']),
       parentName: _str(m['parentName']),
+      firstPrompt: m['firstPrompt'] is String && (m['firstPrompt'] as String).trim().isNotEmpty ? m['firstPrompt'] as String : null,
     );
   }
 }
@@ -1883,6 +1889,14 @@ class McHome {
 
   /// The servers that did not answer.
   List<String> get silent => [for (final s in servers) if (!s.ok) s.name];
+
+  /// #649 - the id of every card the home places (a project's loose ones, a mission's and its items').
+  Set<String> get cardIds => {
+        for (final p in projects) ...[
+          for (final c in [...p.cards, ...p.todo]) c.id,
+          for (final m in p.missions) for (final c in m.allCards) c.id,
+        ],
+      };
 
   /// The home cut to what [query] names: every word of it must be in the text of a thing or of what
   /// holds it, so a match keeps its project and its mission. A project or a mission that matches is
@@ -2515,6 +2529,19 @@ class McSessionsHome {
 
   /// The servers that did not answer: a card or row they own may be missing.
   List<String> get silent => [for (final s in servers) if (!s.ok) s.name];
+
+  /// #649 - the id of every waiting card.
+  Set<String> get cardIds => {for (final w in waiting) w.card.id};
+
+  /// #649 - this answer with [held]'s cards: the cards stay as shown, the sessions are this answer's.
+  McSessionsHome withCardsOf(McSessionsHome held) => McSessionsHome(
+      waiting: held.waiting,
+      waitingCount: held.waitingCount,
+      rows: rows,
+      machines: machines,
+      servers: servers,
+      complete: complete,
+      generatedAt: generatedAt);
 
   /// The row led by session [id], or null.
   McSessionRow? rowById(String id) {

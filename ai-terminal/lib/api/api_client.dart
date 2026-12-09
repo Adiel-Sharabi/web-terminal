@@ -634,6 +634,8 @@ class ApiClient {
       'server': server,
       'name': ?name,
       'brief': ?brief,
+      // #650 - this app pastes a first prompt the launch command cannot carry (`firstPrompt`).
+      'paste': true,
       'line': ?line,
       'lineName': ?lineName,
       'mission': ?mission,

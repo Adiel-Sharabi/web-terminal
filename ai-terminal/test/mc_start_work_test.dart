@@ -18,10 +18,12 @@ import 'package:ai_terminal/screens/mission_control/project_view.dart';
 import 'package:ai_terminal/screens/mission_control/start_work_sheet.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
+import 'package:ai_terminal/util/session_draft.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, dynamic> _json(String name) =>
     jsonDecode(File('test/fixtures/$name').readAsStringSync()) as Map<String, dynamic>;
@@ -103,6 +105,10 @@ void main() {
       final placed = McStartResult.fromJson({'sessionId': 'x', 'mission': 'm', 'parentId': 'p', 'parentName': 'Lead'})!;
       expect([placed.mission, placed.parentId, placed.parentName], ['m', 'p', 'Lead']);
       expect(McStartResult.fromJson({'sessionId': 'x'})!.parentId, isNull);
+      // #650 - the first prompt to paste, as written (an older server sends none).
+      expect(McStartResult.fromJson({'sessionId': 'x', 'firstPrompt': ' a\nb '})!.firstPrompt, ' a\nb ');
+      expect(McStartResult.fromJson({'sessionId': 'x', 'firstPrompt': '  '})!.firstPrompt, isNull);
+      expect(McStartResult.fromJson({'sessionId': 'x'})!.firstPrompt, isNull);
       // #593 - a mission's pre-fill: tracker items only, at most the server's cap, in order.
       expect(mcMissionPrefill(['ado:1', 'cleanup@4f1c', '#12@4f1c', 'acme/w#2']), ['ado:1', 'acme/w#2']);
       final many = [for (var i = 1; i <= 14; i++) 'ado:$i'];
@@ -140,7 +146,7 @@ void main() {
 
       expect(auth.startBodies, [
         {
-          'project': 'web-terminal',
+          'project': 'web-terminal', 'paste': true,
           'subjects': ['acme/widgets#41', '#99', 'ado:7'],
           'hunt': false,
           'server': 'beta',
@@ -190,7 +196,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('mc-start-go')));
         await tester.pumpAndSettle();
         expect(auth.startBodies.single, {
-          'project': 'web-terminal',
+          'project': 'web-terminal', 'paste': true,
           'subjects': ['acme/widgets#41'],
           'hunt': false,
           'server': 'beta',
@@ -218,10 +224,72 @@ void main() {
       expect(find.byKey(const ValueKey('mc-start-refs')), findsNothing);
       await tester.tap(find.byKey(const ValueKey('mc-start-go')));
       await tester.pumpAndSettle();
-      expect(auth.startBodies.single, {'project': 'web-terminal', 'subjects': <String>[], 'hunt': true, 'server': 'beta'});
+      expect(auth.startBodies.single, {'project': 'web-terminal', 'subjects': <String>[], 'hunt': true, 'server': 'beta', 'paste': true});
       // Started on the authority itself: opened with its session object, on the server that
       // answered, not ready yet (#147).
       expect(opened, ['new-2@Alpha@false']);
+    });
+
+    testWidgets('#650 Describe: no work item, the words are the brief; Start waits for words', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await _size(tester, const Size(900, 1600));
+      final auth = _Authority();
+      final feed = auth.feed();
+      await feed.refresh();
+      final opened = <String>[];
+      await tester.pumpWidget(_host(feed, opened));
+      await tester.tap(find.byKey(const ValueKey('open')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Describe'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('mc-start-refs')), findsNothing);
+      expect(find.byKey(const ValueKey('mc-start-describe-note')), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const ValueKey('mc-start-go'))).onPressed, isNull, reason: 'no words yet');
+      await tester.enterText(find.byKey(const ValueKey('mc-start-brief')), 'Make the export faster');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('mc-start-go')));
+      await tester.pumpAndSettle();
+      expect(auth.startBodies.single,
+          {'project': 'web-terminal', 'subjects': <String>[], 'hunt': false, 'server': 'beta', 'brief': 'Make the export faster', 'paste': true});
+      expect(opened, ['new-1@null@null']);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(sessionDraftKey('new-1')), isNull, reason: 'it rode in the launch command: nothing to paste');
+    });
+
+    testWidgets('#650 a first prompt the server could not put in the command waits in the compose bar, said so', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await _size(tester, const Size(900, 1600));
+      const prompt = 'Work in project Web Terminal. ... Then do the task: line one\nuse \$HOME';
+      final auth = _Authority()..start = (200, {'server': 'beta', 'serverUrl': 'https://beta.example.test', 'sessionId': 'new-3', 'firstPrompt': prompt});
+      final feed = auth.feed();
+      await feed.refresh();
+      final opened = <String>[];
+      final said = <String>[];
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              key: const ValueKey('open'),
+              onPressed: () => showStartWorkSheet(context, feed: feed, onSay: said.add, onOpenSession: (id, _) => opened.add(id)),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.byKey(const ValueKey('open')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Describe'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('mc-start-brief')), 'line one\nuse \$HOME');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('mc-start-go')));
+      await tester.pumpAndSettle();
+      expect(opened, ['new-3']);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(sessionDraftKey('new-3')), prompt);
+      expect(prefs.getBool(sessionRawModeKey('new-3')), isFalse);
+      expect(said.single, contains('compose bar'));
     });
 
     testWidgets('a refusal shows the server reason and opens nothing', (tester) async {
