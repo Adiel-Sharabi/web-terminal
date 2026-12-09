@@ -100,6 +100,51 @@ void main() {
   });
 
   testWidgets(
+      '#654: a mixed Hebrew/English turn reads right to left, an English one '
+      'left to right, on both sides of the chat', (tester) async {
+    // Built from code points, never typed (see inbox_text_rules_test.dart).
+    final he = String.fromCharCodes([0x05E9, 0x05DC, 0x05D5, 0x05DD]);
+    // Opens with English terms: the first-strong-letter rule read these LTR.
+    final mixedReply = 'Nano Banana 3 $he $he $he $he';
+    final mixedPrompt = 'Deploy $he $he $he';
+    final page = TranscriptPage(
+      messages: [
+        TranscriptTurn(role: 'user', text: mixedPrompt, toolUses: const [], ts: null),
+        TranscriptTurn(role: 'assistant', text: mixedReply, toolUses: const [], ts: null),
+        const TranscriptTurn(role: 'user', text: 'plain English prompt', toolUses: [], ts: null),
+        const TranscriptTurn(role: 'assistant', text: 'plain English reply', toolUses: [], ts: null),
+      ],
+      cursor: null,
+      hasMore: false,
+    );
+    await tester.pumpWidget(_wrap(ConversationView(
+      session: _session(),
+      fetchPage: (id, {before, limit}) async => page,
+    )));
+    await tester.pumpAndSettle();
+
+    // The laid-out paragraph's direction: markdown leaves RichText.textDirection
+    // null and takes the ambient Directionality, which is what #654 sets.
+    TextDirection dirOf(String text) => tester
+        .renderObject<RenderParagraph>(find.byWidgetPredicate(
+            (w) => w is RichText && w.text.toPlainText() == text))
+        .textDirection;
+    expect(dirOf(mixedReply), TextDirection.rtl);
+    expect(dirOf(mixedPrompt), TextDirection.rtl);
+    expect(dirOf('plain English prompt'), TextDirection.ltr);
+    expect(dirOf('plain English reply'), TextDirection.ltr);
+
+    // The incoming reply is a short line, so laid out from the left it would end
+    // well before mid-screen; right to left it starts at the far (right) edge.
+    final width = tester.getSize(find.byType(ConversationView)).width;
+    double rightEdge(String text) => tester
+        .getTopRight(find.byWidgetPredicate((w) => w is RichText && w.text.toPlainText() == text))
+        .dx;
+    expect(rightEdge(mixedReply), greaterThan(width * 0.75));
+    expect(rightEdge('plain English reply'), lessThan(width * 0.5));
+  });
+
+  testWidgets(
     '#83: the inline `code` background is translucent, so a selection '
     'highlight underneath it stays visible',
     (tester) async {

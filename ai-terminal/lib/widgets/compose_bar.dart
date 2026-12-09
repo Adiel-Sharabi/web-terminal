@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import '../services/dictation_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/status_colors.dart';
+import '../util/text_direction.dart';
 
 /// Whether the compose field is driven by a soft (on-screen) keyboard (mobile).
 /// Mobile stays a strict single-line field: a multi-line TextField makes Android
@@ -360,7 +361,12 @@ class ComposeBar extends StatelessWidget {
                       controller: controller,
                       focusNode: focusNode,
                       dictation: dictation,
-                      child: TextField(
+                      // #654: the field reads the way its text does, so a Hebrew
+                      // prompt (English terms and all) starts at the right edge.
+                      child: AnimatedBuilder(
+                        animation: controller,
+                        builder: (context, _) => TextField(
+                        textDirection: textDirectionFor(controller.text),
                         controller: controller,
                         focusNode: focusNode,
                         // Grows 1→5 lines so a long prompt SOFT-WRAPS and the box
@@ -421,6 +427,7 @@ class ComposeBar extends StatelessWidget {
                             ),
                           ),
                         ),
+                      ),
                       ),
                     ),
                   ),

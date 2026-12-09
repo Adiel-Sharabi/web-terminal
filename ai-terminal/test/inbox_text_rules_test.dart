@@ -21,8 +21,35 @@ void main() {
       expect(textDirectionFor('$hebrew world'), TextDirection.rtl);
     });
 
-    test('Latin first, Hebrew later -> ltr', () {
-      expect(textDirectionFor('Deploy to $hebrew'), TextDirection.ltr);
+    test('#654: a Hebrew sentence that OPENS with an English term -> rtl', () {
+      // The first-strong-letter rule (P2) read this left to right.
+      expect(textDirectionFor('Deploy to $hebrew $hebrew'), TextDirection.rtl);
+      expect(textDirectionFor('Nano Banana 3 $hebrewAsk $hebrew'), TextDirection.rtl);
+    });
+
+    test('#654: an English sentence quoting one Hebrew word stays ltr', () {
+      expect(textDirectionFor('The session $hebrew finished its run and reported back to the lead'),
+          TextDirection.ltr);
+    });
+
+    test('#654: code, paths and URLs are not prose and are not counted', () {
+      // Counted, the English letters in these would outvote the Hebrew ones.
+      expect(
+          textDirectionFor(r'`someLongIdentifierName` C:\dev\some\long\path.txt '
+              'https://example.com/a/long/address $hebrew'),
+          TextDirection.rtl);
+      expect(textDirectionFor('$hebrew\n\n```\nconst someLongIdentifier = anotherLongName;\n```'),
+          TextDirection.rtl);
+      // Hebrew only inside code or a path is not prose either.
+      expect(textDirectionFor('see `$hebrew` and /tmp/$hebrew'), TextDirection.ltr);
+    });
+
+    test('#654: the share threshold is kRtlShareMin of the prose letters', () {
+      String latin(int n) => 'a' * n;
+      // 4 Hebrew letters: rtl beside 36 Latin ones (10%), ltr beside 37.
+      expect(textDirectionFor('$hebrew ${latin(36)}'), TextDirection.rtl);
+      expect(textDirectionFor('$hebrew ${latin(37)}'), TextDirection.ltr);
+      expect(kRtlShareMin, 0.1);
     });
 
     test('leading digits, punctuation and spaces are skipped', () {

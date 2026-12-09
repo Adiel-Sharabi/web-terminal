@@ -4,21 +4,41 @@
 
 import 'package:flutter/painting.dart';
 
-/// The direction of [text], decided by its first STRONG character, the rule the
-/// Unicode bidi algorithm uses for a paragraph (P2/P3). Digits, punctuation, spaces
-/// and symbols carry no direction and are skipped, so `3. ` before a Hebrew word does
-/// not make it read left to right. Text with no strong character at all is LTR.
+/// The direction of [text] (#654): right to left when right-to-left letters make up
+/// at least [kRtlShareMin] of its PROSE letters, else left to right.
+///
+/// Not the first strong character (Unicode bidi P2/P3, #383's rule): Hebrew written
+/// here is full of English terms, so a Hebrew sentence often OPENS with one
+/// (`Nano Banana 3 ...`) and P2 laid it out left to right. Prose means the letters
+/// outside code (fenced and inline), URLs and paths, which are English whatever
+/// language surrounds them. The share keeps an English reply that quotes one Hebrew
+/// name left to right: measured on real transcripts, those sit at 0.4-5% Hebrew, and
+/// Hebrew prompts and replies full of terms and paths at 19% and up. Digits,
+/// punctuation, spaces and symbols carry no direction and are not counted. Text with
+/// no right-to-left letter is LTR.
 ///
 /// Right-to-left here is Hebrew, Arabic, Syriac, Thaana, N'Ko and the scripts after
 /// them up to U+08FF, plus the Hebrew and Arabic presentation forms. Strong
 /// left-to-right is any letter outside those (Latin, Greek, Cyrillic, CJK, ...).
 TextDirection textDirectionFor(String text) {
-  for (final r in text.runes) {
-    if (_isRtl(r)) return TextDirection.rtl;
-    if (_isStrongLtr(r)) return TextDirection.ltr;
+  var rtl = 0, ltr = 0;
+  for (final r in text.replaceAll(_notProse, ' ').runes) {
+    if (_isRtl(r)) {
+      rtl++;
+    } else if (_isStrongLtr(r)) {
+      ltr++;
+    }
   }
-  return TextDirection.ltr;
+  return rtl > 0 && rtl >= kRtlShareMin * (rtl + ltr) ? TextDirection.rtl : TextDirection.ltr;
 }
+
+/// The share of right-to-left letters from which [textDirectionFor] reads text right
+/// to left (#654).
+const double kRtlShareMin = 0.1;
+
+/// Code fences (closed or still open), inline code, and any token holding a `/` or
+/// `\` (URLs, paths): text that is not prose, whatever language surrounds it.
+final RegExp _notProse = RegExp(r'```[\s\S]*?(?:```|$)|`[^`\n]*`|\S*[/\\]\S*');
 
 bool _isRtl(int r) =>
     (r >= 0x0590 && r <= 0x08FF) || // Hebrew .. Arabic Extended-A
