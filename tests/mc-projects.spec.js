@@ -112,6 +112,25 @@ test.describe('#503 a work item\'s project and area', () => {
     expect(pj.projectOfSubject({ key: 'zz/yy#1', sessionProjects: ['other'] }, P)).toBe('other');
   });
 
+  test('#652 projectNamedIn: the one project a text names by its whole name or id, never a part of a word', () => {
+    const P = pj.validateProjects([
+      { id: 'tacticalmap', name: 'Tactical Map', match: { paths: ['C:\\dev\\tm'] } },
+      { id: 'web-terminal', name: 'Web Terminal', match: { paths: ['C:\\dev\\wt'] } },
+      { id: 'am8', name: 'Amadeus 8', match: { paths: ['C:\\dev\\am8'] } },
+    ]).projects;
+    expect(pj.projectNamedIn('Tactical Map walk and drawing test', P)).toBe('tacticalmap');
+    expect(pj.projectNamedIn('S25 and tablet, TacticalMap 0.2.58', P)).toBe('tacticalmap');
+    expect(pj.projectNamedIn('restart the web-terminal server', P)).toBe('web-terminal');
+    expect(pj.projectNamedIn('an AM8 build', P)).toBe('am8');
+    expect(pj.projectNamedIn('the tactical map and the web terminal', P)).toBeNull(); // two: no guess
+    expect(pj.projectNamedIn('a tactical drill on the map', P)).toBeNull();
+    expect(pj.projectNamedIn('the cam8 cable', P)).toBeNull(); // inside a word
+    expect(pj.projectNamedIn('', P)).toBeNull();
+    const short = pj.validateProjects([{ id: 'x', name: 'Qa', match: { paths: ['C:\\q'] } }]).projects;
+    expect(pj.projectNamedIn('x marks the qa spot', short)).toBeNull(); // a key under 3 letters names nothing
+    expect(pj.projectNamedIn('Other things', pj.validateProjects([{ id: 'x', name: 'X', match: { paths: ['C:\\x'] } }]).projects.concat([{ id: 'other', name: 'Other' }]))).toBeNull();
+  });
+
   test('ado-area: the longest mapped prefix at a \\ boundary, else the last segment; a bare root is General', () => {
     const video = valid()[0];
     expect(pj.areaOf(video, { meta: { area: 'Contoso\\Video\\UI\\Dialogs' } })).toBe('GUI');
