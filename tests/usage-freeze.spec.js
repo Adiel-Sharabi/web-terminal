@@ -6,6 +6,7 @@
 // The "agent" is a bash session declared `claude` whose launch prints Claude's composer
 // marker (#190), as in maintenance-routes.spec.js.
 const crypto = require('crypto');
+const { EventEmitter } = require('events');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -14,6 +15,7 @@ const { BASE, authCtx, readHookToken } = require('./test-helpers');
 const F = require('../lib/usage-freeze');
 const { classifyUserTurn, USER_KINDS, USAGE_FREEZE_PROMPT_TAG } = require('../lib/user-turn');
 const safePrompt = require('../lib/safe-prompt');
+const { createCliRunner } = require('../lib/model-cli');
 
 const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
 const TAG = '[web-terminal usage-freeze]';
@@ -146,6 +148,40 @@ test.describe('usage freeze - rules', () => {
     expect(F.freezeFile({ WT_TEST: '1' })).not.toBe(real);
     expect(F.freezeFile({})).toBe(real);
     expect(F.freezeFile({ WT_TEST: '1', WT_USAGE_FREEZE_FILE: 'x.json' })).toBe('x.json');
+  });
+
+  test('no model call of our own starts while frozen, queued ones included (lib/model-cli.js)', async () => {
+    const f = tmp();
+    const was = process.env.WT_USAGE_FREEZE_FILE;
+    process.env.WT_USAGE_FREEZE_FILE = f;
+    const spawned = [];
+    const spawn = (exe) => {
+      spawned.push(exe);
+      const child = new EventEmitter();
+      child.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+      child.stdin = Object.assign(new EventEmitter(), { end() { setImmediate(() => child.emit('close', 0)); } });
+      child.kill = () => {};
+      return child;
+    };
+    try {
+      const runner = createCliRunner({ spawn, scratchDir: () => os.tmpdir(), limits: { maxRunning: 1, maxQueued: 1 } });
+      expect(await runner.run(['m'], 'p', 1000)).toMatchObject({ ok: true });
+      // a job that was queued before the freeze is read at the spawn, not when it queued
+      const first = await runner.acquire();
+      const queued = runner.acquire();
+      F.writeFreeze(F.freezeRecord({ reason: 'burst', by: 'spec' }), f);
+      first();
+      const slot = await queued;
+      expect(await runner.run(['m'], 'p', 1000)).toEqual({ ok: false, reason: 'usage-freeze' });
+      slot();
+      expect(spawned).toHaveLength(1);
+      F.removeFreeze(f);
+      expect(await runner.run(['m'], 'p', 1000)).toMatchObject({ ok: true });
+      expect(spawned).toHaveLength(2);
+    } finally {
+      F.removeFreeze(f);
+      if (was === undefined) delete process.env.WT_USAGE_FREEZE_FILE; else process.env.WT_USAGE_FREEZE_FILE = was;
+    }
   });
 
   test('the gated prompt refuses while frozen, whatever the row', () => {

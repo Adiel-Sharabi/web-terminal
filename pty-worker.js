@@ -16,6 +16,7 @@ const ipc = require('./lib/ipc');
 const { resolveRestoreRunCommand } = require('./lib/restore-command');
 const { claudeProjectDirName } = require('./lib/transcript');
 const usageFreeze = require('./lib/usage-freeze');
+const { typedTextOf } = require('./lib/user-turn');
 const agents = require('./lib/agents');
 const { splitTrailingCr, bracketLongBody, isEscapeKey, endsBracketedPaste } = require('./lib/submit-frames');
 const { endsInAltScreen } = require('./lib/replay-sanitize');
@@ -2538,13 +2539,23 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
     session.questionPending = opts.questionPending;
   }
 
-  // Remember the user's last real prompt so the API-error /compact escalation
+  // Remember the PERSON's last real prompt so the API-error /compact escalation
   // can replay it. Skip our own auto-sends ("continue") and slash commands so
   // a recovery action doesn't overwrite the genuine task prompt.
+  //
+  // #620 - what nobody typed (a check-in, a freeze notice, a hand-off, a task
+  // notification) arrives by this same hook and is never the replay; which is which
+  // is lib/user-turn.js's rule. When such a prompt BEGINS a turn, the person's
+  // earlier one is dropped too, so a cut there replays "continue" and never re-sends
+  // an order that was already carried out. Queued into a running turn it changes nothing.
+  // `working` alone does not say a turn runs: it outlives one for the idle debounce after a
+  // Stop, and while a Stop is held for a subagent. Both are still readable here.
   if (event === 'UserPromptSubmit' && typeof prompt === 'string') {
     const p = prompt.trim();
+    const turnRunning = prevStatus === 'working' && !session.idleTimer && !session.heldStop;
     if (p && p !== 'continue' && !p.startsWith('/')) {
-      session.lastPrompt = prompt.slice(0, 8000);
+      if (typedTextOf(prompt)) session.lastPrompt = prompt.slice(0, 8000);
+      else if (!turnRunning) session.lastPrompt = null;
     }
   }
 
