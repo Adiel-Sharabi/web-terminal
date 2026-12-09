@@ -631,6 +631,11 @@ carries `"reopen": true` on that item. The log keeps what each session said, so 
 same way. A bare `#12` names no particular repo and is never held.
 A delivery made on another machine holds here too, once the usage ledger has brought it over.
 
+**One item in progress per session** — a report holding two or more `in-progress` items that are not
+one unit is taken as sent, and `wt-report.js` prints a warning naming them. One unit means the tracker
+records one as the other's parent (an epic and its child: a GitHub sub-issue or a first line `Part of #N`,
+an Azure DevOps parent link). A tracker that cannot be read in 1.5 s counts as no link.
+
 **Probe sessions** — a session opened to test or measure the server takes `"probe": true` on
 `POST /api/sessions` (a session it opens, and its hand-off successor, are probes too). Its work items go
 to `logs/work-items.probe.jsonl`, which nothing else reads, and no `workItemHook` runs for it.

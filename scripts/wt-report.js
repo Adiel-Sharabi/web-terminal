@@ -14,11 +14,11 @@
 // agent to read and fix; the exit code says whether the dashboard took the report.
 
 const { postFromStdin } = require('../lib/session-post');
-const { heldText } = require('../lib/work-items');
+const { heldText, inProgressText } = require('../lib/work-items');
 
 postFromStdin('wt-report', 'report', (j) => {
   const n = (j.brief && j.brief.items && j.brief.items.length) || 0;
   const w = j.brief && j.brief.wait;
   console.log(`dashboard updated: ${n} work item${n === 1 ? '' : 's'}${w ? `; waiting on ${w.on}${w.what ? `: ${w.what}` : ''}` : ''}`);
-  for (const line of heldText(j.held)) console.log(line);
+  for (const line of [...heldText(j.held), ...inProgressText(j.inProgress)]) console.log(line);
 }).then((c) => process.exit(c));
