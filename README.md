@@ -251,6 +251,20 @@ with `parentId`), used when it is smaller than the general one, so raising `ctxT
 children's (#630); `idleMin`, default 10; `staleSelfMin`, default 30: a reported "wake myself" wait with nothing running that could wake it (a background command, async subagent, Monitor, pending wake-up or cron job, or a live child session, #443) is stale after that long idle, so the hand-off takes it; `auto: false` to go back to the button only;
 `enabled: false` for neither), read live. Claude only: another agent is offered nothing.
 
+**A big child hands itself off (#630).** A child on one long task is rarely idle, so the scan above
+never reaches it. When a session that has a lead passes the child size mid-turn, the server puts one note
+on the answer to one of its own tool hooks, asking it to hand itself off at its next finished step. The
+agent chooses the step: it runs `node scripts/wt-handoff.js ask` and ends its turn, and the ordinary
+hand-off follows about a minute after that turn (wrap-up, brief, a successor under the same lead, then the
+close), logged with `trigger: "self"`. Nothing is ever typed into a running turn. The successor of an
+automatic hand-off is told only once it has also grown 50k since it was first seen, so one that starts near
+the size does not hand off again at once. The note is sent once per session and not for
+a subagent's tool calls, an unknown size, a session without a lead, a hidden one, with automatic hand-off
+off, after a Cancel or Dismiss, during a restart hold or a usage freeze. The ask is refused in the same
+cases, and dropped if another turn starts before the hand-off does. An asked hand-off skips the idle time,
+boundary and size gates, and a wait on itself holds it only for work a successor could not start again; every
+safety gate still applies. Claude only.
+
 **Before Claude's idle compaction (#610).** Claude compacts a conversation of 200k tokens or more
 on its own once it has been idle 54-55 minutes (before its one-hour prompt cache expires), whatever
 it was waiting on: 62% of the fleet's compactions in Nov 26-Dec 7. So from 15 minutes before
@@ -693,7 +707,11 @@ web-terminal:
 - types nothing that would start spending again: no check-ins, no automatic or supervisor
   hand-off (a run already under way holds before it boots its successor; a person's forced
   hand-off still passes), no replacement, no gated prompt (the answer is `refused: usage-freeze`), no 5-hour
-  auto-resume `continue` (it waits and is sent after the resume), no API-error continue or compact.
+  auto-resume `continue` (it waits and is sent after the resume), no API-error continue or compact;
+- runs no model of its own: the inbox summary, the Mission Control Analyst and the check-in
+  pre-check fail with reason `usage-freeze` (the app shows its usual "could not answer" words).
+  The Monday retrospective waits for the resume (a freeze that lasts into the next one skips that
+  week: build it by hand); one run by hand during a freeze has its figures and no judgement.
 
 `node scripts/wt-freeze.js freeze "<reason>" | resume | status [--server <url|name>]` drives it
 by hand. After a resume, the sessions that were told while mid-turn are told that the freeze is
@@ -966,12 +984,23 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   details), capped in size, and it never types into a session. In the companion: the **Ask** tab
   on a phone, the **Ask** panel beside any tab on desktop; each source opens its session or link.
   Config `mcAnalyst` (`enabled`, `model`, `command`, `timeoutMs`) in `config.json` only.
+- **The homes hold still while you answer (#649, companion):** the Mission Control home and the Missions
+  tab keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
+  its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a
+  "N new · M done - show the latest" pill floating over the list ("Updated" once the held home is a
+  minute behind); the latest shows on the pill, Refresh, a pull, or switching back to Mission Control
+  (at once when no card is on screen). The Missions tab's session rows stay live under held cards.
 - **Start work (#512):** one entry point in the companion's Mission Control (Now, Projects and each
   project's page): pick a project, then work items (or a bug hunt with no list), then a machine (the
   least-loaded healthy one is suggested by `GET /api/mc/machines`). `POST /api/mc/start` creates the
   session in the project's folder with a name and a brief for its agent, and binds it to the project
   and work items at birth, so it shows under them before its first report; sessions it starts
-  inherit the binding. Config `mc.startCommand` sets the launch command. **A mission's + (#593)**, on its
+  inherit the binding. Config `mc.startCommand` sets the launch command. **Describe (#650):** no work
+  item at all - say what it should do; its agent finds the matching item in the project's tracker (open
+  and closed) or opens one, reports it, then does the task. A first prompt too long for the launch
+  command (or holding characters a shell acts on) is never refused or cut: the session starts with the
+  agent alone and the prompt waits in its compose bar for you to send (the companion's New session
+  description too). **A mission's + (#593)**, on its
   home card and its page, opens the same sheet with the mission's project and items, and the new session
   joins that mission under its live lead.
 - **Lines of work (#523):** a project runs several lines of work side by side (a bug hunt, health

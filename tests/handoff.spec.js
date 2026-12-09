@@ -511,3 +511,176 @@ test.describe('review fixes (#345)', () => {
     expect(body).not.toContain('noteComposerInput');
   });
 });
+
+// #630 - a child past the child size is told once, on a tool result, to hand itself off at its next finished
+// step; it asks, and the ordinary hand-off runs when that turn ends. The server's use of these is in
+// handoff-routes.spec.js.
+test.describe('a big child hands itself off (#630)', () => {
+  const noteAt = (entry, over = {}) => H.selfNoteBlock(entry, over.cfg || cfg,
+    { body: {}, parentId: 'lead', dispatcher: false, hold: false, frozen: false, ...over });
+
+  test('the note: only a child, only the main agent, once, and never against a switch', () => {
+    expect(noteAt(null)).toBeNull();
+    expect(noteAt(null, { parentId: null })).toBe('no-lead');
+    expect(noteAt(null, { body: { agent_id: 'sub-1' } })).toBe('subagent');
+    expect(noteAt({ selfHandoffNote: { at: T } })).toBe('sent');
+    expect(noteAt({ hidden: true })).toBe('hidden');
+    expect(noteAt(null, { cfg: H.handoffConfig({ enabled: false }) })).toBe('auto-off');
+    expect(noteAt(null, { cfg: H.handoffConfig({ auto: false }) })).toBe('auto-off');
+    expect(noteAt({ handoffDeclinedAt: T })).toBe('declined');
+    expect(noteAt({ handoff: { state: 'wrapping' } })).toBe('in-progress');
+    expect(noteAt({ handoff: { state: 'kept', at: T } })).toBe('tried');
+    expect(noteAt(null, { dispatcher: true })).toBe('dispatcher');
+    expect(noteAt(null, { hold: true })).toBe('restart-hold');
+    expect(noteAt(null, { frozen: true })).toBe('usage-freeze');
+  });
+
+  test('the size is the child one, or a smaller general one', () => {
+    const child = { spawn: { parentId: 'lead' } };
+    expect(H.sizeThresholdFor(cfg, { metrics: { budget: BUDGET }, ...child })).toBe(200_000);
+    expect(H.sizeThresholdFor(cfg, { metrics: { budget: BUDGET } })).toBe(BUDGET.handoffAt);
+    expect(H.sizeThresholdFor(cfg, { metrics: null, ...child })).toBe(200_000);
+    expect(H.sizeThresholdFor(H.handoffConfig({ ctxThreshold: 100_000 }), child)).toBe(100_000);
+    expect(H.sizeThresholdFor(cfg, {})).toBeNull();
+  });
+
+  test('the note says the size, the command to run, and not to stop mid-task', () => {
+    const n = H.selfHandoffNote({ threshold: 200_000, scriptPath: 'C:\\x y\\scripts\\wt-handoff.js' });
+    expect(n).toContain('200k');
+    expect(n).toContain('node "C:/x y/scripts/wt-handoff.js" ask');
+    expect(n).toContain('Do not stop mid-task');
+    expect(n).toContain('automatic note');
+  });
+
+  test('asking: only a session that was told, and not against a switch', () => {
+    const told = { selfHandoffNote: { at: T } };
+    const ask = (e, over = {}) => H.askBlock(e, over.cfg || cfg, { dispatcher: false, hold: false, frozen: false, ...over });
+    expect(ask(told)).toBeNull();
+    expect(ask(null)).toBe('not-asked');
+    expect(ask({})).toBe('not-asked');
+    expect(ask(told, { cfg: H.handoffConfig({ auto: false }) })).toBe('auto-off');
+    expect(ask({ ...told, handoffDeclinedAt: T })).toBe('declined');
+    expect(ask({ ...told, handoff: { state: 'wrapping' } })).toBe('in-progress');
+    expect(ask({ ...told, handoff: { state: 'kept', at: T } })).toBe('tried');
+    expect(ask(told, { dispatcher: true })).toBe('dispatcher');
+    expect(ask(told, { hold: true })).toBe('restart-hold');
+    expect(ask(told, { frozen: true })).toBe('usage-freeze');
+  });
+
+  test('the ask is due when its turn ends, and gone when another turn starts', () => {
+    const own = { session_id: 'conv-1' };
+    let e = { selfHandoffNote: { at: T, conversation: 'conv-1' }, handoffAsk: { at: T } };
+    const due = (x, at) => H.askDue(x, at, cfg);
+    expect(due(e, T + 5 * MIN)).toBe(false);
+    e = H.noteAskHook(e, 'PostToolUse', own, T + 1);
+    expect(due(e, T + 5 * MIN)).toBe(false);
+    e = H.noteAskHook(e, 'Stop', own, T + 2);
+    // A short settle: another Stop hook may still hold the turn open.
+    expect(due(e, T + 2)).toBe(false);
+    expect(due(e, T + 2 + MIN)).toBe(true);
+    // A second Stop does not move the time it ended.
+    expect(H.noteAskHook(e, 'Stop', own, T + 9)).toBe(e);
+    e = H.noteAskHook(e, 'UserPromptSubmit', own, T + 10);
+    expect(e.handoffAsk).toBeUndefined();
+    expect(due(e, T + 5 * MIN)).toBe(false);
+    const none = { prompt: null };
+    expect(H.noteAskHook(none, 'Stop', own, T)).toBe(none);
+    expect(H.noteAskHook(null, 'Stop', own, T)).toBeNull();
+  });
+
+  test('only the told conversation ends or drops the ask: a nested claude -p inherits the hook variables', () => {
+    const e = { selfHandoffNote: { at: T, conversation: 'conv-1' }, handoffAsk: { at: T } };
+    expect(H.noteAskHook(e, 'Stop', { session_id: 'nested' }, T + 2)).toBe(e);
+    expect(H.noteAskHook(e, 'UserPromptSubmit', { session_id: 'nested' }, T + 2)).toBe(e);
+    const ended = H.noteAskHook(e, 'Stop', { session_id: 'conv-1' }, T + 2);
+    expect(ended.handoffAsk.endedAt).toBe(T + 2);
+    // Once the asking turn is over, ANY new prompt is a new turn: after /clear or a relaunch the
+    // session speaks with another conversation id, and the old ask must not hand THAT one off.
+    expect(H.noteAskHook(ended, 'UserPromptSubmit', { session_id: 'after-clear' }, T + 3).handoffAsk).toBeUndefined();
+  });
+
+  test('the successor of an automatic hand-off is told only once it has grown since it was first seen', () => {
+    const at = { threshold: 200_000, handoffAt: 300_000 };
+    // Any other child: the size alone.
+    expect(H.selfNoteSizeDue({}, 200_000, at)).toBe(true);
+    expect(H.selfNoteSizeDue({}, 199_999, at)).toBe(false);
+    expect(H.selfNoteSizeDue({}, null, at)).toBe(false);
+    expect(H.selfNoteSizeDue({}, 250_000, { threshold: null })).toBe(false);
+    // A successor: its first reading is kept (and stays), and it must grow past it.
+    const fresh = { autoSuccessor: { startTokens: null } };
+    expect(H.selfNoteSizeDue(fresh, 250_000, at)).toBe(false);
+    const seen = H.noteFirstSize(fresh, 190_000);
+    expect(seen.autoSuccessor).toEqual({ startTokens: null, firstTokens: 190_000 });
+    expect(H.noteFirstSize(seen, 999_000)).toBe(seen);
+    expect(H.selfNoteSizeDue(seen, 239_999, at)).toBe(false);
+    expect(H.selfNoteSizeDue(seen, 240_000, at)).toBe(true);
+    // Never held past its budget's own hand-off point; and the size at a later Stop is not the base.
+    expect(H.selfNoteSizeDue(H.noteFirstSize(fresh, 290_000), 300_000, at)).toBe(true);
+    expect(H.selfNoteSizeDue(H.noteStartSize(H.noteFirstSize(fresh, 80_000), 210_000), 210_000, at)).toBe(true);
+    const other = { prompt: null };
+    expect(H.noteFirstSize(other, 100_000)).toBe(other);
+    expect(H.noteFirstSize(fresh, null)).toBe(fresh);
+  });
+
+  /** Just stopped, nothing reported, small: every JUDGEMENT gate would say no. */
+  function justAsked() {
+    const r = candidate();
+    r.spawn = { parentId: 'lead' };
+    r.metrics = { ctx: 5, ctxWindow: 1_000_000, budget: BUDGET };
+    r.brief = { hidden: false, turnAt: T - 2 * MIN, stoppedAt: T - 1000, wait: null, items: [], handoff: null };
+    r.reason = null;
+    return r;
+  }
+
+  test('an asked hand-off skips every judgement gate', () => {
+    expect(judge(justAsked()).why).toBe('recent');
+    expect(judge(justAsked(), { asked: true })).toMatchObject({ suggest: true, why: null });
+  });
+
+  test('an asked hand-off skips no safety gate', () => {
+    const why = (mutate) => { const r = justAsked(); mutate(r); return judge(r, { asked: true }).why; };
+    expect(why((r) => { r.status = 'working'; })).toBe('not-idle');
+    expect(why((r) => { r.waitingFor = { kind: 'question' }; })).toBe('waiting');
+    expect(why((r) => { r.compacting = true; })).toBe('compacting');
+    expect(why((r) => { r.agentReady = false; })).toBe('not-ready');
+    expect(why((r) => { r.usageLimit = { waiting: true }; })).toBe('capped');
+    expect(why((r) => { r.brief.hidden = true; })).toBe('hidden');
+    expect(why((r) => { r.brief.handoff = { state: 'wrapping' }; })).toBe('in-progress');
+    expect(why((r) => { r.reason = { kind: 'you' }; })).toBe('reason-you');
+    expect(why((r) => { r.reason = { kind: 'menu' }; })).toBe('reason-menu');
+    expect(judge(justAsked(), { asked: true, cfg: H.handoffConfig({ enabled: false }) }).why).toBe('disabled');
+  });
+
+  test('a wait on itself holds an asked hand-off only for work a successor cannot start again', () => {
+    const waiting = (tasks) => {
+      const r = justAsked();
+      r.reason = { kind: 'self', text: 'x', source: tasks.length ? 'background' : 'reported' };
+      r.backgroundTasks = tasks;
+      return judge(r, { asked: true }).why;
+    };
+    expect(waiting([])).toBeNull();
+    expect(waiting([{ kind: 'command' }, { kind: 'monitor' }])).toBeNull();
+    for (const kind of ['agent', 'child', 'wakeup', 'cron']) expect(waiting([{ kind }])).toBe('reason-self');
+    // Without the ask, the same wait still holds.
+    const r = justAsked(); r.reason = { kind: 'self', source: 'reported' }; r.brief.stoppedAt = T - 15 * MIN; r.brief.turnAt = T - 16 * MIN;
+    expect(judge(r).why).toBe('reason-self');
+  });
+
+  test('the registry names the hook the note rides on; other agents have none', () => {
+    expect(agents.handoffPolicy('claude').noteEvent).toBe('PostToolUse');
+    expect(agents.isHandoffNoteEvent('PostToolUse')).toBe(true);
+    expect(agents.isHandoffNoteEvent('PreToolUse')).toBe(false);
+    expect(agents.handoffPolicy('codex')).toBeNull();
+    expect(agents.handoffPolicy(null)).toBeNull();
+  });
+
+  test('a hand-off the child asked for is the automation at work, everywhere that asks', () => {
+    expect(H.AUTOMATIC_TRIGGERS).toEqual(['auto', 'self']);
+    // The run keeps its trigger (the rig first recorded 'self' as 'manual': startRun's own list).
+    for (const t of ['auto', 'self', 'manual', 'forced', 'supervisor']) expect(H.startRun(T, 'b.md', t).trigger).toBe(t);
+    const journal = require('../lib/session-journal');
+    for (const t of H.AUTOMATIC_TRIGGERS) expect(journal.handoffRecord({ id: 'a', to: 'b', at: T, trigger: t }).trigger).toBe(t);
+    expect(H.startRun(T, 'b.md', 'nonsense').trigger).toBe('manual');
+    expect(require('../lib/work-items').handoffEvent({ trigger: 'self' })).toBe('context-budget');
+  });
+});

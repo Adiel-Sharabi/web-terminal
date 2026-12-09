@@ -16,10 +16,18 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
-  WhatsNewEntry('1.122.0', [
+  WhatsNewEntry('1.123.0', [
     'The app now opens on Mission Control: your projects, missions and items, with the cards that wait for you in place.',
     'Prefer the session list? Settings > "Home on launch" > Sessions. If you had already chosen there, your choice is kept.',
     '"Open to the inbox at launch" works only with the Sessions home. A notification still opens what it is about.',
+  ]),
+  WhatsNewEntry('1.122.1', [
+    'A prompt or reply in Hebrew now reads right to left in the chat, aligned right, even when it is full of English words, paths and code. The box you type in follows the same way. English text, and an English reply that only quotes a Hebrew name, stay left to right.',
+  ]),
+  WhatsNewEntry('1.122.0', [
+    'Mission Control holds still while you answer: a card you answered keeps its "Answered" line, a card answered elsewhere is dimmed, and new cards wait behind a floating "new" button. Nothing moves until you press it, Refresh, or pull down.',
+    'Start work has a third choice, Describe: say what it should do, with no work item. The session finds the matching item in the project\'s tracker, or opens one, then does it.',
+    'A task too long for the start line no longer gets refused: the session starts, and your text waits in its message box for you to send.',
   ]),
   WhatsNewEntry('1.121.0', [
     'The app now tells your server which screen you are on and how long you stay there, which notification you opened, and from which screen you answered a session. Only screen names, the kind of device and the app version are sent, never what you type, so you can see later which screens you actually use.',

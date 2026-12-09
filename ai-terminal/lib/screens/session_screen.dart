@@ -46,6 +46,7 @@ import '../theme/status_colors.dart';
 import '../util/agent_turn.dart';
 import '../util/attach_overlap.dart';
 import '../util/scrollback_window.dart';
+import '../util/session_draft.dart';
 import '../util/session_tree.dart';
 import '../util/terminal_links.dart';
 import '../util/terminal_tail.dart';
@@ -1540,7 +1541,7 @@ class _SessionScreenState extends State<SessionScreen>
   Future<void> _loadPersisted() async {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
-    final draft = prefs.getString('wt_draft_${widget.sessionId}');
+    final draft = prefs.getString(sessionDraftKey(widget.sessionId));
     final staged = decodeStagedAttachments(
       prefs.getString('wt_attach_${widget.sessionId}'),
     );
@@ -1550,7 +1551,7 @@ class _SessionScreenState extends State<SessionScreen>
     // overrides either way.
     final isDesktop = isDesktopPlatform();
     final rawMode =
-        prefs.getBool('wt_rawmode_${widget.sessionId}') ?? isDesktop;
+        prefs.getBool(sessionRawModeKey(widget.sessionId)) ?? isDesktop;
     final historyJson = prefs.getString('wt_history_${widget.sessionId}');
     final lens = prefs.getString('wt_lens_${widget.sessionId}');
     final fontSize = prefs.getDouble(
@@ -4199,7 +4200,7 @@ class _SessionScreenState extends State<SessionScreen>
     });
     _recomputeActiveLens();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('wt_rawmode_${widget.sessionId}', value);
+    await prefs.setBool(sessionRawModeKey(widget.sessionId), value);
     if (value) {
       _composeFocusNode.unfocus();
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -4217,9 +4218,9 @@ class _SessionScreenState extends State<SessionScreen>
     final prefs = await SharedPreferences.getInstance();
     final text = _composeController.text;
     if (text.isEmpty) {
-      await prefs.remove('wt_draft_${widget.sessionId}');
+      await prefs.remove(sessionDraftKey(widget.sessionId));
     } else {
-      await prefs.setString('wt_draft_${widget.sessionId}', text);
+      await prefs.setString(sessionDraftKey(widget.sessionId), text);
     }
   }
 

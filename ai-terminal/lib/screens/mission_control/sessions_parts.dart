@@ -147,9 +147,14 @@ class McDot extends StatelessWidget {
 /// ([McQuestionScope.answerPort]) - the same writers every other card uses, with the same Undo window and
 /// the same "not taken" outcome; Open is the card's full-context sheet (#571).
 class McSessionsWaitCard extends StatefulWidget {
-  const McSessionsWaitCard({super.key, required this.entry, required this.onOpenMission, required this.onSent, this.now});
+  const McSessionsWaitCard(
+      {super.key, required this.entry, required this.onOpenMission, required this.onSent, this.now, this.listed = true});
 
   final McSessionsCard entry;
+
+  /// #649 - whether the latest answer still lists this card. The tab holds what it shows ([McHold]): a card
+  /// the server dropped stays, dimmed at the same height, and an answer sent from it is never read as "not taken".
+  final bool listed;
 
   /// The breadcrumb opens the mission the card comes from.
   final void Function(String leadId) onOpenMission;
@@ -239,7 +244,7 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
       // Still listed a while after: the session did not take it, and the card answers again.
       _staleTimer?.cancel();
       _staleTimer = Timer(kMcSentGrace, () {
-        if (mounted && _phase == _Phase.sent) setState(() => _phase = _Phase.stale);
+        if (mounted && _phase == _Phase.sent && widget.listed) setState(() => _phase = _Phase.stale);
       });
     }
   }
@@ -352,7 +357,11 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
     return Container(
       key: ValueKey('mc-sess-card-${c.id}'),
       decoration: const BoxDecoration(border: Border(bottom: kMcHairline)),
-      child: maybe ? Opacity(opacity: 0.6, child: body) : body,
+      // One Opacity always (a changed tree would rebuild the card); #649 dims a held card the server dropped.
+      child: Opacity(
+          key: ValueKey('mc-sess-dim-${c.id}'),
+          opacity: !widget.listed && !_busy ? 0.4 : (maybe ? 0.6 : 1),
+          child: body),
     );
   }
 }

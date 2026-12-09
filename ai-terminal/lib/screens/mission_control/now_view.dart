@@ -241,7 +241,11 @@ Future<void> mcRun(BuildContext context, Future<String?> Function() action) asyn
 /// project page, offers it: a thing to DO (#522) is an action card, never phrased as a question;
 /// anything else is answered in place. ONE builder for the subject screen and the banner.
 Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
-    {required void Function(McCard card) onAnswer, required void Function(String sessionId) onOpenSession, DateTime? now}) {
+    {required void Function(McCard card) onAnswer,
+    required void Function(String sessionId) onOpenSession,
+    DateTime? now,
+    bool listed = true,
+    bool held = false}) {
   final sessionId = card.sessionId;
   final open = sessionId == null ? null : () => onOpenSession(sessionId);
   if (card.isAction) {
@@ -263,6 +267,11 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     onLater: (h) => mcRun(context, () => feed.later(card, h)),
     onTodo: () => mcRun(context, () => feed.addTodo(card)),
     onTell: card.answeredIn == null ? null : () => mcRun(context, () => feed.tellAnswered(card)),
+    // #649 - a held screen (the home): an answer from the sheet folds the card too, its row stays,
+    // and a card the server dropped says so.
+    sent: held ? feed.sentFor(card.id) : null,
+    listed: listed,
+    holdAnswered: held,
   );
 }
 
@@ -593,9 +602,20 @@ class McAnswerCard extends StatefulWidget {
     this.sent,
     this.projectName,
     this.now,
+    this.listed = true,
+    this.holdAnswered = false,
   });
 
   final McCard card;
+
+  /// #649 - whether the server's latest answer still lists this card. A held screen ([McHold]) keeps
+  /// a card the server dropped: it is dimmed (never a line more: nothing below may move), and an
+  /// answer sent from it is never read as "not taken" (the session took it: that is why it was dropped).
+  final bool listed;
+
+  /// #649 - a held screen: the "Answered" row stays (no fade, no collapse) until the person asks to
+  /// see the latest list, so nothing below it moves.
+  final bool holdAnswered;
 
   /// #550 - the latest answer that went out for this card from anywhere in the app ([McFeed.sentFor]):
   /// one that was not typed on the card (the answer sheet, the ask dialog) folds it into its
@@ -843,21 +863,26 @@ class _McAnswerCardState extends State<McAnswerCard> {
     _sentTimer?.cancel();
     _fadeTimer?.cancel();
     _hideTimer?.cancel();
-    _fadeTimer = Timer(kMcAnsweredShow, () {
-      if (!mounted || _phase != _McReplyPhase.sent) return;
-      setState(() => _faded = true);
-      _hideTimer = Timer(kMcAnsweredFade, () {
-        if (mounted && _phase == _McReplyPhase.sent) _set(() => _hidden = true);
-      });
-    });
+    if (!widget.holdAnswered) _armFade();
     _sentTimer = Timer(kMcSentGrace, () {
-      if (mounted && _phase == _McReplyPhase.sent) {
+      // #649 - a card the server no longer lists was taken: it stays answered.
+      if (mounted && _phase == _McReplyPhase.sent && widget.listed) {
         _set(() {
           _phase = _McReplyPhase.stale;
           _faded = false;
           _hidden = false;
         });
       }
+    });
+  }
+
+  void _armFade() {
+    _fadeTimer = Timer(kMcAnsweredShow, () {
+      if (!mounted || _phase != _McReplyPhase.sent) return;
+      setState(() => _faded = true);
+      _hideTimer = Timer(kMcAnsweredFade, () {
+        if (mounted && _phase == _McReplyPhase.sent) _set(() => _hidden = true);
+      });
     });
   }
 
@@ -1162,7 +1187,10 @@ class _McAnswerCardState extends State<McAnswerCard> {
     return AnimatedSize(
       duration: kMcCollapse,
       alignment: Alignment.topCenter,
-      child: _phase == _McReplyPhase.sent ? (_hidden ? const SizedBox.shrink() : _answeredRow(context)) : face,
+      child: _phase == _McReplyPhase.sent
+          ? (_hidden ? const SizedBox.shrink() : _answeredRow(context))
+          // #649 - a held card the server no longer lists is dimmed, at the same height.
+          : Opacity(key: const ValueKey('mc-card-dim'), opacity: widget.listed || _busy ? 1 : 0.5, child: face),
     );
   }
 }

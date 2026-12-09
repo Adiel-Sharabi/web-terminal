@@ -37,6 +37,25 @@ void main() {
     });
   });
 
+  testWidgets('#654: the field reads the way its text does, as it is typed', (tester) async {
+    final he = String.fromCharCodes([0x05E9, 0x05DC, 0x05D5, 0x05DD]);
+    final controller = TextEditingController();
+    await tester.pumpWidget(_wrap(ComposeBar(
+      controller: controller,
+      focusNode: FocusNode(),
+      onSend: () {},
+      isLive: false,
+    )));
+    TextDirection? dir() => tester.widget<TextField>(find.byType(TextField)).textDirection;
+    expect(dir(), TextDirection.ltr);
+    controller.text = 'Deploy $he $he $he';
+    await tester.pump();
+    expect(dir(), TextDirection.rtl);
+    controller.text = 'plain English';
+    await tester.pump();
+    expect(dir(), TextDirection.ltr);
+  });
+
   testWidgets('field grows to wrap long text (multi-line, newline action)', (
     tester,
   ) async {

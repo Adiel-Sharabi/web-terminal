@@ -393,7 +393,7 @@ test.describe('#502/#503 Mission Control routes', () => {
         const here = mv.suggested;
 
         // Refusals say why, and create nothing.
-        for (const [body, words] of [[{ project: 'widgets', hunt: true, server: here, brief: 'use $HOME' }, 'cannot contain $'],[{ project: 'nope', hunt: true, server: here }, 'no project'],
+        for (const [body, words] of [[{ project: 'widgets', hunt: true, server: here, brief: 'use $HOME' }, 'cannot contain $'], [{ project: 'nope', hunt: true, server: here }, 'no project'],
           [{ project: 'nofolder', hunt: true, server: here }, 'has no folder'],
           [{ project: 'widgets', server: here }, 'pick at least one'],
           [{ project: 'widgets', hunt: true, server: 'no-such-box' }, 'no machine named']]) {
@@ -416,6 +416,7 @@ test.describe('#502/#503 Mission Control routes', () => {
         expect(row).toBeTruthy();
         expect(path.resolve(row.cwd).toLowerCase()).toBe(path.resolve(dir).toLowerCase());
         expect(row.autoCommand).toBe('echo "Fix acme/widgets#42 (Widget list loses its scroll position) in project Widgets. Keep the scroll; small"');
+        expect(started.firstPrompt).toBeNull();
 
         // The subject lists it at once - no report was made - as bound, in its project.
         const s1 = (await (await ctx.get('/api/mc/subjects?project=widgets')).json()).subjects.find((x) => x.key === 'acme/widgets#42');
@@ -549,11 +550,16 @@ test.describe('#502/#503 Mission Control routes', () => {
             expect(r.status(), next).toBe(code);
             expect((await r.json()).error, next).toContain(words);
           }
-          // A brief a shell would act on is refused before the peer is asked.
+          // #650 - a brief a shell would act on never reaches the peer's command: it comes back to paste.
+          peer.next = 'ok';
           const before = peer.seen.length;
-          const bad = await ctx.post('/api/mc/start', { data: { project: 'widgets', hunt: true, server: 'fakepeer', brief: 'a `b`' } });
-          expect(bad.status()).toBe(400);
-          expect(peer.seen.length).toBe(before);
+          const odd = await ctx.post('/api/mc/start', { data: { project: 'widgets', server: 'fakepeer', paste: true, brief: 'a `b` $c' } });
+          expect(odd.status(), await odd.text()).toBe(200);
+          expect(peer.seen.length).toBe(before + 1);
+          expect(peer.seen[before].body.autoCommand).toBe('echo');
+          const oddJ = await odd.json();
+          expect(oddJ.firstPrompt.endsWith('Then do the task: a `b` $c')).toBe(true);
+          expect(oddJ.subjects).toEqual([]);
         } finally {
           await ctx.dispose();
         }

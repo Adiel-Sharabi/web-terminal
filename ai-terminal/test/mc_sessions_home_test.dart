@@ -12,7 +12,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/answer_sheet.dart';
 import 'package:ai_terminal/screens/mission_control/card_context_sheet.dart';
-import 'package:ai_terminal/screens/mission_control/card_decision.dart' show kMcUndoWindow;
+import 'package:ai_terminal/screens/mission_control/card_decision.dart' show kMcSentGrace, kMcUndoWindow;
 import 'package:ai_terminal/services/mc_card_context.dart' show McContextReply;
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
@@ -26,6 +26,7 @@ import 'package:ai_terminal/services/session_repository.dart';
 import 'package:ai_terminal/services/session_selection.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:ai_terminal/util/launch_command.dart';
+import 'package:ai_terminal/util/session_draft.dart';
 import 'package:ai_terminal/widgets/new_session_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -313,6 +314,71 @@ void main() {
     tearDown(() {
       feed.dispose();
       mc.dispose();
+    });
+
+    testWidgets('#649 a poll never removes or moves a card on screen; the pill or a pull shows the latest', (tester) async {
+      await pump(tester);
+      const parser = 'Office|s-parser|decision:1';
+      const ai = 'Office|lead-ai|decision:2';
+      final top = tester.getTopLeft(_k('mc-sess-card-$ai')).dy;
+      final body = _fixture();
+      final waiting = (body['waiting'] as List).cast<Map<String, dynamic>>();
+      final fresh = {...waiting.firstWhere((w) => w['id'] == ai), 'id': 'Office|lead-ai|decision:3', 'what': 'A new one'};
+      body['waiting'] = [fresh, ...waiting.where((w) => w['id'] != parser)];
+      server.sessionsBody = body;
+      await feed.refresh();
+      await _settle(tester);
+      expect(_k('mc-sess-card-$parser'), findsOneWidget, reason: 'the card the server dropped stays');
+      expect(tester.widget<Opacity>(_k('mc-sess-dim-$parser')).opacity, 0.4, reason: 'dimmed, at the same height');
+      expect(tester.widget<Opacity>(_k('mc-sess-dim-$ai')).opacity, 1);
+      expect(_k('mc-sess-card-Office|lead-ai|decision:3'), findsNothing, reason: 'a new card waits behind the pill');
+      expect(tester.getTopLeft(_k('mc-sess-card-$ai')).dy, top, reason: 'nothing on screen moved');
+      expect(find.text('1 new · 1 done - show the latest'), findsOneWidget);
+      await tester.tap(_k('mc-sessions-latest'));
+      await _settle(tester);
+      expect(_k('mc-sess-card-$parser'), findsNothing);
+      expect(_k('mc-sess-card-Office|lead-ai|decision:3'), findsOneWidget);
+      // A pull to refresh is the same ask: held until then.
+      server.sessionsBody = _fixture();
+      await feed.refresh();
+      await _settle(tester);
+      expect(_k('mc-sess-card-$parser'), findsNothing);
+      await feed.refresh(force: true, show: true);
+      await _settle(tester);
+      expect(_k('mc-sess-card-$parser'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#649 only the cards are held: the session rows are always the latest answer', (tester) async {
+      await pump(tester);
+      final body = _fixture();
+      final rows = (body['rows'] as List).cast<Map<String, dynamic>>();
+      rows[0]['doing'] = 'Doing something new now';
+      (body['waiting'] as List).removeWhere((w) => (w as Map)['id'] == 'Office|s-parser|decision:1');
+      server.sessionsBody = body;
+      await feed.refresh();
+      await _settle(tester);
+      expect(_k('mc-sess-card-Office|s-parser|decision:1'), findsOneWidget, reason: 'the card is held');
+      expect(find.text('Doing something new now'), findsOneWidget, reason: 'the row is live');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#649 a card answered here that the server then dropped was taken: never "Not taken"', (tester) async {
+      await pump(tester);
+      const id = 'Office|s-parser|decision:1';
+      await tester.tap(_k('mc-sess-option-$id-0'));
+      await tester.pump();
+      final body = _fixture();
+      (body['waiting'] as List).removeWhere((w) => (w as Map)['id'] == id);
+      server.sessionsBody = body;
+      await tester.pump(kMcUndoWindow + const Duration(milliseconds: 300));
+      await _settle(tester);
+      expect(answers.map((a) => a.$1), [id]);
+      await tester.pump(kMcSentGrace + const Duration(seconds: 1));
+      await _settle(tester);
+      expect(_k('mc-sess-card-$id'), findsOneWidget, reason: 'held');
+      expect(find.textContaining('Not taken'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('the header counts what waits for the person: the real debts only', (tester) async {
@@ -796,14 +862,21 @@ void main() {
       expect(posts.single.body!.containsKey('parentId'), isFalse);
     });
 
-    testWidgets('a description too long for the server\'s command limit is refused, never cut', (tester) async {
+    testWidgets('#650 a description too long for the command line starts Claude alone; it waits in the compose bar, never cut',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
       await open(tester);
-      await tester.enterText(_k('new-session-description'), 'x' * 480);
+      final words = 'step one\nstep two ${'x' * 480}';
+      await tester.enterText(_k('new-session-description'), words);
       await tester.pump();
+      expect(find.textContaining('waits in the new session\'s compose bar'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Create'));
       await tester.pumpAndSettle();
-      expect(posts, isEmpty);
-      expect(find.textContaining('Too long for a command line'), findsWidgets);
+      expect(posts.single.body!['autoCommand'], kClaudeLaunch);
+      final prefs = await SharedPreferences.getInstance();
+      const id = 'new-1';
+      expect(prefs.getString(sessionDraftKey(id)), words, reason: 'written as the person wrote it, line break kept');
+      expect(prefs.getBool(sessionRawModeKey(id)), isFalse, reason: 'opened in compose mode, so the prompt is in view');
     });
 
     testWidgets('"A plain shell instead" clears the description and gives the command field back', (tester) async {
@@ -845,15 +918,16 @@ void main() {
       expect(claudeCommandFor(r'back\slash').command, '$base ' r"'back\slash'");
     });
 
-    test('an empty description makes no command; a long one is refused with the numbers', () {
+    test('an empty description makes no command; #650 a long one starts Claude alone and is pasted', () {
       expect(claudeCommandFor('  \n ').command, isNull);
-      expect(claudeCommandFor('  \n ').error, isNull);
+      expect(claudeCommandFor('  \n ').paste, isNull);
       expect(claudeCommandFor('x' * 100).command, "claude --dangerously-skip-permissions '${'x' * 100}'");
-      final long = claudeCommandFor('x' * 500);
-      expect(long.command, isNull);
-      expect(long.error, contains('of $kAutoCommandMax characters'));
+      expect(claudeCommandFor('x' * 100).paste, isNull);
+      final long = claudeCommandFor(' ${'x' * 500} ');
+      expect(long.command, kClaudeLaunch);
+      expect(long.paste, 'x' * 500);
       expect(claudeCommandFor('x' * (kAutoCommandMax - kClaudeLaunch.length - 3)).command!.length, kAutoCommandMax, reason: 'exactly at the limit fits');
-      expect(claudeCommandFor('x' * (kAutoCommandMax - kClaudeLaunch.length - 2)).command, isNull, reason: 'one over is refused');
+      expect(claudeCommandFor('x' * (kAutoCommandMax - kClaudeLaunch.length - 2)).paste, isNotNull, reason: 'one over is pasted');
     });
 
     test('an INTERACTIVE bash with history expansion on keeps ! literal (what a session types into)', () async {

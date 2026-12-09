@@ -332,3 +332,177 @@ test.describe('#340 both shapers carry `handoff`', () => {
     expect((SERVER_SRC.match(/addSessionReasons\((shaped|localShaped)\)/g) || []).length).toBe(2);
   });
 });
+
+// #630 - a child past the child size is told once, on its own PostToolUse, to ask for its hand-off at a
+// finished step; the ask is only recorded, and the ordinary hand-off starts once that turn has ended. The
+// rules are in handoff.spec.js. Each "no note" here has a positive control that differs by one input.
+test.describe('#630 a big child hands itself off — server', () => {
+  test.setTimeout(150000);
+  const cfgFile = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'config.test.json');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** @type {import('@playwright/test').APIRequestContext} */
+  let ctx;
+  /** @type {string[]} */
+  let made = [];
+  let before = null;
+  const setHandoff = async (handoff) => {
+    const base = before ? JSON.parse(before) : {};
+    fs.writeFileSync(cfgFile, JSON.stringify({ ...base, handoff }, null, 2));
+    await sleep(6000); // LIVE_CONFIG_TTL
+  };
+  const FAST = { idleMin: 0.001, autoEveryMs: 300 };
+
+  test.beforeAll(async () => { before = fs.existsSync(cfgFile) ? fs.readFileSync(cfgFile, 'utf8') : null; });
+  test.afterAll(async () => { fs.writeFileSync(cfgFile, before === null ? '{}' : before); await sleep(6000); });
+  test.beforeEach(async () => { ctx = await authCtx(); made = []; await setHandoff(FAST); });
+  test.afterEach(async () => {
+    fs.rmSync(process.env.WT_USAGE_FREEZE_FILE, { force: true });
+    for (const s of await rows(ctx)) if (made.includes(s.name)) await ctx.delete(`/api/sessions/${s.id}`);
+    await ctx.dispose();
+  });
+
+  async function hookJson(id, event, body = {}) {
+    const c = await pwRequest.newContext({ baseURL: BASE });
+    const r = await c.post('/api/hook', {
+      data: { hook_event_name: event, ...body },
+      headers: { 'X-WT-Hook-Token': readHookToken(), 'X-WT-Session-ID': id } });
+    const j = await r.json();
+    await c.dispose();
+    return j;
+  }
+  const noteOf = (j) => (j.hookSpecificOutput && j.hookSpecificOutput.additionalContext) || '';
+  const toolDone = (s, extra = {}) => hookJson(s.id, 'PostToolUse', { session_id: s.conv, tool_name: 'Bash', tool_input: { command: 'ls' }, ...extra });
+  const size = async (s, used) => expect((await ctx.post('/api/claude-status', {
+    data: { session_id: s.conv, context_window: { context_window_size: 1_000_000, used_percentage: used } } })).status()).toBe(200);
+
+  async function make(label, parentId = null) {
+    const name = `h630-${label}-${Date.now()}`; made.push(name);
+    const r = await ctx.post('/api/sessions', { data: { name, agent: 'claude', autoCommand: LAUNCH, ...(parentId ? { parentId } : {}) } });
+    expect(r.status()).toBe(200);
+    const id = (await r.json()).id;
+    await until(async () => (await rowOf(ctx, id))?.agentReady === true, `${label} to be ready`);
+    return id;
+  }
+  /** Mid-turn, at [used] percent of a 1M window (null: no status line yet). */
+  async function working(label, parentId, used = 25) {
+    const s = { id: await make(label, parentId), conv: crypto.randomUUID() };
+    expect(await hook(s.id, 'UserPromptSubmit', { session_id: s.conv, prompt: 'work' })).toBe(200);
+    if (used !== null) await size(s, used);
+    return s;
+  }
+  const ask = (id) => agentPost(id, 'handoff-ask', {});
+  const runOf = async (id) => (await rowOf(ctx, id))?.handoff?.run || null;
+
+  test('told once, asks mid-turn, handed off when the turn ends - and a Cancel then stands', async () => {
+    const lead = await make('lead');
+    const kid = await working('kid', lead);
+    // A subagent's tool call is not the session's step, and no other hook carries the note.
+    expect(noteOf(await toolDone(kid, { agent_id: 'sub-1' }))).toBe('');
+    expect(noteOf(await hookJson(kid.id, 'PreToolUse', { session_id: kid.conv, tool_name: 'Bash' }))).toBe('');
+    const first = await toolDone(kid);
+    expect(first.hookSpecificOutput.hookEventName).toBe('PostToolUse');
+    expect(noteOf(first)).toContain('wt-handoff.js" ask');
+    expect(noteOf(first)).toContain('200k');
+    expect(noteOf(await toolDone(kid))).toBe('');
+
+    // The real script, as the agent runs it.
+    const out = require('child_process').execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'wt-handoff.js'), 'ask'], {
+      encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, WT_SESSION_ID: kid.id, WT_SESSION_PORT: new URL(BASE).port, WT_HOOK_TOKEN: readHookToken() } });
+    expect(out).toContain('recorded');
+    // A nested `claude -p` inherits the hook variables: its Stop idles the row but ends no turn of ours.
+    expect(await hook(kid.id, 'Stop', { session_id: crypto.randomUUID() })).toBe(200);
+    await until(async () => (await rowOf(ctx, kid.id))?.status === 'idle', 'the row to go idle');
+    await sleep(8000); // several scans
+    expect(await runOf(kid.id)).toBeNull();
+
+    expect(await hook(kid.id, 'Stop', { session_id: kid.conv })).toBe(200);
+    const run = await until(() => runOf(kid.id), 'the asked hand-off to start');
+    expect(run).toMatchObject({ state: 'wrapping', trigger: 'self' });
+    const log = fs.readFileSync(path.join(HANDOFF_DIR, 'handoff-log.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    expect(log.find((l) => l.id === kid.id && l.event === 'started')).toMatchObject({ trigger: 'self' });
+
+    expect((await ctx.delete(`/api/sessions/${kid.id}/handoff`)).status()).toBe(200);
+    const again = await ask(kid.id);
+    expect(again).toMatchObject({ status: 409, json: { why: 'declined' } });
+  });
+
+  test('the successor, itself a child, is handed off in its turn - once it has grown since it started', async () => {
+    const lead = await make('lead4');
+    const kid = await working('gen', lead);
+    const name = made[made.length - 1];
+    made.push(`${name} (2)`, `${name} (3)`);
+    expect(noteOf(await toolDone(kid))).toContain('ask');
+    expect((await ask(kid.id)).status).toBe(200);
+    expect(await hook(kid.id, 'Stop', { session_id: kid.conv })).toBe(200);
+    await until(() => runOf(kid.id), 'the first hand-off');
+    writeBrief(kid.id);
+    expect((await agentPost(kid.id, 'handoff-report', { canClose: true, why: 'clean' })).status).toBe(200);
+    const next = await until(async () => (await rows(ctx)).find((s) => s.name === `${name} (2)`), 'the successor');
+    await until(async () => (await runOf(kid.id))?.state === 'verifying', 'its first prompt');
+    const second = { id: next.id, conv: crypto.randomUUID() };
+    expect(await hook(second.id, 'UserPromptSubmit', { session_id: second.conv, prompt: 'continue' })).toBe(200);
+    await until(async () => !(await rowOf(ctx, kid.id)), 'the old session to close');
+
+    // First seen at 190k: past 200k is not enough, it must also have grown 50k.
+    await size(second, 19);
+    expect(noteOf(await toolDone(second))).toBe('');
+    await size(second, 21);
+    expect(noteOf(await toolDone(second))).toBe('');
+    await size(second, 25);
+    expect(noteOf(await toolDone(second))).toContain('ask');
+    // One long first turn: the size at this Stop must not read as "has not grown".
+    expect((await ask(second.id)).status).toBe(200);
+    expect(await hook(second.id, 'Stop', { session_id: second.conv })).toBe(200);
+    expect(await until(() => runOf(second.id), 'the second hand-off')).toMatchObject({ trigger: 'self' });
+  });
+
+  test('a new turn drops the ask; asking again at the next finished step works', async () => {
+    const lead = await make('lead2');
+    const kid = await working('kid2', lead);
+    expect(noteOf(await toolDone(kid))).toContain('ask');
+    expect((await ask(kid.id)).status).toBe(200);
+    expect(await hook(kid.id, 'UserPromptSubmit', { session_id: kid.conv, prompt: 'one more thing' })).toBe(200);
+    expect(await hook(kid.id, 'Stop', { session_id: kid.conv })).toBe(200);
+    await sleep(8000);
+    expect(await runOf(kid.id)).toBeNull();
+
+    expect(await hook(kid.id, 'UserPromptSubmit', { session_id: kid.conv, prompt: 'go on' })).toBe(200);
+    expect((await ask(kid.id)).status).toBe(200);
+    expect(await hook(kid.id, 'Stop', { session_id: kid.conv })).toBe(200);
+    expect(await until(() => runOf(kid.id), 'the second ask to start it')).toMatchObject({ trigger: 'self' });
+  });
+
+  test('no note without a lead, under the size, with no size, frozen, or switched off; only a told session may ask', async () => {
+    const lead = await make('lead3');
+
+    const solo = await working('solo', null);
+    expect(noteOf(await toolDone(solo))).toBe('');
+    expect(await ask(solo.id)).toMatchObject({ status: 409, json: { why: 'not-asked' } });
+    const anon = await pwRequest.newContext({ baseURL: BASE });
+    expect((await anon.post(`/api/session/${solo.id}/handoff-ask`, { data: {} })).status()).toBe(401);
+    await anon.dispose();
+
+    const small = await working('small', lead, 10);
+    expect(noteOf(await toolDone(small))).toBe('');
+    await size(small, 25);
+    expect(noteOf(await toolDone(small))).toContain('ask');
+
+    const unknown = await working('unknown', lead, null);
+    expect(noteOf(await toolDone(unknown))).toBe('');
+    await size(unknown, 25);
+    expect(noteOf(await toolDone(unknown))).toContain('ask');
+
+    const frozen = await working('frozen', lead);
+    fs.writeFileSync(process.env.WT_USAGE_FREEZE_FILE, JSON.stringify({ since: new Date().toISOString(), reason: 'spec', by: 'spec' }));
+    expect(noteOf(await toolDone(frozen))).toBe('');
+    fs.rmSync(process.env.WT_USAGE_FREEZE_FILE, { force: true });
+    expect(noteOf(await toolDone(frozen))).toContain('ask');
+
+    const off = await working('off', lead);
+    await setHandoff({ ...FAST, auto: false });
+    expect(noteOf(await toolDone(off))).toBe('');
+    await setHandoff(FAST);
+    expect(noteOf(await toolDone(off))).toContain('ask');
+  });
+});
