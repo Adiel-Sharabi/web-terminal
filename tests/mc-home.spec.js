@@ -81,6 +81,31 @@ test.describe('#589 a card about no work item is in its session\'s project', () 
     expect(now.answerNow.find((x) => x.sessionId === r.id).project).toBeNull();
   });
 
+  test('#652 a card about no item that names a project by name or id is in that project, not the session\'s folder', () => {
+    // A triage run in the widgets folder carries a test the person must DO on gadgets' app (owner, 2026-12-09:
+    // two Tactical Map cards of a run started in web-terminal's folder were tagged web-terminal).
+    const action = row('alpha', { cwd: 'C:\\dev\\widgets', items: [item(1), { ref: 'acme/gadgets#2' }],
+      wait: YOU('Walk and drawing test, and two cards', { kind: 'action', steps: ['Open the app and draw a line'], where: 'phone, Gadgets 0.2.58' }) });
+    const asks = row('alpha', { cwd: 'C:\\dev\\widgets', items: [item(3), { ref: 'acme/gadgets#4' }],
+      asks: [{ question: 'Ship the gadgets build now?', context: 'it passed on the phone', options: [{ label: 'Yes', consequence: 'it ships' }, { label: 'No', consequence: 'it waits' }] }] });
+    const { now } = home([action, asks]);
+    const a = now.actions.find((x) => x.sessionId === action.id);
+    expect(a.subjectKey).toBeNull();
+    expect(a.project).toBe('gadgets');
+    const q = now.answerNow.find((x) => x.sessionId === asks.id);
+    expect(q.subjectKey).toBeNull();
+    expect(q.project).toBe('gadgets');
+  });
+
+  test('a card that names two projects, or none, stays in its session\'s project', () => {
+    // In the gadgets folder, naming Widgets FIRST: a "first name found" rule would say widgets.
+    const both = row('alpha', { cwd: 'C:\\dev\\gadgets', wait: YOU('The Widgets badge and the Gadgets test still wait on you') });
+    const none = row('alpha', { cwd: 'C:\\dev\\widgets', wait: YOU('OK to deploy the gadget?') }); // "gadget" is not the name "Gadgets"
+    const { now } = home([both, none]);
+    expect(now.answerNow.find((x) => x.sessionId === both.id).project).toBe('gadgets');
+    expect(now.answerNow.find((x) => x.sessionId === none.id).project).toBe('widgets');
+  });
+
   test('buildView lists every node\'s own project', () => {
     const a = row('alpha', { cwd: 'C:\\dev\\widgets' });
     const b = row('alpha', { cwd: 'C:\\somewhere\\else' });
