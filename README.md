@@ -984,12 +984,23 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   details), capped in size, and it never types into a session. In the companion: the **Ask** tab
   on a phone, the **Ask** panel beside any tab on desktop; each source opens its session or link.
   Config `mcAnalyst` (`enabled`, `model`, `command`, `timeoutMs`) in `config.json` only.
+- **The homes hold still while you answer (#649, companion):** the Mission Control home and the Missions
+  tab keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
+  its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a
+  "N new · M done - show the latest" pill floating over the list ("Updated" once the held home is a
+  minute behind); the latest shows on the pill, Refresh, a pull, or switching back to Mission Control
+  (at once when no card is on screen). The Missions tab's session rows stay live under held cards.
 - **Start work (#512):** one entry point in the companion's Mission Control (Now, Projects and each
   project's page): pick a project, then work items (or a bug hunt with no list), then a machine (the
   least-loaded healthy one is suggested by `GET /api/mc/machines`). `POST /api/mc/start` creates the
   session in the project's folder with a name and a brief for its agent, and binds it to the project
   and work items at birth, so it shows under them before its first report; sessions it starts
-  inherit the binding. Config `mc.startCommand` sets the launch command. **A mission's + (#593)**, on its
+  inherit the binding. Config `mc.startCommand` sets the launch command. **Describe (#650):** no work
+  item at all - say what it should do; its agent finds the matching item in the project's tracker (open
+  and closed) or opens one, reports it, then does the task. A first prompt too long for the launch
+  command (or holding characters a shell acts on) is never refused or cut: the session starts with the
+  agent alone and the prompt waits in its compose bar for you to send (the companion's New session
+  description too). **A mission's + (#593)**, on its
   home card and its page, opens the same sheet with the mission's project and items, and the new session
   joins that mission under its live lead.
 - **Lines of work (#523):** a project runs several lines of work side by side (a bug hunt, health

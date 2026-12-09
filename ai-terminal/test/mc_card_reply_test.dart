@@ -90,7 +90,8 @@ void main() {
     result = true;
   });
 
-  Future<void> pump(WidgetTester tester, Map<String, dynamic> json, {bool withReply = true}) async {
+  Future<void> pump(WidgetTester tester, Map<String, dynamic> json,
+      {bool withReply = true, bool listed = true, bool holdAnswered = false}) async {
     tester.view.physicalSize = const Size(900, 1800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -102,6 +103,8 @@ void main() {
         body: SingleChildScrollView(
           child: McAnswerCard(
             card: card,
+            listed: listed,
+            holdAnswered: holdAnswered,
             onAnswer: () {},
             onLater: (_) {},
             onTodo: () {},
@@ -118,6 +121,53 @@ void main() {
   }
 
   Finder key(String k) => find.byKey(ValueKey(k));
+
+  group('#649 on a held screen', () {
+    testWidgets('the "Answered" row stays: no fade, no collapse, nothing below moves', (tester) async {
+      await pump(tester, _askJson(), holdAnswered: true);
+      await tester.tap(key('mc-card-option-0'));
+      await tester.pump();
+      await _pastUndo(tester);
+      expect(key('mc-card-answered'), findsOneWidget);
+      final h = tester.getSize(key('mc-card-answered')).height;
+      await tester.pump(kMcAnsweredShow + kMcAnsweredFade + const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(key('mc-card-answered'), findsOneWidget);
+      expect(tester.getSize(key('mc-card-answered')).height, h);
+      expect(tester.widget<AnimatedOpacity>(find.ancestor(of: key('mc-card-answered'), matching: find.byType(AnimatedOpacity)).first).opacity, 1);
+    });
+
+    testWidgets('an answered card the server dropped meanwhile was taken: never "Not taken"', (tester) async {
+      await pump(tester, _askJson(), holdAnswered: true);
+      await tester.tap(key('mc-card-option-0'));
+      await tester.pump();
+      await _pastUndo(tester);
+      await pump(tester, _askJson(), holdAnswered: true, listed: false);
+      await tester.pump(kMcSentGrace + const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Not taken'), findsNothing);
+      expect(key('mc-card-answered'), findsOneWidget);
+    });
+
+    testWidgets('one still listed after the grace is "Not taken", as ever', (tester) async {
+      await pump(tester, _askJson(), holdAnswered: true);
+      await tester.tap(key('mc-card-option-0'));
+      await tester.pump();
+      await _pastUndo(tester);
+      await tester.pump(kMcSentGrace + const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Not taken'), findsOneWidget);
+    });
+
+    testWidgets('a card the server dropped without an answer from here is dimmed, at the same height', (tester) async {
+      await pump(tester, _askJson(), holdAnswered: true);
+      final h = tester.getSize(find.byType(McAnswerCard)).height;
+      expect(tester.widget<Opacity>(key('mc-card-dim')).opacity, 1);
+      await pump(tester, _askJson(), listed: false, holdAnswered: true);
+      expect(tester.widget<Opacity>(key('mc-card-dim')).opacity, 0.5);
+      expect(tester.getSize(find.byType(McAnswerCard)).height, h);
+    });
+  });
 
   group('an option chip on the face answers', () {
     testWidgets('a tap sends exactly that option\'s text, once the Undo window has run out', (tester) async {

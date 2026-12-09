@@ -16,6 +16,7 @@ import '../services/pin_started_settings.dart';
 import '../services/session_repository.dart';
 import '../theme/app_theme.dart';
 import '../util/launch_command.dart';
+import '../util/session_draft.dart';
 import 'app_bottom_sheet.dart';
 import 'format_utils.dart' show kWarnAmber;
 
@@ -420,12 +421,11 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
   Future<void> _submit() async {
     if (_creating) return;
     // #603 - a description makes the command (Claude, the mode the owner always uses, the text as its first
-    // prompt); one that cannot be made is refused here, never shortened or guessed.
+    // prompt). #650: one too long for the command starts Claude alone and is pasted into its compose bar.
     final built = claudeCommandFor(_description.text);
-    final refusal = built.error ??
-        (built.command != null && _agent != null && _agent != 'claude'
-            ? 'The description starts Claude: pick Auto or Claude as the AI agent, or clear the description.'
-            : null);
+    final refusal = built.command != null && _agent != null && _agent != 'claude'
+        ? 'The description starts Claude: pick Auto or Claude as the AI agent, or clear the description.'
+        : null;
     if (refusal != null) {
       setState(() => _error = refusal);
       return;
@@ -449,6 +449,8 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
         favorite: await PinStartedSettings.instance.restore(),
       );
       widget.recordCreated(created);
+      // #650 - in its compose bar before its screen opens.
+      if (built.paste != null) await stageFirstPrompt(created.id, built.paste!);
       if (!mounted) return;
       Navigator.of(context).pop();
       widget.onCreated(created);
@@ -662,7 +664,10 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
             if (_description.text.trim().isNotEmpty) ...[
               const SizedBox(height: 6),
               Text(
-                'Will run: ${claudeCommandFor(_description.text).command ?? claudeCommandFor(_description.text).error}',
+                claudeCommandFor(_description.text).paste != null
+                    ? 'Will run: $kClaudeLaunch - the description is too long for the command line, so it waits in '
+                        'the new session\'s compose bar for you to send.'
+                    : 'Will run: ${claudeCommandFor(_description.text).command}',
                 key: const ValueKey('new-session-will-run'),
                 style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace', color: AppColors.onSurfaceVariant),
               ),

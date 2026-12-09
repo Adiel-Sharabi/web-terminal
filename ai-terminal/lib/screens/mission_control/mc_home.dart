@@ -560,7 +560,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             key: const ValueKey('mc-sessions-refresh'),
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),
-            onPressed: () => _sessions.refresh(force: true),
+            onPressed: () => _sessions.refresh(force: true, show: true),
           ),
         ],
         if (_tab == McTab.board)

@@ -10,12 +10,16 @@
 //  - One column on a phone, the same page with the count and rows side by side on a desktop (the app's
 //    own breakpoint, [AdaptiveHome.splitBreakpoint]).
 //
+// #649 - its CARDS are held ([McHold]): while a card waits on screen no card leaves or moves; the latest
+// cards show on Refresh, a pull or the pill. The session rows below them are always the latest answer's.
+//
 // Nothing here runs a model: no screen asks one, and no session is woken by being looked at.
 
 import 'package:flutter/material.dart';
 
 import '../../api/mc_models.dart';
 import '../../services/mc_sessions_actions.dart';
+import '../../services/mc_hold.dart';
 import '../../services/mc_sessions_feed.dart';
 import '../../theme/app_theme.dart';
 import '../adaptive_home.dart' show AdaptiveHome;
@@ -66,6 +70,14 @@ class McSessionsHomeViewState extends State<McSessionsHomeView> {
     widget.feed.active = false;
     super.dispose();
   }
+
+  /// #649 - the answer on screen, held while it shows a card.
+  final McHold<McSessionsHome> _hold = McHold((h) => h.cardIds);
+
+  /// #649 - the ids the latest answer lists, for the build under way; null: every card counts as listed.
+  Set<String>? _listed;
+
+  bool _isListed(String id) => _listed?.contains(id) ?? true;
 
   /// The mission open on its own page; null: the home.
   String? _missionId;
@@ -128,8 +140,11 @@ class McSessionsHomeViewState extends State<McSessionsHomeView> {
     return ListenableBuilder(
       listenable: widget.feed,
       builder: (context, _) {
-        final home = widget.feed.home;
-        if (home == null) return _Placeholder(feed: widget.feed);
+        final latest = widget.feed.home;
+        final held = _hold.take(latest, widget.feed.seenEpoch);
+        if (held == null) return _Placeholder(feed: widget.feed);
+        final home = latest == null || identical(latest, held) ? held : latest.withCardsOf(held);
+        _listed = _hold.listedIn(latest);
         final open = _missionId == null ? null : home.rowById(_missionId!);
         if (open != null) {
           return McMissionView(
@@ -143,21 +158,23 @@ class McSessionsHomeViewState extends State<McSessionsHomeView> {
             onAttachSuggest: () => _attach(open, ref: open.suggest?.key),
             onMoveIn: () => _moveIn(home, open),
             onSent: widget.feed.hurry,
+            listed: _isListed,
             now: widget.now,
           );
         }
-        return _homeBody(home);
+        return _homeBody(home, latest);
       },
     );
   }
 
-  Widget _homeBody(McSessionsHome home) {
+  Widget _homeBody(McSessionsHome home, McSessionsHome? latest) {
+    final pill = mcHoldPillLabel(_hold.fresh(latest), _hold.done(latest));
     // The real debts first, then the ones that may already be answered (the server's order within each).
     final waiting = [...home.waiting.where((w) => w.owed), ...home.waiting.where((w) => !w.owed)];
     return LayoutBuilder(builder: (context, box) {
       final wide = box.maxWidth >= AdaptiveHome.splitBreakpoint;
-      return RefreshIndicator(
-        onRefresh: () => widget.feed.refresh(force: true),
+      final list = RefreshIndicator(
+        onRefresh: () => widget.feed.refresh(force: true, show: true),
         child: ListView(
           key: const ValueKey('mc-sessions-home'),
           padding: EdgeInsets.symmetric(horizontal: wide ? 40 : 16, vertical: wide ? 32 : 16),
@@ -189,6 +206,7 @@ class McSessionsHomeViewState extends State<McSessionsHomeView> {
                           now: widget.now,
                           onOpenMission: openMission,
                           onSent: widget.feed.hurry,
+                          listed: _isListed(w.card.id),
                         ),
                     ]),
                   ),
@@ -214,6 +232,27 @@ class McSessionsHomeViewState extends State<McSessionsHomeView> {
           ],
         ),
       );
+      // Floats over the list: a pill in the flow would push every card down. The Stack is there with or
+      // without a pill: a list that moved into one would be built afresh, and every card would lose its state.
+      return Stack(children: [
+        Positioned.fill(child: list),
+        if (pill != null)
+          Positioned(
+            top: 8,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: ActionChip(
+                key: const ValueKey('mc-sessions-latest'),
+                elevation: 4,
+                avatar: const Icon(Icons.arrow_upward, size: 16),
+                label: Text('$pill - show the latest'),
+                tooltip: 'The list holds still while you answer; this shows what changed',
+                onPressed: widget.feed.showLatest,
+              ),
+            ),
+          ),
+      ]);
     });
   }
 

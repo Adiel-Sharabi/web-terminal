@@ -496,6 +496,58 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    // #649 - the home holds what it shows while a card is on screen.
+    Map<String, dynamic> project(Map<String, dynamic> h, String id) =>
+        (h['projects'] as List).cast<Map<String, dynamic>>().firstWhere((p) => p['id'] == id);
+
+    testWidgets('#649 a poll never removes or moves a card on screen: a dropped one stays, dimmed, a new one waits behind the pill',
+        (tester) async {
+      await pump(tester);
+      final top = _top(tester, 'mc-home-cardbox-$_look');
+      expect(_k('mc-home-latest'), findsNothing);
+      // The server answers: the pick card is gone (answered), and a new card came up before the look card.
+      final h = _home();
+      final web = project(h, 'web-terminal');
+      ((((web['missions'] as List)[0] as Map)['items'] as List)[0] as Map)['cards'] = <Map<String, dynamic>>[];
+      (project(h, 'docs')['cards'] as List).insert(0, {..._card(1), 'id': 'beta|s-9|you:new', 'title': 'A new question'});
+      server.homeBody = h;
+      await feed.refresh();
+      await tester.pump();
+      expect(_k('mc-home-cardbox-$_pick'), findsOneWidget, reason: 'the card answered stays where it was');
+      expect(find.descendant(of: _k('mc-home-cardbox-$_pick'), matching: _k('mc-card-dim')).evaluate().map((e) => (e.widget as Opacity).opacity),
+          [0.5], reason: 'dimmed, at the same height');
+      expect(tester.widget<Opacity>(find.descendant(of: _k('mc-home-cardbox-$_look'), matching: _k('mc-card-dim'))).opacity, 1);
+      expect(_k('mc-home-cardbox-beta|s-9|you:new'), findsNothing, reason: 'a new card waits behind the pill');
+      expect(find.text('1 new · 1 done - show the latest'), findsOneWidget);
+      expect(_top(tester, 'mc-home-cardbox-$_look'), top, reason: 'nothing on screen moved');
+      // The pill shows the server's list.
+      await tester.tap(_k('mc-home-latest'));
+      await tester.pump();
+      expect(_k('mc-home-cardbox-$_pick'), findsNothing);
+      expect(_k('mc-home-cardbox-beta|s-9|you:new'), findsOneWidget);
+      expect(_k('mc-home-latest'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#649 Refresh (a read asked to show) takes the latest; a home with no card on screen follows the server at once',
+        (tester) async {
+      server.homeBody = {..._home(), 'projects': <Map<String, dynamic>>[], 'order': <String>[]};
+      await pump(tester);
+      expect(_k('mc-home-cardbox-$_pick'), findsNothing);
+      server.homeBody = null; // the fixture: two cards
+      await feed.refresh();
+      await tester.pump();
+      expect(_k('mc-home-cardbox-$_pick'), findsOneWidget, reason: 'no card was on screen: nothing to hold');
+      server.homeBody = {..._home(), 'projects': <Map<String, dynamic>>[], 'order': <String>[]};
+      await feed.refresh();
+      await tester.pump();
+      expect(_k('mc-home-cardbox-$_pick'), findsOneWidget, reason: 'held');
+      await feed.refresh(show: true);
+      await tester.pump();
+      expect(_k('mc-home-cardbox-$_pick'), findsNothing, reason: 'Refresh shows the latest');
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('a failed read keeps the last home on screen and says why it is old', (tester) async {
       await pump(tester);
       server.homeStatus = 500;
