@@ -2653,8 +2653,8 @@ class _SessionScreenState extends State<SessionScreen>
     // exactly — which covers Codex, a plain shell, and an unreachable server.
     //
     // It also covers a NARROW STARTUP RACE, stated rather than engineered around:
-    // DashboardScreen seeds the catalogue on load (so session rows can chip their
-    // agent), and you reach this screen through it, so by the time a session opens the
+    // the catalogue is fetched at launch (by DashboardScreen, or by HomeShell when the
+    // app opens on Mission Control, #513), so by the time a session opens the
     // fetch has all but always landed. Open one inside that window and the strip shows
     // the footer until the NEXT recompute — and recomputes are driven by PTY output, so
     // on a truly silent session it would persist. In practice Claude's composer repaints

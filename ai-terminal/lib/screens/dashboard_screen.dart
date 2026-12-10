@@ -205,10 +205,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
   /// a failure is silent (ApiClient.agents never throws) and simply leaves rows
   /// unchipped until the next load.
   Future<void> _loadAgentCatalog() async {
-    for (final server in AppConfig.servers) {
-      await AgentCatalog.instance.refresh(ApiClient(server));
-      if (!AgentCatalog.instance.isEmpty) break;
-    }
+    await AgentCatalog.instance.loadFrom(AppConfig.servers);
     if (mounted && !AgentCatalog.instance.isEmpty) setState(() {});
   }
 

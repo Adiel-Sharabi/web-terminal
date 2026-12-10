@@ -16,6 +16,11 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.123.0', [
+    'The app now opens on Mission Control: your projects, missions and items, with the cards that wait for you in place.',
+    'Prefer the session list? Settings > "Home on launch" > Sessions. If you had already chosen there, your choice is kept.',
+    '"Open to the inbox at launch" works only with the Sessions home. A notification still opens what it is about.',
+  ]),
   WhatsNewEntry('1.122.1', [
     'A prompt or reply in Hebrew now reads right to left in the chat, aligned right, even when it is full of English words, paths and code. The box you type in follows the same way. English text, and an English reply that only quotes a Hebrew name, stay left to right.',
   ]),

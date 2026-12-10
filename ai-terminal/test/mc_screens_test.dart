@@ -6,6 +6,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:ai_terminal/api/agent_catalog.dart';
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/adaptive_home.dart';
@@ -498,10 +499,12 @@ void main() {
   });
 
   group('HomeShell', () {
-    Widget shell(AppHome launch, {ValueNotifier<bool>? mcActive}) => MaterialApp(
+    // [launch] null: no seam, so the stored setting decides.
+    Widget shell(AppHome? launch, {ValueNotifier<bool>? mcActive, List<ServerConfig> agentServers = const []}) => MaterialApp(
           theme: AppTheme.dark,
           home: HomeShell(
-            launchHome: () async => launch,
+            launchHome: launch == null ? null : () async => launch,
+            agentServers: () => agentServers,
             sessionsHomeBuilder: ({required bool launchInbox, required bool visible, required VoidCallback onOpenMissionControl}) {
               _launchInboxSeen?.add(launchInbox);
               _visibleSeen.add(visible);
@@ -514,9 +517,50 @@ void main() {
           ),
         );
 
-    testWidgets('opens the home the setting names; the default is the sessions home', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      expect(await LaunchSettings.instance.restoreHome(), AppHome.sessions);
+    testWidgets('a device that never chose opens on Mission Control (#513)', (tester) async {
+      _launchInboxSeen = [];
+      await tester.pumpWidget(shell(null));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('mc 0'), findsOneWidget);
+      expect(find.text('sessions 0'), findsNothing, reason: 'not built until shown');
+      expect(_launchInboxSeen, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a device that chose the sessions home still opens on it, with its launch inbox', (tester) async {
+      SharedPreferences.setMockInitialValues({'launch.home': 'sessions'});
+      _launchInboxSeen = [];
+      await tester.pumpWidget(shell(null));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('sessions 0'), findsOneWidget);
+      expect(find.text('mc 0'), findsNothing);
+      expect(_launchInboxSeen, [true]);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    // Only the sessions list used to load it, and a session screen opened from Mission Control needs it
+    // for the agent's name, tint and composer marker.
+    testWidgets('a launch on Mission Control loads the agent catalogue itself (#513)', (tester) async {
+      const alpha = ServerConfig(name: 'Alpha', baseUrl: 'http://alpha.test:7681', bearerToken: 't');
+      AgentCatalog.instance.clear();
+      addTearDown(AgentCatalog.instance.clear);
+      final asked = <String>[];
+      await http.runWithClient(() async {
+        await tester.pumpWidget(shell(AppHome.missionControl, agentServers: const [alpha]));
+        await tester.pump();
+        await tester.pump();
+      }, () => MockClient((req) async {
+            asked.add(req.url.path);
+            return http.Response('{"agents":[{"id":"claude","label":"Claude"}]}', 200);
+          }));
+      expect(asked, ['/api/agents']);
+      expect(AgentCatalog.instance['claude']?.label, 'Claude');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('opens the home the setting names; the sessions home runs the launch inbox', (tester) async {
       _launchInboxSeen = [];
       await tester.pumpWidget(shell(AppHome.sessions));
       await tester.pump();
@@ -687,12 +731,23 @@ void main() {
   });
 
   group('Home on launch setting', () {
-    test('persists under launch.home; anything unknown is the sessions home', () async {
-      await LaunchSettings.instance.setHome(AppHome.missionControl);
-      expect((await SharedPreferences.getInstance()).getString('launch.home'), 'mission-control');
-      expect(await LaunchSettings.instance.restoreHome(), AppHome.missionControl);
-      SharedPreferences.setMockInitialValues({'launch.home': 'something-newer'});
+    test('persists under launch.home; anything unknown is the default, Mission Control', () async {
+      await LaunchSettings.instance.setHome(AppHome.sessions);
+      expect((await SharedPreferences.getInstance()).getString('launch.home'), 'sessions');
       expect(await LaunchSettings.instance.restoreHome(), AppHome.sessions);
+      SharedPreferences.setMockInitialValues({'launch.home': 'something-newer'});
+      expect(await LaunchSettings.instance.restoreHome(), AppHome.missionControl);
+    });
+
+    test('never chosen is Mission Control on a phone and on a desktop; a chosen Sessions home stays (#513)', () async {
+      addTearDown(LaunchSettings.instance.reset);
+      for (final phone in [true, false]) {
+        LaunchSettings.instance.phoneOverride = phone;
+        SharedPreferences.setMockInitialValues({});
+        expect(await LaunchSettings.instance.restoreHome(), AppHome.missionControl, reason: 'phone=$phone');
+        SharedPreferences.setMockInitialValues({'launch.home': 'sessions'});
+        expect(await LaunchSettings.instance.restoreHome(), AppHome.sessions, reason: 'phone=$phone');
+      }
     });
 
     testWidgets('the settings choice shows the default and persists a change, and fits a phone', (tester) async {
@@ -704,14 +759,14 @@ void main() {
       await tester.pump();
       await tester.pump();
       final seg = find.byKey(const ValueKey('settings-launch-home'));
-      expect(tester.widget<SegmentedButton<AppHome>>(seg).selected, {AppHome.sessions});
+      expect(tester.widget<SegmentedButton<AppHome>>(seg).selected, {AppHome.missionControl});
       expect(tester.getRect(seg).right, lessThanOrEqualTo(412), reason: 'under the title, inside the screen');
       expect(tester.getSize(find.text('Home on launch')).width, greaterThan(100), reason: 'the title is not a sliver');
-      await tester.tap(find.descendant(of: seg, matching: find.text('Mission Control')));
+      await tester.tap(find.descendant(of: seg, matching: find.text('Sessions')));
       await tester.pump();
       await tester.pump();
-      expect(tester.widget<SegmentedButton<AppHome>>(seg).selected, {AppHome.missionControl});
-      expect((await SharedPreferences.getInstance()).getString('launch.home'), 'mission-control');
+      expect(tester.widget<SegmentedButton<AppHome>>(seg).selected, {AppHome.sessions});
+      expect((await SharedPreferences.getInstance()).getString('launch.home'), 'sessions');
     });
   });
 }

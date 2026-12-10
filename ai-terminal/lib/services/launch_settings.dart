@@ -3,9 +3,10 @@
 // by an upgrade who never chose, and a phone's default can differ from a desktop's
 // without a second setting.
 //
-// #507 - "Home on launch": which home the app opens on, the current sessions home or
-// Mission Control. One persisted string, `launch.home`; absent (or a value this build
-// does not know) means the sessions home, so nobody's start changes until they choose.
+// #507 - "Home on launch": which home the app opens on, the sessions home or Mission
+// Control. One persisted string, `launch.home`; absent (or a value this build does not
+// know) means [AppHome.unchosen] - Mission Control since #513, on every platform. A
+// stored choice is never overridden.
 
 import 'dart:io' show Platform;
 
@@ -49,13 +50,13 @@ class LaunchSettings {
   /// The SharedPreferences key of the launch home (#507).
   static const String homePrefsKey = 'launch.home';
 
-  /// The stored launch home, or [AppHome.sessions] when none (or storage fails).
+  /// The stored launch home, or [AppHome.unchosen] when none (or storage fails).
   Future<AppHome> restoreHome() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       return AppHome.fromWire(prefs.getString(homePrefsKey));
     } catch (_) {
-      return AppHome.sessions;
+      return AppHome.unchosen;
     }
   }
 
@@ -74,7 +75,7 @@ class LaunchSettings {
 
 /// The two homes one build runs side by side (#507).
 enum AppHome {
-  /// The current home: the session list, the board, the inbox.
+  /// The session list, the board, the inbox.
   sessions('sessions'),
 
   /// Mission Control: Now, Projects, Sessions/Ask, Machines.
@@ -85,6 +86,9 @@ enum AppHome {
   /// How it is stored.
   final String wire;
 
-  /// The stored value read back; anything unknown is the default, [sessions].
-  static AppHome fromWire(String? v) => v == missionControl.wire ? missionControl : sessions;
+  /// What a device that never chose opens on (#513, the owner's choice).
+  static const AppHome unchosen = missionControl;
+
+  /// The stored value read back; anything unknown is [unchosen].
+  static AppHome fromWire(String? v) => v == sessions.wire ? sessions : unchosen;
 }
