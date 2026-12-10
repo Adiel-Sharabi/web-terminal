@@ -15,11 +15,11 @@ const SCRIPT = path.resolve(__dirname, '..', 'scripts', 'claude-account.js');
 
 const ACCOUNT_A = {
   oauth: { accessToken: 'access-A-secret', refreshToken: 'refresh-A-secret', expiresAt: Date.now() + 3600e3, refreshTokenExpiresAt: Date.now() + 20 * 864e5, subscriptionType: 'max' },
-  account: { accountUuid: 'uuid-a', emailAddress: 'a@example.com', organizationName: 'A org' },
+  account: { accountUuid: 'uuid-a', emailAddress: 'a@example.com', organizationUuid: 'org-a', organizationName: 'A org' },
 };
 const ACCOUNT_B = {
   oauth: { accessToken: 'access-B-secret', refreshToken: 'refresh-B-secret', expiresAt: Date.now() + 3600e3, refreshTokenExpiresAt: Date.now() + 3 * 864e5, subscriptionType: 'pro' },
-  account: { accountUuid: 'uuid-b', emailAddress: 'b@example.com', organizationName: 'B org' },
+  account: { accountUuid: 'uuid-b', emailAddress: 'b@example.com', organizationUuid: 'org-b', organizationName: 'B org' },
 };
 const MCP = { 'plugin:x|1': { accessToken: 'mcp-secret', expiresAt: 1 } };
 
@@ -62,7 +62,9 @@ test.describe('claude-account', () => {
     const cred = JSON.parse(fs.readFileSync(credFile(home), 'utf8'));
     const config = JSON.parse(fs.readFileSync(configFile(home), 'utf8'));
     expect(cred).toEqual({ ...credBefore, claudeAiOauth: ACCOUNT_A.oauth });
-    expect(config).toEqual({ ...configBefore, oauthAccount: ACCOUNT_A.account });
+    // The login, plus Claude Code's approval of the move (#657) - nothing else.
+    expect(config).toEqual({ ...configBefore, oauthAccount: ACCOUNT_A.account,
+      approvedAccountMoves: { 'login:uuid-b:org-b>login:uuid-a:org-a': true } });
     expect(JSON.stringify(cred.mcpOAuth)).toBe(JSON.stringify(MCP));
     // The files keep their own layout.
     expect(fs.readFileSync(credFile(home), 'utf8')).not.toContain('\n');
@@ -79,6 +81,60 @@ test.describe('claude-account', () => {
     expect(r.code, r.out).toBe(0);
     expect(JSON.parse(fs.readFileSync(credFile(home), 'utf8')).claudeAiOauth).toEqual(ACCOUNT_B.oauth);
     expect(JSON.parse(fs.readFileSync(configFile(home), 'utf8')).oauthAccount).toEqual(ACCOUNT_B.account);
+  });
+
+  // #657 - Claude Code 2.1.341 stops a session whose login changed since it began, unless
+  // ~/.claude.json approves that move; the key shape was measured against the real CLI.
+  test('a switch approves the move from every saved account and keeps approvals already there', () => {
+    const home = makeHome();
+    const C = { oauth: { ...ACCOUNT_A.oauth, refreshToken: 'refresh-C-secret' },
+      account: { accountUuid: 'uuid-c', emailAddress: 'c@example.com', organizationUuid: 'org-c', organizationName: 'C org' } };
+    login(home, C); run(home, 'save');
+    login(home, ACCOUNT_A); run(home, 'save');
+    login(home, ACCOUNT_B);
+    const config0 = JSON.parse(fs.readFileSync(configFile(home), 'utf8'));
+    fs.writeFileSync(configFile(home), JSON.stringify({ ...config0, approvedAccountMoves: { 'login:x:y>login:z:w': true } }, null, 2) + '\n');
+
+    const r = run(home, 'switch', 'a@example.com');
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).not.toContain('WARNING');
+    expect(JSON.parse(fs.readFileSync(configFile(home), 'utf8')).approvedAccountMoves).toEqual({
+      'login:x:y>login:z:w': true,
+      'login:uuid-b:org-b>login:uuid-a:org-a': true, // the account being left
+      'login:uuid-c:org-c>login:uuid-a:org-a': true, // an account a session may have begun on earlier
+    });
+    // and back: B is saved now, so the move from A and from C to B is approved too
+    expect(run(home, 'switch', 'b@example.com').code).toBe(0);
+    const moves = JSON.parse(fs.readFileSync(configFile(home), 'utf8')).approvedAccountMoves;
+    expect(moves['login:uuid-a:org-a>login:uuid-b:org-b']).toBe(true);
+    expect(moves['login:uuid-c:org-c>login:uuid-b:org-b']).toBe(true);
+    expect(Object.keys(moves).some((k) => k.endsWith('>login:uuid-b:org-b') && k.startsWith('login:uuid-b'))).toBe(false);
+  });
+
+  test('a login without an organization id gets no approval key, and the switch says sessions will ask', () => {
+    const home = makeHome();
+    const noOrg = { oauth: ACCOUNT_B.oauth, account: { accountUuid: 'uuid-n', emailAddress: 'n@example.com', organizationName: 'N org' } };
+    login(home, ACCOUNT_A); run(home, 'save');
+    login(home, noOrg);
+    const r = run(home, 'switch', 'a@example.com');
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('running sessions will stop and ask');
+    // nothing to approve and no key before: none is added
+    expect('approvedAccountMoves' in JSON.parse(fs.readFileSync(configFile(home), 'utf8'))).toBe(false);
+  });
+
+  test('an approvedAccountMoves that is not an object is left alone, and the switch says sessions will ask', () => {
+    const home = makeHome();
+    login(home, ACCOUNT_A); run(home, 'save');
+    login(home, ACCOUNT_B);
+    const config0 = JSON.parse(fs.readFileSync(configFile(home), 'utf8'));
+    fs.writeFileSync(configFile(home), JSON.stringify({ ...config0, approvedAccountMoves: ['odd'] }, null, 2) + '\n');
+    const r = run(home, 'switch', 'a@example.com');
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('running sessions will stop and ask');
+    const config = JSON.parse(fs.readFileSync(configFile(home), 'utf8'));
+    expect(config.approvedAccountMoves).toEqual(['odd']);
+    expect(config.oauthAccount).toEqual(ACCOUNT_A.account);
   });
 
   test('refuses, changing nothing, when a login file is empty, not JSON, or missing', () => {
