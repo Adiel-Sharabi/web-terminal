@@ -761,8 +761,11 @@ to the other without logging in again. In the companion, the account button on a
 (dashboard → Machines) shows who that machine is logged in to and the accounts saved on it; pick
 one and the machine switches. Its **running** sessions follow with no restart, because Claude Code
 rereads its login from disk. Only the login changes (`claudeAiOauth` in
-`~/.claude/.credentials.json`, `oauthAccount` in `~/.claude.json`); MCP logins and everything else
-in both files stay as they were. The current login is saved before every switch, so its newest
+`~/.claude/.credentials.json`, `oauthAccount` in `~/.claude.json`), plus Claude Code's own approval
+of the move (`approvedAccountMoves` in `~/.claude.json`, from every account saved on the machine to
+the new one): without it, Claude Code 2.1.341 and later stops a running session at its next request
+and waits for someone to pick an account. MCP logins and everything else in both files stay as
+they were. The current login is saved before every switch, so its newest
 refresh token is never lost. Each machine is switched on its own, and each keeps **its own** saved
 copy of each account in `~/.config/web-terminal/claude-accounts/` (readable only by you): never
 copy one machine's login to another, or they may log each other out. To add an account on a
