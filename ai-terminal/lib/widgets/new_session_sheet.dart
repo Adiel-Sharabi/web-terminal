@@ -421,7 +421,8 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
   Future<void> _submit() async {
     if (_creating) return;
     // #603 - a description makes the command (Claude, the mode the owner always uses, the text as its first
-    // prompt). #650: one too long for the command starts Claude alone and is pasted into its compose bar.
+    // prompt). #659: one too long for the command starts Claude alone, and the server types it in as the first
+    // prompt once Claude is ready; an older server that does not hold it gets #650's paste into the compose bar.
     final built = claudeCommandFor(_description.text);
     final refusal = built.command != null && _agent != null && _agent != 'claude'
         ? 'The description starts Claude: pick Auto or Claude as the AI agent, or clear the description.'
@@ -439,7 +440,7 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
       final name = _name.text.trim();
       final cwd = _cwd.text.trim();
       final command = _command.text.trim();
-      final created = await api.createSession(
+      final answer = await api.createSessionWithPrompt(
         name: name.isEmpty ? null : name,
         cwd: cwd.isEmpty ? null : cwd,
         autoCommand: built.command ?? (command.isEmpty ? null : command),
@@ -447,10 +448,12 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
         parentId: _mission,
         // #595 - a session the person starts is pinned, unless they turned that off.
         favorite: await PinStartedSettings.instance.restore(),
+        firstPrompt: built.paste,
       );
+      final created = answer.session;
       widget.recordCreated(created);
-      // #650 - in its compose bar before its screen opens.
-      if (built.paste != null) await stageFirstPrompt(created.id, built.paste!);
+      // #650 - not held by the server: in its compose bar before its screen opens, for the person to send.
+      if (built.paste != null && !answer.firstPromptHeld) await stageFirstPrompt(created.id, built.paste!);
       if (!mounted) return;
       Navigator.of(context).pop();
       widget.onCreated(created);

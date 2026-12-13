@@ -1,6 +1,7 @@
 // The keys a session screen keeps its compose draft and its raw/compose mode under (SharedPreferences,
 // per session id), and #650's "paste the first prompt": a start whose first prompt did not fit the launch
-// command (`firstPrompt` of POST /api/mc/start, or a New session description over the command's limit)
+// command (`firstPrompt` of POST /api/mc/start, or a New session description over the command's limit that
+// the server did not take to type itself, #659)
 // opens with that prompt in the compose bar, in compose mode, for the person to send. Never auto-sent
 // (clients gate submit on readiness and never send on ready).
 

@@ -192,6 +192,41 @@ void main() {
     });
   });
 
+  // #659 - the server holds a first prompt and says so; an older server says nothing.
+  group('ApiClient.createSessionWithPrompt', () {
+    Future<({Map<String, dynamic> sent, bool held})> run(Map<String, Object?> answer, {String? firstPrompt}) async {
+      late Map<String, dynamic> sent;
+      final client = ApiClient(
+        _server,
+        httpClient: MockClient((req) async {
+          sent = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(jsonEncode(answer), 200);
+        }),
+      );
+      final r = await client.createSessionWithPrompt(autoCommand: 'claude', firstPrompt: firstPrompt);
+      return (sent: sent, held: r.firstPromptHeld);
+    }
+
+    test('sends firstPrompt and reads the server holding it', () async {
+      final r = await run({'id': 's1', 'name': 'n', 'firstPrompt': 'queued'}, firstPrompt: 'go do it');
+      expect(r.sent['firstPrompt'], 'go do it');
+      expect(r.held, isTrue);
+    });
+
+    test('an older server answers nothing: not held', () async {
+      final r = await run({'id': 's1', 'name': 'n'}, firstPrompt: 'go do it');
+      expect(r.held, isFalse);
+    });
+
+    test('no prompt, or a blank one, is never sent and never held', () async {
+      for (final p in [null, '', '   ']) {
+        final r = await run({'id': 's1', 'name': 'n', 'firstPrompt': 'queued'}, firstPrompt: p);
+        expect(r.sent.containsKey('firstPrompt'), isFalse);
+        expect(r.held, isFalse);
+      }
+    });
+  });
+
   group('ApiClient.reorderSessions', () {
     test('POSTs /api/sessions/order with {orderedIds}', () async {
       late http.Request captured;
