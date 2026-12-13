@@ -133,6 +133,10 @@ test.describe('#468 the cases L1 opens (caseCandidates)', () => {
     expect(cases.caseHolds(c, node(you), graphOf())).toBe(true);
     expect(cases.caseHolds(c, node({ ...you, wait: { ...you.wait, at: T0 } }), graphOf())).toBe(false); // a new report
     expect(cases.caseHolds(c, node({ ...you, reason: null }), graphOf())).toBe(false);                  // answered
+    // #664 - a re-report of the SAME wait (`since` kept, `at` moved) is the same case.
+    const again = { ...you, wait: { ...you.wait, at: T0, since: T0 - 5 * MIN } };
+    expect(cases.caseHolds(c, node(again), graphOf())).toBe(true);
+    expect(cand(node(again))[0]).toMatchObject({ key: c.key, waitAt: c.waitAt });
   });
 
   test('R9: one failure circleMin times over 2+ turns, seen in the last hour, by a session not done', () => {
@@ -289,6 +293,18 @@ test.describe('#468 escalations and cards reach the owner', () => {
     cases.foldCases([{ event: 'resolved', at: 5, caseId: 'c1c1c1c1', how: 'done' }, { event: 'decided', at: 6, cardId: 'aaaa0001', decision: 'approve' }], f);
     expect(cases.ownerItems(f)).toEqual([]);
     expect(cases.autonomyRecord(cfg, f.cards).owner).toMatchObject({ approved: 1, dismissed: 0 });
+  });
+
+  test('#664 an answer for the owner ends the wait of the R4 case it names, and nothing else does', () => {
+    const r4 = { rule: 'R4', sessionId: id(1), waitAt: T0, resolvedAt: null };
+    const ends = { expectWaitAt: T0, clearWait: true };
+    expect(cases.answerEndsWait('answer', id(1), r4)).toEqual(ends);
+    expect(cases.answerEndsWait('owner', id(1), r4)).toEqual(ends);                        // the owner's own decision
+    // No case named: the session's open R4 may be a newer question than the one answered.
+    expect(cases.answerEndsWait('answer', id(1), null)).toEqual({});
+    expect(cases.answerEndsWait('coach', id(1), r4)).toEqual({});                          // steering answers nothing
+    expect(cases.answerEndsWait('answer', id(1), { ...r4, rule: 'R3' })).toEqual({});      // not a wait on the owner
+    expect(cases.answerEndsWait('answer', id(2), r4)).toEqual({});                         // another session's case
   });
 
   test('taken is the first action on a case; an R4 the rules escalated is not pushed twice', () => {
