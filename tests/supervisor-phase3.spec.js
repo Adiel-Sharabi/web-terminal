@@ -133,6 +133,10 @@ test.describe('#468 the cases L1 opens (caseCandidates)', () => {
     expect(cases.caseHolds(c, node(you), graphOf())).toBe(true);
     expect(cases.caseHolds(c, node({ ...you, wait: { ...you.wait, at: T0 } }), graphOf())).toBe(false); // a new report
     expect(cases.caseHolds(c, node({ ...you, reason: null }), graphOf())).toBe(false);                  // answered
+    // #664 - a re-report of the SAME wait (`since` kept, `at` moved) is the same case.
+    const again = { ...you, wait: { ...you.wait, at: T0, since: T0 - 5 * MIN } };
+    expect(cases.caseHolds(c, node(again), graphOf())).toBe(true);
+    expect(cand(node(again))[0]).toMatchObject({ key: c.key, waitAt: c.waitAt });
   });
 
   test('R9: one failure circleMin times over 2+ turns, seen in the last hour, by a session not done', () => {

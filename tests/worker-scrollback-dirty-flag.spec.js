@@ -23,6 +23,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { connectClient, rpc, stopWorker } = require('./worker-ipc');   // #262 - one owner for the budget
 const { killAllSessions } = require('./worker-kill');
+const ipc = require('../lib/ipc');
 
 // #254 - the teardown rule itself lives in `tests/worker-kill.js`. These kills used to
 // run one at a time in a `for` loop wrapped in `try {} catch {}`, so a timeout was
@@ -85,6 +86,29 @@ function fileStat(dataDir, id) {
   catch { return null; }
 }
 
+// #665 - "clean" holds only once a shell has stopped printing, and a fixed wait cannot say when
+// that is (ConPTY alone holds a new shell for ~3 s). So ask: each shell runs a command, and once
+// its answer is in the scrollback every scrollback must stay the same size for QUIET_MS (the
+// prompt that follows the answer). The sum is in the command, its result only in the output.
+const QUIET_MS = 1000;
+const SETTLE_BUDGET_MS = 30000;
+async function settle(client, ids) {
+  for (const id of ids) client.send(ipc.encodePtyIn(id, Buffer.from('echo WT_UP_$((40+2))\r')));
+  const read = () => Promise.all(ids.map(async (id) => (await rpc(client, 'getScrollback', { id })).data));
+  const deadline = Date.now() + SETTLE_BUDGET_MS;
+  let sizes = '';
+  let quietSince = 0;
+  for (;;) {
+    const data = await read();
+    const now = Date.now();
+    const next = data.map((d) => d.length).join(',');
+    if (next !== sizes || !data.every((d) => d.includes('WT_UP_42'))) { sizes = next; quietSince = now; }
+    else if (now - quietSince >= QUIET_MS) return;
+    if (now > deadline) throw new Error(`the shells did not settle in ${SETTLE_BUDGET_MS} ms (scrollback sizes ${next})`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 test.describe('pty-worker dirty-flag skip on periodic save', () => {
   test('periodic save skips clean sessions and writes dirty ones', async () => {
     const pipe = workerPipePath();
@@ -106,10 +130,10 @@ test.describe('pty-worker dirty-flag skip on periodic save', () => {
         ids.push(id);
       }
 
-      // Give the PTYs a moment to emit their startup output so dirty=true
-      // across the board, then baseline-flush (force=true) to clear flags
-      // and create the initial files.
-      await new Promise(r => setTimeout(r, 500));
+      // Wait until every shell is up and quiet, so dirty=true across the
+      // board and nothing more is coming, then baseline-flush (force=true)
+      // to clear flags and create the initial files.
+      await settle(client, ids);
       await rpc(client, '__testSaveAllScrollback', { sync: true, force: true });
 
       // All three files must exist after baseline.
