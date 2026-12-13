@@ -82,7 +82,7 @@ test.describe('resolveId', () => {
     expect(() => T.resolveId(rows, '../../x', null)).toThrow(/not a session id/);
   });
   test('a remote row routes through the encoded peer proxy', () => {
-    expect(T.routeBase({ serverUrl: 'https://home.example.ts.net' })).toBe('/cluster/https%3A%2F%2Fhome.example.ts.net');
+    expect(T.routeBase({ serverUrl: 'https://peer.example:8443' })).toBe('/cluster/https%3A%2F%2Fpeer.example%3A8443');
     expect(T.routeBase({ serverUrl: null })).toBe('');
   });
 });
@@ -91,7 +91,7 @@ test.describe('the route allowlist', () => {
   test('reads only the listed GETs', () => {
     for (const ok of ['/api/cluster/sessions', '/api/usage-freeze', '/api/sessions', `/api/sessions/${ID_A}/recap`,
       `/api/sessions/${ID_A}/transcript?limit=6`, `/api/sessions/${ID_A}/transcript?limit=6&before=MTk5%3D%3D`,
-      `/api/sessions/${ID_A}/scrollback?offset=0&limit=100`, `/cluster/https%3A%2F%2Fh.ts.net/api/sessions/${ID_A}/recap`]) {
+      `/api/sessions/${ID_A}/scrollback?offset=0&limit=100`, `/cluster/https%3A%2F%2Fpeer.example%3A8443/api/sessions/${ID_A}/recap`]) {
       expect(T.isAllowedGet(ok), ok).toBe(true);
     }
   });
