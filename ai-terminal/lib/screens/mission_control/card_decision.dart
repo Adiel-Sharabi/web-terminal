@@ -108,6 +108,7 @@ class McCardDetail extends StatelessWidget {
     required this.onPick,
     required this.onSend,
     this.enabled = true,
+    this.contextMaxLines,
   }) : assert(onSend == null || controller != null, 'a reply row needs its controller');
 
   /// Null for a possible unreported question (no options; the card's own line is the sentence).
@@ -124,6 +125,9 @@ class McCardDetail extends StatelessWidget {
   final VoidCallback? onSend;
   final bool enabled;
 
+  /// #662 - how many lines of the context to show (the rest ends in an ellipsis); null: all of it.
+  final int? contextMaxLines;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -133,7 +137,11 @@ class McCardDetail extends StatelessWidget {
     return Column(key: const ValueKey('mc-card-detail'), crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (d?.context != null) ...[
         const SizedBox(height: 6),
-        Text(d!.context!, key: const ValueKey('mc-card-decision-context'), style: small),
+        Text(d!.context!,
+            key: const ValueKey('mc-card-decision-context'),
+            maxLines: contextMaxLines,
+            overflow: contextMaxLines == null ? null : TextOverflow.ellipsis,
+            style: small),
       ],
       if (d != null) ...[
         const SizedBox(height: 6),

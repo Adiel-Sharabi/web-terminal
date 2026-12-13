@@ -993,6 +993,13 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   details), capped in size, and it never types into a session. In the companion: the **Ask** tab
   on a phone, the **Ask** panel beside any tab on desktop; each source opens its session or link.
   Config `mcAnalyst` (`enabled`, `model`, `command`, `timeoutMs`) in `config.json` only.
+- **Now, a minimal home (#662):** Mission Control opens on "Now": a header (how many cards wait on you,
+  how many items are in progress, how many are stuck), then every card that waits on you - flat, in the
+  server's order, its question large, its context, options with their consequences and a reply box showing
+  without a tap - then ONE row per live work item (what it does now, its session, a pill: waits on you,
+  stuck, its stage, working, waiting), and everything else (finished, waiting for test, not started,
+  stranded, closed sessions) folded into one line. Server: `now` in `GET /api/mc/home`
+  (`docs/mission-control.md` "Now (#662)").
 - **The homes hold still while you answer (#649, companion):** the Mission Control home and the Missions
   tab keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
   its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a

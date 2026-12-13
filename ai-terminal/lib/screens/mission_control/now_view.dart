@@ -248,6 +248,7 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     McHeldState state = McHeldState.live,
     McCard? old,
     bool held = false,
+    bool roomy = false,
     String? slotKey}) {
   final sessionId = card.sessionId;
   final open = sessionId == null ? null : () => onOpenSession(sessionId);
@@ -278,6 +279,7 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     state: state,
     old: old,
     holdAnswered: held,
+    roomy: roomy,
   );
 }
 
@@ -611,9 +613,15 @@ class McAnswerCard extends StatefulWidget {
     this.state = McHeldState.live,
     this.old,
     this.holdAnswered = false,
+    this.roomy = false,
   });
 
   final McCard card;
+
+  /// #662 - the home's card: the question large, the context (3 lines) and the options with their
+  /// consequences and the reply box shown without a tap, and a quiet footer (session, Open session,
+  /// Later, the rest under a More menu). Off everywhere else: those cards are as they were.
+  final bool roomy;
 
   /// #649/#661 - what the server's latest answer says of this card ([McHold.held]). A gone card is
   /// dimmed (never a line more: nothing below may move), says why and takes no answer; one whose server
@@ -704,6 +712,22 @@ class _McAnswerCardState extends State<McAnswerCard> {
   void initState() {
     super.initState();
     _sentSeen = widget.sent?.seq ?? 0;
+  }
+
+  /// #662 - a roomy card starts open: its options and reply box show without a tap. Done here, not in
+  /// [initState]: whether it opens and the question it reads come from the scope above (a lookup that
+  /// needs the context). Once, so a fold the person makes later is never undone.
+  bool _roomyOpened = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!widget.roomy || _roomyOpened) return;
+    _roomyOpened = true;
+    if (_gone || !_expandable) return;
+    _open = true;
+    final port = _port;
+    _pending = port?.pendingQuestion(widget.card).then<(PendingQuestion?, Object?)>((q) => (q, null), onError: (Object e) => (null, e));
   }
 
   @override
@@ -958,6 +982,69 @@ class _McAnswerCardState extends State<McAnswerCard> {
     );
   }
 
+  /// Later: hides the card for a while.
+  Widget _later(bool gone) => PopupMenuButton<int>(
+        key: const ValueKey('mc-card-later'),
+        enabled: !gone,
+        tooltip: 'Later: hide it for a while; it comes back if it still waits',
+        onSelected: widget.onLater,
+        itemBuilder: (_) => [
+          for (final h in kMcLaterHours)
+            PopupMenuItem(key: ValueKey('mc-later-$h'), value: h, child: Text(h == 1 ? 'In an hour' : 'In $h hours')),
+        ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Text('Later', style: TextStyle(color: gone ? AppColors.onSurfaceVariant : AppColors.primary)),
+        ),
+      );
+
+  /// #662 - the roomy card's footer: where it runs, Open session, Later, and the rest under More.
+  /// Answer ([answer], null: off) is a button of its own on a card whose face answers nowhere, and
+  /// in More when it does ([inline]). Each keeps the key it has on other cards.
+  Widget _roomyFooter(BuildContext context, {required String session, required bool inline, VoidCallback? answer}) {
+    final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
+    final c = widget.card;
+    final gone = _gone;
+    final questions = McQuestionScope.maybeOf(context);
+    final more = <(String, String, VoidCallback?)>[
+      if (c.answerable && inline) ('mc-card-answer', 'Answer', answer),
+      if (widget.onTell != null) ('mc-card-tell', 'Tell it', gone ? null : widget.onTell),
+      if (questions != null) ('mc-card-ask', 'Ask about this', gone ? null : () => questions.open(context, c, askFirst: true)),
+      if (questions != null) ('mc-card-context', 'More context', gone ? null : () => questions.open(context, c)),
+      ('mc-card-todo', 'To my to-do', gone ? null : widget.onTodo),
+    ];
+    return Row(children: [
+      Expanded(
+        child: Text(session, key: const ValueKey('mc-card-session'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+      ),
+      if (c.answerable && !inline)
+        TextButton.icon(
+          key: const ValueKey('mc-card-answer'),
+          onPressed: answer,
+          icon: const Icon(Icons.reply, size: 18),
+          label: const Text('Answer'),
+        ),
+      if (widget.onOpenSession != null)
+        TextButton.icon(
+          key: const ValueKey('mc-card-open'),
+          onPressed: widget.onOpenSession,
+          icon: const Icon(Icons.open_in_new, size: 18),
+          label: const Text('Open session'),
+        ),
+      _later(gone),
+      PopupMenuButton<int>(
+        key: const ValueKey('mc-card-more'),
+        tooltip: 'More',
+        icon: const Icon(Icons.more_vert),
+        onSelected: (i) => more[i].$3?.call(),
+        itemBuilder: (_) => [
+          for (var i = 0; i < more.length; i++)
+            PopupMenuItem(key: ValueKey(more[i].$1), value: i, enabled: more[i].$3 != null, child: Text(more[i].$2)),
+        ],
+      ),
+    ]);
+  }
+
   /// What an opened question card shows of its question: the options of a simple one, to answer
   /// from here; for any other a line saying it is answered in the sheet; or why it cannot be shown.
   Widget _questionBody(BuildContext context) {
@@ -1008,6 +1095,17 @@ class _McAnswerCardState extends State<McAnswerCard> {
     final gone = _gone;
     final held = mcHeldTag(widget.state, c);
     final oldWords = widget.old?.askedWords;
+    final roomy = widget.roomy;
+    // #662 - the roomy card's large line: the question itself, else what the session waits for, else
+    // the heading of the card as everywhere else.
+    final title = heading.isNotEmpty ? heading : ((c.kind == 'question' ? null : c.what) ?? c.sessionName ?? 'A session');
+    final asked = roomy ? (decision?.question ?? (c.kind == 'question' ? null : c.what) ?? title) : title;
+    // The card's own line under a roomy question, when it says something the question does not.
+    final roomyWhat = decision != null && c.what != null && !mcSameQuestion(c.what!, decision.question);
+    // Answered on the card itself (options, a reply box or a question's options): Answer goes to More.
+    final inline = _open && (reply != null || _pending != null);
+    final VoidCallback? answer =
+        !c.answerable || gone ? null : (c.usesReplyDialog && reply != null ? () => _set(() => _open = true) : widget.onAnswer);
     final face = Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -1022,6 +1120,19 @@ class _McAnswerCardState extends State<McAnswerCard> {
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (roomy)
+                Expanded(
+                  child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    if (heading.isNotEmpty && asked != heading)
+                      Text(heading, key: const ValueKey('mc-card-ref'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+                    ?held,
+                    if (c.maybeAnswered && !gone)
+                      McTag(c.answeredIn?.name == null ? 'may be answered' : 'may be answered in "${c.answeredIn!.name}"',
+                          muted: true, key: const ValueKey('mc-card-maybe-answered')),
+                    if (why.severity != null) McTag('severity ${why.severity}', color: AppColors.caution),
+                  ]),
+                )
+              else
               Expanded(
                 child: Wrap(spacing: 6, runSpacing: 4, children: [
                   if (c.project != null) McTag(widget.projectName ?? c.project!, key: const ValueKey('mc-card-project')),
@@ -1040,7 +1151,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
                 const SizedBox(width: 8),
                 Text(age, key: const ValueKey('mc-card-age'), style: muted),
               ],
-              if (_expandable)
+              if (_expandable && !roomy)
                 IconButton(
                   key: const ValueKey('mc-card-expand'),
                   tooltip: _open ? 'Fold the card' : 'Show its context and options',
@@ -1061,18 +1172,20 @@ class _McAnswerCardState extends State<McAnswerCard> {
             // for a heading - never a title borrowed from another item - and the session's name
             // stands beneath it (the line below); the question is then not printed a second time.
             // A question card's own words ("answer a question") say nothing: its questions follow.
-            Text(heading.isNotEmpty ? heading : ((c.kind == 'question' ? null : c.what) ?? c.sessionName ?? 'A session'),
+            Text(asked,
                 key: const ValueKey('mc-card-heading'),
                 // A question for a heading can run to 240 characters: folded, a few lines of it.
-                maxLines: _open ? null : 4,
-                overflow: _open ? TextOverflow.visible : TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                maxLines: _open || roomy ? null : 4,
+                overflow: _open || roomy ? TextOverflow.visible : TextOverflow.ellipsis,
+                style: roomy
+                    ? theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)
+                    : theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
             // #531: a question card shows the questions themselves; its own words ("answer a
             // question") say nothing about what is asked.
             if (c.kind == 'question') ...[
               const SizedBox(height: 4),
               McCardQuestions(questions: c.questions),
-            ] else if (c.what != null && heading.isNotEmpty) ...[
+            ] else if (roomy ? roomyWhat : (c.what != null && heading.isNotEmpty)) ...[
               const SizedBox(height: 4),
               Text(c.what!,
                   key: const ValueKey('mc-card-what'),
@@ -1081,7 +1194,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
                   style: c.maybeAnswered ? muted : null),
             ],
             // #541: the decision's own question only when the line above does not already say it.
-            if (decisionQuestion != null) ...[
+            if (decisionQuestion != null && !roomy) ...[
               const SizedBox(height: 4),
               Text(decisionQuestion, key: const ValueKey('mc-card-decision-question'), style: small),
             ],
@@ -1100,6 +1213,8 @@ class _McAnswerCardState extends State<McAnswerCard> {
                   enabled: !_busy && !gone,
                   onPick: onPick,
                   onSend: reply == null ? null : _sendTyped,
+                  // The whole context is a tap away, on the context sheet.
+                  contextMaxLines: roomy ? 3 : null,
                 )
               else
                 McCardOptionChips(decision: decision, onPick: onPick, enabled: !_busy && !gone),
@@ -1142,6 +1257,10 @@ class _McAnswerCardState extends State<McAnswerCard> {
                 style: small?.copyWith(color: c.blocking ? AppColors.caution : AppColors.onSurfaceVariant),
               ),
             ],
+            if (roomy) ...[
+              const SizedBox(height: 2),
+              _roomyFooter(context, session: session, answer: answer, inline: inline),
+            ] else ...[
             if (session.isNotEmpty) ...[
               const SizedBox(height: 2),
               Text(session, style: muted),
@@ -1186,27 +1305,14 @@ class _McAnswerCardState extends State<McAnswerCard> {
                   onPressed: gone ? null : () => questions.open(context, c),
                   child: const Text('More context'),
                 ),
-              PopupMenuButton<int>(
-                key: const ValueKey('mc-card-later'),
-                enabled: !gone,
-                tooltip: 'Later: hide it for a while; it comes back if it still waits',
-                onSelected: widget.onLater,
-                itemBuilder: (_) => [
-                  for (final h in kMcLaterHours)
-                    PopupMenuItem(
-                        key: ValueKey('mc-later-$h'), value: h, child: Text(h == 1 ? 'In an hour' : 'In $h hours')),
-                ],
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  child: Text('Later', style: TextStyle(color: gone ? AppColors.onSurfaceVariant : AppColors.primary)),
-                ),
-              ),
+              _later(gone),
               TextButton(
                 key: const ValueKey('mc-card-todo'),
                 onPressed: gone ? null : widget.onTodo,
                 child: const Text('To my to-do'),
               ),
             ]),
+            ],
           ]),
         ),
       ),

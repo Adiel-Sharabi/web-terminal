@@ -173,6 +173,15 @@ Map<String, dynamic> _home(List<Map<String, dynamic>> missions) => {
     },
   ],
   'order': <Object>[],
+  // #662 - Now's rows: each mission holds no live item, so it is one row of its own.
+  'now': {
+    'rows': [
+      for (final m in missions)
+        {'key': null, 'mission': {'id': m['id'], 'name': m['name'] ?? m['id'], 'project': 'web-terminal'}, 'pill': 'waiting'},
+    ],
+    'counts': {'owed': 0, 'rows': missions.length, 'stuck': 0},
+    'rest': <String, Object>{},
+  },
   'machines': <Object>[],
   'servers': [
     {'name': 'Alpha', 'ok': true},
@@ -634,11 +643,12 @@ void main() {
     });
     tearDown(() => feed.dispose());
 
-    testWidgets('a stuck mission shows its top remedy as ONE button; a legit orphan and a no-remedy mission show none', (tester) async {
+    testWidgets('a stuck mission shows its top remedy as ONE button under its row; a legit orphan and a no-remedy mission show none', (tester) async {
       await pump(tester);
       expect(_k('mc-home-mission-remedy-e-full'), findsOneWidget);
       expect(find.descendant(of: _k('mc-home-mission-remedy-e-full'), matching: find.text('Take over as lead')), findsOneWidget);
       expect(find.text('Hand to a lead'), findsNothing);
+      expect(find.descendant(of: _k('mc-home-row-mission:e-full'), matching: _k('mc-home-mission-remedy-e-full')), findsOneWidget);
       expect(_k('mc-home-mission-remedy-e-gone'), findsNothing);
       expect(_k('mc-home-mission-remedy-e-plain'), findsNothing);
       await tester.tap(_k('mc-home-mission-remedy-e-full'));

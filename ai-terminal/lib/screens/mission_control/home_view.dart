@@ -1,19 +1,20 @@
-// #589 - Mission Control's ONE home: what the person works on, as project > mission > item, and every
-// card that waits on them in place, under the mission or item it is about - shown once, opened there.
+// #589 / #662 - Mission Control's ONE home, "Now": a minimal view of the current work load.
+//
+// Top to bottom: a header (Now, and how many cards wait on the person, rows run, rows are stuck); every
+// card that waits on the person, flat, in the server's `order` (owed ones first), each answered in place
+// with its options and reply box showing; the work in progress, ONE row per live work item (`now.rows`:
+// its doing line, its session, its pill); and everything else folded into one line (finished, waiting
+// for test, not started, stranded, closed sessions; opened: machines, the work nobody runs, closed
+// sessions).
 //
 // It renders `GET /api/mc/home` (read by [McFeed] beside Now and the efforts) and re-derives nothing:
-// which project a mission is in, where a card is placed, the order of the person's debts (`order`) and
-// every state and verdict are the server's (`lib/mc-home.js`, `lib/mc-efforts.js`). What is its own:
-//  - what is folded: a project, a mission (open by default while it holds a card), its closed sessions,
-//    the work nobody runs (per project);
-//  - the "Waiting on you (N)" bar, which walks `order`: it opens the card's project and mission and
-//    scrolls the card into view;
-//  - the search bar, a client-side cut of the same answer ([McHome.filtered]): a match keeps its
-//    project and mission visible.
+// the order of the person's debts, the rows, their pills and the counts are the server's
+// (`lib/mc-home.js` nowOf / pillOf, `lib/mc-efforts.js`). What is its own: the pill's label and colour,
+// what is folded, and the search (a client-side cut of the same answer, [McHome.filtered]).
 // #649 - what it draws is HELD ([McHold]): while a card is on screen no card leaves and nothing moves;
 // the latest answer shows on Refresh, a pull, the "N new" pill or coming back to Mission Control.
-// A card is the same card every Mission Control screen shows ([mcWaitCard]: answered in place, its
-// context a tap away), and a mission opens its page ([McEffortScreen]) like the Running home's effort.
+// A card is the same card every Mission Control screen shows ([mcWaitCard], here `roomy`), and a row
+// opens its work item's page, or its mission's ([McEffortScreen]) when it holds no item.
 // An authority without the home keeps the Running view - see [McFeed.home].
 
 import 'package:flutter/material.dart';
@@ -22,9 +23,25 @@ import '../../api/mc_models.dart';
 import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/format_utils.dart';
 import 'now_view.dart';
 import 'running_view.dart';
+
+/// #662 - what a Now row's pill says ([McNowRow.pill]); a stage is its readable name, a newer word as sent.
+String mcNowPillLabel(String pill) => switch (pill) {
+      'you' => 'Waits on you',
+      'stuck' => 'Stuck',
+      'working' => 'Working',
+      'waiting' => 'Waiting',
+      _ => kMcStageOrder.contains(pill) ? mcStageLabel(pill) : pill,
+    };
+
+/// #662 - a Now row's pill colour: on you amber, stuck red, waiting muted, anything moving the accent.
+Color mcNowPillColor(String pill) => switch (pill) {
+      'you' => AppColors.caution,
+      'stuck' => AppColors.error,
+      'waiting' => AppColors.onSurfaceVariant,
+      _ => AppColors.primary,
+    };
 
 class McHomeView extends StatefulWidget {
   const McHomeView({
@@ -54,10 +71,10 @@ class McHomeView extends StatefulWidget {
   final void Function(String lineId) onOpenLine;
   final void Function(McIdleItem item, String? projectId) onStartWork;
 
-  /// #593 - a new session in a mission (Start work, opened under the mission's live lead); null: no +.
+  /// #593 - a new session in a mission (Start work, opened under the mission's live lead); null: none.
   final void Function(McHomeMission mission)? onStartMission;
 
-  /// Sends a message to a live session of a mission; null: no Message button.
+  /// Sends a message to a live session of a mission; null: no Message.
   final void Function(McEffortSession session)? onMessage;
 
   /// #588 - runs the remedy of a mission's verdict (a stuck mission's one button); null: no button.
@@ -73,15 +90,10 @@ class McHomeView extends StatefulWidget {
 class McHomeViewState extends State<McHomeView> {
   final TextEditingController _search = TextEditingController();
   String _query = '';
+  bool _searchOpen = false;
 
-  /// What the person folded or opened; absent: the default ([_projectDefault], [_missionDefault]).
-  final Map<String, bool> _projectOpen = {};
-  final Map<String, bool> _missionOpen = {};
-  final Set<String> _closedOpen = {};
-
-  /// The card the Waiting bar is on.
-  String? _focus;
-  final Map<String, GlobalKey> _cardKeys = {};
+  /// Everything else (finished, waiting for test, not started, stranded, closed sessions): folded.
+  bool _restOpen = false;
 
   /// #649 - the home on screen, held while it shows a card.
   late final McHold<McHome> _hold =
@@ -95,40 +107,6 @@ class McHomeViewState extends State<McHomeView> {
 
   bool get _searching => _query.trim().isNotEmpty;
 
-  static bool _projectDefault(McHomeProject p) => p.missions.isNotEmpty || p.cards.isNotEmpty || p.todo.isNotEmpty;
-  static bool _missionDefault(McHomeMission m) => m.allCards.isNotEmpty;
-
-  bool _isProjectOpen(McHomeProject p) => _searching || (_projectOpen[p.id] ?? _projectDefault(p));
-  bool _isMissionOpen(McHomeMission m) => _searching || (_missionOpen[m.id] ?? _missionDefault(m));
-
-  /// The Waiting bar: opens what holds card [id] and scrolls the card into view.
-  void _goTo(McHome home, String id) {
-    for (final p in home.projects) {
-      if ([...p.cards, ...p.todo].any((c) => c.id == id)) _projectOpen[p.id] = true;
-      for (final m in p.missions) {
-        if (m.allCards.any((c) => c.id == id)) {
-          _projectOpen[p.id] = true;
-          _missionOpen[m.id] = true;
-        }
-      }
-    }
-    setState(() => _focus = id);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final ctx = _cardKeys[id]?.currentContext;
-      if (ctx != null && ctx.mounted) {
-        Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 250), alignment: 0.1);
-      }
-    });
-  }
-
-  void _step(McHome home, int by) {
-    final order = home.order;
-    if (order.isEmpty) return;
-    final at = _focus == null ? -1 : order.indexOf(_focus!);
-    final next = at < 0 ? (by > 0 ? 0 : order.length - 1) : (at + by) % order.length;
-    _goTo(home, order[next < 0 ? next + order.length : next]);
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -139,57 +117,50 @@ class McHomeViewState extends State<McHomeView> {
         final nowData = widget.feed.now;
         if (sent == null || nowData == null) return const Center(child: CircularProgressIndicator());
         final home = sent.filtered(_query);
-        final placed = <String>{};
-        // A card that is gone from the home on screen needs no key any more.
-        final known = sent.cardIds;
-        _cardKeys.removeWhere((id, _) => !known.contains(id));
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _searchBar(context),
-          _waitingBar(context, home),
-          Expanded(
-            child: Stack(children: [
-              Positioned.fill(child: RefreshIndicator(
+        final cards = _needsYou(context, home);
+        final todo = !_searching && nowData.todo.isNotEmpty;
+        return Stack(children: [
+          Positioned.fill(
+            child: RefreshIndicator(
               onRefresh: () => widget.feed.refresh(show: true),
               child: ListView(
                 key: const ValueKey('mc-home-list'),
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
                 children: [
-                  // One child holding everything: every card is built, so the Waiting bar can scroll to it.
                   Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 900),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        _header(context, sent),
+                        if (_searchOpen) _searchField(),
                         if (widget.feed.message != null) McStaleBanner(message: widget.feed.message!, at: widget.feed.receivedAt),
                         if (widget.feed.homeMessage != null)
                           McStaleBanner(message: widget.feed.homeMessage!, at: widget.feed.receivedAt),
-                        McMachineChips(machines: sent.machines),
                         if (!sent.complete) McIncompleteNote(silent: sent.silent),
                         const SizedBox(height: 8),
-                        // The person's own held to-dos; a session's to-dos sit under their mission.
-                        if (!_searching && nowData.todo.isNotEmpty) ...[
-                          McTodoSection(feed: widget.feed, todos: nowData.todo, onOpenSession: widget.onOpenSession, now: widget.now),
-                          const SizedBox(height: 12),
+                        if (cards.isNotEmpty || todo) ...[
+                          mcSectionTitle(context, 'Needs you', key: const ValueKey('mc-home-needs-title')),
+                          ...cards,
+                          // The person's own held to-dos.
+                          if (todo) ...[
+                            McTodoSection(feed: widget.feed, todos: nowData.todo, onOpenSession: widget.onOpenSession, now: widget.now),
+                            const SizedBox(height: 8),
+                          ],
+                          const SizedBox(height: 8),
                         ],
-                        if (home.projects.isEmpty)
-                          Padding(
-                            key: const ValueKey('mc-home-empty'),
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                            child: Text(
-                                _searching ? 'Nothing matches "${_query.trim()}".' : 'Nothing is running and nothing waits on you.',
-                                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.onSurfaceVariant)),
-                          ),
-                        for (final p in home.projects) _project(context, p, placed),
+                        ..._inProgress(context, sent, home),
+                        const SizedBox(height: 12),
+                        _rest(context, sent, home),
                       ]),
                     ),
                   ),
                 ],
               ),
-            )),
-              // Floats over the list: a pill in the flow would push every card down.
-              Positioned(top: 4, left: 0, right: 0, child: _latestPill(latest)),
-            ]),
+            ),
           ),
+          // Floats over the list: a pill in the flow would push every card down.
+          Positioned(top: 4, left: 0, right: 0, child: _latestPill(latest)),
         ]);
       },
     );
@@ -214,383 +185,291 @@ class McHomeViewState extends State<McHomeView> {
     );
   }
 
-  Widget _searchBar(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
-          child: TextField(
-            key: const ValueKey('mc-home-search'),
-            controller: _search,
-            onChanged: (v) => setState(() => _query = v),
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              isDense: true,
-              prefixIcon: const Icon(Icons.search),
-              hintText: 'Search missions, sessions, items, questions',
-              border: const OutlineInputBorder(),
-              suffixIcon: _query.isEmpty
-                  ? null
-                  : IconButton(
-                      key: const ValueKey('mc-home-search-clear'),
-                      tooltip: 'Clear the search',
-                      icon: const Icon(Icons.close),
-                      onPressed: () => setState(() {
-                        _search.clear();
-                        _query = '';
-                      }),
-                    ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _waitingBar(BuildContext context, McHome home) {
-    final n = home.order.length;
-    if (n == 0) return const SizedBox.shrink();
-    final at = _focus == null ? -1 : home.order.indexOf(_focus!);
+  /// "Now", what waits and runs in one line, and the search toggle. Counted on the home as sent: a
+  /// search cuts the lists, not the totals.
+  Widget _header(BuildContext context, McHome sent) {
     final theme = Theme.of(context);
+    final owed = sent.order.length;
+    final rows = sent.now?.rows.length ?? 0;
+    final stuck = sent.now?.counts.stuck ?? 0;
+    final parts = [
+      if (owed > 0) '$owed waiting on you',
+      if (rows > 0) '$rows in progress',
+      if (stuck > 0) '$stuck stuck',
+    ];
+    return Row(children: [
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Now', key: const ValueKey('mc-home-title'), style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+          Text(parts.isEmpty ? 'Nothing waits on you' : parts.join(' · '),
+              key: const ValueKey('mc-home-counts'),
+              style: theme.textTheme.bodyMedium?.copyWith(color: owed > 0 ? AppColors.caution : AppColors.onSurfaceVariant)),
+        ]),
+      ),
+      IconButton(
+        key: const ValueKey('mc-home-search-toggle'),
+        tooltip: _searchOpen ? 'Close the search' : 'Search',
+        icon: Icon(_searchOpen ? Icons.search_off : Icons.search),
+        onPressed: () => setState(() {
+          _searchOpen = !_searchOpen;
+          if (!_searchOpen) {
+            _search.clear();
+            _query = '';
+          }
+        }),
+      ),
+    ]);
+  }
+
+  Widget _searchField() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
-          child: Material(
-            key: const ValueKey('mc-home-waiting'),
-            color: AppColors.error.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(8),
-            child: Row(children: [
-              Expanded(
-                child: InkWell(
-                  key: const ValueKey('mc-home-waiting-first'),
-                  onTap: () => _goTo(home, home.order[at < 0 ? 0 : at]),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    child: Text(
-                      at < 0 ? 'Waiting on you ($n)' : 'Waiting on you (${at + 1} of $n)',
-                      key: const ValueKey('mc-home-waiting-label'),
-                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600, color: AppColors.error),
-                    ),
-                  ),
+      padding: const EdgeInsets.only(top: 8),
+      child: TextField(
+        key: const ValueKey('mc-home-search'),
+        controller: _search,
+        autofocus: true,
+        onChanged: (v) => setState(() => _query = v),
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          isDense: true,
+          prefixIcon: const Icon(Icons.search),
+          hintText: 'Search work items, sessions, questions',
+          border: const OutlineInputBorder(),
+          suffixIcon: _query.isEmpty
+              ? null
+              : IconButton(
+                  key: const ValueKey('mc-home-search-clear'),
+                  tooltip: 'Clear the search',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(() {
+                    _search.clear();
+                    _query = '';
+                  }),
                 ),
-              ),
-              IconButton(
-                key: const ValueKey('mc-home-waiting-prev'),
-                tooltip: 'The one before',
-                icon: const Icon(Icons.chevron_left),
-                onPressed: () => _step(home, -1),
-              ),
-              IconButton(
-                key: const ValueKey('mc-home-waiting-next'),
-                tooltip: 'The next one',
-                icon: const Icon(Icons.chevron_right),
-                onPressed: () => _step(home, 1),
-              ),
-            ]),
-          ),
         ),
       ),
     );
   }
 
-  /// A card, once: a card already placed is never drawn again (the server places each once; this keeps
-  /// it so whatever it sends). The focused one is outlined.
-  Widget? _card(BuildContext context, McCard c, Set<String> placed) {
-    if (!placed.add(c.id)) return null;
-    final key = _cardKeys.putIfAbsent(c.id, GlobalKey.new);
-    final focused = c.id == _focus;
+  /// Every card of the home, flat and each once: the owed ones in the server's order, then the rest
+  /// (possible asks, maybe-answered) in the order the home places them.
+  List<Widget> _needsYou(BuildContext context, McHome home) {
+    final all = home.allCards;
+    final byId = <String, McCard>{};
+    for (final c in all) {
+      byId.putIfAbsent(c.id, () => c);
+    }
+    final placed = <String>{};
+    return [
+      for (final c in [for (final id in home.order) ?byId[id], ...all])
+        if (placed.add(c.id)) _card(context, c),
+    ];
+  }
+
+  Widget _card(BuildContext context, McCard c) {
     // #661 - the place is the held answer's; what it draws follows the latest.
     final held = _hold.held(c);
     return Padding(
-      key: key,
-      padding: const EdgeInsets.only(bottom: 8),
-      // The key never changes with the focus: a changed key would rebuild the card and lose what the
-      // person is typing or the Undo of a pick. Only the outline changes.
-      child: DecoratedBox(
-        key: ValueKey('mc-home-cardbox-${c.id}'),
-        decoration: BoxDecoration(
-            border: Border.all(color: focused ? AppColors.primary : Colors.transparent, width: 2),
-            borderRadius: BorderRadius.circular(14)),
-        child: mcWaitCard(context, widget.feed, held.card,
-            onAnswer: widget.onAnswer,
-            onOpenSession: widget.onOpenSession,
-            now: widget.now,
-            slotKey: held.key,
-            state: held.state,
-            old: held.old,
-            held: true),
-      ),
+      key: ValueKey('mc-home-cardbox-${c.id}'),
+      padding: const EdgeInsets.only(bottom: 10),
+      child: mcWaitCard(context, widget.feed, held.card,
+          onAnswer: widget.onAnswer,
+          onOpenSession: widget.onOpenSession,
+          now: widget.now,
+          slotKey: held.key,
+          state: held.state,
+          old: held.old,
+          held: true,
+          roomy: true),
     );
   }
 
-  List<Widget> _cards(BuildContext context, Iterable<McCard> cards, Set<String> placed) =>
-      [for (final c in cards) ?_card(context, c, placed)];
+  /// The mission [id] of the home as sent (a search may have cut it from [McHome.filtered]'s).
+  static McHomeMission? _mission(McHome sent, String? id) {
+    if (id == null) return null;
+    for (final p in sent.projects) {
+      for (final m in p.missions) {
+        if (m.id == id) return m;
+      }
+    }
+    return null;
+  }
 
-  Widget _project(BuildContext context, McHomeProject p, Set<String> placed) {
+  List<Widget> _inProgress(BuildContext context, McHome sent, McHome home) {
+    final muted = Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.onSurfaceVariant);
+    final now = home.now;
+    final ids = <String>{};
+    final remedied = <String>{};
+    return [
+      mcSectionTitle(context, 'In progress', key: const ValueKey('mc-home-progress-title')),
+      if (now == null)
+        Text('This server is too old to list the work in progress; update it.', key: const ValueKey('mc-home-now-old'), style: muted)
+      else if (now.rows.isEmpty)
+        Text(_searching ? 'Nothing in progress matches "${_query.trim()}".' : 'Nothing is running.',
+            key: const ValueKey('mc-home-now-empty'), style: muted)
+      else
+        for (final r in now.rows) _row(context, sent, r, ids, remedied),
+    ];
+  }
+
+  /// One Now row; [ids] keeps each row's key unique, [remedied] shows a mission's remedy once.
+  Widget _row(BuildContext context, McHome sent, McNowRow r, Set<String> ids, Set<String> remedied) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    final open = _isProjectOpen(p);
-    final loose = _cards(context, [...p.cards, ...p.todo], placed);
-    final idle = p.notRunningCount;
-    return Padding(
-      key: ValueKey('mc-home-project-${p.id}'),
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        InkWell(
-          key: ValueKey('mc-home-project-toggle-${p.id}'),
-          onTap: _searching ? null : () => setState(() => _projectOpen[p.id] = !open),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Row(children: [
-              Icon(open ? Icons.expand_more : Icons.chevron_right, size: 20),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(p.name,
-                    key: ValueKey('mc-home-project-name-${p.id}'),
+    var id = r.key ?? 'mission:${r.mission?.id}';
+    if (!ids.add(id)) {
+      id = '$id@${r.mission?.id}';
+      ids.add(id);
+    }
+    final missionId = r.mission?.id;
+    final m = _mission(sent, missionId);
+    final s = r.session;
+    final where = [?s?.name, ?s?.server].join(' · ');
+    final color = mcNowPillColor(r.pill);
+    final VoidCallback? open = r.key != null
+        ? () => widget.onOpenSubject(r.key!)
+        : (missionId == null ? null : () => widget.onOpenEffort(missionId));
+    McEffortSession? live;
+    for (final x in m?.effort.sessions ?? const <McEffortSession>[]) {
+      if (x.id == s?.id && !x.closed) live = x;
+    }
+    final menu = <(String, String, VoidCallback)>[
+      if (s?.id != null) ('open', 'Open session', () => widget.onOpenSession(s!.id!)),
+      if (missionId != null) ('mission', 'Mission page', () => widget.onOpenEffort(missionId)),
+      if (live != null && widget.onMessage != null) ('message', 'Message', () => widget.onMessage!(live!)),
+      if (m != null && widget.onStartMission != null) ('start', 'New session in this mission', () => widget.onStartMission!(m)),
+    ];
+    // #588 - a stuck mission's top remedy, ONE button, under its first row.
+    final v = m?.effort.verdict;
+    final remedy = v != null && widget.onRemedy != null && v.isSuspect && v.topAction != null && remedied.add(m!.id);
+    return Column(key: ValueKey('mc-home-row-$id'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      InkWell(
+        key: ValueKey('mc-home-row-tap-$id'),
+        borderRadius: BorderRadius.circular(8),
+        onTap: open,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 2, right: 10),
+              child: Container(width: 9, height: 9, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+            ),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(r.heading,
+                    key: ValueKey('mc-home-row-title-$id'),
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+                    style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600)),
+                if (r.doing != null)
+                  Text(r.doing!, key: ValueKey('mc-home-row-doing-$id'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                if (where.isNotEmpty)
+                  Text(where, key: ValueKey('mc-home-row-where-$id'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: McTag(mcNowPillLabel(r.pill), key: ValueKey('mc-home-row-pill-$id'), color: color),
+            ),
+            if (menu.isNotEmpty)
+              PopupMenuButton<int>(
+                key: ValueKey('mc-home-row-menu-$id'),
+                tooltip: 'More',
+                icon: const Icon(Icons.more_vert, size: 20),
+                onSelected: (i) => menu[i].$3(),
+                itemBuilder: (_) => [
+                  for (var i = 0; i < menu.length; i++)
+                    PopupMenuItem(key: ValueKey('mc-home-row-${menu[i].$1}-$id'), value: i, child: Text(menu[i].$2)),
+                ],
+              )
+            else
+              const SizedBox(width: 40),
+          ]),
+        ),
+      ),
+      if (remedy)
+        Padding(
+          padding: const EdgeInsets.only(left: 21, bottom: 6),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Tooltip(
+              message: v.topAction!.consequence ?? v.topAction!.label,
+              child: FilledButton.tonal(
+                key: ValueKey('mc-home-mission-remedy-${m.id}'),
+                style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: () => widget.onRemedy!(v, v.topAction!),
+                child: Text(v.topAction!.label),
               ),
-              const SizedBox(width: 8),
-              if (p.owed > 0) ...[
-                McTag('Needs you (${p.owed})', key: ValueKey('mc-home-project-owed-${p.id}'), color: AppColors.error),
-                const SizedBox(width: 6),
-              ],
-              Text(
-                  [
-                    if (p.running > 0) '${p.running} running',
-                    if (idle > 0) '$idle not running',
-                  ].join(' · '),
-                  style: muted),
-            ]),
+            ),
           ),
         ),
-        if (open) ...[
-          if (loose.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.only(left: 4, top: 2, bottom: 6),
-              child: Text('Also waiting on you: no running mission carries these',
-                  key: ValueKey('mc-home-loose-${p.id}'), style: muted),
-            ),
-            ...loose,
-          ],
-          for (final m in p.missions) _mission(context, m, placed),
-          if (p.notRunning.isNotEmpty)
-            McNotRunning(
-              key: ValueKey('mc-home-idle-${p.id}'),
-              groups: p.notRunning,
-              // A search that kept work nobody runs shows it, never a folded count.
-              forceOpen: _searching,
-              onOpenLine: widget.onOpenLine,
-              onStartWork: widget.onStartWork,
-              now: widget.now,
-            ),
-        ],
-      ]),
-    );
+    ]);
   }
 
-  Widget _mission(BuildContext context, McHomeMission m, Set<String> placed) {
+  /// Everything else, folded into one line; opened: the machines, the work nobody runs (per project, with
+  /// Start work) and the closed sessions. A search shows it open (a match there is not hidden).
+  Widget _rest(BuildContext context, McHome sent, McHome home) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    final e = m.effort;
-    final color = mcEffortColor(e.state);
-    final open = _isMissionOpen(m);
-    final live = e.liveSessions;
-    final closed = [for (final s in e.sessions) if (s.closed) s];
-    final last = e.lastActivity;
-    final where = [
-      if (e.machines.isNotEmpty) e.machines.join(' · '),
-      '${live.length} ${live.length == 1 ? 'session' : 'sessions'}',
-      if (last != null) relativeTime(last.millisecondsSinceEpoch, now: widget.now),
-    ].join(' · ');
-    final v = e.verdict;
-    return Padding(
-      key: ValueKey('mc-home-mission-${m.id}'),
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Card(
-        margin: EdgeInsets.zero,
-        clipBehavior: Clip.antiAlias,
-        child: Container(
-          decoration: BoxDecoration(border: Border(left: BorderSide(color: color, width: 4))),
-          padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            InkWell(
-              key: ValueKey('mc-home-mission-toggle-${m.id}'),
-              onTap: _searching ? null : () => setState(() => _missionOpen[m.id] = !open),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18),
-                  ),
-                  const SizedBox(width: 4),
-                  McTag(mcEffortStateLabel(e.state), key: ValueKey('mc-home-mission-state-${m.id}'), color: color),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(e.name,
-                        key: ValueKey('mc-home-mission-name-${m.id}'),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-                  ),
-                  if (m.owed > 0) ...[
-                    const SizedBox(width: 6),
-                    McTag('Needs you (${m.owed})', key: ValueKey('mc-home-mission-owed-${m.id}'), color: AppColors.error),
-                  ],
-                  if (widget.onStartMission != null)
-                    IconButton(
-                      key: ValueKey('mc-home-mission-start-${m.id}'),
-                      tooltip: 'New session in this mission',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.add, size: 18),
-                      onPressed: () => widget.onStartMission!(m),
-                    ),
-                  IconButton(
-                    key: ValueKey('mc-home-mission-open-${m.id}'),
-                    tooltip: 'Open its page',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.open_in_new, size: 18),
-                    onPressed: () => widget.onOpenEffort(m.id),
-                  ),
-                ]),
-                Padding(
-                  padding: const EdgeInsets.only(left: 22, right: 8),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(where, key: ValueKey('mc-home-mission-where-${m.id}'), style: muted),
-                    if (e.doing != null)
-                      Text(e.doing!,
-                          key: ValueKey('mc-home-mission-doing-${m.id}'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium),
-                    if (v != null)
-                      Text(v.line,
-                          key: ValueKey('mc-home-mission-verdict-${m.id}'),
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                              color: v.isSuspect ? AppColors.caution : (v.isLegit ? AppColors.onSurfaceVariant : AppColors.onSurfaceDisabled),
-                              fontWeight: v.isSuspect ? FontWeight.w600 : null)),
-                    // #588 - a stuck mission shows the top remedy the server offered as ONE button; the rest
-                    // (and the why) are on its page.
-                    if (v != null && widget.onRemedy != null && v.isSuspect && v.topAction != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Tooltip(
-                          message: v.topAction!.consequence ?? v.topAction!.label,
-                          child: FilledButton.tonal(
-                            key: ValueKey('mc-home-mission-remedy-${m.id}'),
-                            style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                            onPressed: () => widget.onRemedy!(v, v.topAction!),
-                            child: Text(v.topAction!.label),
-                          ),
-                        ),
-                      ),
-                  ]),
+    final r = sent.now?.rest;
+    final parts = [
+      if (r != null && r.finished > 0) '${r.finished} finished',
+      if (r != null && r.waitsTest > 0) '${r.waitsTest} wait for test',
+      if (r != null && r.notStarted > 0) '${r.notStarted} not started',
+      if (r != null && r.stranded > 0) '${r.stranded} stranded',
+      if (r != null && r.closedSessions > 0) '${r.closedSessions} closed sessions',
+    ];
+    final open = _restOpen || _searching;
+    final closed = [
+      for (final p in home.projects)
+        for (final m in p.missions)
+          for (final s in m.effort.sessions)
+            if (s.closed) s,
+    ];
+    return Column(key: const ValueKey('mc-home-rest'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(
+          child: Text(parts.isEmpty ? 'Everything else' : parts.join(' · '),
+              key: const ValueKey('mc-home-rest-line'), maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
+        ),
+        TextButton(
+          key: const ValueKey('mc-home-rest-toggle'),
+          onPressed: _searching ? null : () => setState(() => _restOpen = !_restOpen),
+          child: Text(open ? 'Hide' : 'Show'),
+        ),
+      ]),
+      if (open) ...[
+        McMachineChips(machines: sent.machines),
+        const SizedBox(height: 8),
+        for (final p in home.projects)
+          if (p.notRunning.isNotEmpty)
+            Padding(
+              key: ValueKey('mc-home-project-${p.id}'),
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text(p.name, key: ValueKey('mc-home-project-name-${p.id}'), style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                McNotRunning(
+                  key: ValueKey('mc-home-idle-${p.id}'),
+                  groups: p.notRunning,
+                  forceOpen: _searching,
+                  onOpenLine: widget.onOpenLine,
+                  onStartWork: widget.onStartWork,
+                  now: widget.now,
                 ),
               ]),
             ),
-            if (open)
-              Padding(
-                padding: const EdgeInsets.only(left: 8, top: 8, right: 8),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  ..._cards(context, [...m.cards, ...m.todo], placed),
-                  for (final i in m.items) ...[
-                    _item(context, i),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 14),
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch, children: _cards(context, [...i.cards, ...i.todo], placed)),
-                    ),
-                  ],
-                  for (final s in live) _session(context, s),
-                  if (closed.isNotEmpty) ...[
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        key: ValueKey('mc-home-closed-toggle-${m.id}'),
-                        onPressed: () => setState(() => _closedOpen.contains(m.id) ? _closedOpen.remove(m.id) : _closedOpen.add(m.id)),
-                        icon: Icon(_closedOpen.contains(m.id) ? Icons.expand_less : Icons.expand_more, size: 18),
-                        label: Text('Closed sessions (${closed.length})'),
-                      ),
-                    ),
-                    if (_closedOpen.contains(m.id)) for (final s in closed) _session(context, s),
-                  ],
-                ]),
-              ),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  Widget _item(BuildContext context, McHomeItem hi) {
-    final i = hi.item;
-    final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    final line = [?i.stateLabel, if (i.waitsOn != null) 'waits on ${i.waitsOn}'].join(' · ');
-    return InkWell(
-      key: ValueKey('mc-home-item-${i.key}'),
-      onTap: () => widget.onOpenSubject(i.key),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(children: [
-          const Icon(Icons.assignment_outlined, size: 16, color: AppColors.onSurfaceVariant),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${i.refLabel}${i.title == null ? '' : '  ${i.title}'}', maxLines: 2, overflow: TextOverflow.ellipsis),
-              if (line.isNotEmpty) Text(line, style: muted),
-            ]),
-          ),
-          const Icon(Icons.chevron_right, size: 18, color: AppColors.onSurfaceVariant),
-        ]),
-      ),
-    );
-  }
-
-  Widget _session(BuildContext context, McEffortSession s) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    final w = s.wait;
-    final line = [
-      ?s.server,
-      if (s.closed) 'closed' else ?s.status,
-      if (w != null) 'waits on ${w.on}${w.what == null || w.what!.isEmpty ? '' : ': ${w.what}'}',
-    ].join(' · ');
-    return Padding(
-      key: ValueKey('mc-home-session-${s.id}'),
-      padding: EdgeInsets.only(left: 12.0 * s.depth.clamp(0, 4), bottom: 2),
-      child: Row(children: [
-        Icon(Icons.terminal, size: 16, color: s.closed ? AppColors.onSurfaceDisabled : AppColors.onSurfaceVariant),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(s.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium?.copyWith(color: s.closed ? AppColors.onSurfaceVariant : null)),
-            if (line.isNotEmpty) Text(line, maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
-          ]),
-        ),
-        // A closed session has nothing to open or tell.
-        if (!s.closed) ...[
-          TextButton(
-            key: ValueKey('mc-home-session-open-${s.id}'),
-            onPressed: () => widget.onOpenSession(s.id),
-            child: const Text('Open'),
-          ),
-          if (widget.onMessage != null)
-            TextButton(
-              key: ValueKey('mc-home-session-message-${s.id}'),
-              onPressed: () => widget.onMessage!(s),
-              child: const Text('Message'),
+        if (closed.isNotEmpty) ...[
+          Text('Closed sessions', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+          for (final s in closed)
+            Padding(
+              key: ValueKey('mc-home-closed-${s.id}'),
+              padding: const EdgeInsets.only(top: 2),
+              child: Text([s.label, ?s.server].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
             ),
         ],
-      ]),
-    );
+      ],
+    ]);
   }
 }
 
