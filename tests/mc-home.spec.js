@@ -31,16 +31,23 @@ function row(server, { id = uid('live'), name = 'session', status = 'idle', cwd 
     spawn: { parentId, replaces: [], createdAt },
   };
 }
+/** A closed session's record as the closed list serves it (the shape mc-efforts.spec.js uses). */
+const closedRec = (server, { id = uid('gone'), name = 'done session', items = [], at = NOW - 30 * MIN, parentId = null } = {}) => ({
+  server, serverUrl: null, origin: null,
+  rec: { id, name, at, cwd: 'C:\\dev\\widgets', headline: null,
+    items: items.map((it) => ({ title: '', state: 'done', note: '', stage: null, source: 'agent', url: null, key: it.ref, ...it })),
+    ...(parentId ? { spawn: { parentId, replaces: [], createdAt: at - 60 * MIN } } : {}) },
+});
 const YOU = (what, extra = {}) => ({ on: 'you', what, at: NOW - 20 * MIN, ...extra });
 const item = (k) => ({ ref: `acme/widgets#${k}` });
 
 /** The whole pipeline the route runs: view -> Now's cards -> efforts -> home. */
-function home(rows, { projects = PROJECTS } = {}) {
-  const nodes = M.sessionNodes({ rows, closed: [], now: NOW });
+function home(rows, { projects = PROJECTS, closed = [], supervisor = null } = {}) {
+  const nodes = M.sessionNodes({ rows, closed, now: NOW });
   const v = M.buildView({ nodes, projects, now: NOW, platform: 'win32' });
   const now = needs.buildNow({ nodes, view: v, now: NOW });
   const efforts = E.buildEfforts({ nodes, subjects: v.subjects, cards: now.answerNow, actions: now.actions,
-    servers: [{ name: 'alpha', ok: true }], now: NOW });
+    servers: [{ name: 'alpha', ok: true }], supervisor, now: NOW });
   const projectsOut = pj.projectsView({ projects, sessions: [], subjects: v.subjects, waits: v.waits }, { platform: 'win32' });
   return { now, v, out: H.buildHome({ efforts, cards: now.answerNow, actions: now.actions, projects: projectsOut, sessionProjects: v.sessionProjects }) };
 }
@@ -237,13 +244,43 @@ test.describe('#662 now: one row per work item a live session holds', () => {
     expect(home([a]).out.now.rows[0].doing).toBe('waiting for CI');
   });
 
-  test('the newest live report holds the item; an item only a closed session reported is no row', () => {
+  test('the newest live report holds the item', () => {
     const lead = row('alpha', { name: 'lead', items: [{ ref: 'acme/widgets#4', note: 'old words' }] });
     const kid = row('alpha', { name: 'kid', parentId: lead.id, items: [{ ref: 'acme/widgets#4', note: 'new words' }] });
     kid.brief.reportAt = NOW - MIN;
     const r = home([lead, kid]).out.now.rows;
     expect(r).toHaveLength(1);
     expect(r[0]).toMatchObject({ doing: 'new words', session: { name: 'kid' } });
+  });
+
+  test('a closed session never holds an item, however new its report: the live one does', () => {
+    const lead = row('alpha', { name: 'lead', items: [{ ref: 'acme/widgets#4', note: 'live words' }] });
+    const gone = closedRec('alpha', { name: 'gone kid', parentId: lead.id, at: NOW - MIN, items: [{ ref: 'acme/widgets#4', note: 'closed words' }] });
+    const r = home([lead], { closed: [gone] }).out.now.rows;
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ doing: 'live words', session: { name: 'lead' } });
+  });
+
+  test('an item only a closed child held is no row: it folds with the work nobody runs, counted by its class', () => {
+    const lead = row('alpha', { name: 'lead', status: 'working' });
+    const gone = closedRec('alpha', { name: 'finished kid', parentId: lead.id, items: [{ ref: 'acme/widgets#4', stage: 'tested' }] });
+    const { out } = home([lead], { closed: [gone] });
+    expect(out.now.rows.map((r) => r.ref)).toEqual([null]);
+    expect(out.now.rest).toMatchObject({ finished: 1, closedSessions: 1 });
+    const folded = out.projects.flatMap((p) => p.notRunning.flatMap((g) => g.items.map((i) => [i.ref, i.cls])));
+    expect(folded).toEqual([['acme/widgets#4', 'finished']]);
+  });
+
+  test('stuck reaches the pill and the count from the holder\'s verdict, for an item row and a mission\'s own row', () => {
+    const sup = { enabled: true, sessions: [], cases: [] };
+    const held = row('alpha', { name: 'held', items: [{ ref: 'acme/widgets#11', stage: 'fixing' }] });
+    held.checkIn = { state: 'stuck', sentAt: NOW - 10 * MIN };
+    const bare = row('alpha', { name: 'bare' });
+    bare.checkIn = { state: 'lost', sentAt: NOW - 10 * MIN };
+    const { out } = home([held, bare], { supervisor: sup });
+    expect(out.now.rows.find((r) => r.ref === 'acme/widgets#11')).toMatchObject({ pill: 'stuck', session: { stuck: true } });
+    expect(out.now.rows.find((r) => r.ref === null)).toMatchObject({ pill: 'stuck', session: { stuck: true } });
+    expect(out.now.counts.stuck).toBe(2);
   });
 
   test('a live mission that holds no item is one row of its own, with its mission\'s name and doing', () => {

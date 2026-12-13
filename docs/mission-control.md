@@ -817,7 +817,10 @@ Row = { key|null, ref, title, doing, stage, station, session: { id, name, server
   stage (`triage`..`tested`); with no stage, `working` or `waiting` by the holder's status. The companion maps a
   pill to a label and colour only, and shows an unknown pill as sent.
 - `counts.owed` is `order.length`; `rest` counts the not-running items by class (`idle`) and the closed sessions of
-  the live missions. Tests: `tests/mc-home.spec.js` "#662 now".
+  the live missions. An item of a running mission that only its CLOSED sessions held (a child that finished and
+  closed) is no row: it joins its project's `notRunning` by its line and class (`idleClassOf`), so it is counted
+  and listed with the rest, never lost; an item a live session holds anywhere is never folded. The 60-item cap per
+  mission keeps the live items first. Tests: `tests/mc-home.spec.js` "#662 now".
 
 ## Sessions home (#603) - `lib/mc-sessions-home.js`, `GET /api/mc/sessions`
 

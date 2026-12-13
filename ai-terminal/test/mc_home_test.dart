@@ -408,7 +408,8 @@ void main() {
           }
         }
       }
-      h['now'] = {...(h['now'] as Map<String, dynamic>), 'rows': <Object>[]};
+      final now = h['now'] as Map<String, dynamic>;
+      h['now'] = {...now, 'rows': <Object>[], 'counts': {...(now['counts'] as Map<String, dynamic>), 'owed': 0, 'rows': 0}};
       server.homeBody = h;
       await pump(tester);
       expect(find.descendant(of: _k('mc-home-counts'), matching: find.text('Nothing waits on you'), matchRoot: true), findsOneWidget);
@@ -684,6 +685,26 @@ void main() {
       await tester.pump();
       expect(sent, [('alpha|s-1|you:pick', 'Do both')]);
       await tester.pumpAndSettle(const Duration(seconds: 30));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a roomy card whose options arrive on a later poll opens then', (tester) async {
+      await _size(tester, const Size(900, 1400));
+      Widget app(McCard card) => MaterialApp(
+            theme: AppTheme.dark,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: McAnswerCard(card: card, roomy: true, onAnswer: () {}, onOpenSession: () {}, onLater: (_) {}, onTodo: () {}),
+              ),
+            ),
+          );
+      final bare = McCard.fromJson({..._card(0)}..remove('decision'))!;
+      await tester.pumpWidget(app(bare));
+      await tester.pump();
+      expect(_k('mc-card-opt-0'), findsNothing, reason: 'nothing to open yet');
+      await tester.pumpWidget(app(McCard.fromJson(_card(0))!));
+      await tester.pump();
+      expect(_k('mc-card-opt-0'), findsOneWidget, reason: 'its options came: it opens without a tap');
       await tester.pumpWidget(const SizedBox());
     });
 

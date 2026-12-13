@@ -716,15 +716,19 @@ class _McAnswerCardState extends State<McAnswerCard> {
 
   /// #662 - a roomy card starts open: its options and reply box show without a tap. Done here, not in
   /// [initState]: whether it opens and the question it reads come from the scope above (a lookup that
-  /// needs the context). Once, so a fold the person makes later is never undone.
+  /// needs the context). Once, so a fold the person makes later is never undone - and only once it CAN
+  /// open: a card whose options arrive on a later poll opens then ([didUpdateWidget]).
   bool _roomyOpened = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!widget.roomy || _roomyOpened) return;
+    _openRoomyOnce();
+  }
+
+  void _openRoomyOnce() {
+    if (!widget.roomy || _roomyOpened || _gone || !_expandable) return;
     _roomyOpened = true;
-    if (_gone || !_expandable) return;
     _open = true;
     final port = _port;
     _pending = port?.pendingQuestion(widget.card).then<(PendingQuestion?, Object?)>((q) => (q, null), onError: (Object e) => (null, e));
@@ -733,6 +737,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
   @override
   void didUpdateWidget(McAnswerCard old) {
     super.didUpdateWidget(old);
+    _openRoomyOnce();
     final s = widget.sent;
     if (s == null || s.seq == _sentSeen) return;
     _sentSeen = s.seq;

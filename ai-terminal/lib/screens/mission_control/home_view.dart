@@ -189,7 +189,7 @@ class McHomeViewState extends State<McHomeView> {
   /// search cuts the lists, not the totals.
   Widget _header(BuildContext context, McHome sent) {
     final theme = Theme.of(context);
-    final owed = sent.order.length;
+    final owed = sent.now?.counts.owed ?? sent.order.length;
     final rows = sent.now?.rows.length ?? 0;
     final stuck = sent.now?.counts.stuck ?? 0;
     final parts = [
