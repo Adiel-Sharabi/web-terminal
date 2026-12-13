@@ -79,7 +79,7 @@ test.describe('#466 wait.target', () => {
     expect(r.report.wait).toEqual({ on: 'external', what: 'CI on the PR', target: wait.target, checkBy: 45 });
     const e = B.applyReport(B.emptyEntry(), r.report, T0);
     const brief = B.buildBrief(e, { reporting: true });
-    expect(brief.wait).toEqual({ ...r.report.wait, at: T0 });
+    expect(brief.wait).toEqual({ ...r.report.wait, at: T0, since: T0 });
     expect(WT.dueAt(brief.wait)).toBe(T0 + 45 * MIN);
     // A wait-only report keeps the items AND carries the target.
     const p = B.validateReport({ wait: { on: 'self', what: 'x', target: { kind: 'lead' } } }, e);

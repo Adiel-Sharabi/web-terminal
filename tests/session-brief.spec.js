@@ -433,7 +433,7 @@ test.describe('wait and hidden (#313, #314)', () => {
     expect(e.reported.headline).toBe('hl');
     expect(e.reported.at).toBe(T1);
     expect(e.promptsSinceReport).toBe(1);
-    expect(B.buildBrief(e, { reporting: true }).wait).toEqual({ on: 'external', what: 'licence from vendor', at: T1 + 2 });
+    expect(B.buildBrief(e, { reporting: true }).wait).toEqual({ on: 'external', what: 'licence from vendor', at: T1 + 2, since: T1 + 2 });
   });
 
   test('a wait alone is refused until the session has reported its work', () => {
