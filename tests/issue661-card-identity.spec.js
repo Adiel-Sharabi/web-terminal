@@ -2,10 +2,11 @@
 // #661 - a Mission Control card's identity is the QUESTION, not the time of the report that carried
 // it. A session re-reports every turn; before this, each report renamed the card, so an answer typed
 // on it was refused ("no longer asks that") and a "later" made for it came back.
-const { test, expect } = require('@playwright/test');
+const { test, expect, request: pwRequest } = require('@playwright/test');
 const B = require('../lib/session-brief');
 const { needsYouCard, answeredElsewhere } = require('../lib/mc-subjects');
 const { promptRefusal } = require('../lib/safe-prompt');
+const { BASE, authCtx, readHookToken } = require('./test-helpers');
 
 const T1 = 1_800_000_000_000;
 const MIN = 60_000;
@@ -78,5 +79,63 @@ test.describe('the card', () => {
     expect(answeredElsewhere(cardOf(e.reported.wait), node, { tree, nodes: [node, child] })).toBeNull();
     child.promptAt = T1 + 11 * MIN;
     expect(answeredElsewhere(cardOf(e.reported.wait), node, { tree, nodes: [node, child] })).not.toBeNull();
+  });
+});
+
+test.describe('#661 on the real server: a card held since before a re-report can still be answered', () => {
+  test.setTimeout(90000);
+
+  async function reportTo(id, wait) {
+    const c = await pwRequest.newContext({ baseURL: BASE });
+    const r = await c.post(`/api/session/${id}/report`, { data: { headline: 'h', wait }, headers: { 'X-WT-Hook-Token': readHookToken() } });
+    expect(r.status()).toBe(200);
+    await c.dispose();
+  }
+  /** The card of session [id] in a view built after [since] (the view is cached 3 s) once [pred] holds. */
+  async function cardNow(ctx, id, since, pred = () => true) {
+    let card = null;
+    for (let i = 0; i < 40; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 300));
+      const r = await ctx.get('/api/mc/now');
+      expect(r.status()).toBe(200);
+      const body = await r.json();
+      card = body.answerNow.find((c) => c.sessionId === id) || null;
+      if (body.generatedAt > since && card && pred(card)) return card;
+    }
+    return card;
+  }
+  const contextStatus = async (ctx, cardId) => (await ctx.get(`/api/mc/questions/${encodeURIComponent(cardId)}/context`)).status();
+  const answer = async (ctx, id, expectWaitAt) => (await ctx.post(`/api/sessions/${id}/prompt`, { data: { text: 'blue', expectWaitAt } })).json();
+
+  test('same id, context readable, its wait still names it; a new question is a new card', async () => {
+    const ctx = await authCtx();
+    const made = await ctx.post('/api/sessions', { data: { name: `mc-661-${Date.now()}`, autoCommand: '', probe: true } });
+    expect(made.status()).toBe(200);
+    const id = (await made.json()).id;
+    try {
+      await reportTo(id, { on: 'you', what: 'pick a colour' });
+      const held = await cardNow(ctx, id, 0);
+      expect(held).not.toBeNull();
+      await new Promise((r) => setTimeout(r, 50));
+      const repeated = Date.now();
+      await reportTo(id, { on: 'you', what: 'pick a colour' }); // the next turn says it again
+      const again = await cardNow(ctx, id, repeated);
+      expect(again.id).toBe(held.id);
+      expect(again.askedAt).toBe(held.askedAt);
+      expect(await contextStatus(ctx, held.id)).toBe(200);
+      // A plain shell refuses the message itself (no-agent): the point is that the wait the held
+      // card names passed the `stale` gate, which a name of no wait does not.
+      expect((await answer(ctx, id, held.askedAt)).refused).toBe('no-agent');
+      expect((await answer(ctx, id, held.askedAt - 1)).refused).toBe('stale');
+
+      await reportTo(id, { on: 'you', what: 'pick a shape' });
+      const next = await cardNow(ctx, id, 0, (c) => c.what === 'pick a shape');
+      expect(next.id).not.toBe(held.id);
+      expect(await contextStatus(ctx, held.id)).toBe(404);
+      expect((await answer(ctx, id, held.askedAt)).refused).toBe('stale');
+    } finally {
+      await ctx.delete(`/api/sessions/${id}`).catch(() => {});
+      await ctx.dispose();
+    }
   });
 });
