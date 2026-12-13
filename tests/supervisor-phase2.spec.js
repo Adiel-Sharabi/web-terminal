@@ -314,9 +314,10 @@ test.describe('#467 R4 the owner ladder', () => {
 test.describe('#664 a re-reported wait keeps its place on the owner ladder', () => {
   const cfg = SV.supervisorConfig({ remindEveryMin: 120 });
   const report = (entry, what, at) => B.applyReport(entry, { items: [], headline: null, wait: { on: 'you', what } }, at);
-  const graphOf = (entry) => SV.buildGraph([{ name: 'Home', ok: true, sessions: [
-    { id: ID(1), name: 's1', status: 'idle', brief: { wait: entry.reported.wait }, reason: { kind: 'you', text: '', source: 'reported' } }] }], T0);
-  const step = (entry, ladder, now) => SV.ownerPlan({ graph: graphOf(entry), ladder, quiet: false, now, cfg });
+  const YOU = { kind: 'you', text: '', source: 'reported' };
+  const graphOf = (entry, reason) => SV.buildGraph([{ name: 'Home', ok: true, sessions: [
+    { id: ID(1), name: 's1', status: 'idle', brief: { wait: entry.reported.wait }, reason }] }], T0);
+  const step = (entry, ladder, now, reason = YOU) => SV.ownerPlan({ graph: graphOf(entry, reason), ladder, quiet: false, now, cfg });
 
   test('the same wait reported again pushes once, and is reminded on time; a new one pushes at once', () => {
     const first = report(null, 'pick a layer', T0);
@@ -328,6 +329,9 @@ test.describe('#664 a re-reported wait keeps its place on the owner ladder', () 
     const s2 = step(again, s1.ladder, T0 + 11 * MIN);
     expect(s2.pushes).toEqual([]);
     expect(Object.keys(s2.ladder)).toEqual(Object.keys(s1.ladder));
+    // Out of sight (the session reads working for a moment) with the re-reported wait: kept too.
+    const away = step(again, s2.ladder, T0 + 12 * MIN, { kind: 'working', text: '', source: 'status' });
+    expect(step(again, away.ladder, T0 + 13 * MIN).pushes).toEqual([]);
     expect(step(again, s2.ladder, T0 + 120 * MIN).pushes.map((p) => p.n)).toEqual([2]);
     const other = report(again, 'approve the plan', T0 + 20 * MIN);
     expect(step(other, s2.ladder, T0 + 20 * MIN).pushes.map((p) => p.n)).toEqual([1]);

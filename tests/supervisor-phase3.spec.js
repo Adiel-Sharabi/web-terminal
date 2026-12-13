@@ -295,6 +295,18 @@ test.describe('#468 escalations and cards reach the owner', () => {
     expect(cases.autonomyRecord(cfg, f.cards).owner).toMatchObject({ approved: 1, dismissed: 0 });
   });
 
+  test('#664 an answer for the owner ends the wait of an R4 case, and nothing else does', () => {
+    const r4 = { rule: 'R4', sessionId: id(1), waitAt: T0, resolvedAt: null };
+    const all = { a: r4, b: { rule: 'R3', sessionId: id(1), waitAt: T0 + 1, resolvedAt: null } };
+    const ends = { expectWaitAt: T0, clearWait: true };
+    expect(cases.answerEndsWait(all, 'answer', id(1), r4)).toEqual(ends);
+    expect(cases.answerEndsWait(all, 'answer', id(1))).toEqual(ends);                       // no --case: the open R4
+    expect(cases.answerEndsWait({ a: { ...r4, resolvedAt: T0 } }, 'answer', id(1))).toEqual({});
+    expect(cases.answerEndsWait(all, 'coach', id(1), r4)).toEqual({});                      // steering answers nothing
+    expect(cases.answerEndsWait(all, 'answer', id(1), all.b)).toEqual({});                  // not a wait on the owner
+    expect(cases.answerEndsWait(all, 'answer', id(2), r4)).toEqual({});                     // another session's case
+  });
+
   test('taken is the first action on a case; an R4 the rules escalated is not pushed twice', () => {
     const open = (cid, rule) => ({ event: 'open', at: 1, case: { id: cid, key: `${rule}|${cid}`, rule, sessionId: id(1), server: 'alpha', line: 'L', openedAt: 1 } });
     const f = cases.foldCases([open('a1a1a1a1', 'R4'), open('b2b2b2b2', 'R4'), open('c3c3c3c3', 'R3'),

@@ -248,5 +248,10 @@ test.describe.serial('#468 the dispatcher takes the cases the rules cannot settl
     expect(c.rule).toBe('R4');
     expect(c.line).toContain('server or client?');
     await until(async () => (await drain()).some((m) => m.data.kind === 'owner-wait' && m.data.sessionId === W3), 'the owner push');
+    // #664 - answered for the owner: the wait ends with it, so the same words later are a new one.
+    await sleep(1500); // the typing quiet period
+    const r = await a.post('/api/supervisor/act', { data: { verb: 'answer', session: W3, text: 'take the server side', undo: 'tell it to take the client side', case: c.id } });
+    expect(r.status(), await r.text()).toBe(200);
+    await until(async () => !(await rows()).find((s) => s.id === W3).brief.wait, 'the answered wait cleared');
   });
 });
