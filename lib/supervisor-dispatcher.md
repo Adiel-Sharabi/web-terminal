@@ -31,7 +31,8 @@ A prompt `[web-terminal supervisor] Case <id> (<rule>): ...` hands you one case.
 1. **Handle it.** The answer follows from the owner's written rules (CLAUDE.md files, the
    engineering standards, the tracker item, `notes.md`): give it, and say the source.
 2. **It can be undone:** answer with your best judgement:
-   `node "{{CLI}}" answer <session> "<answer>" --undo "<how to reverse it>"`.
+   `node "{{CLI}}" answer <session> "<answer>" --undo "<how to reverse it>" --case <id>`.
+   With `--case`, the answer also ends the wait that case was opened on.
 3. **The question can be avoided:** point the session at a path that does not need it
    (finish the other items, build the part that holds under either answer).
 4. **Important, or cannot be undone:** `ask-owner`, and tell the session to park cleanly.

@@ -203,6 +203,41 @@ test.describe.serial('#498 supervisor cards explain themselves, offer more, and 
     expect(r.status(), await r.text()).toBe(200);
     await until(async () => (await screen(Y)).includes(`${TAG} call the flag fast-path`), 'the owner\'s text typed');
     expect((await caseOf(c.id)).resolution).toMatchObject({ how: 'the owner wrote to the session' });
+    // #664 - the owner answered: the wait ends, so the same words later are a new one.
+    await until(async () => !(await waitOf(Y)), 'the answered wait cleared');
+  });
+
+  const waitOf = async (id) => (await rows()).find((s) => s.id === id).brief.wait;
+  /** A session waiting on the owner, its R4 case, and the card proposed with the question. */
+  const askedWith = async (label, what, proposal) => {
+    const Y = await turnWith(label, { on: 'you', what });
+    const c = await until(async () => (await state()).cases?.find((x) => x.sessionId === Y && x.rule === 'R4' && !x.resolvedAt), 'the R4 case');
+    const r = await caseAct(c.id, { action: 'ask-owner', question: `${what}?`, propose: { session: Y, text: proposal } });
+    expect(r.status(), await r.text()).toBe(200);
+    return { Y, c, cid: (await r.json()).card };
+  };
+
+  test('#664 approving a card ends the wait its case was opened on', async () => {
+    const { Y, cid } = await askedWith('w664a', 'pick a host', 'use the local host');
+    await sleep(1500);
+    const r = await decide(cid, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(200);
+    await until(async () => (await screen(Y)).includes(`${TAG} use the local host`), 'the approved text typed');
+    await until(async () => !(await waitOf(Y)), 'the answered wait cleared');
+  });
+
+  test('#664 a card whose question was replaced: Approve is refused, the owner\'s own words are still typed, the new wait stays', async () => {
+    const { Y, c, cid } = await askedWith('w664b', 'pick a layer', 'use the server layer');
+    await report(Y, { on: 'you', what: 'approve the plan' });
+    await until(async () => (await caseOf(c.id)).resolvedAt, 'the old case retired');
+    await sleep(1500);
+    const no = await decide(cid, { decision: 'approve' });
+    expect(no.status()).toBe(409);
+    expect(await no.json()).toMatchObject({ delivered: false, refused: 'stale' });
+    const r = await decide(cid, { decision: 'send', text: 'the client layer after all' });
+    expect(r.status(), await r.text()).toBe(200);
+    await until(async () => (await screen(Y)).includes(`${TAG} the client layer after all`), 'the owner\'s words typed');
+    expect(await waitOf(Y)).toMatchObject({ on: 'you', what: 'approve the plan' });
   });
 
   // The gate review: Tell on a card the dispatcher proposed with its question left that question
