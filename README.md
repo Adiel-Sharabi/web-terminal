@@ -79,6 +79,11 @@ and a one-click recap answering *"where was I in this one?"*
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
 that filters out the parts nobody wants spoken.
 
+**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session four tools to
+list, read and wait on the sessions of every cluster machine, built to cost almost no tokens:
+deferred static tools, results capped at 6000 characters, and a wait that blocks in the MCP
+process instead of re-checking in context ([docs/MCP.md](docs/MCP.md)).
+
 **Inbox digest** — a waiting session's whole turn is often pages long, so the inbox can ask the
 server for a short, model-written briefing of one wait: what the session is about, what exactly
 is being asked, and what you need to know to answer (`GET /api/sessions/:id/digest`, advertised
@@ -1177,6 +1182,7 @@ Full list: **[docs/FEATURES.md](docs/FEATURES.md)**.
 | **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | How the three-process design works |
 | **[docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md)** | The weekly retrospective: the operations recorders (test runs, leases, delivery, health, reviews) and the report |
 | **[docs/USAGE-LEDGER.md](docs/USAGE-LEDGER.md)** | The fleet usage ledger: what is recorded, replication, work versus private, the report, quality by context, size |
+| **[docs/MCP.md](docs/MCP.md)** | The MCP server: Claude Code sessions list, read and wait on every machine's sessions, at almost no token cost |
 | **[docs/mission-control.md](docs/mission-control.md)** | Mission Control's wire contract: work-item details, projects and areas, stage, subjects and runs, Answer now and My to-do, Ask, Start work, questions with context, lines of work |
 | **[AGENTS.md](AGENTS.md)** | Point an AI agent at this repo and it can install and operate it |
 | **[CONTRIBUTING.md](CONTRIBUTING.md)** | Dev setup and the PR gate |

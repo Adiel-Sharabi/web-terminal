@@ -15,8 +15,10 @@ function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
-/** { url, token } for [want] (a peer url or name), or for this machine. */
-function target(want) {
+/** { url, token } for [want] (a peer url or name), or for this machine. On this machine an
+ *  unexpired token labelled [opts.preferLabel] wins over the newest one (wt-mcp.js: its own
+ *  `client:wt-mcp` token, so it never rides another client's). */
+function target(want, opts = {}) {
   if (want && want !== true) {
     const peers = readJson(process.env.WT_CLUSTER_TOKENS_FILE || path.join(ROOT, 'cluster-tokens.json')) || {};
     const norm = (u) => String(u).replace(/\/+$/, '').toLowerCase();
@@ -30,7 +32,8 @@ function target(want) {
     .filter(([, v]) => v && (!v.expires || new Date(v.expires).getTime() > now))
     .sort((a, b) => new Date(b[1].expires || 0) - new Date(a[1].expires || 0));
   if (!live.length) throw new Error('no unexpired API token in api-tokens.json for the local server');
-  return { url: `http://127.0.0.1:${process.env.WT_SESSION_PORT || 7681}`, token: live[0][0] };
+  const own = opts.preferLabel ? live.find(([, v]) => v.label === opts.preferLabel) : null;
+  return { url: `http://127.0.0.1:${process.env.WT_SESSION_PORT || 7681}`, token: (own || live[0])[0] };
 }
 
 /** One call. -> { status, json } (json is {} when the body was not JSON). */
