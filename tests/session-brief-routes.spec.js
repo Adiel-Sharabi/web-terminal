@@ -173,6 +173,18 @@ test.describe('#298 sessions dashboard — server wiring', () => {
       await hook(id, 'UserPromptSubmit', { prompt: '<task-notification><task-id>x</task-id></task-notification>', transcript_path: fixture });
       await hook(id, 'Stop', { transcript_path: fixture });
       await expect.poll(async () => (await briefOf(ctx, id)).possibleAsk, { timeout: 10000 }).toBeNull();
+      // #667 - a turn that reported its questions: a reply that only points at them adds no card of its own.
+      const points = 'The run is finished, and two questions are waiting for your answer.';
+      fs.writeFileSync(fixture, reply(`## TL;DR\n${points}`), 'utf8');
+      await hook(id, 'UserPromptSubmit', { prompt: '<task-notification><task-id>y</task-id></task-notification>', transcript_path: fixture });
+      await report(id, { asks: [{ question: 'What to do with the old archives?', context: 'found while finishing', options: [{ label: 'keep' }, { label: 'delete' }] }] });
+      await hook(id, 'Stop', { transcript_path: fixture });
+      // `did` is written by the same read that notes the sentence, so the null below is not early.
+      await expect.poll(async () => (await briefOf(ctx, id)).did?.text, { timeout: 10000 }).toBe(points);
+      expect((await briefOf(ctx, id)).possibleAsk).toBeNull();
+      // The sentence was noted: with the asks gone it shows.
+      await report(id, { asks: [] });
+      expect((await briefOf(ctx, id)).possibleAsk).toMatchObject({ text: points });
     } finally {
       try { fs.unlinkSync(fixture); } catch {}
       try { fs.rmdirSync(dir); } catch {}
