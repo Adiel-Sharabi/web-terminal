@@ -392,6 +392,9 @@ class McCard {
 
   /// Answered by the reply dialog rather than the questions inbox.
   bool get usesReplyDialog => isAsk || isPossibleAsk;
+
+  /// #661 - the words the card puts to the person; a card whose words changed shows the old ones struck out.
+  String? get askedWords => decision?.question ?? (questions.isNotEmpty ? questions.first.text : null) ?? what ?? title;
 }
 
 /// What became of a to-do's park message (#506): `sending`, `delivered`, `refused` (the
@@ -1890,13 +1893,16 @@ class McHome {
   /// The servers that did not answer.
   List<String> get silent => [for (final s in servers) if (!s.ok) s.name];
 
-  /// #649 - the id of every card the home places (a project's loose ones, a mission's and its items').
-  Set<String> get cardIds => {
+  /// #649 - every card the home places (a project's loose ones, a mission's and its items').
+  List<McCard> get allCards => [
         for (final p in projects) ...[
-          for (final c in [...p.cards, ...p.todo]) c.id,
-          for (final m in p.missions) for (final c in m.allCards) c.id,
+          ...p.cards,
+          ...p.todo,
+          for (final m in p.missions) ...m.allCards,
         ],
-      };
+      ];
+
+  Set<String> get cardIds => {for (final c in allCards) c.id};
 
   /// The home cut to what [query] names: every word of it must be in the text of a thing or of what
   /// holds it, so a match keeps its project and its mission. A project or a mission that matches is
@@ -2321,6 +2327,10 @@ class McSessionsCard {
   final bool owed;
   final McItemFace? item;
   const McSessionsCard({required this.card, required this.mission, this.chain = const [], this.owed = true, this.item});
+
+  /// #661 - the same place on screen drawing [next], a held card's successor.
+  McSessionsCard withCard(McCard next) =>
+      identical(next, card) ? this : McSessionsCard(card: next, mission: mission, chain: chain, owed: owed, item: item);
 
   /// Null when the card has no id, or no mission it belongs to.
   static McSessionsCard? fromJson(dynamic json) {

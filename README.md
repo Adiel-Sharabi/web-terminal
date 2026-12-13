@@ -415,7 +415,7 @@ only on what can be undone, and only through the gated prompt of the session's o
   `.project` say where ADO targets live). The answer is pending, resolved, gone or unknown, and
   **unknown never acts**. A resolved or gone target wakes its session **once per wait** with
   `[web-terminal supervisor] Your wait "<what>" changed: <fact>. Carry on, or report a new wait.`
-  The prompt names the wait it answers (`expectWaitAt`), so a session that reported again since is
+  The prompt names the wait it answers (`expectWaitAt`), so a session that has since reported a different wait is
   refused `stale`. A bare `#123` target is qualified with the reporting repo when it is reported.
 - **Tell an orphan (R2).** A session whose lead is confirmed gone is told so, once.
 - **Reach the owner (R4).** A reported wait on the owner (`wait.on = you`, its turn ended) sends a
@@ -998,6 +998,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   "N new · M done - show the latest" pill floating over the list ("Updated" once the held home is a
   minute behind); the latest shows on the pill, Refresh, a pull, or switching back to Mission Control
   (at once when no card is on screen). The Missions tab's session rows stay live under held cards.
+  A held card does not go stale under you (#661): the server keeps a re-reported wait's card id, so
+  an answer is still taken, and on screen a card follows the same question's newer words (the old
+  ones struck out), is dimmed and tagged "no longer asked" once nothing asks it, or says which
+  server did not answer - never a dead card that looks answerable.
 - **Start work (#512):** one entry point in the companion's Mission Control (Now, Projects and each
   project's page): pick a project, then work items (or a bug hunt with no list), then a machine (the
   least-loaded healthy one is suggested by `GET /api/mc/machines`). `POST /api/mc/start` creates the

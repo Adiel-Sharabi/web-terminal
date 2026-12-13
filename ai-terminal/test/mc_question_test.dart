@@ -132,6 +132,16 @@ void main() {
       expect((await an.followup(_card.id, 1, 'how long?')).answer, 'a day');
       await expectLater(an.suggest(_card.id), throwsA(isA<ApiException>().having((e) => e.message, 'message', contains('took too long'))));
     });
+
+    test('#661 a card is gone only on the server\'s 404; a read that failed is not "gone"', () async {
+      var reply = http.Response(jsonEncode({'error': 'that card no longer waits on you'}), 404);
+      final an = McAnalyst(servers: () => const [_a], client: (sv) => ApiClient(sv, httpClient: MockClient((req) async => reply)));
+      expect(await an.currentAsk(_card.id), isNull);
+      reply = http.Response(jsonEncode({'error': 'boom'}), 500);
+      await expectLater(an.currentAsk(_card.id), throwsA(isA<ApiException>()));
+      reply = http.Response(jsonEncode({'error': 'Not found'}), 404);
+      await expectLater(an.currentAsk(_card.id), throwsA(isA<ApiException>()), reason: 'a server without the route says nothing about the card');
+    });
   });
 
   group('panel', () {
@@ -226,6 +236,7 @@ void main() {
     late List<String> posted;
     late List<String> said;
     // What the server reads the card as now (null: the card no longer waits).
+    var unread = false;
     McQuestionAsk? nowAsk;
     const shownAsk = McQuestionAsk(kind: 'question', questions: ['Pick a color'], canSuggest: true);
 
@@ -266,16 +277,27 @@ void main() {
         questionEvery: Duration.zero,
       );
       addTearDown(a.dispose);
-      return McPickSender(actions: a, sessions: () => [session], currentAsk: (c) async => nowAsk);
+      return McPickSender(actions: a, sessions: () => [session], currentAsk: (c) async => unread ? throw const ApiException(0, 'timed out') : nowAsk);
     }
 
     setUp(() {
       posted = [];
       said = [];
       nowAsk = shownAsk;
+      unread = false;
     });
 
     const qCard = McCard(id: 'Home|q|question:1', kind: 'question', server: 'Home', sessionId: 'q');
+
+    test('#661 the card cannot be read: says that, not "no longer asks", and writes nothing', () async {
+      pending = question();
+      final s = await sender();
+      unread = true;
+      expect(await s.send(qCard, 'Green', shown: shownAsk), isFalse);
+      expect(posted, isEmpty);
+      expect(said.single, contains('Could not read'));
+      expect(said.single, contains('timed out'));
+    });
 
     test('a compact question: the pick goes out as its Other answer, the frames buildAnswerFrames makes', () async {
       pending = question();

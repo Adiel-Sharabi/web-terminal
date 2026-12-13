@@ -196,14 +196,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   /// #179 for a pick sent as a reply: a CR the agent swallowed is said, as on the board.
   StreamSubscription<List<Session>>? _unconfirmed;
 
-  /// The card's ask as the server reads it now; null once the card no longer waits.
-  Future<McQuestionAsk?> _currentAsk(McCard card) async {
-    try {
-      return (await _analyst.questionContext(card.id, 'ask')).ask;
-    } catch (_) {
-      return null;
-    }
-  }
+  /// The card's ask as the server reads it now; null once the card no longer waits ([McAnalyst.currentAsk]).
+  Future<McQuestionAsk?> _currentAsk(McCard card) => _analyst.currentAsk(card.id);
 
   void _say(String text) {
     if (mounted) showTimedSnackBar(context, text);

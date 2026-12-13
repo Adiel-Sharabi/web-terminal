@@ -259,7 +259,7 @@ void main() {
     late List<String> opened;
     late List<(String, String)> answers;
 
-    Future<void> pump(WidgetTester tester, {Size size = const Size(1200, 4200), List<Session>? sessions}) async {
+    Future<void> pump(WidgetTester tester, {Size size = const Size(1200, 4200), List<Session>? sessions, bool wentOut = false}) async {
       await _size(tester, size);
       opened = [];
       answers = [];
@@ -281,6 +281,7 @@ void main() {
             answerQuestion: (_, _, _) async => true,
             send: (c, t) async {
               answers.add((c.id, t));
+              if (wentOut) mc.answerWentOut(c, shown: t);
               return true;
             },
             openSession: (_) {},
@@ -330,6 +331,9 @@ void main() {
       await _settle(tester);
       expect(_k('mc-sess-card-$parser'), findsOneWidget, reason: 'the card the server dropped stays');
       expect(tester.widget<Opacity>(_k('mc-sess-dim-$parser')).opacity, 0.4, reason: 'dimmed, at the same height');
+      expect(find.descendant(of: _k('mc-sess-card-$parser'), matching: _k('mc-sess-gone-$parser')), findsOneWidget, reason: '#661 it says why');
+      expect(tester.widget<ButtonStyleButton>(_k('mc-sess-option-$parser-0')).onPressed, isNull, reason: 'a gone card takes no answer');
+      expect(find.descendant(of: _k('mc-sess-open-$parser'), matching: find.text('Open session')), findsOneWidget);
       expect(tester.widget<Opacity>(_k('mc-sess-dim-$ai')).opacity, 1);
       expect(_k('mc-sess-card-Office|lead-ai|decision:3'), findsNothing, reason: 'a new card waits behind the pill');
       expect(tester.getTopLeft(_k('mc-sess-card-$ai')).dy, top, reason: 'nothing on screen moved');
@@ -346,6 +350,70 @@ void main() {
       await feed.refresh(force: true, show: true);
       await _settle(tester);
       expect(_k('mc-sess-card-$parser'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#661 a renamed card stays where it was and answers with the new id; a changed one shows both wordings', (tester) async {
+      await pump(tester);
+      const parser = 'Office|s-parser|decision:1';
+      final top = tester.getTopLeft(_k('mc-sess-card-$parser')).dy;
+      Map<String, dynamic> renamed(String id, {String? question}) {
+        final body = _fixture();
+        final waiting = (body['waiting'] as List).cast<Map<String, dynamic>>();
+        final i = waiting.indexWhere((w) => w['id'] == parser);
+        final w = {...waiting[i], 'id': id};
+        if (question != null) w['decision'] = {...w['decision'] as Map<String, dynamic>, 'question': question};
+        waiting[i] = w;
+        return body;
+      }
+
+      server.sessionsBody = renamed('Office|s-parser|decision:7');
+      await feed.refresh();
+      await _settle(tester);
+      const next = 'Office|s-parser|decision:7';
+      expect(_k('mc-sess-card-$next'), findsOneWidget);
+      expect(_k('mc-sess-gone-$next'), findsNothing);
+      expect(tester.getTopLeft(_k('mc-sess-card-$next')).dy, top);
+      await tester.tap(_k('mc-sess-option-$next-0'));
+      await tester.pump();
+      await tester.pump(kMcUndoWindow + const Duration(milliseconds: 300));
+      await _settle(tester);
+      expect(answers.map((a) => a.$1), [next]);
+
+      server.sessionsBody = renamed('Office|s-parser|decision:8', question: 'Give the parser a second worker?');
+      await feed.refresh();
+      await _settle(tester);
+      const last = 'Office|s-parser|decision:8';
+      expect(tester.widget<Text>(_k('mc-sess-question-$last')).data, 'Give the parser a second worker?');
+      expect(tester.widget<Text>(_k('mc-sess-old-$last')).data, startsWith('Raise the cold-start timeout'));
+      expect(tester.widget<Text>(_k('mc-sess-old-$last')).style!.decoration, TextDecoration.lineThrough);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#661 a card answered here keeps its "Answered" line when its session asks the next question', (tester) async {
+      await pump(tester, wentOut: true);
+      const id = 'Office|s-parser|decision:1';
+      final top = tester.getTopLeft(_k('mc-sess-card-$id')).dy;
+      await tester.tap(_k('mc-sess-option-$id-0'));
+      await tester.pump();
+      await tester.pump(kMcUndoWindow + const Duration(milliseconds: 300));
+      await _settle(tester);
+      final body = _fixture();
+      final waiting = (body['waiting'] as List).cast<Map<String, dynamic>>();
+      final i = waiting.indexWhere((w) => w['id'] == id);
+      waiting[i] = {
+        ...waiting[i],
+        'id': 'Office|s-parser|decision:9',
+        'what': 'And the queue?',
+        'decision': {...waiting[i]['decision'] as Map<String, dynamic>, 'question': 'Which queue?'},
+      };
+      server.sessionsBody = body;
+      await feed.refresh();
+      await _settle(tester);
+      expect(_plain(tester, 'mc-sess-status-$id'), startsWith('Answered:'));
+      expect(_k('mc-sess-card-Office|s-parser|decision:9'), findsNothing, reason: 'the next question waits behind the pill');
+      expect(tester.getTopLeft(_k('mc-sess-card-$id')).dy, top);
+      expect(find.text('1 new · 1 done - show the latest'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 

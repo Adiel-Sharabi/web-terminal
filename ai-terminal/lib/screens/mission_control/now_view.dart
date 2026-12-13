@@ -14,6 +14,7 @@ import '../../api/api_client.dart';
 import '../../api/mc_models.dart';
 import '../../api/models.dart' show PendingQuestion;
 import '../../services/mc_feed.dart';
+import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/format_utils.dart';
@@ -244,22 +245,26 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     {required void Function(McCard card) onAnswer,
     required void Function(String sessionId) onOpenSession,
     DateTime? now,
-    bool listed = true,
-    bool held = false}) {
+    McHeldState state = McHeldState.live,
+    McCard? old,
+    bool held = false,
+    String? slotKey}) {
   final sessionId = card.sessionId;
   final open = sessionId == null ? null : () => onOpenSession(sessionId);
   if (card.isAction) {
     return McActionCard(
-      key: ValueKey('mc-action-${card.id}'),
+      key: ValueKey('mc-action-${slotKey ?? card.id}'),
       card: card,
       now: now,
+      state: state,
+      old: old,
       onDone: () => mcRun(context, () => feed.actionDone(card)),
       onLater: (h) => mcRun(context, () => feed.later(card, h)),
       onOpenSession: open,
     );
   }
   return McAnswerCard(
-    key: ValueKey('mc-card-${card.id}'),
+    key: ValueKey('mc-card-${slotKey ?? card.id}'),
     card: card,
     now: now,
     onAnswer: () => onAnswer(card),
@@ -270,7 +275,8 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     // #649 - a held screen (the home): an answer from the sheet folds the card too, its row stays,
     // and a card the server dropped says so.
     sent: held ? feed.sentFor(card.id) : null,
-    listed: listed,
+    state: state,
+    old: old,
     holdAnswered: held,
   );
 }
@@ -602,16 +608,21 @@ class McAnswerCard extends StatefulWidget {
     this.sent,
     this.projectName,
     this.now,
-    this.listed = true,
+    this.state = McHeldState.live,
+    this.old,
     this.holdAnswered = false,
   });
 
   final McCard card;
 
-  /// #649 - whether the server's latest answer still lists this card. A held screen ([McHold]) keeps
-  /// a card the server dropped: it is dimmed (never a line more: nothing below may move), and an
-  /// answer sent from it is never read as "not taken" (the session took it: that is why it was dropped).
-  final bool listed;
+  /// #649/#661 - what the server's latest answer says of this card ([McHold.held]). A gone card is
+  /// dimmed (never a line more: nothing below may move), says why and takes no answer; one whose server
+  /// did not answer says so and still answers; a changed one shows [old]'s words struck out. An answer
+  /// sent from a card that is no longer listed is never read as "not taken".
+  final McHeldState state;
+
+  /// The card whose words were replaced ([McHeldState.changed]).
+  final McCard? old;
 
   /// #649 - a held screen: the "Answered" row stays (no fade, no collapse) until the person asks to
   /// see the latest list, so nothing below it moves.
@@ -758,12 +769,16 @@ class _McAnswerCardState extends State<McAnswerCard> {
 
   bool get _busy => _phase != _McReplyPhase.idle && _phase != _McReplyPhase.stale;
 
+  /// #661 - no longer asked: nothing on it answers.
+  bool get _gone => widget.state == McHeldState.gone;
+
   /// Context and options to show, a sentence to answer, or a question on its session's screen.
   bool get _expandable => widget.card.decision != null || widget.card.isPossibleAsk || _port != null;
 
   void _toggle() => _set(() {
         _open = !_open;
-        final port = _port;
+        // A gone card never reads the screen: what is there now is another question.
+        final port = _gone ? null : _port;
         _pending = _open && port != null
             ? port.pendingQuestion(widget.card).then<(PendingQuestion?, Object?)>((q) => (q, null), onError: (Object e) => (null, e))
             : null;
@@ -866,7 +881,8 @@ class _McAnswerCardState extends State<McAnswerCard> {
     if (!widget.holdAnswered) _armFade();
     _sentTimer = Timer(kMcSentGrace, () {
       // #649 - a card the server no longer lists was taken: it stays answered.
-      if (mounted && _phase == _McReplyPhase.sent && widget.listed) {
+      final listed = widget.state == McHeldState.live || widget.state == McHeldState.changed;
+      if (mounted && _phase == _McReplyPhase.sent && listed) {
         _set(() {
           _phase = _McReplyPhase.stale;
           _faded = false;
@@ -966,7 +982,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
           return Text('This question has several parts or a layout of its own: Answer opens it.',
               key: const ValueKey('mc-card-q-sheet'), style: muted);
         }
-        return McQuestionOptions(item: q.questions.single, enabled: !_busy, onPick: (i) => _pickQuestionOption(q, i));
+        return McQuestionOptions(item: q.questions.single, enabled: !_busy && !_gone, onPick: (i) => _pickQuestionOption(q, i));
       },
     );
   }
@@ -989,14 +1005,19 @@ class _McAnswerCardState extends State<McAnswerCard> {
     final status = _status;
     // The reply box and the rows only answer when a reply path exists.
     final onPick = reply == null || decision == null ? null : _pickOption;
+    final gone = _gone;
+    final held = mcHeldTag(widget.state, c);
+    final oldWords = widget.old?.askedWords;
     final face = Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         // #571: a tap opens the card's full context (the chevron still unfolds it in place).
-        onTap: questions?.contextPort != null
-            ? () => McCardContextSheet.open(context, card: c, port: questions!.contextPort!, now: widget.now)
-            : (_expandable ? _toggle : null),
+        onTap: gone
+            ? null
+            : questions?.contextPort != null
+                ? () => McCardContextSheet.open(context, card: c, port: questions!.contextPort!, now: widget.now)
+                : (_expandable ? _toggle : null),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1004,10 +1025,12 @@ class _McAnswerCardState extends State<McAnswerCard> {
               Expanded(
                 child: Wrap(spacing: 6, runSpacing: 4, children: [
                   if (c.project != null) McTag(widget.projectName ?? c.project!, key: const ValueKey('mc-card-project')),
-                  McTag(c.isPossibleAsk ? 'possible unreported question' : c.kind, muted: true),
+                  // #661 - a gone or unheard card says so in the place of its kind, so it does not grow.
+                  if (held == null || widget.state == McHeldState.changed) McTag(c.isPossibleAsk ? 'possible unreported question' : c.kind, muted: true),
+                  ?held,
                   // #526 - a prompt typed into the session since it asked: it may be settled.
                   // #547 - or a wait answered in another session: the tag says which one.
-                  if (c.maybeAnswered)
+                  if (c.maybeAnswered && !gone)
                     McTag(c.answeredIn?.name == null ? 'may be answered' : 'may be answered in "${c.answeredIn!.name}"',
                         muted: true, key: const ValueKey('mc-card-maybe-answered')),
                   if (why.severity != null) McTag('severity ${why.severity}', color: AppColors.caution),
@@ -1030,6 +1053,10 @@ class _McAnswerCardState extends State<McAnswerCard> {
                 ),
             ]),
             const SizedBox(height: 6),
+            if (oldWords != null) ...[
+              mcOldWords(oldWords, const ValueKey('mc-card-old'), small),
+              const SizedBox(height: 4),
+            ],
             // #541: a card the server says is about no item (no ref, no title) has the question itself
             // for a heading - never a title borrowed from another item - and the session's name
             // stands beneath it (the line below); the question is then not printed a second time.
@@ -1070,15 +1097,15 @@ class _McAnswerCardState extends State<McAnswerCard> {
                 McCardDetail(
                   decision: decision,
                   controller: _text,
-                  enabled: !_busy,
+                  enabled: !_busy && !gone,
                   onPick: onPick,
                   onSend: reply == null ? null : _sendTyped,
                 )
               else
-                McCardOptionChips(decision: decision, onPick: onPick, enabled: !_busy),
+                McCardOptionChips(decision: decision, onPick: onPick, enabled: !_busy && !gone),
             ] else if (_open && reply != null) ...[
               const SizedBox(height: 4),
-              McCardDetail(decision: null, controller: _text, enabled: !_busy, onPick: null, onSend: _sendTyped),
+              McCardDetail(decision: null, controller: _text, enabled: !_busy && !gone, onPick: null, onSend: _sendTyped),
             ],
             // #541: a pending AskUserQuestion, read when the card was opened.
             if (_open && _pending != null) ...[
@@ -1125,7 +1152,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
                 TextButton.icon(
                   key: const ValueKey('mc-card-answer'),
                   // #541: an ask is answered on the card, not in a dialog over it.
-                  onPressed: c.usesReplyDialog && reply != null ? () => _set(() => _open = true) : widget.onAnswer,
+                  onPressed: gone ? null : (c.usesReplyDialog && reply != null ? () => _set(() => _open = true) : widget.onAnswer),
                   icon: const Icon(Icons.reply, size: 18),
                   label: const Text('Answer'),
                 ),
@@ -1133,7 +1160,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
               if (widget.onTell != null)
                 TextButton.icon(
                   key: const ValueKey('mc-card-tell'),
-                  onPressed: widget.onTell,
+                  onPressed: gone ? null : widget.onTell,
                   icon: const Icon(Icons.forward_to_inbox, size: 18),
                   label: const Text('Tell it'),
                 ),
@@ -1148,7 +1175,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
               if (questions != null)
                 TextButton.icon(
                   key: const ValueKey('mc-card-ask'),
-                  onPressed: () => questions.open(context, c, askFirst: true),
+                  onPressed: gone ? null : () => questions.open(context, c, askFirst: true),
                   icon: const Icon(Icons.help_outline, size: 18),
                   label: const Text('Ask about this'),
                 ),
@@ -1156,11 +1183,12 @@ class _McAnswerCardState extends State<McAnswerCard> {
               if (questions != null)
                 TextButton(
                   key: const ValueKey('mc-card-context'),
-                  onPressed: () => questions.open(context, c),
+                  onPressed: gone ? null : () => questions.open(context, c),
                   child: const Text('More context'),
                 ),
               PopupMenuButton<int>(
                 key: const ValueKey('mc-card-later'),
+                enabled: !gone,
                 tooltip: 'Later: hide it for a while; it comes back if it still waits',
                 onSelected: widget.onLater,
                 itemBuilder: (_) => [
@@ -1168,14 +1196,14 @@ class _McAnswerCardState extends State<McAnswerCard> {
                     PopupMenuItem(
                         key: ValueKey('mc-later-$h'), value: h, child: Text(h == 1 ? 'In an hour' : 'In $h hours')),
                 ],
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  child: Text('Later', style: TextStyle(color: AppColors.primary)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: Text('Later', style: TextStyle(color: gone ? AppColors.onSurfaceVariant : AppColors.primary)),
                 ),
               ),
               TextButton(
                 key: const ValueKey('mc-card-todo'),
-                onPressed: widget.onTodo,
+                onPressed: gone ? null : widget.onTodo,
                 child: const Text('To my to-do'),
               ),
             ]),
@@ -1190,10 +1218,31 @@ class _McAnswerCardState extends State<McAnswerCard> {
       child: _phase == _McReplyPhase.sent
           ? (_hidden ? const SizedBox.shrink() : _answeredRow(context))
           // #649 - a held card the server no longer lists is dimmed, at the same height.
-          : Opacity(key: const ValueKey('mc-card-dim'), opacity: widget.listed || _busy ? 1 : 0.5, child: face),
+          : Opacity(key: const ValueKey('mc-card-dim'), opacity: gone && !_busy ? 0.5 : 1, child: face),
     );
   }
 }
+
+/// #661 - why a gone card takes no answer: it was answered, or its session moved on. Short, so a header
+/// line on a phone does not wrap and nothing below moves.
+const String kMcGoneTag = 'no longer asked';
+
+/// #661 - what a held card says of itself in its header: why it takes no answer, that its server was
+/// not heard from, or that its question changed. Null for a card that is as sent.
+Widget? mcHeldTag(McHeldState state, McCard card) => switch (state) {
+      McHeldState.live => null,
+      McHeldState.gone => const McTag(kMcGoneTag, muted: true, key: ValueKey('mc-card-gone')),
+      McHeldState.unread =>
+        McTag('not heard from ${card.server ?? 'its server'}', color: AppColors.caution, key: const ValueKey('mc-card-unread')),
+      McHeldState.changed => const McTag('the question changed', color: AppColors.caution, key: ValueKey('mc-card-changed')),
+    };
+
+/// #661 - the words a changed card had, struck out above the new ones.
+Widget mcOldWords(String words, Key key, TextStyle? style) => Text(words,
+    key: key,
+    maxLines: 2,
+    overflow: TextOverflow.ellipsis,
+    style: style?.copyWith(decoration: TextDecoration.lineThrough, color: AppColors.onSurfaceVariant));
 
 /// How many of a question card's questions its face shows; the rest are counted ("+2 more").
 const int kMcCardQuestionsShown = 2;
@@ -1403,10 +1452,16 @@ class McActionCard extends StatelessWidget {
     this.onOpenSession,
     this.projectName,
     this.now,
+    this.state = McHeldState.live,
+    this.old,
   });
 
   final McCard card;
   final String? projectName;
+
+  /// #661 - as [McAnswerCard.state] and [McAnswerCard.old].
+  final McHeldState state;
+  final McCard? old;
   final VoidCallback onDone;
   final void Function(int hours) onLater;
   final VoidCallback? onOpenSession;
@@ -1432,12 +1487,15 @@ class McActionCard extends StatelessWidget {
     final told = done != null && done.state == 'delivered';
     final unblocks = c.why.text;
     final ctx = McQuestionScope.maybeOf(context)?.contextPort;
-    return Card(
+    final gone = state == McHeldState.gone;
+    final held = mcHeldTag(state, c);
+    final oldWords = old?.askedWords;
+    final face = Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         // #571: a tap opens the card's full context.
-        onTap: ctx == null ? null : () => McCardContextSheet.open(context, card: c, port: ctx, now: now),
+        onTap: ctx == null || gone ? null : () => McCardContextSheet.open(context, card: c, port: ctx, now: now),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1445,7 +1503,8 @@ class McActionCard extends StatelessWidget {
               Expanded(
                 child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   if (c.project != null) McTag(projectName ?? c.project!),
-                  const McTag('to do', muted: true),
+                  if (!gone) const McTag('to do', muted: true),
+                  ?held,
                   if (where != null)
                     Row(key: const ValueKey('mc-action-where'), mainAxisSize: MainAxisSize.min, children: [
                       const Icon(Icons.place_outlined, size: 14, color: AppColors.caution),
@@ -1460,6 +1519,10 @@ class McActionCard extends StatelessWidget {
               ],
             ]),
             const SizedBox(height: 6),
+            if (oldWords != null) ...[
+              mcOldWords(oldWords, const ValueKey('mc-card-old'), small),
+              const SizedBox(height: 4),
+            ],
             Text(c.what ?? (heading.isEmpty ? 'Something to do' : heading),
                 key: const ValueKey('mc-action-what'),
                 style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
@@ -1500,7 +1563,7 @@ class McActionCard extends StatelessWidget {
               if (!maybeTold && !told)
                 FilledButton.tonalIcon(
                   key: const ValueKey('mc-action-done'),
-                  onPressed: onDone,
+                  onPressed: gone ? null : onDone,
                   icon: const Icon(Icons.check, size: 18),
                   label: const Text('Done'),
                 ),
@@ -1512,15 +1575,16 @@ class McActionCard extends StatelessWidget {
                 ),
               PopupMenuButton<int>(
                 key: const ValueKey('mc-action-later'),
+                enabled: !gone,
                 tooltip: 'Not now: hide it for a while; it comes back if the session still waits',
                 onSelected: onLater,
                 itemBuilder: (_) => [
                   for (final h in kMcLaterHours)
                     PopupMenuItem(value: h, child: Text(h == 1 ? 'In an hour' : 'In $h hours')),
                 ],
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  child: Text('Not now', style: TextStyle(color: AppColors.primary)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: Text('Not now', style: TextStyle(color: gone ? AppColors.onSurfaceVariant : AppColors.primary)),
                 ),
               ),
             ]),
@@ -1528,6 +1592,8 @@ class McActionCard extends StatelessWidget {
         ),
       ),
     );
+    // One Opacity always (a changed tree would rebuild the card).
+    return Opacity(key: const ValueKey('mc-card-dim'), opacity: gone ? 0.5 : 1, child: face);
   }
 }
 

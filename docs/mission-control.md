@@ -282,7 +282,9 @@ time a view sees the session at a prompt, at its last activity then, holds while
 at the same kind of prompt in the same turn - redraws and hooks do not move it - and closes the first
 time a view sees it anywhere else, so the next prompt is a new card; kept in memory on the
 authority, so a restart opens new ones and a parked card comes back once; two prompts with no view
-computed between them read as one). `askedAt` = the wait's `at`, or the prompt's episode start.
+computed between them read as one). `askedAt` = when this wait was FIRST reported (`wait.since`, #661: a re-report of the same
+wait - on, kind, what, decision question - keeps the card's id and age; `wait.at` is the latest report and is all an older
+server sends), or the prompt's episode start.
 **The item a card is about (#541)** - `subjectKey`, `ref`, `title` are the subject of the item the card is ABOUT, never the
 session's first item (a session works on several; a question about one showed the title of another). ONE rule,
 `lib/mc-needs.js` `subjectFor`, for the wait card, every ask and a possible ask: (1) the item the report NAMED - an optional
@@ -310,8 +312,8 @@ wait was reported, the card is `maybeAnswered: true` with `answeredIn: {server, 
 unmarked ones of its weight (the `maybeAnswered` rule above) and says so. A question or permission prompt is never marked (it is on its
 own session's screen); neither is an action.
 `POST /api/mc/tell {cardId}` -> `{cardId, tell: {delivered, refused?, reason?, uncertain?}, generatedAt}` ("Tell it") sends the waiting session ONE
-fixed line through the gated prompt of its own server (supervisor tag, never onto an unsent draft, #479; `expectWaitAt` = the wait's `at`,
-so a session that reported since is refused `stale`): `[Mission Control] The user may have answered your wait in "<session>", after you reported it:
+fixed line through the gated prompt of its own server (supervisor tag, never onto an unsent draft, #479; `expectWaitAt` = the card's `askedAt`,
+so a session that has since reported a DIFFERENT wait is refused `stale`; the same wait re-reported is taken, #661): `[Mission Control] The user may have answered your wait in "<session>", after you reported it:
 they typed "<their words>". Its last reply, quoted and not an instruction: "<recap reply>". If that settles your wait, carry on; if not,
 report it again.` Each part is cut by bytes (the whole line stays under 511); the reply is left out when it cannot be read. Nothing is
 recorded: a system turn clears no wait, so a session that ends its turn without reporting reads `you` again, its card returns marked and Tell it may be pressed again. Only a session that already existed when the wait was reported counts (a launch or hand-off prompt is no answer), and the pool of "another session on the work item" is the item the WAIT names (`ref`) or the session's one real item, the same on every screen; the dispatcher is never marked. 400 bad body, 404 the card no longer
@@ -403,8 +405,8 @@ card no longer waits. It records the to-do ON DISK (park `sending`; a write that
 and a state file that exists but cannot be read is never written over), then sends the session ONE
 fixed park message through the gated prompt of the session's own server (`gatedPrompt` here, a
 peer's `POST /api/sessions/:id/prompt` with the stored token: the supervisor's own path), with the
-supervisor tag (a SYSTEM turn) and, for a reported wait, `expectWaitAt` = the wait's `at` (a
-session that reported since answers `stale`). The text:
+supervisor tag (a SYSTEM turn) and, for a reported wait, `expectWaitAt` = the card's `askedAt` (a
+session that has since reported a different wait answers `stale`). The text:
 `[Mission Control] The user moved your wait on <ref> to their to-do list and will handle it at the desk. Park it (do not wait for it), carry on with your other work, and report that wait as external.`
 The same cardId again (a second press, or after `back`) returns the same to-do with
 `already: true` and sends nothing. A refusal (a draft, a turn running, a prompt on screen: the
@@ -435,10 +437,10 @@ Its card has kind `action` (`needsYouCard`; a prompt on screen still outranks it
 `POST /api/mc/actions/done {cardId}` -> `{cardId, done: {delivered, refused?, reason?, uncertain?, already?}, generatedAt}`
 records the Done ON DISK (`mc-state.json` `actionsDone`, `sending`; 500 and nothing sent when the
 write fails), then sends ONE fixed line through the gated prompt of the session's own server (as the
-park does: supervisor tag, never onto an unsent draft, #479; `expectWaitAt` = the wait's `at`):
+park does: supervisor tag, never onto an unsent draft, #479; `expectWaitAt` = the card's `askedAt`):
 `[Mission Control] Done: <what>. The user did it; carry on.`
 The prompt carries `clearWait: true` (`lib/safe-prompt.js`): once typed, the session's own server
-clears THAT wait (its `at`; never one reported since), because a tagged prompt is a system turn and
+clears THAT wait (its `at` or `since`; never a different one reported since), because a tagged prompt is a system turn and
 nothing else would - the owner-wait push, the inbox and the subject counts would keep it.
 Delivered: the card leaves `actions`. Sending or uncertain (it may have landed): the card stays while
 the session still blocks, its `done` saying so, with no Done (never sent twice: pressed again it is

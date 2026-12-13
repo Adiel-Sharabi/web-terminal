@@ -516,6 +516,9 @@ void main() {
       expect(_k('mc-home-cardbox-$_pick'), findsOneWidget, reason: 'the card answered stays where it was');
       expect(find.descendant(of: _k('mc-home-cardbox-$_pick'), matching: _k('mc-card-dim')).evaluate().map((e) => (e.widget as Opacity).opacity),
           [0.5], reason: 'dimmed, at the same height');
+      expect(find.descendant(of: _k('mc-home-cardbox-$_pick'), matching: _k('mc-card-gone')), findsOneWidget, reason: '#661 it says why');
+      expect(
+          tester.widget<ButtonStyleButton>(find.descendant(of: _k('mc-home-cardbox-$_pick'), matching: _k('mc-card-answer'))).onPressed, isNull);
       expect(tester.widget<Opacity>(find.descendant(of: _k('mc-home-cardbox-$_look'), matching: _k('mc-card-dim'))).opacity, 1);
       expect(_k('mc-home-cardbox-beta|s-9|you:new'), findsNothing, reason: 'a new card waits behind the pill');
       expect(find.text('1 new · 1 done - show the latest'), findsOneWidget);
@@ -526,6 +529,35 @@ void main() {
       expect(_k('mc-home-cardbox-$_pick'), findsNothing);
       expect(_k('mc-home-cardbox-beta|s-9|you:new'), findsOneWidget);
       expect(_k('mc-home-latest'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    // #661 - an older server renames a card at every report; a question can change under the person.
+    testWidgets('#661 a renamed card stays in its place and answers with the NEW id; a changed one shows both wordings', (tester) async {
+      await pump(tester);
+      final top = _top(tester, 'mc-home-cardbox-$_look');
+      final h = _home();
+      (project(h, 'docs')['cards'] as List)[0] = {..._card(1), 'id': 'beta|s-9|you:look2'};
+      server.homeBody = h;
+      await feed.refresh();
+      await tester.pump();
+      final box = _k('mc-home-cardbox-$_look');
+      expect(box, findsOneWidget, reason: 'the place is the held card');
+      expect(find.descendant(of: box, matching: _k('mc-card-gone')), findsNothing);
+      expect(find.descendant(of: box, matching: _k('mc-card-changed')), findsNothing);
+      expect(_top(tester, 'mc-home-cardbox-$_look'), top);
+      await tester.tap(find.descendant(of: box, matching: _k('mc-card-answer')));
+      expect(answered, ['beta|s-9|you:look2']);
+      // Now the question itself changes.
+      final h2 = _home();
+      (project(h2, 'docs')['cards'] as List)[0] = {..._card(1), 'id': 'beta|s-9|you:look3', 'what': 'Which wording: short or long?'};
+      server.homeBody = h2;
+      await feed.refresh();
+      await tester.pump();
+      expect(find.descendant(of: box, matching: _k('mc-card-changed')), findsOneWidget);
+      expect(tester.widget<Text>(find.descendant(of: box, matching: _k('mc-card-old'))).data, 'Check the new wording');
+      expect(find.descendant(of: box, matching: find.text('Which wording: short or long?')), findsOneWidget);
+      expect(find.descendant(of: box, matching: find.text('Check the new wording')), findsOneWidget, reason: 'only the struck-out line');
       await tester.pumpWidget(const SizedBox());
     });
 

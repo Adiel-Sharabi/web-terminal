@@ -46,6 +46,17 @@ class McAnalyst {
   Future<McQuestionContext> questionContext(String cardId, String level) =>
       _route((c) => c.mcQuestionContext(cardId, level), tooLong: 'Mission Control took too long to answer', tooOld: _noQuestions);
 
+  /// #661 - the ask card [cardId] puts now, read before a pick is written; null only when the server says
+  /// the card no longer waits (404). Any other failure throws: "gone" is never guessed from a read that failed.
+  Future<McQuestionAsk?> currentAsk(String cardId) async {
+    try {
+      return (await questionContext(cardId, 'ask')).ask;
+    } on ApiException catch (e) {
+      if (e.status == 404 && e.message != _noQuestions) return null;
+      rethrow;
+    }
+  }
+
   /// #510 - the Analyst answers [question] about option [option] of card [cardId] (null:
   /// the whole question). Nothing reaches the waiting session.
   Future<McAnswer> followup(String cardId, int? option, String question) => _route(
