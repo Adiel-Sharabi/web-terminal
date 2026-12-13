@@ -392,6 +392,9 @@ class McCard {
 
   /// Answered by the reply dialog rather than the questions inbox.
   bool get usesReplyDialog => isAsk || isPossibleAsk;
+
+  /// #661 - the words the card puts to the person; a card whose words changed shows the old ones struck out.
+  String? get askedWords => decision?.question ?? (questions.isNotEmpty ? questions.first.text : null) ?? what ?? title;
 }
 
 /// What became of a to-do's park message (#506): `sending`, `delivered`, `refused` (the

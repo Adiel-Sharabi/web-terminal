@@ -18,6 +18,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/timed_snack_bar.dart';
 import 'card_context_sheet.dart' show McCardContextSheet;
 import 'card_decision.dart' show kMcSentGrace, kMcUndoWindow;
+import 'now_view.dart' show kMcGoneTag, mcOldWords;
 import 'now_view.dart' show mcCardAge;
 import 'question_panel.dart' show McQuestionScope;
 
@@ -151,7 +152,8 @@ McSessionsWaitCard mcHeldSessionsCard(McSessionsCard entry, McHeld held,
       now: now,
       onOpenMission: onOpenMission,
       onSent: onSent,
-      listed: held.state == McHeldState.live || held.state == McHeldState.changed,
+      state: held.state,
+      old: held.old,
     );
 
 /// One thing that waits for the person: where it comes from, the item it is about, the question as the
@@ -161,13 +163,21 @@ McSessionsWaitCard mcHeldSessionsCard(McSessionsCard entry, McHeld held,
 /// the same "not taken" outcome; Open is the card's full-context sheet (#571).
 class McSessionsWaitCard extends StatefulWidget {
   const McSessionsWaitCard(
-      {super.key, required this.entry, required this.onOpenMission, required this.onSent, this.now, this.listed = true});
+      {super.key,
+      required this.entry,
+      required this.onOpenMission,
+      required this.onSent,
+      this.now,
+      this.state = McHeldState.live,
+      this.old});
 
   final McSessionsCard entry;
 
-  /// #649 - whether the latest answer still lists this card. The tab holds what it shows ([McHold]): a card
-  /// the server dropped stays, dimmed at the same height, and an answer sent from it is never read as "not taken".
-  final bool listed;
+  /// #649/#661 - what the latest answer says of this card. The tab holds what it shows ([McHold]): a gone
+  /// card stays, dimmed at the same height, says why and takes no answer; a changed one shows [old]'s words
+  /// struck out; an answer sent from a card no longer listed is never read as "not taken".
+  final McHeldState state;
+  final McCard? old;
 
   /// The breadcrumb opens the mission the card comes from.
   final void Function(String leadId) onOpenMission;
@@ -199,6 +209,9 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
   }
 
   bool get _busy => _phase != _Phase.idle && _phase != _Phase.stale;
+
+  /// #661 - no longer asked: nothing on it answers.
+  bool get _gone => widget.state == McHeldState.gone;
 
   /// The options that answer in place: an ask, a possible unreported question or a decision of a session
   /// the app can name - the rule of every other card (`McAnswerCard`). Anything else is answered on Open.
@@ -257,7 +270,8 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
       // Still listed a while after: the session did not take it, and the card answers again.
       _staleTimer?.cancel();
       _staleTimer = Timer(kMcSentGrace, () {
-        if (mounted && _phase == _Phase.sent && widget.listed) setState(() => _phase = _Phase.stale);
+        final listed = widget.state == McHeldState.live || widget.state == McHeldState.changed;
+        if (mounted && _phase == _Phase.sent && listed) setState(() => _phase = _Phase.stale);
       });
     }
   }
@@ -271,6 +285,11 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
     } else {
       scope.onAnswer(_card);
     }
+  }
+
+  VoidCallback? get _openSession {
+    final port = McQuestionScope.maybeOf(context)?.answerPort;
+    return port == null || _card.sessionId == null ? null : () => port.openSession(_card);
   }
 
   String? get _status => switch (_phase) {
@@ -287,7 +306,9 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
     final c = e.card;
     final age = mcCardAge(c, now: widget.now);
     final decision = _decision;
-    final question = c.decision?.question ?? (c.questions.isNotEmpty ? c.questions.first.text : null) ?? c.what ?? c.title ?? 'Waiting for you';
+    final question = c.askedWords ?? 'Waiting for you';
+    final gone = _gone;
+    final oldWords = widget.old?.askedWords;
     final context0 = c.decision?.context;
     final item = e.item;
     final under = item == null ? null : mcUnderLine(item);
@@ -318,6 +339,10 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
           ]),
         ],
         const SizedBox(height: 12),
+        if (oldWords != null) ...[
+          mcOldWords(oldWords, ValueKey('mc-sess-old-${c.id}'), McSessText.body),
+          const SizedBox(height: 4),
+        ],
         Text(question, key: ValueKey('mc-sess-question-${c.id}'), style: McSessText.question),
         if (context0 != null) ...[
           const SizedBox(height: 8),
@@ -348,7 +373,7 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
                   side: BorderSide(color: decision.recommended == i ? AppColors.primary : AppColors.outline),
                   foregroundColor: AppColors.onSurface,
                 ),
-                onPressed: _busy ? null : () => _pick(decision.options[i].label),
+                onPressed: _busy || gone ? null : () => _pick(decision.options[i].label),
                 child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(decision.options[i].label, style: McSessText.body.copyWith(fontWeight: FontWeight.w600)),
                   if (decision.options[i].consequence != null || decision.recommended == i)
@@ -361,8 +386,9 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
           TextButton(
             key: ValueKey('mc-sess-open-${c.id}'),
             style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
-            onPressed: _open,
-            child: const Text('Open', style: TextStyle(fontSize: 15)),
+            // #661 - a gone card's context sheet would offer an answer: it opens the session instead.
+            onPressed: gone ? _openSession : _open,
+            child: Text(gone ? 'Open session' : 'Open', style: const TextStyle(fontSize: 15)),
           ),
         ]),
       ]),
@@ -371,10 +397,18 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
       key: ValueKey('mc-sess-card-${c.id}'),
       decoration: const BoxDecoration(border: Border(bottom: kMcHairline)),
       // One Opacity always (a changed tree would rebuild the card); #649 dims a held card the server dropped.
-      child: Opacity(
-          key: ValueKey('mc-sess-dim-${c.id}'),
-          opacity: !widget.listed && !_busy ? 0.4 : (maybe ? 0.6 : 1),
-          child: body),
+      // #661 - what became of it is said in the top padding, over the card: it never adds a line.
+      child: Stack(children: [
+        Opacity(key: ValueKey('mc-sess-dim-${c.id}'), opacity: gone && !_busy ? 0.4 : (maybe ? 0.6 : 1), child: body),
+        if (gone)
+          Positioned(top: 2, right: 0, child: Text(kMcGoneTag, key: ValueKey('mc-sess-gone-${c.id}'), style: McSessText.meta))
+        else if (widget.state == McHeldState.unread)
+          Positioned(
+              top: 2,
+              right: 0,
+              child: Text('not heard from ${c.server ?? 'its server'}',
+                  key: ValueKey('mc-sess-unread-${c.id}'), style: McSessText.meta.copyWith(color: AppColors.caution))),
+      ]),
     );
   }
 }

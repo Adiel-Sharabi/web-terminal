@@ -318,7 +318,8 @@ class McHomeViewState extends State<McHomeView> {
             onOpenSession: widget.onOpenSession,
             now: widget.now,
             slotKey: held.key,
-            listed: held.state == McHeldState.live || held.state == McHeldState.changed,
+            state: held.state,
+            old: held.old,
             held: true),
       ),
     );

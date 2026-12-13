@@ -10,6 +10,7 @@ import 'package:ai_terminal/screens/mission_control/card_decision.dart';
 import 'package:ai_terminal/screens/mission_control/now_view.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
 import 'package:ai_terminal/services/mc_analyst.dart';
+import 'package:ai_terminal/services/mc_hold.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:ai_terminal/widgets/timed_snack_bar.dart';
 import 'package:flutter/material.dart';
@@ -91,7 +92,7 @@ void main() {
   });
 
   Future<void> pump(WidgetTester tester, Map<String, dynamic> json,
-      {bool withReply = true, bool listed = true, bool holdAnswered = false}) async {
+      {bool withReply = true, McHeldState state = McHeldState.live, McCard? old, bool holdAnswered = false}) async {
     tester.view.physicalSize = const Size(900, 1800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -103,9 +104,11 @@ void main() {
         body: SingleChildScrollView(
           child: McAnswerCard(
             card: card,
-            listed: listed,
+            state: state,
+            old: old,
             holdAnswered: holdAnswered,
             onAnswer: () {},
+            onOpenSession: () {},
             onLater: (_) {},
             onTodo: () {},
             onReply: withReply
@@ -142,7 +145,7 @@ void main() {
       await tester.tap(key('mc-card-option-0'));
       await tester.pump();
       await _pastUndo(tester);
-      await pump(tester, _askJson(), holdAnswered: true, listed: false);
+      await pump(tester, _askJson(), holdAnswered: true, state: McHeldState.gone);
       await tester.pump(kMcSentGrace + const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(find.textContaining('Not taken'), findsNothing);
@@ -163,9 +166,104 @@ void main() {
       await pump(tester, _askJson(), holdAnswered: true);
       final h = tester.getSize(find.byType(McAnswerCard)).height;
       expect(tester.widget<Opacity>(key('mc-card-dim')).opacity, 1);
-      await pump(tester, _askJson(), listed: false, holdAnswered: true);
+      await pump(tester, _askJson(), state: McHeldState.gone, holdAnswered: true);
       expect(tester.widget<Opacity>(key('mc-card-dim')).opacity, 0.5);
       expect(tester.getSize(find.byType(McAnswerCard)).height, h);
+    });
+
+    // #661 - the card says which of the three it is, and takes no answer only when it is gone.
+    testWidgets('#661 a gone card says why, takes no answer from anywhere on it, and Open session stays', (tester) async {
+      await pump(tester, _askJson(), holdAnswered: true);
+      expect(key('mc-card-gone'), findsNothing);
+      await pump(tester, _askJson(), state: McHeldState.gone, holdAnswered: true);
+      expect(find.descendant(of: key('mc-card-gone'), matching: find.text(kMcGoneTag)), findsOneWidget);
+      await tester.tap(key('mc-card-option-0'));
+      await tester.pump();
+      await _pastUndo(tester);
+      expect(sent, isEmpty, reason: 'a chip of a gone card answers nothing');
+      for (final k in ['mc-card-answer', 'mc-card-todo']) {
+        expect(tester.widget<ButtonStyleButton>(key(k)).onPressed, isNull, reason: '$k is off');
+      }
+      expect(tester.widget<PopupMenuButton<int>>(key('mc-card-later')).enabled, isFalse);
+      expect(tester.widget<ButtonStyleButton>(key('mc-card-open')).onPressed, isNotNull);
+      // Unfolded too: the rows, the field and Send are off.
+      await tester.tap(key('mc-card-expand'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('mc-card-opt-1'));
+      await tester.pump();
+      await _pastUndo(tester);
+      expect(sent, isEmpty);
+      expect(tester.widget<TextField>(key('mc-card-reply-field')).enabled, isFalse);
+    });
+
+    testWidgets('#661 a card whose server did not answer says so, is not dimmed, and still answers', (tester) async {
+      await pump(tester, _askJson(), state: McHeldState.unread, holdAnswered: true);
+      expect(find.descendant(of: key('mc-card-unread'), matching: find.text('not heard from Home')), findsOneWidget);
+      expect(key('mc-card-gone'), findsNothing);
+      expect(tester.widget<Opacity>(key('mc-card-dim')).opacity, 1);
+      await tester.tap(key('mc-card-option-0'));
+      await tester.pump();
+      await _pastUndo(tester);
+      expect(sent.map((s) => s.$2), ['sqlite']);
+    });
+
+    testWidgets('#661 a changed question shows the new words with the old ones struck out, and answers the NEW id', (tester) async {
+      final was = McCard.fromJson(_decisionJson())!;
+      final json = {
+        ..._decisionJson(what: 'Waiting on a queue choice'),
+        'id': 'Home|q|decision:9',
+        'decision': {..._decision, 'question': 'Which queue?'},
+      };
+      await pump(tester, json, state: McHeldState.changed, old: was, holdAnswered: true);
+      expect(find.descendant(of: key('mc-card-changed'), matching: find.text('the question changed')), findsOneWidget);
+      expect(tester.widget<Text>(key('mc-card-old')).data, 'Which database?');
+      expect(tester.widget<Text>(key('mc-card-old')).style!.decoration, TextDecoration.lineThrough);
+      expect(tester.widget<Text>(key('mc-card-decision-question')).data, 'Which queue?');
+      expect(tester.widget<Opacity>(key('mc-card-dim')).opacity, 1);
+      await tester.tap(key('mc-card-option-0'));
+      await tester.pump();
+      await _pastUndo(tester);
+      expect(sent, [('Home|q|decision:9', 'sqlite')]);
+    });
+  });
+
+  group('#661 an action card on a held screen', () {
+    Future<void> pumpAction(WidgetTester tester, McHeldState state) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: McActionCard(
+              card: McCard.fromJson({
+                'id': 'Home|q|action:1',
+                'kind': 'action',
+                'server': 'Home',
+                'sessionId': 'q',
+                'what': 'Flash the board',
+                'action': {
+                  'steps': ['Plug it in'],
+                  'where': 'bench',
+                },
+              })!,
+              state: state,
+              onDone: () {},
+              onLater: (_) {},
+              onOpenSession: () {},
+            ),
+          ),
+        ),
+      ));
+    }
+
+    testWidgets('gone: says why, Done and Not now are off, the height is the same', (tester) async {
+      await pumpAction(tester, McHeldState.live);
+      final h = tester.getSize(find.byType(McActionCard)).height;
+      expect(key('mc-card-gone'), findsNothing);
+      await pumpAction(tester, McHeldState.gone);
+      expect(key('mc-card-gone'), findsOneWidget);
+      expect(tester.widget<ButtonStyleButton>(key('mc-action-done')).onPressed, isNull);
+      expect(tester.widget<PopupMenuButton<int>>(key('mc-action-later')).enabled, isFalse);
+      expect(tester.getSize(find.byType(McActionCard)).height, h);
     });
   });
 
