@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.124.1', [
+    'Mission Control: a card you are about to answer no longer goes stale when its session reports again - the answer is taken, and the card follows the session\'s newer words. A card that is no longer asked is dimmed and says so, and one that could not be read says which server did not answer.',
+  ]),
   WhatsNewEntry('1.124.0', [
     'New session: a description too long for the start line is now sent for you. The session starts, and as soon as Claude is ready your text goes in as its first prompt, on one line - no need to press Send. A server not yet updated, or a text over 8000 characters, still leaves it in the message box for you.',
   ]),
