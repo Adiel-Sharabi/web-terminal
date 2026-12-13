@@ -84,7 +84,8 @@ class McHomeViewState extends State<McHomeView> {
   final Map<String, GlobalKey> _cardKeys = {};
 
   /// #649 - the home on screen, held while it shows a card.
-  final McHold<McHome> _hold = McHold(cards: (h) => h.allCards, silent: (h) => h.silent);
+  late final McHold<McHome> _hold =
+      McHold(cards: (h) => h.allCards, silent: (h) => h.silent, answered: (id) => widget.feed.wasAnswered(id));
 
   @override
   void dispose() {

@@ -7,7 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// An answer is its cards and the servers that did not answer.
 typedef _Answer = ({List<McCard> cards, List<String> silent});
 
-McHold<_Answer> _hold() => McHold(cards: (a) => a.cards, silent: (a) => a.silent);
+McHold<_Answer> _hold({bool Function(String id)? answered}) =>
+    McHold(cards: (a) => a.cards, silent: (a) => a.silent, answered: answered ?? (_) => false);
 
 McCard _card(String id, {String kind = 'wait', String? session, String server = 'Alpha', String? what, String? question}) =>
     McCard.fromJson({
@@ -183,6 +184,29 @@ void main() {
       expect(h.held(db).card.id, db2.id);
       expect(h.fresh(b), 0);
       expect(h.done(b), 0);
+    });
+
+    test('#661 a slot answered here has no successor: what the session asks next waits behind the pill', () {
+      for (final next in [
+        _card('Alpha|s|decision:2', kind: 'decision', session: 's', what: 'queue', question: 'Which queue?'),
+        _card('Alpha|s|decision:3', kind: 'decision', session: 's', what: 'db', question: 'Which database?'),
+      ]) {
+        final answered = <String>{};
+        final h = _hold(answered: answered.contains);
+        final db = _card('Alpha|s|decision:1', kind: 'decision', session: 's', what: 'db', question: 'Which database?');
+        h.take(_a([db]), 0);
+        answered.add(db.id);
+        // Still listed: followed as before ("not taken" is read off it).
+        h.take(_a([db]), 0);
+        expect(h.held(db).state, McHeldState.live);
+        final b = _a([next]);
+        h.take(b, 0);
+        expect(h.held(db).state, McHeldState.gone, reason: next.what);
+        expect(h.held(db).card, same(db));
+        expect(h.held(db).key, db.id, reason: 'the same widget: its "Answered" row stays');
+        expect(h.fresh(b), 1);
+        expect(h.done(b), 1);
+      }
     });
 
     test('two asks replaced by two others are not guessed: gone and new', () {

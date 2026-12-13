@@ -32,6 +32,11 @@ test.describe('the same wait re-reported is the same wait', () => {
       { on: 'you', what: 'w', decision: decision('Which other one?') }]) {
       expect(reported(first, next, T1 + MIN).reported.wait.since, JSON.stringify(next)).toBe(T1 + MIN);
     }
+    // ...and the kind alone: a plain wait that becomes a thing to DO is another card.
+    const plain = reported(B.emptyEntry(), { on: 'you', what: 'w' }, T1);
+    for (const next of [{ on: 'you', what: 'w', kind: 'action', steps: ['do it'], where: 'desk' }]) {
+      expect(reported(plain, next, T1 + MIN).reported.wait.since, JSON.stringify(next)).toBe(T1 + MIN);
+    }
   });
 
   test('a wait a typed prompt cleared and the session asks again is new', () => {

@@ -415,7 +415,7 @@ only on what can be undone, and only through the gated prompt of the session's o
   `.project` say where ADO targets live). The answer is pending, resolved, gone or unknown, and
   **unknown never acts**. A resolved or gone target wakes its session **once per wait** with
   `[web-terminal supervisor] Your wait "<what>" changed: <fact>. Carry on, or report a new wait.`
-  The prompt names the wait it answers (`expectWaitAt`), so a session that reported again since is
+  The prompt names the wait it answers (`expectWaitAt`), so a session that has since reported a different wait is
   refused `stale`. A bare `#123` target is qualified with the reporting repo when it is reported.
 - **Tell an orphan (R2).** A session whose lead is confirmed gone is told so, once.
 - **Reach the owner (R4).** A reported wait on the owner (`wait.on = you`, its turn ended) sends a

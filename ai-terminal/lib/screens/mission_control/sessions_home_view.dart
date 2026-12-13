@@ -72,7 +72,8 @@ class McSessionsHomeViewState extends State<McSessionsHomeView> {
   }
 
   /// #649 - the answer on screen, held while it shows a card.
-  final McHold<McSessionsHome> _hold = McHold(cards: (h) => [for (final w in h.waiting) w.card], silent: (h) => h.silent);
+  late final McHold<McSessionsHome> _hold = McHold(
+      cards: (h) => [for (final w in h.waiting) w.card], silent: (h) => h.silent, answered: (id) => widget.feed.feed.wasAnswered(id));
 
   /// The mission open on its own page; null: the home.
   String? _missionId;

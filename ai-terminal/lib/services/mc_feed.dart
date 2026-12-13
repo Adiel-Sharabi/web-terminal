@@ -177,12 +177,17 @@ class McFeed extends ChangeNotifier {
   /// The latest answer that went out for card [id] and that the server still lists; null: none.
   McSent? sentFor(String id) => _sent[id];
 
+  /// #661 - every card an answer went out to from this app, kept after the server dropped it.
+  final Set<String> _answeredIds = {};
+  bool wasAnswered(String id) => _answeredIds.contains(id);
+
   /// #550 - an answer to [card] went out. Every card that lists it folds into its "Answered" row at
   /// once (not only the one the answer was typed on), and Now is read again every couple of seconds
   /// ([hurry]): the card leaves the server's list long before the next poll.
   void answerWentOut(McCard card, {String? shown}) {
     if (_disposed) return;
     _sent[card.id] = McSent(++_sentSeq, shown);
+    _answeredIds.add(card.id);
     notifyListeners();
     hurry();
   }

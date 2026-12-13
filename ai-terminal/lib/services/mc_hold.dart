@@ -13,7 +13,8 @@
 //    report), is drawn from the latest answer with its state kept; a session's question that changed is
 //    drawn with the new words, the old ones beside them, under a new widget key (typed words must never
 //    reach another question); a card that is gone is kept and said so; one whose server did not answer
-//    is kept and said so, never "gone".
+//    is kept and said so, never "gone". A card ANSWERED from this app has no successor but its own id:
+//    its "Answered" row stays and whatever its session asks next waits behind the pill.
 //
 // #550 held the old Now screen's Answer-now list the same way; the homes that replaced it drew every
 // poll as it came, so an answer (re-read every 2 s by `hurry`) made the cards below it jump.
@@ -41,13 +42,16 @@ class McHeld {
 }
 
 class McHold<T extends Object> {
-  McHold({required this.cards, required this.silent});
+  McHold({required this.cards, required this.silent, required this.answered});
 
   /// The cards an answer shows.
   final Iterable<McCard> Function(T answer) cards;
 
   /// The names of the servers that did not answer.
   final Iterable<String> Function(T answer) silent;
+
+  /// #661 - whether an answer went out to card [id] from this app ([McFeed.wasAnswered]).
+  final bool Function(String id) answered;
 
   T? _shown;
   T? _followed;
@@ -99,13 +103,14 @@ class McHold<T extends Object> {
     final open = {for (final c in cards(latest)) c.id: c};
     final quiet = {for (final s in silent(latest)) s.toLowerCase()};
     final same = <String, McCard>{};
+    final spent = {for (final e in _slots.entries) if (answered(e.value.card.id)) e.key};
     // The same card first, for every slot, so no slot takes another's.
     for (final e in _slots.entries) {
       final c = open.remove(e.value.card.id);
       if (c != null) same[e.key] = c;
     }
     for (final e in _slots.entries) {
-      if (same.containsKey(e.key)) continue;
+      if (same.containsKey(e.key) || spent.contains(e.key)) continue;
       for (final c in open.values) {
         if (_sameSession(c, e.value.card) && _sameQuestion(c, e.value.card)) {
           same[e.key] = c;
@@ -115,7 +120,7 @@ class McHold<T extends Object> {
       }
     }
     // Then a session's question that changed: only when one vanished and one appeared, so no guess.
-    final left = [for (final e in _slots.entries) if (!same.containsKey(e.key)) e];
+    final left = [for (final e in _slots.entries) if (!same.containsKey(e.key) && !spent.contains(e.key)) e];
     final other = <String, McCard>{};
     for (final e in left) {
       bool alike(McCard c) => _sameSession(c, e.value.card) && _family(c) == _family(e.value.card);
