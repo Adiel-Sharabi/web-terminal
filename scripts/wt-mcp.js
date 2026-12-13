@@ -26,8 +26,15 @@ const SELF = process.env.WT_SESSION_ID ? String(process.env.WT_SESSION_ID).toLow
 const TOKEN_LABEL = 'client:wt-mcp';
 const HTTP_TIMEOUT_MS = 30000;
 
-/** request id -> AbortController, so notifications/cancelled can stop a running call. */
+/** request id -> AbortController (+ `wait` for a wt_wait), so notifications/cancelled can stop a running call. */
 const inflight = new Map();
+let closing = false;
+/** Once closing and idle, let the process END ON ITS OWN (no process.exit): on Windows (node 24)
+ *  process.exit() right after a fetch aborts with libuv "Assertion failed: !(handle->flags &
+ *  UV_HANDLE_CLOSING), src\win\async.c" (exit 0xC0000409, measured 3/3). Every wait is aborted,
+ *  readline is closed and the HTTP timeouts are unref'd, so nothing keeps the loop alive but
+ *  fetch's idle keep-alive sockets (a few seconds). */
+function exitWhenIdle() { if (closing && inflight.size === 0) process.stdout.end(); }
 
 class Cancelled extends Error {}
 
@@ -93,14 +100,22 @@ async function wtWait(args, signal) {
   if (!Array.isArray(args.ids) || !args.ids.length || args.ids.length > 20) throw new Error('ids: give 1 to 20 session ids');
   const rows = (await cluster(signal)).sessions || [];
   const watched = [];
+  const goneAlready = [];
   for (const a of args.ids) {
+    const full = String(a || '').trim().toLowerCase();
+    // A FULL id no machine lists is already gone when that is what was asked; a prefix stays an error.
+    if (until === 'gone' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(full) && !rows.some((r) => r.id === full)) {
+      goneAlready.push(`${full.slice(0, 8)}: already gone (on no machine that answered)`);
+      continue;
+    }
     const r = T.resolveId(rows, a, SELF);
     if (!watched.some((w) => w.id === r.id)) watched.push({ id: r.id, name: T.line(r.name, 40), key: T.stateKey(r), misses: 0, base: T.routeBase(r), row: r });
   }
+  if (goneAlready.length) return T.waitResult(goneAlready, 'met at the start');
   // Already true at the start: answer now (idle / needs-you are states, not changes).
   const already = watched.map((w) => ({ w, hit: until === 'idle' && w.row.status === 'idle' ? 'already idle' : until === 'needs-you' && T.needsYou(w.row) ? 'already needs you' : null }))
     .filter((x) => x.hit);
-  if (already.length) return already.map((x) => T.waitHitLine(x.w, x.hit, x.w.row)).join('\n');
+  if (already.length) return T.waitResult(already.map((x) => T.waitHitLine(x.w, x.hit, x.w.row)), 'met at the start');
 
   const started = Date.now();
   const deadline = started + timeoutSec * 1000;
@@ -131,11 +146,11 @@ async function wtWait(args, signal) {
       watched[i] = { ...v.w, row: row || w.row };
       if (v.hit) hits.push(T.waitHitLine(w, v.hit, row));
     }
-    if (hits.length) return `${hits.join('\n')}\n(after ${Math.round((Date.now() - started) / 1000)} s)`;
+    if (hits.length) return T.waitResult(hits, `met after ${Math.round((Date.now() - started) / 1000)} s`);
   }
-  const now = watched.map((w) => `${w.id.slice(0, 8)} "${w.name}" ${w.key.split('|')[0]}`).join('; ');
+  const now = watched.map((w) => `${w.id.slice(0, 8)} "${w.name}" ${(w.now || w.key).split('|')[0]}`);
   const down = [...downSince.entries()].map(([b, t]) => `${b ? 'peer' : 'this server'} unreachable since ${new Date(t).toISOString()}`);
-  return `timeout after ${timeoutSec} s: nothing met "${until}". Now: ${now}` + (down.length ? `\n${down.join('\n')}` : '');
+  return T.waitResult(now, `timeout after ${timeoutSec} s: nothing met "${until}"` + (down.length ? `; ${down.join('; ')}` : '') + '. Now:');
 }
 
 const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRead, wt_wait: wtWait };
@@ -170,6 +185,7 @@ async function onMessage(m) {
       if (!fn) return fail(-32602, `unknown tool: ${String(name).slice(0, 60)}`);
       const args = m.params.arguments && typeof m.params.arguments === 'object' ? m.params.arguments : {};
       const ctl = new AbortController();
+      ctl.wait = name === 'wt_wait';
       inflight.set(m.id, ctl);
       try {
         const text = await fn(args, ctl.signal);
@@ -181,6 +197,7 @@ async function onMessage(m) {
         }
       } finally {
         inflight.delete(m.id);
+        exitWhenIdle();
       }
       return undefined;
     }
@@ -197,8 +214,13 @@ function main() {
     if (Array.isArray(m)) return send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'batches are not supported' } });
     onMessage(m).catch((e) => process.stderr.write(`wt-mcp: ${e && e.message}\n`));
   });
-  // The client went away: stop every wait and exit, so no orphan keeps polling.
-  rl.on('close', () => { for (const c of inflight.values()) c.abort(); process.exit(0); });
+  // The client went away: stop every wait (nobody is left to want it), let a read already
+  // running answer, then exit, so no orphan keeps polling.
+  rl.on('close', () => {
+    closing = true;
+    for (const [, c] of inflight) if (c.wait) c.abort();
+    exitWhenIdle();
+  });
 }
 
 if (require.main === module) main();

@@ -56,7 +56,7 @@ check-in, the hand-off and the reaper see the session as waiting on something, n
   (a hot reload, a worker hiccup, a peer down) is retried until the deadline and never counts.
 - Each session's server is polled directly (`/api/sessions`, or the peer proxy), not the
   cluster-wide merge, which fans out to every peer and drops a server's rows on any failure.
-- A `notifications/cancelled` stops the poll and gets no answer; stdin closing ends the process.
+- A `notifications/cancelled` stops the poll and gets no answer. When stdin closes, every wait stops, a read already running still answers, and the process then ends on its own (never `process.exit()`: on Windows it aborts with a libuv assertion right after a fetch).
 - `idle` and `needs-you` already true at the start answer at once.
 
 ## Safety

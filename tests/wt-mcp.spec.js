@@ -143,6 +143,24 @@ test.describe('wt-mcp over stdio (stub server)', () => {
     expect(mcp.seen.some((m) => m.id === id)).toBe(false);
   });
 
+  test('stdin closing still lets a running read answer', async () => {
+    const { id, p } = mcp.ask('tools/call', { name: 'wt_sessions', arguments: {} });
+    mcp.child.stdin.end();
+    const res = await Promise.race([p, new Promise((r) => setTimeout(() => r(null), 3000))]);
+    expect(res && res.id).toBe(id);
+    expect(res.result.content[0].text).toContain('Stub(up 9.9.9)');
+    expect(await mcp.exited).toBe(0);
+  });
+
+  test('until gone on a FULL id no machine lists answers "already gone" (a prefix stays an error)', async () => {
+    const gone = 'dddddddd-4444-4444-8444-444444444444';
+    const r = await mcp.call('wt_wait', { ids: [gone], until: 'gone' });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toContain('dddddddd: already gone');
+    const p = await mcp.call('wt_wait', { ids: ['dddd'], until: 'gone' });
+    expect(p.isError).toBe(true);
+  });
+
   test('stdin closing ends the process, even mid-wait', async () => {
     mcp.ask('tools/call', { name: 'wt_wait', arguments: { ids: [ID_A], timeoutSec: 60 } });
     await new Promise((r) => setTimeout(r, 200));
