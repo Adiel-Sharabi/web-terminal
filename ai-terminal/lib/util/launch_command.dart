@@ -24,6 +24,10 @@
 /// What the server keeps of an autoCommand (`server.js`, `POST /api/sessions`: `substring(0, 500)`).
 const int kAutoCommandMax = 500;
 
+/// #659 - the longest `firstPrompt` the server types (lib/first-prompt.js FIRST_PROMPT_MAX; gated by
+/// scripts/check-shared-constants.js). A longer description is pasted into the compose bar instead.
+const int kFirstPromptMax = 8000;
+
 /// What a New session starts Claude with: the mode the owner always uses.
 const String kClaudeLaunch = 'claude --dangerously-skip-permissions';
 

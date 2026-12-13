@@ -11360,7 +11360,11 @@ async function createSessionFrom(req) {
     // Refused, never cut to fit; and only for a session that runs an agent, which has a readiness to wait for.
     const firstPrompt = firstPromptLib.firstPromptOf(req.body?.firstPrompt);
     if (!firstPrompt.ok) return answer(400, { error: firstPrompt.error });
-    if (firstPrompt.text && !agentsLib.resolveAgent(agent, autoCommand)) return answer(400, { error: 'firstPrompt needs a session that starts an AI agent' });
+    // A session with no command, or an agent with no readiness marker, is "ready" from birth: that proves
+    // nothing, and the prompt would go to the shell (lib/first-prompt.js).
+    if (firstPrompt.text && !(autoCommand.trim() && agentsLib.readinessMarker(agentsLib.resolveAgent(agent, autoCommand)))) {
+      return answer(400, { error: 'firstPrompt needs a session whose command starts an AI agent the server can tell is ready (Claude)' });
+    }
     // #633 - a session opened to test or measure: its work items stay out of the log. Refused, never guessed.
     if (req.body?.probe !== undefined && typeof req.body.probe !== 'boolean') return answer(400, { error: 'probe must be true or false' });
     // #472 - a session handing ITSELF off (`replaces` = its own id): proven by tracing the
@@ -11395,7 +11399,8 @@ async function createSessionFrom(req) {
     // while the caller is still connected; null when it cannot be traced.
     const traced = !parent.id && !replaces.id && req.body?.spawnedBy ? callerSession.callerSession(req.socket, existing) : null;
     const created = await workerClient.rpc('createSession', { id, cwd, name, autoCommand, agent });
-    if (firstPrompt.text) _firstPrompts.set(id, { text: firstPrompt.text, at: Date.now() });
+    // Held even if anything below fails: the session exists, and the person's prompt is its first.
+    if (firstPrompt.text) { _firstPrompts.set(id, { text: firstPrompt.text, at: Date.now() }); saveFirstPrompts(); }
     // #359 - a session forced through a restart hold is told and judged like the rest.
     maintUpdate((h) => maintLib.trackSession(h, { id, name, agent: agentsLib.resolveAgent(created.agent, autoCommand) }));
     if (replaces.id) {
@@ -11451,9 +11456,19 @@ async function createSessionFrom(req) {
     return answer(500, { error: 'Failed to create session' });
   }
 }
-// #659 - held first prompts (lib/first-prompt.js): id -> {text, at}. In memory: a server reload
-// in the seconds before the agent is ready loses one, as it would lose a typed keystroke.
-const _firstPrompts = new Map();
+// #659 - held first prompts (lib/first-prompt.js): id -> {text, at}. Kept on disk, so a server
+// reload before the agent is ready (a deploy) does not lose the person's prompt.
+const FIRST_PROMPTS_FILE = process.env.WT_FIRST_PROMPTS_FILE || path.join(HANDOFF_DIR, 'first-prompts.json');
+const _firstPrompts = (() => {
+  try { return firstPromptLib.keptPrompts(JSON.parse(fs.readFileSync(FIRST_PROMPTS_FILE, 'utf8')), (id) => _HOOK_UUID_RE.test(id)); } catch { return new Map(); }
+})();
+function saveFirstPrompts() {
+  try {
+    fs.mkdirSync(path.dirname(FIRST_PROMPTS_FILE), { recursive: true });
+    fs.writeFileSync(`${FIRST_PROMPTS_FILE}.tmp`, JSON.stringify(Object.fromEntries(_firstPrompts)));
+    fs.renameSync(`${FIRST_PROMPTS_FILE}.tmp`, FIRST_PROMPTS_FILE);
+  } catch (e) { console.error(`[first-prompt] write failed: ${e.message}`); }
+}
 let _firstPromptBusy = false;
 async function firstPromptTick() {
   if (_firstPromptBusy || !_firstPrompts.size) return;
@@ -11464,16 +11479,19 @@ async function firstPromptTick() {
       try { s = await workerClient.rpc('getSession', { id }); } catch (e) {
         if (!/not found/i.test(e.message)) continue; // a stalled worker is retried, not a verdict
       }
-      const step = firstPromptLib.firstPromptStep(held, s, { now: Date.now(), draft: composerHasDraft(id) });
+      const step = firstPromptLib.firstPromptStep(held, s, { now: Date.now(), draft: composerHasDraft(id),
+        agentRunning: s ? sessionAgentState(s).state === 'running' : false, frozen: Boolean(usageFrozen()), hold: Boolean(_maint.hold) });
       if (step === 'wait') continue;
       if (step === 'drop') {
         _firstPrompts.delete(id);
+        saveFirstPrompts();
         console.log(`[first-prompt] ${id.substring(0, 8)}: dropped (${s ? 'its agent never became ready' : 'the session is gone'})`);
         continue;
       }
       // typePrompt answers false when the worker link is down or a draft appeared: the next tick retries.
       if (!typePrompt(id, held.text)) continue;
       _firstPrompts.delete(id);
+      saveFirstPrompts();
       _lastServerPromptAt.set(id, Date.now());
       console.log(`[first-prompt] ${id.substring(0, 8)}: typed (${held.text.length} characters)`);
     }

@@ -448,7 +448,8 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
         parentId: _mission,
         // #595 - a session the person starts is pinned, unless they turned that off.
         favorite: await PinStartedSettings.instance.restore(),
-        firstPrompt: built.paste,
+        // Over the server's limit it would refuse the whole create: such a description is pasted, as before.
+        firstPrompt: built.paste != null && built.paste!.length <= kFirstPromptMax ? built.paste : null,
       );
       final created = answer.session;
       widget.recordCreated(created);
