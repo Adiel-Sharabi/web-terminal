@@ -995,6 +995,29 @@ class ApiClient {
     String? agent,
     bool favorite = false,
     String? parentId,
+  }) async =>
+      (await createSessionWithPrompt(
+        name: name,
+        cwd: cwd,
+        autoCommand: autoCommand,
+        agent: agent,
+        favorite: favorite,
+        parentId: parentId,
+      ))
+          .session;
+
+  /// [createSession] with a #659 [firstPrompt]: the server holds it and types it into the
+  /// new session once its agent is ready. [firstPromptHeld] is true only when the server
+  /// answered that it holds it (`firstPrompt: 'queued'`); an older server ignores the
+  /// field and answers nothing, and the caller then hands the prompt to the person (#650).
+  Future<({Session session, bool firstPromptHeld})> createSessionWithPrompt({
+    String? name,
+    String? cwd,
+    String? autoCommand,
+    String? agent,
+    bool favorite = false,
+    String? parentId,
+    String? firstPrompt,
   }) async {
     final params = <String, Object>{};
     if (name != null) params['name'] = name;
@@ -1004,6 +1027,7 @@ class ApiClient {
     if (favorite) params['favorite'] = true;
     // #603 - a session started as part of a mission is a child of its main session (the server's #374 parentId).
     if (parentId != null) params['parentId'] = parentId;
+    if (firstPrompt != null && firstPrompt.trim().isNotEmpty) params['firstPrompt'] = firstPrompt;
     final res = await _send('POST', '/api/sessions', body: params);
     final j = _asMap(_decode(res));
     final id = (j['id'] ?? '').toString();
@@ -1021,7 +1045,7 @@ class ApiClient {
     // inferred from the command — and that is what [listSessions] will report. An
     // older server echoes only an explicit pick, so fall back to the request.
     final served = j['agent'];
-    return Session(
+    final session = Session(
       id: (j['id'] ?? '').toString(),
       name: (j['name'] ?? name ?? '').toString(),
       cwd: cwd ?? '',
@@ -1047,6 +1071,7 @@ class ApiClient {
       favorite: pinned,
       favoriteRank: pinned ? (rank is int ? rank : DateTime.now().millisecondsSinceEpoch) : null,
     );
+    return (session: session, firstPromptHeld: params.containsKey('firstPrompt') && j['firstPrompt'] == 'queued');
   }
 
   /// Renames a session (`PATCH /api/sessions/:id`).

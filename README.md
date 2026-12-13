@@ -1087,8 +1087,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   Undo path as Now); cards that may already be answered come last and muted. Below, one row per mission with its counts. A row opens
   its page (sessions by generation, a box to write to the main session); its menu moves a session into a mission or back to "Its own"
   (`PATCH /api/sessions/:id/parent`) and attaches a tracker item. New session takes a description ("What should it do?"), starts
-  `claude --dangerously-skip-permissions` with it as ONE bash-quoted argument (refused, never cut, past the server's 500-character
-  `autoCommand` limit), and "Part of <mission>" sends `parentId`.
+  `claude --dangerously-skip-permissions` with it as ONE bash-quoted argument, and "Part of <mission>" sends `parentId`. A description that does not fit the
+  server's 500-character `autoCommand` whole (never cut) starts Claude alone and goes as `firstPrompt` (#659): the server holds it
+  and types it in once Claude is ready (composer drawn and settled, never onto an unsent draft), answering `firstPrompt: "queued"`;
+  a server that does not answer that gets it pasted into the session's compose bar instead (#650).
 - **The work board (#567, read-only):** a **Board** tab beside Now - five columns: **Candidates** (the next ~10 per source: this
   server's GitHub repo, each configured project's repos and Azure DevOps project, and the bug hunter's own queue, read from its run
   folder, or "not wired yet" with why), **In progress**, **PR / in review**, **Committed / merged**, **Ready for test**. A card shows its

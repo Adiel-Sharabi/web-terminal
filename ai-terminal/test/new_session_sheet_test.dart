@@ -14,6 +14,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
+import 'package:ai_terminal/util/launch_command.dart';
+import 'package:ai_terminal/util/session_draft.dart';
 import 'package:ai_terminal/widgets/new_session_sheet.dart';
 
 void main() {
@@ -447,6 +449,69 @@ void main() {
       expect(recorded?.id, 'new-1', reason: 'recorded, so the list carries it at once');
       expect(opened?.id, 'new-1');
       expect(find.text('New session'), findsNothing, reason: 'the sheet closed');
+    });
+  });
+
+  // #659 - a description too long for the launch command goes to the server as the first prompt,
+  // which types it in once Claude is ready; only a server that does not hold it gets #650's paste.
+  group('a long description', () {
+    const server = ServerConfig(name: 'Long', baseUrl: 'http://x', bearerToken: 't');
+    final long = 'do the long task ' * 40;
+
+    Future<Map<String, dynamic>> create(WidgetTester tester, Map<String, Object?> answer) async {
+      late Map<String, dynamic> body;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showNewSessionSheet(
+                  context,
+                  servers: const [server],
+                  initialServer: server,
+                  onCreated: (_) {},
+                  recordCreated: (_) {},
+                  clientBuilder: (server) => ApiClient(
+                    server,
+                    httpClient: MockClient((req) async {
+                      if (req.method == 'POST' && req.url.path == '/api/sessions') {
+                        body = jsonDecode(req.body) as Map<String, dynamic>;
+                        return http.Response(jsonEncode(answer), 200);
+                      }
+                      return http.Response('{}', 200);
+                    }),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('new-session-description')), long);
+      await tester.pump();
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Create'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+      return body;
+    }
+
+    testWidgets('is sent as firstPrompt with Claude alone, and nothing waits in the compose bar', (tester) async {
+      final body = await create(tester, {'id': 'held-1', 'name': 'x', 'agent': 'claude', 'firstPrompt': 'queued'});
+      expect(body['autoCommand'], kClaudeLaunch);
+      expect(body['firstPrompt'], long.trim());
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(sessionDraftKey('held-1')), isNull, reason: 'the server sends it: a paste would send it twice');
+    });
+
+    testWidgets('an older server that does not hold it: pasted into the compose bar, as before', (tester) async {
+      final body = await create(tester, {'id': 'old-1', 'name': 'x', 'agent': 'claude'});
+      expect(body['firstPrompt'], long.trim());
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(sessionDraftKey('old-1')), long.trim());
     });
   });
 

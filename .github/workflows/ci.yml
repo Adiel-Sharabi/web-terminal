@@ -139,6 +139,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Make sure unzip exists
+        # flutter-action's setup.sh unzips the SDK under Git Bash on a cache
+        # miss. The windows-2025-vs2026 image (2026-12) ships no `unzip` there,
+        # so the step died with exit 127 the first time a new Flutter stable
+        # missed the cache. Install it only when it is absent.
+        shell: bash
+        run: command -v unzip || choco install unzip --no-progress -y
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:

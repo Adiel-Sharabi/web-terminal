@@ -17,11 +17,16 @@
 //
 // The server keeps the first 500 characters of an autoCommand (`POST /api/sessions`) and does not say so,
 // which would cut the closing quote off: a command over the limit is never shortened to fit. #650: it
-// starts Claude alone, and the description is pasted into the new session's compose bar instead
-// (`paste`, written as the person wrote it), for the person to send.
+// starts Claude alone, and the description (`paste`, written as the person wrote it) goes to the server as
+// the session's `firstPrompt`, which it types in once Claude is ready (#659); an older server that does
+// not hold it gets the description pasted into the new session's compose bar, for the person to send.
 
 /// What the server keeps of an autoCommand (`server.js`, `POST /api/sessions`: `substring(0, 500)`).
 const int kAutoCommandMax = 500;
+
+/// #659 - the longest `firstPrompt` the server types (lib/first-prompt.js FIRST_PROMPT_MAX; gated by
+/// scripts/check-shared-constants.js). A longer description is pasted into the compose bar instead.
+const int kFirstPromptMax = 8000;
 
 /// What a New session starts Claude with: the mode the owner always uses.
 const String kClaudeLaunch = 'claude --dangerously-skip-permissions';

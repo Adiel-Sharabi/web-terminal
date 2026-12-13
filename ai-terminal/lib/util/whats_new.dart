@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.124.0', [
+    'New session: a description too long for the start line is now sent for you. The session starts, and as soon as Claude is ready your text goes in as its first prompt, on one line - no need to press Send. A server not yet updated, or a text over 8000 characters, still leaves it in the message box for you.',
+  ]),
   WhatsNewEntry('1.123.0', [
     'The app now opens on Mission Control: your projects, missions and items, with the cards that wait for you in place.',
     'Prefer the session list? Settings > "Home on launch" > Sessions. If you had already chosen there, your choice is kept.',

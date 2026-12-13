@@ -48,6 +48,14 @@ const SHARED = [
     ],
   },
   {
+    // #659 - the server refuses a longer firstPrompt; the companion pastes one instead of sending it.
+    what: 'New session: the longest first prompt the server types (#659)',
+    sites: [
+      { file: 'lib/first-prompt.js', re: /const\s+FIRST_PROMPT_MAX\s*=\s*([^;]+);/ },
+      { file: 'ai-terminal/lib/util/launch_command.dart', re: /const\s+int\s+kFirstPromptMax\s*=\s*([^;]+);/ },
+    ],
+  },
+  {
     what: 'Start work: the longest brief or described task (#650)',
     sites: [
       { file: 'lib/mc-start.js', re: /const\s+BRIEF_MAX\s*=\s*([^;]+);/ },
