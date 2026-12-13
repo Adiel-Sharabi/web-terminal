@@ -216,3 +216,72 @@ test.describe('#589 the home: project > mission > item', () => {
     expect(out.projects.map((p) => [p.id, p.notRunning.length, p.running])).toEqual([['gadgets', 1, 0], ['other', 1, 0]]);
   });
 });
+
+test.describe('#662 now: one row per work item a live session holds', () => {
+  test('a row carries its item, what its holder says it is doing, and who holds it', () => {
+    const a = row('alpha', { name: 'fixer', status: 'working', items: [{ ref: 'acme/widgets#1', note: 'running the API tests', stage: 'fixing' }, item(2)] });
+    const { out } = home([a]);
+    const r1 = out.now.rows.find((r) => r.ref === 'acme/widgets#1');
+    expect(r1.doing).toBe('running the API tests');
+    expect(r1.session).toMatchObject({ id: a.id, name: 'fixer', server: 'alpha', status: 'working' });
+    expect(r1.mission.id).toBe(a.id);
+    expect(r1.pill).toBe('fixing');
+    // No note and two items: the headline is the session's, not this item's - nothing is borrowed.
+    expect(out.now.rows.find((r) => r.ref === 'acme/widgets#2').doing).toBe(null);
+    expect(out.now.rows).toHaveLength(2);
+  });
+
+  test('a session that reports ONE item lends it its headline when the item has no note of its own', () => {
+    const a = row('alpha', { items: [item(3)] });
+    a.brief.headline = 'waiting for CI';
+    expect(home([a]).out.now.rows[0].doing).toBe('waiting for CI');
+  });
+
+  test('the newest live report holds the item; an item only a closed session reported is no row', () => {
+    const lead = row('alpha', { name: 'lead', items: [{ ref: 'acme/widgets#4', note: 'old words' }] });
+    const kid = row('alpha', { name: 'kid', parentId: lead.id, items: [{ ref: 'acme/widgets#4', note: 'new words' }] });
+    kid.brief.reportAt = NOW - MIN;
+    const r = home([lead, kid]).out.now.rows;
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ doing: 'new words', session: { name: 'kid' } });
+  });
+
+  test('a live mission that holds no item is one row of its own, with its mission\'s name and doing', () => {
+    const a = row('alpha', { name: 'scratch', status: 'working' });
+    a.brief.headline = 'poking at logs';
+    const r = home([a]).out.now.rows;
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ key: null, ref: null, doing: 'poking at logs', pill: 'working', mission: { id: a.id, name: 'scratch' } });
+  });
+
+  test('the pill: an answer owed on the item -> you; blocked -> stuck; else its stage; else working / waiting', () => {
+    const asks = row('alpha', { items: [{ ref: 'acme/widgets#5', stage: 'fixing' }], wait: YOU('pick one') });
+    const blocked = row('alpha', { items: [{ ref: 'acme/widgets#6', state: 'blocked', stage: 'fixing' }] });
+    const idle = row('alpha', { items: [item(7)] });
+    const { out } = home([asks, blocked, idle]);
+    const pill = (k) => out.now.rows.find((r) => r.ref === `acme/widgets#${k}`).pill;
+    expect(pill(5)).toBe('you');
+    expect(pill(6)).toBe('stuck');
+    expect(pill(7)).toBe('waiting');
+  });
+
+  test('pillOf: you beats stuck beats the stage beats working', () => {
+    expect(H.pillOf({ owed: 1, holder: { stuck: true }, stage: 'fixing' })).toBe('you');
+    expect(H.pillOf({ holder: { waitOn: 'you', stuck: true } })).toBe('you');
+    expect(H.pillOf({ holder: { stuck: true }, stage: 'fixing' })).toBe('stuck');
+    expect(H.pillOf({ blocked: true, stage: 'in-review' })).toBe('stuck');
+    expect(H.pillOf({ holder: { status: 'working' }, stage: 'in-review' })).toBe('in-review');
+    expect(H.pillOf({ holder: { status: 'working' } })).toBe('working');
+    expect(H.pillOf({ holder: { status: 'idle', waitOn: 'external' } })).toBe('waiting');
+    expect(H.pillOf()).toBe('waiting');
+  });
+
+  test('counts: what is owed (the order), the rows, the stuck; rest: the work nobody runs by class, and closed sessions', () => {
+    const asks = row('alpha', { items: [item(8)], wait: YOU('which one?') });
+    const blocked = row('alpha', { items: [{ ref: 'acme/widgets#9', state: 'blocked' }] });
+    const { out } = home([asks, blocked]);
+    expect(out.now.counts).toEqual({ owed: out.order.length, rows: 2, stuck: 1 });
+    expect(out.order.length).toBe(1);
+    expect(out.now.rest).toEqual({ finished: 0, waitsTest: 0, notStarted: 0, stranded: 0, closedSessions: 0 });
+  });
+});
