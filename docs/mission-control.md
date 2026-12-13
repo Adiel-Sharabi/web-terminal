@@ -379,9 +379,14 @@ last paragraph: a sentence that ends in `?`, or says a decision, answer or appro
 your answer", "left one question", "until X answers"), is noted (`entry.possibleAsk = {text, at}`); an
 optional offer ("want me to also ...?") and "nothing needs your input" are not. A rule, not a model:
 it runs on every Stop, so it is free and the same every time. `brief.possibleAsk = {text, at}|null`:
-null when reporting is off, when an `ask` or the `you` wait covers the sentence (half its significant
-words in one of them: `coveredBy`), after the owner types a prompt (`foldHook`), and when a later reply
-asks nothing (the note is only set from a turn no newer turn has begun). It is an Answer-now card of kind
+null when reporting is off; when a report made in the sentence's turn or since itself listed asks or a
+`you` wait (`possibleAsk.turnAt`, `entry.lastAskReportAt`) and one of them still stands (#667: the guess
+is for a turn that reported no question, and "two questions are waiting" repeats none of their words;
+the same sentence read again keeps the turn it was first read from); otherwise when an `ask` or the
+`you` wait covers the sentence (half its significant words in one of them: `coveredBy`). A report that
+only keeps the standing asks (a wait or items alone) counts as no question of its own. Also null after
+the owner types a prompt (`foldHook`), and when a later reply asks nothing (the note is only set from a
+turn no newer turn has begun). It is an Answer-now card of kind
 `possible-ask` (`blocking: false`, id `<server>|<session>|possible:<at>`, `what` = the quoted sentence,
 no decision, no reply prefix, `why.text` "its last reply may ask you something it did not report"),
 ranked after the real asks; the person answers it in their own words, and a to-do on it tells the

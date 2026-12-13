@@ -941,8 +941,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   ...` and drops exactly that ask); a prompt you type yourself only dims the cards as **may be
   answered**, and the session drops them in its next report. A session that ends a reply with a
   question it never listed shows as a **possible unreported question** (a fixed rule on the reply's
-  end, no model). The supervisor's own dispatcher (#532) is no session of the lists and counts, but
-  what it needs from you is a card like any other.
+  end, no model). A turn that itself reported a question or a wait on you is not guessed at. The
+  supervisor's own dispatcher (#532) is no session of the lists and counts, but what it needs from you
+  is a card like any other.
   **Answered on the card (#541, companion):** an ask or decision card prints its question once; a tap
   on an option chip answers through that same reply path after a 5-second Undo, and a tap on the card
   (or its chevron) expands it in place: the context, every option with its consequence (the

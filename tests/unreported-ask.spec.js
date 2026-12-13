@@ -144,6 +144,77 @@ test.describe('#526 the brief carries a possible unreported question until it is
     expect(B.buildBrief(e, { reporting: true }).possibleAsk).toBeNull();
   });
 
+  test.describe('#667 a turn that reported its questions is not guessed at', () => {
+    const options = [{ label: 'keep', consequence: 'it stays' }, { label: 'delete', consequence: 'it goes' }];
+    const ask = (question) => ({ question, context: 'found while finishing the work', options });
+    const items = [{ ref: 'ado:7', title: 'Seven', state: 'in-progress' }];
+    const full = (more) => ({ items, headline: 'h', ...more });
+    // One turn as it happens: it begins, the session may report, and at its Stop the reply is read.
+    function turn(from, start, report, reply, prompt = '<task-notification><task-id>x</task-id></task-notification>') {
+      let e = B.foldHook(from || B.emptyEntry(), 'UserPromptSubmit', { prompt }, start);
+      for (const r of [].concat(report || [])) {
+        const v = B.validateReport(r, e);
+        expect(v.error, v.error).toBeFalsy();
+        e = B.applyReport(e, v.report, start + 1000);
+      }
+      e = B.foldHook(e, 'Stop', {}, start + 2000);
+      return B.applyPossibleAsk(e, tldr(reply), start + 3000);
+    }
+    const card = (e) => B.buildBrief(e, { reporting: true }).possibleAsk;
+    const POINTS = 'The run is finished, and two questions are waiting for your answer whenever you are ready.';
+
+    test('the reply points at the asks it just reported', () => {
+      const e = turn(null, T0, full({ wait: { on: 'done', what: '' }, asks: [ask('What to do with the old archives?'), ask('Which build goes to the testers?')] }), POINTS);
+      expect(e.possibleAsk.text).toBe(POINTS);
+      expect(card(e)).toBeNull();
+    });
+
+    test('the reply asks its `you` decision again in other words', () => {
+      for (const [what, question, reply] of [
+        ['approve issue + PR drafts and rollout', 'Approve the drafts and the rollout?', 'Do you approve posting the write-up above and opening the pull request?'],
+        ['refuse or allow the cardholder', 'Refuse a local cardholder at a reader another site shared?', 'Tell me whether a person from one building is turned away at the door of another.'],
+      ]) {
+        const e = turn(null, T0, full({ wait: { on: 'you', what, decision: { question, context: 'it changes what ships', options } } }), reply);
+        expect(e.possibleAsk.text).toBe(reply);
+        expect(card(e), reply).toBeNull();
+      }
+    });
+
+    // A report of the asks alone moves no other time on the report (lib/session-brief.js applyReport).
+    test('a report of the asks alone counts, and the same sentence read again stays covered', () => {
+      let e = turn(null, T0, full({ wait: null }), 'All done.');
+      e = turn(e, T0 + MIN, { asks: [ask('What to do with the old archives?')] }, POINTS);
+      expect(card(e)).toBeNull();
+      e = turn(e, T0 + 2 * MIN, null, POINTS);
+      expect(card(e)).toBeNull();
+    });
+
+    test('a report made after the reply was read counts too', () => {
+      let e = turn(null, T0, full({ wait: null }), asked);
+      expect(card(e)).not.toBeNull();
+      e = B.applyReport(e, B.validateReport({ wait: { on: 'you', what: 'say which build to ship' } }, e).report, T0 + MIN);
+      expect(card(e)).toBeNull();
+    });
+
+    test('still guessed: the turn reported no question of its own', () => {
+      // Nothing to answer on the board (the case #526 was made for).
+      for (const wait of [{ on: 'done', what: '' }, { on: 'external', what: 'CI' }]) {
+        expect(card(turn(null, T0, full({ wait }), 'Three earlier questions still need your answer.')), wait.on).not.toBeNull();
+      }
+      // Asks from an earlier turn, and a later turn asks something else: whether it reported nothing, or
+      // only what it waits on and its items (the standing asks are kept by such a report, not said again).
+      const open = turn(null, T0, full({ asks: [ask('What to do with the old archives?')] }), 'All done.');
+      for (const report of [null, { wait: { on: 'done', what: '' } }, full({ wait: { on: 'external', what: 'CI' } })]) {
+        expect(card(turn(open, T0 + MIN, report, asked)), JSON.stringify(report)).not.toBeNull();
+      }
+      let e;
+      // The check-in's pre-check writes its own note, with no turn (server.js): an older report does not hide it.
+      e = turn(null, T0, full({ asks: [ask('What to do with the old archives?')] }), 'All done.');
+      e = { ...e, possibleAsk: { text: 'Pre-check: it asks whether to merge', at: T0 + MIN } };
+      expect(card(e)).not.toBeNull();
+    });
+  });
+
   test('a reply read for a session that is not reporting, or that has no report at all, sets nothing', () => {
     expect(B.applyPossibleAsk(B.emptyEntry(), tldr(asked), T0)).toEqual(B.emptyEntry());
   });
