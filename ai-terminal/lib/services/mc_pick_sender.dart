@@ -59,8 +59,8 @@ class McPickSender {
   /// The sessions the app knows now (the repository's current list).
   final List<Session> Function() sessions;
 
-  /// The card's ask as the server reads it NOW; null when the card no longer waits (or that
-  /// cannot be read: nothing is written on no evidence).
+  /// The card's ask as the server reads it NOW; null when the card no longer waits. Throws when
+  /// that cannot be read (#661): either way nothing is written on no evidence, and which it was is said.
   final Future<McQuestionAsk?> Function(McCard card) currentAsk;
 
   /// The card's session, or null when it is not known or not one session. A cluster peer's
@@ -108,7 +108,13 @@ class McPickSender {
       actions.say('That session is not in this app\'s list - open it to answer, nothing was sent');
       return false;
     }
-    final fresh = await currentAsk(card);
+    final McQuestionAsk? fresh;
+    try {
+      fresh = await currentAsk(card);
+    } catch (e) {
+      actions.say('Could not read "${s.name}"\'s card (${e is ApiException ? e.message : e}), so nothing was sent');
+      return false;
+    }
     if (fresh == null) {
       actions.say('"${s.name}" no longer asks that - nothing was sent');
       return false;

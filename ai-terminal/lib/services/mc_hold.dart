@@ -8,20 +8,54 @@
 //    screen shows no card at all (there is nothing to move under the person).
 //  - Otherwise the screen keeps what it shows: no card leaves (an answered one keeps its row), no card
 //    or row moves, and the cards that arrived since wait behind the pill ([fresh]).
+//  - #661 - each card held is a SLOT that follows its successor in the latest answer ([held]): the same
+//    card, or the same session's same question under a new id (an older peer renames a card at every
+//    report), is drawn from the latest answer with its state kept; a session's question that changed is
+//    drawn with the new words, the old ones beside them, under a new widget key (typed words must never
+//    reach another question); a card that is gone is kept and said so; one whose server did not answer
+//    is kept and said so, never "gone".
 //
 // #550 held the old Now screen's Answer-now list the same way; the homes that replaced it drew every
 // poll as it came, so an answer (re-read every 2 s by `hurry`) made the cards below it jump.
 //
 // Pure: no clock, no I/O, no Flutter.
 
-class McHold<T extends Object> {
-  McHold(this.cardIds);
+import '../api/mc_models.dart';
 
-  /// The ids of the cards an answer shows.
-  final Set<String> Function(T answer) cardIds;
+/// #661 - what the latest answer says about a held card.
+enum McHeldState { live, changed, gone, unread }
+
+/// #661 - a held card as it is drawn.
+class McHeld {
+  const McHeld(this.card, {required this.key, this.state = McHeldState.live, this.old});
+
+  /// The card to draw: the successor when the latest answer has one.
+  final McCard card;
+
+  /// The widget's identity: kept while the question is the same, new when it changed.
+  final String key;
+  final McHeldState state;
+
+  /// The card whose words were replaced ([McHeldState.changed]); struck out beside the new ones.
+  final McCard? old;
+}
+
+class McHold<T extends Object> {
+  McHold({required this.cards, required this.silent});
+
+  /// The cards an answer shows.
+  final Iterable<McCard> Function(T answer) cards;
+
+  /// The names of the servers that did not answer.
+  final Iterable<String> Function(T answer) silent;
 
   T? _shown;
+  T? _followed;
   int? _epoch;
+  int _changes = 0;
+
+  /// The slots, by the id each card had when its answer was taken.
+  final Map<String, McHeld> _slots = {};
 
   /// The answer on screen; null until one was taken.
   T? get shown => _shown;
@@ -31,29 +65,92 @@ class McHold<T extends Object> {
   T? take(T? latest, int epoch) {
     if (latest == null) return _shown;
     final shown = _shown;
-    if (shown == null || epoch != _epoch || cardIds(shown).isEmpty) {
+    if (shown == null || epoch != _epoch || cards(shown).isEmpty) {
       _shown = latest;
+      _followed = latest;
       _epoch = epoch;
+      _slots
+        ..clear()
+        ..addEntries([for (final c in cards(latest)) MapEntry(c.id, McHeld(c, key: c.id))]);
+    } else if (!identical(latest, _followed)) {
+      _followed = latest;
+      _follow(latest);
     }
     return _shown;
   }
 
-  /// How many cards [latest] lists that the screen does not show yet.
+  /// How [card] of the shown answer is drawn now.
+  McHeld held(McCard card) => _slots[card.id] ?? McHeld(card, key: card.id);
+
+  /// How many cards [latest] lists that no slot holds.
   int fresh(T? latest) {
-    final shown = _shown;
-    if (latest == null || shown == null) return 0;
-    return cardIds(latest).difference(cardIds(shown)).length;
+    if (latest == null || _shown == null) return 0;
+    final mine = {for (final h in _slots.values) h.card.id};
+    return {for (final c in cards(latest)) c.id}.difference(mine).length;
   }
 
-  /// How many cards the screen shows that [latest] no longer lists (answered, or moved on).
+  /// How many held cards [latest] no longer has (answered, or moved on).
   int done(T? latest) {
-    final shown = _shown;
-    if (latest == null || shown == null) return 0;
-    return cardIds(shown).difference(cardIds(latest)).length;
+    if (latest == null || _shown == null) return 0;
+    return _slots.values.where((h) => h.state == McHeldState.gone).length;
   }
 
-  /// The ids [latest] lists (to mark a held card the server dropped); null: no answer, every card counts as listed.
-  Set<String>? listedIn(T? latest) => latest == null ? null : cardIds(latest);
+  void _follow(T latest) {
+    final open = {for (final c in cards(latest)) c.id: c};
+    final quiet = {for (final s in silent(latest)) s.toLowerCase()};
+    final same = <String, McCard>{};
+    // The same card first, for every slot, so no slot takes another's.
+    for (final e in _slots.entries) {
+      final c = open.remove(e.value.card.id);
+      if (c != null) same[e.key] = c;
+    }
+    for (final e in _slots.entries) {
+      if (same.containsKey(e.key)) continue;
+      for (final c in open.values) {
+        if (_sameSession(c, e.value.card) && _sameQuestion(c, e.value.card)) {
+          same[e.key] = c;
+          open.remove(c.id);
+          break;
+        }
+      }
+    }
+    // Then a session's question that changed: only when one vanished and one appeared, so no guess.
+    final left = [for (final e in _slots.entries) if (!same.containsKey(e.key)) e];
+    final other = <String, McCard>{};
+    for (final e in left) {
+      bool alike(McCard c) => _sameSession(c, e.value.card) && _family(c) == _family(e.value.card);
+      final gone = left.where((o) => alike(o.value.card));
+      final came = open.values.where(alike);
+      if (gone.length == 1 && came.length == 1) other[e.key] = came.single;
+    }
+    for (final id in _slots.keys.toList()) {
+      final was = _slots[id]!;
+      final successor = same[id];
+      final next = other[id];
+      if (successor != null) {
+        _slots[id] = McHeld(successor,
+            key: was.key, old: was.old, state: was.old == null ? McHeldState.live : McHeldState.changed);
+      } else if (next != null) {
+        _slots[id] = McHeld(next, key: '$id~${++_changes}', old: was.card, state: McHeldState.changed);
+      } else {
+        final unread = was.card.server != null && quiet.contains(was.card.server!.toLowerCase());
+        _slots[id] = McHeld(was.card, key: was.key, old: was.old, state: unread ? McHeldState.unread : McHeldState.gone);
+      }
+    }
+  }
+
+  static bool _sameSession(McCard a, McCard b) =>
+      a.sessionId != null && a.sessionId == b.sessionId && (a.server ?? '').toLowerCase() == (b.server ?? '').toLowerCase();
+
+  /// A session has one wait at a time (a report, a decision, a prompt on its screen), any number of asks.
+  static String _family(McCard c) => c.isAsk ? 'ask' : (c.isPossibleAsk ? 'possible' : 'wait');
+
+  static bool _sameQuestion(McCard a, McCard b) =>
+      a.kind == b.kind &&
+      a.what == b.what &&
+      a.decision?.question == b.decision?.question &&
+      a.questions.length == b.questions.length &&
+      [for (var i = 0; i < a.questions.length; i++) a.questions[i].text == b.questions[i].text].every((x) => x);
 }
 
 /// How much older than the latest answer a held one may be before its pill says so, though no card changed:

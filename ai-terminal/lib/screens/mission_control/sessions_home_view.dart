@@ -72,12 +72,7 @@ class McSessionsHomeViewState extends State<McSessionsHomeView> {
   }
 
   /// #649 - the answer on screen, held while it shows a card.
-  final McHold<McSessionsHome> _hold = McHold((h) => h.cardIds);
-
-  /// #649 - the ids the latest answer lists, for the build under way; null: every card counts as listed.
-  Set<String>? _listed;
-
-  bool _isListed(String id) => _listed?.contains(id) ?? true;
+  final McHold<McSessionsHome> _hold = McHold(cards: (h) => [for (final w in h.waiting) w.card], silent: (h) => h.silent);
 
   /// The mission open on its own page; null: the home.
   String? _missionId;
@@ -144,7 +139,6 @@ class McSessionsHomeViewState extends State<McSessionsHomeView> {
         final held = _hold.take(latest, widget.feed.seenEpoch);
         if (held == null) return _Placeholder(feed: widget.feed);
         final home = latest == null || identical(latest, held) ? held : latest.withCardsOf(held);
-        _listed = _hold.listedIn(latest);
         final open = _missionId == null ? null : home.rowById(_missionId!);
         if (open != null) {
           return McMissionView(
@@ -158,7 +152,7 @@ class McSessionsHomeViewState extends State<McSessionsHomeView> {
             onAttachSuggest: () => _attach(open, ref: open.suggest?.key),
             onMoveIn: () => _moveIn(home, open),
             onSent: widget.feed.hurry,
-            listed: _isListed,
+            held: _hold.held,
             now: widget.now,
           );
         }
@@ -200,14 +194,7 @@ class McSessionsHomeViewState extends State<McSessionsHomeView> {
                     decoration: const BoxDecoration(border: Border(top: kMcHairline)),
                     child: Column(children: [
                       for (final w in waiting)
-                        McSessionsWaitCard(
-                          key: ValueKey('mc-sess-wait-${w.card.id}'),
-                          entry: w,
-                          now: widget.now,
-                          onOpenMission: openMission,
-                          onSent: widget.feed.hurry,
-                          listed: _isListed(w.card.id),
-                        ),
+                        mcHeldSessionsCard(w, _hold.held(w.card), now: widget.now, onOpenMission: openMission, onSent: widget.feed.hurry),
                     ]),
                   ),
                   const SizedBox(height: 40),

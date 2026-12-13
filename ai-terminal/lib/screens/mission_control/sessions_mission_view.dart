@@ -9,6 +9,7 @@
 import 'package:flutter/material.dart';
 
 import '../../api/mc_models.dart';
+import '../../services/mc_hold.dart';
 import '../../services/mc_sessions_actions.dart';
 import '../../theme/app_theme.dart';
 import '../adaptive_home.dart' show AdaptiveHome;
@@ -29,7 +30,7 @@ class McMissionView extends StatefulWidget {
     required this.onMoveIn,
     required this.onSent,
     this.now,
-    this.listed = _allListed,
+    this.held = _asSent,
   });
 
   final McSessionRow row;
@@ -51,9 +52,9 @@ class McMissionView extends StatefulWidget {
   /// An answer went out: the home reads again soon.
   final VoidCallback onSent;
 
-  /// #649 - whether the latest answer still lists card [id] (the home holds what it shows); default: all.
-  final bool Function(String id) listed;
-  static bool _allListed(String _) => true;
+  /// #649 - how a card is drawn now (the home holds what it shows, #661); default: as sent.
+  final McHeld Function(McCard card) held;
+  static McHeld _asSent(McCard card) => McHeld(card, key: card.id);
   final DateTime? now;
 
   @override
@@ -102,14 +103,7 @@ class _McMissionViewState extends State<McMissionView> {
         _head(r),
         const SizedBox(height: 28),
         for (final w in ordered)
-          McSessionsWaitCard(
-            key: ValueKey('mc-sess-wait-${w.card.id}'),
-            entry: w,
-            now: widget.now,
-            onOpenMission: widget.onOpenMission,
-            onSent: widget.onSent,
-            listed: widget.listed(w.card.id),
-          ),
+          mcHeldSessionsCard(w, widget.held(w.card), now: widget.now, onOpenMission: widget.onOpenMission, onSent: widget.onSent),
         if (ordered.isNotEmpty) const SizedBox(height: 28),
         _progress(r),
         const SizedBox(height: 28),

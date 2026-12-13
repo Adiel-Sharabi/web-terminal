@@ -84,7 +84,7 @@ class McHomeViewState extends State<McHomeView> {
   final Map<String, GlobalKey> _cardKeys = {};
 
   /// #649 - the home on screen, held while it shows a card.
-  final McHold<McHome> _hold = McHold((h) => h.cardIds);
+  final McHold<McHome> _hold = McHold(cards: (h) => h.allCards, silent: (h) => h.silent);
 
   @override
   void dispose() {
@@ -139,7 +139,6 @@ class McHomeViewState extends State<McHomeView> {
         if (sent == null || nowData == null) return const Center(child: CircularProgressIndicator());
         final home = sent.filtered(_query);
         final placed = <String>{};
-        _listed = _hold.listedIn(latest);
         // A card that is gone from the home on screen needs no key any more.
         final known = sent.cardIds;
         _cardKeys.removeWhere((id, _) => !known.contains(id));
@@ -194,9 +193,6 @@ class McHomeViewState extends State<McHomeView> {
       },
     );
   }
-
-  /// #649 - the ids the latest answer lists, for the build under way; null: every card counts as listed.
-  Set<String>? _listed;
 
   /// #649 - the cards that arrived or left since the screen last took the latest: one tap shows them.
   Widget _latestPill(McHome? latest) {
@@ -305,6 +301,8 @@ class McHomeViewState extends State<McHomeView> {
     if (!placed.add(c.id)) return null;
     final key = _cardKeys.putIfAbsent(c.id, GlobalKey.new);
     final focused = c.id == _focus;
+    // #661 - the place is the held answer's; what it draws follows the latest.
+    final held = _hold.held(c);
     return Padding(
       key: key,
       padding: const EdgeInsets.only(bottom: 8),
@@ -315,11 +313,12 @@ class McHomeViewState extends State<McHomeView> {
         decoration: BoxDecoration(
             border: Border.all(color: focused ? AppColors.primary : Colors.transparent, width: 2),
             borderRadius: BorderRadius.circular(14)),
-        child: mcWaitCard(context, widget.feed, c,
+        child: mcWaitCard(context, widget.feed, held.card,
             onAnswer: widget.onAnswer,
             onOpenSession: widget.onOpenSession,
             now: widget.now,
-            listed: _listed?.contains(c.id) ?? true,
+            slotKey: held.key,
+            listed: held.state == McHeldState.live || held.state == McHeldState.changed,
             held: true),
       ),
     );

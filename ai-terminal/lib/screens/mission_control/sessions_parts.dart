@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import '../../api/api_client.dart' show ApiException;
 import '../../api/mc_models.dart';
 import '../../api/models.dart' show BriefDecision;
+import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/timed_snack_bar.dart';
 import 'card_context_sheet.dart' show McCardContextSheet;
@@ -140,6 +141,18 @@ class McDot extends StatelessWidget {
 
 // ---------------------------------------------------------------------------
 // The waiting card.
+
+/// #661 - the card of [entry] as the held screen draws it ([McHold.held]): the home and a mission's page.
+McSessionsWaitCard mcHeldSessionsCard(McSessionsCard entry, McHeld held,
+        {required void Function(String leadId) onOpenMission, required VoidCallback onSent, DateTime? now}) =>
+    McSessionsWaitCard(
+      key: ValueKey('mc-sess-wait-${held.key}'),
+      entry: entry.withCard(held.card),
+      now: now,
+      onOpenMission: onOpenMission,
+      onSent: onSent,
+      listed: held.state == McHeldState.live || held.state == McHeldState.changed,
+    );
 
 /// One thing that waits for the person: where it comes from, the item it is about, the question as the
 /// biggest text, its context, the options as buttons, and Open. A card that may already be answered is

@@ -245,12 +245,13 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     required void Function(String sessionId) onOpenSession,
     DateTime? now,
     bool listed = true,
-    bool held = false}) {
+    bool held = false,
+    String? slotKey}) {
   final sessionId = card.sessionId;
   final open = sessionId == null ? null : () => onOpenSession(sessionId);
   if (card.isAction) {
     return McActionCard(
-      key: ValueKey('mc-action-${card.id}'),
+      key: ValueKey('mc-action-${slotKey ?? card.id}'),
       card: card,
       now: now,
       onDone: () => mcRun(context, () => feed.actionDone(card)),
@@ -259,7 +260,7 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     );
   }
   return McAnswerCard(
-    key: ValueKey('mc-card-${card.id}'),
+    key: ValueKey('mc-card-${slotKey ?? card.id}'),
     card: card,
     now: now,
     onAnswer: () => onAnswer(card),
