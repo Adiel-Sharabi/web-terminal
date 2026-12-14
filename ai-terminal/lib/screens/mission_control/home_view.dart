@@ -204,8 +204,11 @@ class McHomeViewState extends State<McHomeView> {
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Now', key: const ValueKey('mc-home-title'), style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+          // One line: the counts are live while the cards below are held, so a wrap must not push them.
           Text(parts.isEmpty ? 'Nothing waits on you' : parts.join(' · '),
               key: const ValueKey('mc-home-counts'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodyMedium?.copyWith(color: owed > 0 ? AppColors.caution : AppColors.onSurfaceVariant)),
         ]),
       ),

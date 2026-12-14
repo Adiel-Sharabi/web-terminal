@@ -265,6 +265,10 @@ class _McProjectScreenState extends State<McProjectScreen> {
   String? _area;
   McSubjectFilter _filter = McSubjectFilter.active;
   McSubjects? _data;
+
+  /// How many lists came in: the wait cards judge "not taken" by them ([McSentWatch]); a failed load
+  /// keeps the last list and is not counted.
+  int _loads = 0;
   String? _error;
   bool _unsupported = false;
   DateTime? _feedAt;
@@ -305,6 +309,7 @@ class _McProjectScreenState extends State<McProjectScreen> {
       if (!mounted || seq != _seq) return;
       setState(() {
         _data = data;
+        _loads++;
         _error = null;
         _unsupported = false;
       });
@@ -425,7 +430,7 @@ class _McProjectScreenState extends State<McProjectScreen> {
             // #546: a wait that names no item, once - not on each item it covers.
             if (data != null && widget.onAnswer != null && widget.onOpenSession != null)
               ...mcWaitBanners(context, widget.feed, data,
-                  onAnswer: widget.onAnswer!, onOpenSession: widget.onOpenSession!, now: widget.now),
+                  onAnswer: widget.onAnswer!, onOpenSession: widget.onOpenSession!, reads: _loads, now: widget.now),
             // Filters, each with the server's count.
             Wrap(spacing: 6, runSpacing: 4, children: [
               for (final f in McSubjectFilter.values)

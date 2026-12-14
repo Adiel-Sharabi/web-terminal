@@ -52,7 +52,8 @@ class McMissionView extends StatefulWidget {
   /// An answer went out: the home reads again soon.
   final VoidCallback onSent;
 
-  /// #649 - how a card is drawn now (the home holds what it shows, #661); default: as sent.
+  /// #649 - how a card is drawn now (the home holds what it shows, #661); default: as sent, with no read
+  /// counted, so an answer from a card drawn that way is never called "not taken" ([McSentWatch]).
   final McHeld Function(McCard card) held;
   static McHeld _asSent(McCard card) => McHeld(card, key: card.id);
   final DateTime? now;

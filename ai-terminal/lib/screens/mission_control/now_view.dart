@@ -241,13 +241,15 @@ Future<void> mcRun(BuildContext context, Future<String?> Function() action) asyn
 /// #546 - the card of one wait on the person as a work item's page, or the banner of a line or
 /// project page, offers it: a thing to DO (#522) is an action card, never phrased as a question;
 /// anything else is answered in place. ONE builder for the subject screen and the banner.
+/// [reads]: how many reads of the list [card] comes from have arrived (a held card's [McHeld.reads], the
+/// efforts', a page's own loads), never another list's: "not taken" is judged on it ([McSentWatch]).
 Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     {required void Function(McCard card) onAnswer,
     required void Function(String sessionId) onOpenSession,
     DateTime? now,
     McHeldState state = McHeldState.live,
     McCard? old,
-    int? reads,
+    required int? reads,
     bool held = false,
     bool roomy = false,
     String? slotKey}) {
@@ -279,8 +281,7 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     sent: held ? feed.sentFor(card.id) : null,
     state: state,
     old: old,
-    // A held card counts the reads its hold took in; any other is drawn from this feed's latest read.
-    reads: reads ?? feed.reads,
+    reads: reads,
     holdAnswered: held,
     roomy: roomy,
   );
@@ -290,7 +291,10 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
 /// (never on every item it covers: five items of one session all said the same line). Empty when
 /// there are none.
 List<Widget> mcWaitBanners(BuildContext context, McFeed feed, McSubjects data,
-    {required void Function(McCard card) onAnswer, required void Function(String sessionId) onOpenSession, DateTime? now}) {
+    {required void Function(McCard card) onAnswer,
+    required void Function(String sessionId) onOpenSession,
+    required int? reads,
+    DateTime? now}) {
   if (data.waits.isEmpty) return const [];
   final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
   return [
@@ -300,7 +304,7 @@ List<Widget> mcWaitBanners(BuildContext context, McFeed feed, McSubjects data,
         key: ValueKey('mc-wait-${w.card.id}'),
         padding: const EdgeInsets.only(bottom: 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          mcWaitCard(context, feed, w.card, onAnswer: onAnswer, onOpenSession: onOpenSession, now: now),
+          mcWaitCard(context, feed, w.card, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: reads, now: now),
           if (w.card.subjectKey == null && w.subjects.length > 1)
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
