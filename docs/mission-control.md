@@ -797,6 +797,31 @@ session's own project (`lib/mc-subjects.js` `buildView` `sessionProjects`: the s
 counted by - binding, repo, folder). Measured on the live cluster 2026-11-29: 9 of 11 cards had no project; with the
 fallback, 0. Tests: `tests/mc-home.spec.js` (pure), `tests/mc-home-routes.spec.js`.
 
+### Now (#662) - `now` in `GET /api/mc/home`
+
+The companion's home is a minimal view of the current work load: the cards first (flat, in `order`), then ONE row
+per live work item, then everything else folded into one line. Additive: `now` sits beside `projects`; an older
+server sends none and the companion says it is too old to list the work in progress.
+
+```
+now = { rows: [Row], counts: { owed, rows, stuck }, rest: { finished, waitsTest, notStarted, stranded, closedSessions } }
+Row = { key|null, ref, title, doing, stage, station, session: { id, name, server, status, waitOn, stuck } | null,
+        mission: { id, name, project }, pill }
+```
+
+- A **row** is a live item of a mission (`lib/mc-efforts.js` `itemsOf`: `live`, its `doing` line, its holder
+  session). A live mission that holds no live item is ONE row of its own (`key` null; the companion titles it with
+  the mission's name), so nothing running is hidden.
+- **The pill** is the server's (`pillOf`, the one rule): `you` (a card owed on the item, or its holder waits on the
+  person) beats `stuck` (the holder's verdict is suspect, or the item is reported blocked), which beats the item's
+  stage (`triage`..`tested`); with no stage, `working` or `waiting` by the holder's status. The companion maps a
+  pill to a label and colour only, and shows an unknown pill as sent.
+- `counts.owed` is `order.length`; `rest` counts the not-running items by class (`idle`) and the closed sessions of
+  the live missions. An item of a running mission that only its CLOSED sessions held (a child that finished and
+  closed) is no row: it joins its project's `notRunning` by its line and class (`idleClassOf`), so it is counted
+  and listed with the rest, never lost; an item a live session holds anywhere is never folded. The 60-item cap per
+  mission keeps the live items first. Tests: `tests/mc-home.spec.js` "#662 now".
+
 ## Sessions home (#603) - `lib/mc-sessions-home.js`, `GET /api/mc/sessions`
 
 The session list as the home, built beside the #589 home until it is finished. Every session the person started is

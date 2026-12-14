@@ -1863,6 +1863,142 @@ class McHomeProject {
   int get notRunningCount => notRunning.fold(0, (n, g) => n + g.items.length);
 }
 
+// --- #662 - Now: one row per live work item (`now` in `GET /api/mc/home`) --------------------------
+//
+// The server owns the rows, their order and the pill (`lib/mc-home.js` nowOf / pillOf); this only
+// reads them. An unknown pill is kept as sent and shown as its own word.
+
+/// Who holds a Now row: the session working on it, with its status and what it waits on.
+class McNowSession {
+  final String? id;
+  final String? name;
+  final String? server;
+  final String? status;
+  final String? waitOn;
+  final bool stuck;
+  const McNowSession({this.id, this.name, this.server, this.status, this.waitOn, this.stuck = false});
+
+  static McNowSession? fromJson(dynamic json) {
+    final m = _map(json);
+    final id = _str(m['id']);
+    final name = _str(m['name']);
+    if (id == null && name == null) return null;
+    return McNowSession(
+        id: id, name: name, server: _str(m['server']), status: _str(m['status']), waitOn: _str(m['waitOn']), stuck: _bool(m['stuck']));
+  }
+}
+
+/// The mission a Now row belongs to.
+class McNowMission {
+  final String id;
+  final String name;
+  final String? project;
+  const McNowMission({required this.id, required this.name, this.project});
+
+  static McNowMission? fromJson(dynamic json) {
+    final m = _map(json);
+    final id = _str(m['id']);
+    if (id == null) return null;
+    return McNowMission(id: id, name: _str(m['name']) ?? id, project: _str(m['project']));
+  }
+}
+
+/// One Now row: a live work item ([key] set), or a live mission that holds none ([key] null: its
+/// title is the mission's name). [pill]: `you`, `stuck`, a stage, `working`, `waiting` or a newer word.
+class McNowRow {
+  final String? key;
+  final String? ref;
+  final String? title;
+  final String? doing;
+  final String? stage;
+  final String? station;
+  final McNowSession? session;
+  final McNowMission? mission;
+  final String pill;
+  const McNowRow(
+      {this.key, this.ref, this.title, this.doing, this.stage, this.station, this.session, this.mission, this.pill = 'waiting'});
+
+  static McNowRow? fromJson(dynamic json) {
+    if (json is! Map<String, dynamic>) return null;
+    final m = json;
+    final key = _str(m['key']);
+    final mission = McNowMission.fromJson(m['mission']);
+    if (key == null && mission == null) return null;
+    return McNowRow(
+      key: key,
+      ref: _str(m['ref']),
+      title: _str(m['title']),
+      doing: _str(m['doing']),
+      stage: _str(m['stage']),
+      station: _str(m['station']),
+      session: McNowSession.fromJson(m['session']),
+      mission: mission,
+      pill: _str(m['pill']) ?? 'waiting',
+    );
+  }
+
+  /// The row's heading: `ref  title` of its item, else its mission's name.
+  String get heading {
+    if (key == null) return mission?.name ?? '';
+    final parts = [?ref, ?title];
+    return parts.isEmpty ? key! : parts.join('  ');
+  }
+
+  /// The words the row is found by.
+  String get searchText =>
+      [mcItemSearchText(ref, title), ?doing, ?mission?.name, ?session?.name, ?session?.server].join('\n');
+}
+
+/// Now's counts: cards owed to the person, rows, stuck rows.
+class McNowCounts {
+  final int owed;
+  final int rows;
+  final int stuck;
+  const McNowCounts({this.owed = 0, this.rows = 0, this.stuck = 0});
+
+  static McNowCounts fromJson(dynamic json) {
+    final m = _map(json);
+    return McNowCounts(owed: _count(m['owed']), rows: _count(m['rows']), stuck: _count(m['stuck']));
+  }
+}
+
+/// What Now folds away: work items by class, and the closed sessions of the live missions.
+class McNowRest {
+  final int finished;
+  final int waitsTest;
+  final int notStarted;
+  final int stranded;
+  final int closedSessions;
+  const McNowRest({this.finished = 0, this.waitsTest = 0, this.notStarted = 0, this.stranded = 0, this.closedSessions = 0});
+
+  static McNowRest fromJson(dynamic json) {
+    final m = _map(json);
+    return McNowRest(
+      finished: _count(m['finished']),
+      waitsTest: _count(m['waitsTest']),
+      notStarted: _count(m['notStarted']),
+      stranded: _count(m['stranded']),
+      closedSessions: _count(m['closedSessions']),
+    );
+  }
+
+  int get total => finished + waitsTest + notStarted + stranded + closedSessions;
+}
+
+/// `now` of `GET /api/mc/home` (#662).
+class McHomeNow {
+  final List<McNowRow> rows;
+  final McNowCounts counts;
+  final McNowRest rest;
+  const McHomeNow({this.rows = const [], this.counts = const McNowCounts(), this.rest = const McNowRest()});
+
+  /// Null when the server sent none (a server older than #662).
+  static McHomeNow? fromJson(dynamic json) {
+    if (json is! Map<String, dynamic>) return null;
+    return McHomeNow(rows: _list(json['rows'], McNowRow.fromJson), counts: McNowCounts.fromJson(json['counts']), rest: McNowRest.fromJson(json['rest']));
+  }
+}
+
 /// `GET /api/mc/home`. [order]: the ids of the cards that are a real debt to the person, in screen order.
 class McHome {
   final List<McHomeProject> projects;
@@ -1871,8 +2007,17 @@ class McHome {
   final List<McServerState> servers;
   final bool complete;
   final DateTime? generatedAt;
+
+  /// #662 - the work in progress, one row per live item; null from a server older than #662.
+  final McHomeNow? now;
   const McHome(
-      {this.projects = const [], this.order = const [], this.machines = const [], this.servers = const [], this.complete = true, this.generatedAt});
+      {this.projects = const [],
+      this.order = const [],
+      this.machines = const [],
+      this.servers = const [],
+      this.complete = true,
+      this.generatedAt,
+      this.now});
 
   static McHome fromJson(dynamic json) {
     final m = _map(json);
@@ -1887,6 +2032,7 @@ class McHome {
       servers: _list(m['servers'], McServerState.fromJson),
       complete: m['complete'] != false,
       generatedAt: _at(m['generatedAt']),
+      now: McHomeNow.fromJson(m['now']),
     );
   }
 
@@ -1965,7 +2111,10 @@ class McHome {
         machines: machines,
         servers: servers,
         complete: complete,
-        generatedAt: generatedAt);
+        generatedAt: generatedAt,
+        now: now == null
+            ? null
+            : McHomeNow(rows: [for (final r in now!.rows) if (hit(r.searchText)) r], counts: now!.counts, rest: now!.rest));
   }
 }
 

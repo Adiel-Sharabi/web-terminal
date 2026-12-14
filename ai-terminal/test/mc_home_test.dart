@@ -1,8 +1,8 @@
-// #589 - Mission Control's one home: project > mission > item, every waiting card placed once where the
-// server put it, the "Waiting on you" bar over the server's `order`, the search filter, Open and Message
-// on a mission's live sessions, closed sessions and the work nobody runs folded - and the fallback (an
-// authority without `/api/mc/home` keeps the Running view). The server owns the placement, so the tests
-// feed its answer and read what is on screen.
+// #589 / #662 - Mission Control's one home, "Now": the counts, every waiting card flat in the server's
+// `order`, one row per live work item (`now.rows`) with its doing line, session, pill and menu, the rest
+// folded into one line, the search - and the fallback (an authority without `/api/mc/home` keeps the
+// Running view). The server owns the order, the rows and the pills, so the tests feed its answer and read
+// what is on screen.
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,6 +11,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/home_view.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
+import 'package:ai_terminal/screens/mission_control/now_view.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/session_selection.dart';
 import 'package:ai_terminal/services/ui_events.dart';
@@ -132,6 +133,31 @@ Map<String, dynamic> _home() => {
         },
       ],
       'order': [_pick, _look],
+      'now': {
+        'rows': [
+          {
+            'key': 'acme/widgets#41',
+            'ref': '#41',
+            'title': 'Login loops after a token refresh',
+            'doing': 'Waiting for the fix choice',
+            'stage': 'fixing',
+            'session': {'id': 's-1', 'name': 'Session s-1', 'server': 'Alpha', 'status': 'idle', 'waitOn': 'you'},
+            'mission': {'id': 'e-ask', 'name': 'Fix the login loop', 'project': 'web-terminal'},
+            'pill': 'you',
+          },
+          {
+            'key': null,
+            'doing': 'Running the suite',
+            'session': {'id': 's-6', 'name': 'Session s-6', 'server': 'Alpha', 'status': 'working'},
+            'mission': {'id': 'e-move', 'name': 'Write the tests', 'project': 'web-terminal'},
+            'pill': 'working',
+          },
+          {'key': 'ado:9', 'ref': 'ado:9', 'title': 'In review', 'mission': {'id': 'e-ask', 'name': 'Fix the login loop'}, 'pill': 'in-review'},
+          {'key': 'ado:10', 'ref': 'ado:10', 'title': 'Newer', 'mission': {'id': 'e-ask', 'name': 'Fix the login loop'}, 'pill': 'new-pill'},
+        ],
+        'counts': {'owed': 2, 'rows': 4, 'stuck': 0},
+        'rest': {'finished': 0, 'waitsTest': 0, 'notStarted': 2, 'stranded': 0, 'closedSessions': 1},
+      },
       'machines': [
         {'name': 'Alpha', 'live': 4, 'working': 2, 'slots': 10, 'ok': true},
       ],
@@ -175,11 +201,6 @@ Future<void> _size(WidgetTester tester, Size s) async {
 
 double _top(WidgetTester tester, String key) => tester.getTopLeft(find.byKey(ValueKey(key))).dy;
 
-/// Whether the Waiting bar outlines card [id] (the box keeps its key; only its border colour moves).
-bool _focused(WidgetTester tester, String id) {
-  final box = tester.widget<DecoratedBox>(find.byKey(ValueKey('mc-home-cardbox-$id')));
-  return (box.decoration as BoxDecoration).border!.top.color != Colors.transparent;
-}
 Finder _k(String key) => find.byKey(ValueKey(key));
 
 void main() {
@@ -272,6 +293,37 @@ void main() {
 
       expect(h.filtered('nothing like this').projects, isEmpty);
     });
+
+    test('#662 now: rows, counts and the rest are read; junk rows are dropped; an older server sends none', () {
+      final n = McHome.fromJson(_home()).now!;
+      expect(n.rows.map((r) => r.key), ['acme/widgets#41', null, 'ado:9', 'ado:10']);
+      final r = n.rows.first;
+      expect(r.heading, '#41  Login loops after a token refresh');
+      expect(r.doing, 'Waiting for the fix choice');
+      expect(r.stage, 'fixing');
+      expect(r.session!.id, 's-1');
+      expect(r.session!.waitOn, 'you');
+      expect(r.mission!.id, 'e-ask');
+      expect(r.pill, 'you');
+      expect(n.rows[1].heading, 'Write the tests', reason: 'a mission row is titled by its mission');
+      expect(n.counts.owed, 2);
+      expect(n.counts.rows, 4);
+      expect(n.rest.notStarted, 2);
+      expect(n.rest.closedSessions, 1);
+      expect(McHome.fromJson({}).now, isNull);
+      final j = McHomeNow.fromJson({
+        'rows': [5, {'key': null}, {'key': 'k'}, {'mission': {'id': 'm'}}],
+        'counts': 'x',
+      })!;
+      expect(j.rows.map((r) => r.key ?? r.mission!.id), ['k', 'm']);
+      expect(j.rows.first.pill, 'waiting');
+      expect(j.counts.owed, 0);
+      // The search cuts the rows by their words.
+      expect(McHome.fromJson(_home()).filtered('tests').now!.rows.map((r) => r.mission!.id), ['e-move']);
+      expect(mcNowPillLabel('in-review'), 'In review');
+      expect(mcNowPillLabel('you'), 'Waits on you');
+      expect(mcNowPillLabel('later-kind'), 'later-kind');
+    });
   });
 
   group('the home', () {
@@ -319,180 +371,166 @@ void main() {
     });
     tearDown(() => feed.dispose());
 
-    testWidgets('projects in the server order; each mission under its project, each card once where it was placed', (tester) async {
+    testWidgets('Now: the counts, then every card flat in the order, then one row per live work item', (tester) async {
       await pump(tester);
-      final ys = [for (final id in ['web-terminal', 'docs', 'tactical']) _top(tester, 'mc-home-project-$id')];
-      expect(ys[1], greaterThan(ys[0]));
-      expect(ys[2], greaterThan(ys[1]));
-      expect(_k('mc-home-project-owed-web-terminal'), findsOneWidget);
-      expect(_k('mc-home-project-owed-tactical'), findsNothing);
-      // The decision card sits under the #41 item of its mission, after the item row, before the next item.
+      expect(find.descendant(of: _k('mc-home-counts'), matching: find.text('2 waiting on you · 4 in progress'), matchRoot: true), findsOneWidget);
       expect(_k('mc-card-$_pick'), findsOneWidget);
-      expect(_top(tester, 'mc-card-$_pick'), greaterThan(_top(tester, 'mc-home-item-acme/widgets#41')));
-      expect(_top(tester, 'mc-card-$_pick'), lessThan(_top(tester, 'mc-home-item-ado:25678')));
-      // The Docs wait is loose on its project, said so.
       expect(_k('mc-card-$_look'), findsOneWidget);
-      expect(_k('mc-home-loose-docs'), findsOneWidget);
-      expect(_top(tester, 'mc-card-$_look'), greaterThan(_top(tester, 'mc-home-project-docs')));
+      expect(_top(tester, 'mc-home-needs-title'), lessThan(_top(tester, 'mc-card-$_pick')));
+      expect(_top(tester, 'mc-card-$_pick'), lessThan(_top(tester, 'mc-card-$_look')), reason: 'the server order');
+      expect(_top(tester, 'mc-card-$_look'), lessThan(_top(tester, 'mc-home-progress-title')));
+      expect(_top(tester, 'mc-home-row-acme/widgets#41'), lessThan(_top(tester, 'mc-home-row-mission:e-move')));
+      // No project > mission tree, no Waiting bar.
+      expect(_k('mc-home-mission-e-ask'), findsNothing);
+      expect(_k('mc-home-waiting'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a card the server placed twice is still drawn once', (tester) async {
+    testWidgets('the order first, then the cards it does not list, each once', (tester) async {
       final h = _home();
+      h['order'] = [_look];
       ((h['projects'] as List)[1] as Map<String, dynamic>)['cards'] = [_card(1), _card(0)];
       server.homeBody = h;
       await pump(tester);
       expect(_k('mc-card-$_pick'), findsOneWidget);
+      expect(_top(tester, 'mc-card-$_look'), lessThan(_top(tester, 'mc-card-$_pick')));
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a mission says its state, machines, sessions, what it does, its verdict and Needs you (n)', (tester) async {
+    testWidgets('nothing owed: the header says so and Needs you is gone', (tester) async {
+      final h = _home();
+      h['order'] = <String>[];
+      for (final p in (h['projects'] as List).cast<Map<String, dynamic>>()) {
+        p['cards'] = <Object>[];
+        for (final m in (p['missions'] as List).cast<Map<String, dynamic>>()) {
+          for (final i in (m['items'] as List).cast<Map<String, dynamic>>()) {
+            i['cards'] = <Object>[];
+          }
+        }
+      }
+      final now = h['now'] as Map<String, dynamic>;
+      h['now'] = {...now, 'rows': <Object>[], 'counts': {...(now['counts'] as Map<String, dynamic>), 'owed': 0, 'rows': 0}};
+      server.homeBody = h;
       await pump(tester);
-      expect(find.descendant(of: _k('mc-home-mission-state-e-ask'), matching: find.text('Needs you')), findsOneWidget);
-      expect(find.text('Fix the login loop'), findsWidgets);
-      expect(find.descendant(of: _k('mc-home-mission-where-e-ask'), matching: find.textContaining('Alpha · Beta · 2 sessions'), matchRoot: true),
-          findsOneWidget);
-      expect(find.text('Waiting for the fix choice'), findsOneWidget);
-      expect(find.text('legit: waiting on you: Which fix should ship?'), findsOneWidget);
-      expect(find.descendant(of: _k('mc-home-mission-owed-e-ask'), matching: find.text('Needs you (1)')), findsOneWidget);
-      expect(_k('mc-home-mission-owed-e-move'), findsNothing);
+      expect(find.descendant(of: _k('mc-home-counts'), matching: find.text('Nothing waits on you'), matchRoot: true), findsOneWidget);
+      expect(_k('mc-card-$_pick'), findsNothing);
+      expect(_k('mc-card-$_look'), findsNothing);
+      expect(_k('mc-home-now-empty'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a mission holding a card is open; one without is folded and opens on a tap', (tester) async {
+    testWidgets('a row: its item, what it does, its session and the pill the server chose', (tester) async {
       await pump(tester);
-      expect(_k('mc-home-session-s-1'), findsOneWidget);
-      expect(_k('mc-home-session-s-6'), findsNothing, reason: 'nothing waits there: folded');
-      await tester.tap(_k('mc-home-mission-name-e-move'));
-      await tester.pump();
-      expect(_k('mc-home-session-s-6'), findsOneWidget);
-      await tester.tap(_k('mc-home-mission-name-e-ask'));
-      await tester.pump();
-      expect(_k('mc-card-$_pick'), findsNothing, reason: 'folded by the person');
+      const r = 'acme/widgets#41';
+      expect(tester.widget<Text>(_k('mc-home-row-title-$r')).data, '#41  Login loops after a token refresh');
+      expect(tester.widget<Text>(_k('mc-home-row-doing-$r')).data, 'Waiting for the fix choice');
+      expect(tester.widget<Text>(_k('mc-home-row-where-$r')).data, 'Session s-1 · Alpha');
+      expect(find.descendant(of: _k('mc-home-row-pill-$r'), matching: find.text('Waits on you')), findsOneWidget);
+      // A live mission that holds no live item: its own row, titled by the mission.
+      expect(tester.widget<Text>(_k('mc-home-row-title-mission:e-move')).data, 'Write the tests');
+      expect(find.descendant(of: _k('mc-home-row-pill-mission:e-move'), matching: find.text('Working')), findsOneWidget);
+      expect(find.descendant(of: _k('mc-home-row-pill-ado:9'), matching: find.text('In review')), findsOneWidget);
+      expect(find.descendant(of: _k('mc-home-row-pill-ado:10'), matching: find.text('new-pill')), findsOneWidget, reason: 'an unknown pill as sent');
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a project folds and opens', (tester) async {
+    testWidgets('a tap opens the item, or the mission when it holds none; the menu opens, messages and starts', (tester) async {
       await pump(tester);
-      expect(_k('mc-home-mission-e-ask'), findsOneWidget);
-      await tester.tap(_k('mc-home-project-name-web-terminal'));
-      await tester.pump();
-      expect(_k('mc-home-mission-e-ask'), findsNothing);
-      await tester.tap(_k('mc-home-project-name-web-terminal'));
-      await tester.pump();
-      expect(_k('mc-home-mission-e-ask'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
+      await tester.tap(_k('mc-home-row-tap-acme/widgets#41'));
+      await tester.tap(_k('mc-home-row-tap-mission:e-move'));
+      expect(subjects, ['acme/widgets#41']);
+      expect(efforts, ['e-move']);
+      Future<void> pick(String row, String what) async {
+        await tester.tap(_k('mc-home-row-menu-$row'));
+        await tester.pumpAndSettle();
+        await tester.tap(_k('mc-home-row-$what-$row'));
+        await tester.pumpAndSettle();
+      }
 
-    testWidgets('live sessions have Open and Message; closed ones are folded and have neither', (tester) async {
-      await pump(tester);
-      await tester.tap(_k('mc-home-session-open-s-2'));
-      await tester.tap(_k('mc-home-session-message-s-1'));
-      expect(opened, ['s-2']);
+      await pick('acme/widgets#41', 'open');
+      await pick('acme/widgets#41', 'mission');
+      await pick('acme/widgets#41', 'message');
+      await pick('mission:e-move', 'start');
+      expect(opened, ['s-1']);
+      expect(efforts, ['e-move', 'e-ask']);
       expect(messaged, ['s-1']);
-      expect(_k('mc-home-session-s-x'), findsNothing);
-      await tester.tap(_k('mc-home-closed-toggle-e-ask'));
-      await tester.pump();
-      expect(_k('mc-home-session-s-x'), findsOneWidget);
-      expect(_k('mc-home-session-open-s-x'), findsNothing);
-      expect(_k('mc-home-session-message-s-x'), findsNothing);
+      expect(missionStarts, ['e-move']);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('#593 a mission has a + that starts a session in it', (tester) async {
+    testWidgets('the card answers in place: options and context show without a tap; the rest of its tools are under More',
+        (tester) async {
       await pump(tester);
-      await tester.tap(_k('mc-home-mission-start-e-ask'));
-      expect(missionStarts, ['e-ask']);
-      expect(efforts, isEmpty); // the + is not the page
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('a mission opens its page; an item opens its page; the card answers in place', (tester) async {
-      await pump(tester);
-      await tester.tap(_k('mc-home-mission-open-e-ask'));
-      await tester.tap(_k('mc-home-item-ado:25678'));
-      expect(efforts, ['e-ask']);
-      expect(subjects, ['ado:25678']);
+      final pick = _k('mc-card-$_pick');
+      expect(tester.widget<Text>(find.descendant(of: pick, matching: _k('mc-card-heading'))).data, 'Which fix should ship?');
+      expect(find.descendant(of: pick, matching: _k('mc-card-opt-1')), findsOneWidget);
+      expect(find.descendant(of: pick, matching: _k('mc-card-opt-consequence-0')), findsOneWidget);
+      expect(find.descendant(of: pick, matching: _k('mc-card-decision-context')), findsOneWidget);
+      expect(find.descendant(of: pick, matching: _k('mc-card-expand')), findsNothing);
+      expect(find.descendant(of: pick, matching: _k('mc-card-todo')), findsNothing, reason: 'under More');
+      await tester.tap(find.descendant(of: pick, matching: _k('mc-card-more')));
+      await tester.pumpAndSettle();
+      expect(_k('mc-card-todo'), findsOneWidget);
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+      // A wait answers nowhere on its face: Answer is a button of its own.
       await tester.tap(find.descendant(of: _k('mc-card-$_look'), matching: _k('mc-card-answer')));
       expect(answered, [_look]);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('the work nobody runs is folded per project', (tester) async {
+    testWidgets('everything else is one folded line; Show opens the machines, the work nobody runs and the closed sessions',
+        (tester) async {
       await pump(tester);
+      expect(tester.widget<Text>(_k('mc-home-rest-line')).data, '2 not started · 1 closed sessions');
+      expect(_k('mc-home-idle-web-terminal'), findsNothing);
+      expect(_k('mc-machine-chips'), findsNothing);
+      await tester.tap(_k('mc-home-rest-toggle'));
+      await tester.pump();
+      expect(_k('mc-machine-chips'), findsOneWidget);
       expect(_k('mc-home-idle-web-terminal'), findsOneWidget);
-      expect(_k('mc-idle-item-#50'), findsNothing);
+      expect(_k('mc-home-idle-tactical'), findsOneWidget);
+      expect(_k('mc-home-closed-s-x'), findsOneWidget);
       await tester.tap(find.descendant(of: _k('mc-home-idle-web-terminal'), matching: _k('mc-idle-toggle')));
       await tester.pump();
       expect(_k('mc-idle-item-#50'), findsOneWidget);
-      expect(_k('mc-idle-item-#7'), findsNothing, reason: "another project's stays folded");
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Waiting on you (N) walks the order: it opens what holds the card and outlines it', (tester) async {
-      await pump(tester, size: const Size(1000, 900));
-      expect(find.text('Waiting on you (2)'), findsOneWidget);
-      // Fold the mission that holds the first card: the bar opens it again.
-      await tester.tap(_k('mc-home-mission-name-e-ask'));
-      await tester.pump();
-      expect(_k('mc-card-$_pick'), findsNothing);
-      await tester.tap(_k('mc-home-waiting-next'));
-      await tester.pumpAndSettle();
-      expect(find.text('Waiting on you (1 of 2)'), findsOneWidget);
+    testWidgets('an older server sends no rows: it says so', (tester) async {
+      server.homeBody = {..._home()}..remove('now');
+      await pump(tester);
+      expect(_k('mc-home-now-old'), findsOneWidget);
       expect(_k('mc-card-$_pick'), findsOneWidget);
-      expect(_focused(tester, _pick), isTrue);
-      expect(_focused(tester, _look), isFalse);
-      final cardState = tester.state(_k('mc-card-$_pick'));
-      await tester.tap(_k('mc-home-waiting-next'));
-      await tester.pumpAndSettle();
-      expect(find.text('Waiting on you (2 of 2)'), findsOneWidget);
-      expect(_focused(tester, _look), isTrue);
-      expect(_focused(tester, _pick), isFalse);
-      expect(identical(tester.state(_k('mc-card-$_pick')), cardState), isTrue,
-          reason: 'moving the focus keeps the card it left (a reply being typed, an Undo)');
-      final y = _top(tester, 'mc-card-$_look');
-      expect(y, inInclusiveRange(0, 900), reason: 'scrolled into view');
-      await tester.tap(_k('mc-home-waiting-next'));
-      await tester.pumpAndSettle();
-      expect(find.text('Waiting on you (1 of 2)'), findsOneWidget, reason: 'it wraps around');
-      await tester.tap(_k('mc-home-waiting-prev'));
-      await tester.pumpAndSettle();
-      expect(find.text('Waiting on you (2 of 2)'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('nothing owed: no Waiting bar', (tester) async {
-      final h = _home();
-      h['order'] = <String>[];
-      server.homeBody = h;
+    testWidgets('the search opens from the header and cuts cards, rows and the rest live; closing it clears it', (tester) async {
       await pump(tester);
-      expect(_k('mc-home-waiting'), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('the search bar cuts the home live, opens what it keeps, and counts only what is shown', (tester) async {
-      await pump(tester);
+      expect(_k('mc-home-search'), findsNothing);
+      await tester.tap(_k('mc-home-search-toggle'));
+      await tester.pump();
       await tester.enterText(_k('mc-home-search'), 'tests');
       await tester.pump();
-      expect(_k('mc-home-mission-e-move'), findsOneWidget);
-      expect(_k('mc-home-session-s-6'), findsOneWidget, reason: 'a match is shown open');
-      expect(_k('mc-home-mission-e-ask'), findsNothing);
-      expect(_k('mc-home-project-docs'), findsNothing);
-      expect(_k('mc-home-waiting'), findsNothing, reason: 'no card matches');
+      expect(_k('mc-home-row-mission:e-move'), findsOneWidget);
+      expect(_k('mc-home-row-acme/widgets#41'), findsNothing);
+      expect(_k('mc-card-$_pick'), findsNothing);
+      expect(_k('mc-card-$_look'), findsNothing);
       await tester.enterText(_k('mc-home-search'), 'wording');
       await tester.pump();
-      expect(find.text('Waiting on you (1)'), findsOneWidget);
       expect(_k('mc-card-$_look'), findsOneWidget);
+      expect(_k('mc-card-$_pick'), findsNothing);
       await tester.enterText(_k('mc-home-search'), 'rate limit');
       await tester.pump();
       expect(_k('mc-idle-item-#50'), findsOneWidget, reason: 'a match in the work nobody runs is shown, not folded');
       await tester.enterText(_k('mc-home-search'), 'zzz');
       await tester.pump();
-      expect(find.text('Nothing matches "zzz".'), findsOneWidget);
-      await tester.tap(_k('mc-home-search-clear'));
+      expect(find.text('Nothing in progress matches "zzz".'), findsOneWidget);
+      await tester.tap(_k('mc-home-search-toggle'));
       await tester.pump();
-      expect(_k('mc-home-project-tactical'), findsOneWidget);
-      expect(find.text('Waiting on you (2)'), findsOneWidget);
+      expect(_k('mc-home-search'), findsNothing);
+      expect(_k('mc-card-$_pick'), findsOneWidget);
+      expect(_k('mc-home-row-acme/widgets#41'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -592,6 +630,94 @@ void main() {
     });
   });
 
+  // #662 - the home's card, roomy: answered without a tap.
+  group('the roomy card', () {
+    var todos = 0;
+    Future<List<(String, String)>> pump(WidgetTester tester, {required bool roomy}) async {
+      await _size(tester, const Size(900, 1400));
+      final sent = <(String, String)>[];
+      todos = 0;
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: McAnswerCard(
+              card: McCard.fromJson({..._card(0), 'decision': {..._card(0)['decision'] as Map<String, dynamic>, 'context': 'L1\nL2\nL3\nL4\nL5'}})!,
+              roomy: roomy,
+              onAnswer: () {},
+              onOpenSession: () {},
+              onLater: (_) {},
+              onTodo: () => todos++,
+              onReply: (c, text) async {
+                sent.add((c.id, text));
+                return true;
+              },
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      return sent;
+    }
+
+    testWidgets('options with consequences, three lines of context and the reply box show without a tap; the footer holds the rest',
+        (tester) async {
+      final sent = await pump(tester, roomy: true);
+      expect(_k('mc-card-opt-0'), findsOneWidget);
+      expect(_k('mc-card-opt-consequence-1'), findsOneWidget);
+      expect(_k('mc-card-reply-field'), findsOneWidget);
+      expect(tester.widget<Text>(_k('mc-card-decision-context')).maxLines, 3);
+      expect(tester.widget<Text>(_k('mc-card-heading')).data, 'Which fix should ship?');
+      expect(tester.widget<Text>(_k('mc-card-ref')).data, '#41  Login loops after a token refresh');
+      expect(tester.widget<Text>(_k('mc-card-session')).data, 'Fix the login loop · alpha');
+      expect(_k('mc-card-open'), findsOneWidget);
+      expect(_k('mc-card-later'), findsOneWidget);
+      expect(_k('mc-card-answer'), findsNothing, reason: 'the face answers: Answer is under More');
+      await tester.tap(_k('mc-card-more'));
+      await tester.pumpAndSettle();
+      expect(_k('mc-card-answer'), findsOneWidget);
+      await tester.tap(_k('mc-card-todo'));
+      await tester.pumpAndSettle();
+      expect(todos, 1, reason: 'a More item runs its action');
+      await tester.enterText(_k('mc-card-reply-field'), 'Do both');
+      await tester.pump();
+      await tester.tap(_k('mc-card-reply-send'));
+      await tester.pump();
+      expect(sent, [('alpha|s-1|you:pick', 'Do both')]);
+      await tester.pumpAndSettle(const Duration(seconds: 30));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a roomy card whose options arrive on a later poll opens then', (tester) async {
+      await _size(tester, const Size(900, 1400));
+      Widget app(McCard card) => MaterialApp(
+            theme: AppTheme.dark,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: McAnswerCard(card: card, roomy: true, onAnswer: () {}, onOpenSession: () {}, onLater: (_) {}, onTodo: () {}),
+              ),
+            ),
+          );
+      final bare = McCard.fromJson({..._card(0)}..remove('decision'))!;
+      await tester.pumpWidget(app(bare));
+      await tester.pump();
+      expect(_k('mc-card-opt-0'), findsNothing, reason: 'nothing to open yet');
+      await tester.pumpWidget(app(McCard.fromJson(_card(0))!));
+      await tester.pump();
+      expect(_k('mc-card-opt-0'), findsOneWidget, reason: 'its options came: it opens without a tap');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('not roomy: the card is as it was (folded, its tools in a row)', (tester) async {
+      await pump(tester, roomy: false);
+      expect(_k('mc-card-reply-field'), findsNothing);
+      expect(_k('mc-card-expand'), findsOneWidget);
+      expect(_k('mc-card-todo'), findsOneWidget);
+      expect(_k('mc-card-more'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   group('Mission Control picks the home, else the Running view', () {
     late _Server server;
     late McFeed feed;
@@ -642,7 +768,9 @@ void main() {
 
     testWidgets('a mission opens its effort page over the home; Back returns to the home', (tester) async {
       await pump(tester);
-      await tester.tap(_k('mc-home-mission-open-e-ask'));
+      await tester.tap(_k('mc-home-row-menu-acme/widgets#41'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('mc-home-row-mission-acme/widgets#41'));
       await tester.pumpAndSettle();
       expect(_k('mc-effort-page'), findsOneWidget);
       // #593 - the page has the mission's +: it opens Start work for this mission.
@@ -660,7 +788,9 @@ void main() {
 
     testWidgets('#608 crossing the wide/narrow breakpoint keeps the open sub-page as the screen', (tester) async {
       await pump(tester);
-      await tester.tap(_k('mc-home-mission-open-e-ask'));
+      await tester.tap(_k('mc-home-row-menu-acme/widgets#41'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('mc-home-row-mission-acme/widgets#41'));
       await tester.pumpAndSettle();
       expect(UiEvents.instance.current, 'mc-effort');
       for (final width in [600.0, 1400.0]) {
