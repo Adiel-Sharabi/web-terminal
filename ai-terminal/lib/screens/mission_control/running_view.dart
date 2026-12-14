@@ -123,7 +123,8 @@ class McRunningView extends StatelessWidget {
                       for (final c in loose)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
-                          child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: feed.effortsReads, now: now),
+                          // From Now's list, not the efforts': counted by Now's reads.
+                          child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: feed.nowReads, now: now),
                         ),
                       const SizedBox(height: 8),
                     ],
