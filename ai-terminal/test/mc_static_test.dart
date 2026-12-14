@@ -143,9 +143,13 @@ void main() {
     late List<String> sent;
     late List<McCardUse> uses;
 
-    Future<void> pumpCard(WidgetTester tester) async {
-      sent = [];
-      uses = [];
+    /// [reads]: how many reads of the list the card is drawn from have come in; a later pump with more is
+    /// a poll that still lists it.
+    Future<void> pumpCard(WidgetTester tester, {int reads = 0}) async {
+      if (reads == 0) {
+        sent = [];
+        uses = [];
+      }
       tester.view.physicalSize = const Size(900, 1800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -156,6 +160,7 @@ void main() {
           body: SingleChildScrollView(
             child: McAnswerCard(
               card: McCard.fromJson(_ask('1'))!,
+              reads: reads,
               onAnswer: () {},
               onLater: (_) {},
               onTodo: () {},
@@ -218,7 +223,10 @@ void main() {
       expect(key('mc-card-heading'), findsNothing, reason: 'folded, faded and out of the way meanwhile');
       await tester.pump(kMcSentGrace);
       await tester.pumpAndSettle();
-      expect(key('mc-card-heading'), findsOneWidget, reason: 'it is back');
+      expect(key('mc-card-heading'), findsNothing, reason: 'the clock alone proves nothing: no read since');
+      await pumpCard(tester, reads: 1);
+      await tester.pumpAndSettle();
+      expect(key('mc-card-heading'), findsOneWidget, reason: 'a read after the grace still lists it: it is back');
       expect(find.textContaining('Not taken'), findsOneWidget);
       expect(key('mc-card-answered'), findsNothing);
       expect(tester.widget<ActionChip>(key('mc-card-option-1')).onPressed, isNotNull, reason: 'it answers again');
@@ -532,6 +540,8 @@ void main() {
       await tester.pump(kMcAnsweredShow + kMcAnsweredFade + const Duration(seconds: 1));
       await tester.pumpAndSettle();
       await tester.pump(kMcSentGrace);
+      await tester.pumpAndSettle();
+      await poll(tester, ['9', '1', '2', '3']); // a read after the grace
       await tester.pumpAndSettle();
       expect(inCard('2', 'mc-card-heading'), findsOneWidget, reason: 'the server still lists it: not taken');
       expect(find.textContaining('Not taken'), findsOneWidget);

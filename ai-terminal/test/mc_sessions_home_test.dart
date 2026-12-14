@@ -449,6 +449,26 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('an answer whose re-reads all fail is never "Not taken"; the first read that still lists it is', (tester) async {
+      await pump(tester);
+      const id = 'Office|s-parser|decision:1';
+      await tester.tap(_k('mc-sess-option-$id-0'));
+      await tester.pump();
+      server.sessionsStatus = 500;
+      await tester.pump(kMcUndoWindow + const Duration(milliseconds: 300));
+      await _settle(tester);
+      expect(answers.map((a) => a.$1), [id]);
+      await tester.pump(kMcSentGrace + const Duration(seconds: 1));
+      await feed.refresh();
+      await _settle(tester);
+      expect(find.textContaining('Not taken'), findsNothing, reason: 'the list on screen is from before the answer');
+      server.sessionsStatus = 200;
+      await feed.refresh();
+      await _settle(tester);
+      expect(find.textContaining('Not taken'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('the header counts what waits for the person: the real debts only', (tester) async {
       await pump(tester);
       expect(_plain(tester, 'mc-sessions-title'), '2 things wait for you');

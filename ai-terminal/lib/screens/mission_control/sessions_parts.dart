@@ -17,7 +17,7 @@ import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/timed_snack_bar.dart';
 import 'card_context_sheet.dart' show McCardContextSheet;
-import 'card_decision.dart' show kMcSentGrace, kMcUndoWindow;
+import 'card_decision.dart' show McSentWatch, kMcSentGrace, kMcUndoWindow;
 import 'now_view.dart' show kMcGoneTag, mcOldWords;
 import 'now_view.dart' show mcCardAge;
 import 'question_panel.dart' show McQuestionScope;
@@ -154,6 +154,7 @@ McSessionsWaitCard mcHeldSessionsCard(McSessionsCard entry, McHeld held,
       onSent: onSent,
       state: held.state,
       old: held.old,
+      reads: held.reads,
     );
 
 /// One thing that waits for the person: where it comes from, the item it is about, the question as the
@@ -169,7 +170,8 @@ class McSessionsWaitCard extends StatefulWidget {
       required this.onSent,
       this.now,
       this.state = McHeldState.live,
-      this.old});
+      this.old,
+      this.reads});
 
   final McSessionsCard entry;
 
@@ -178,6 +180,10 @@ class McSessionsWaitCard extends StatefulWidget {
   /// struck out; an answer sent from a card no longer listed is never read as "not taken".
   final McHeldState state;
   final McCard? old;
+
+  /// How many answers the held list has taken in ([McHeld.reads]): "not taken" is judged only on one that
+  /// came in after the grace ([McSentWatch]). Null: never "not taken".
+  final int? reads;
 
   /// The breadcrumb opens the mission the card comes from.
   final void Function(String leadId) onOpenMission;
@@ -198,8 +204,19 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
   int _seq = 0;
   Timer? _undoTimer;
   Timer? _staleTimer;
+  final McSentWatch _watch = McSentWatch();
 
   McCard get _card => widget.entry.card;
+
+  bool get _notTaken => _phase == _Phase.sent && _watch.notTaken(reads: widget.reads, listed: widget.state.listed);
+
+  @override
+  void didUpdateWidget(McSessionsWaitCard old) {
+    super.didUpdateWidget(old);
+    // A new read came in: still listed after the grace, the session did not take it and the card
+    // answers again. Set before this build, which follows.
+    if (_notTaken) _phase = _Phase.stale;
+  }
 
   @override
   void dispose() {
@@ -267,11 +284,11 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
     setState(() => _phase = ok ? _Phase.sent : _Phase.idle);
     if (ok) {
       widget.onSent();
-      // Still listed a while after: the session did not take it, and the card answers again.
+      // Still listed by a read after the grace: the session did not take it ([didUpdateWidget]).
       _staleTimer?.cancel();
+      _watch.sent();
       _staleTimer = Timer(kMcSentGrace, () {
-        final listed = widget.state == McHeldState.live || widget.state == McHeldState.changed;
-        if (mounted && _phase == _Phase.sent && listed) setState(() => _phase = _Phase.stale);
+        if (mounted) _watch.graceOver(widget.reads);
       });
     }
   }

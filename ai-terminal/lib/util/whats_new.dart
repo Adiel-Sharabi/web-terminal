@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.125.1', [
+    'Mission Control: a card you answered no longer comes back as "Not taken" when the app simply could not reach the server for a while. It says so only when a fresh read shows the session still asks, so you are not asked to answer twice.',
+    'The "show the latest" button appears only when a card is new or answered elsewhere. The work in progress under the cards now updates by itself, so the button no longer shows up when nothing new is waiting for you.',
+  ]),
   WhatsNewEntry('1.125.0', [
     'Mission Control opens on a cleaner Now: at the top, every question waiting for you, with its options, their consequences and a reply box already showing - answer without opening anything. Below it, one line per piece of work in progress: what it is doing now, which session runs it, and whether it waits on you, is stuck or is moving.',
     'Finished, waiting-for-test, not-started and closed work is folded into one line at the bottom; Show opens it. Search is behind the magnifier in the header, and a row\'s menu opens its session or mission, sends a message or starts a new session there.',
