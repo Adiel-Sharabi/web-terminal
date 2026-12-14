@@ -98,11 +98,24 @@ few" until there is enough, never a verdict, and the model that writes the judge
 
 **Not measured:** rework (the table above counts only the follow-up fixes someone recorded). Which tool outputs fill the context is measured since #630 (below).
 
+**Where the week went (#675).** The saved week carries a `summary` and the page prints it first, in plain
+sentences ("Out of every 100 units: ...", never a million, a token kind or the word cache). `lib/usage-report.js`
+owns the numbers: `buildReport(...).where` splits the window's units into disjoint groups, tested in this order,
+with the predicates that file already owns: the bug hunter (`bh-worker`, `bh-orchestrator`; its orchestrator's part),
+pull request reviews (`pr-review`), automated checks and watchers (`isAutomation`), work handed to child and
+scripted sessions (`isRoutine`) and the sessions you drive (the rest; the part that ran after a hand-off). Each
+group has its share, sessions and top projects; beside them the share with no project and the shares spent in
+sessions whose peak context passed 200k and 300k. `lib/usage-retro.js` adds what the week produced (items finished,
+bug hunter bugs taken and fixed, usage per finished item against the earlier weeks), the level-of-work line and each
+proposed loss as a share of the week's units (hours stay hours) with its change. The model is given the group
+labels and shares only. A week saved before this has no `summary` and renders without the section.
+
 ## Step 3: the owner's page (#629)
 
 `lib/retro-artifact.js` turns a saved week into one short page with charts: five weeks of units by model family
 and by kind of token (re-reading, writing and output), the problems with their fixes and verdicts, the stuck items
-grouped by what they wait on, and what is not recorded yet. It computes no figure of its own: the series come from
+grouped by what they wait on, and what is not recorded yet; the saved week's "Where the week went" section opens
+it (#675, the same sentences as `/usage/retro`). It computes no figure of its own: the series come from
 `buildReport` and `weekValues`. An optional notes file, `logs/retro/notes-<Monday>.json` (never in the repo), holds
 what a person or a review wrote about the week; without it the page says what the saved week says.
 
@@ -201,6 +214,21 @@ the records but does not show them.
   Other figures are the mean of the weekly figures.
 - **Verdict.** "Same" is within 5%, widened to the chance spread of a count or a share. A share, ratio or median
   resting on fewer than 10 cases gets no verdict.
+- **Totals at the week's level of work (#675).** A total grows with the work done: against a plain average, a week
+  with half the messages read "better" on every cost row though each message cost the same. A figure that
+  declares `per: 'message'` in `lib/usage-retro.js` (`units`, `routine_opus`, `wake_units`, `automation_units`,
+  `review_units`, `compactions`, `big_ctx_units`, `cold_units`, `items_done`) is judged as a RATE: this week's figure
+  against what the earlier weeks' pooled rate (all their figures over all their messages) gives at this week's
+  messages, its `expected` value, with the verdict of a ratio. The row keeps its plain `mean`. Messages are a
+  week's device submits (the figure `units_per_prompt` divides by), taken from earlier weeks by the `needs: 'devices'`
+  rule, not from the `prompts` row, whose label was redefined by #634. With no messages this week, or in any earlier
+  week, the plain comparison stands and the page says "not adjusted". `basisOf` owns this basis: the scorecard, last
+  week's proposals (`moved`) and the model's prompt read it, and the page prints, above the scorecard, how full the
+  week was (messages against the earlier weeks' average). A count keeps its chance spread (one more item or
+  compaction is no verdict) and is judged against the whole number shown as `expected`. A recorded change's figure
+  (#638) is read the same way when the change names its baseline week: that week's rate at this week's messages;
+  without one the plain comparison stands. The owner's page reads its key figures against `expected` too. Shares,
+  ratios, medians, `prompts`, the waiting figures and every operations or GitHub figure are not scaled.
 
 ### What each definition counts (#634)
 

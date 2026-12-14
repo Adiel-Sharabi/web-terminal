@@ -85,3 +85,57 @@ test.describe('the retrospective page', () => {
     expect(script.takeLock(file, 1000)).toBe(true);
   });
 });
+
+// #675 - "where the week went" is the first section of the owner's page, from the saved week alone.
+test.describe('#675 the owner\'s page opens with where the week went', () => {
+  const summary = {
+    groups: [
+      { id: 'driven', label: 'sessions you drive', share: 60, sessions: 4, projects: [{ name: 'alpha', share: 40 }], part: { label: 'ran after a hand-off', share: 25 } },
+      { id: 'review', label: 'pull request reviews', share: 40, sessions: 9, projects: [], part: null },
+    ],
+    noProject: 12, size: { over200: 55, over300: 20 }, produced: { itemsDone: 3, bugsTaken: 2, bugsFixed: 1, perItem: { pct: -10, trend: 'same' } },
+    level: { messages: 50, average: 100, pct: 50, weeks: 3 },
+    losses: [{ id: 'wake', label: 'Re-reading everything when an idle session was woken', share: 7, hours: null, change: 'Close idle sessions sooner.' }],
+  };
+
+  test('the page model carries the saved week\'s sentences, and the page shows them before the charts', () => {
+    const m = art.artifactModel({ retro: saved({ summary }), series: [] });
+    expect(m.went.lead).toBe('Out of every 100 units: 60 in sessions you drive and 40 in pull request reviews.');
+    expect(m.went.losses).toEqual(['Re-reading everything when an idle session was woken: 7 of every 100 units. Change: Close idle sessions sooner.']);
+    const html = art.renderArtifact(m);
+    expect(html.indexOf('id="went"')).toBeGreaterThan(-1);
+    expect(html.indexOf('id="went"')).toBeLessThan(html.indexOf('id="where"'));
+    expect(html).toContain('style.display=\'none\'');
+  });
+
+  test('an adjusted key figure is read against what the earlier weeks give at the week\'s level of work, and the section shows only with a summary', async ({ page }) => {
+    const rows = [card('units', 5, 10, { trend: 'same', basis: 'rate', expected: 5 }), card('items_done', 5, 6)];
+    const m = art.artifactModel({ retro: saved({ card: rows, summary }), series: [] });
+    expect(m.kpis.find((k) => k.id === 'units')).toMatchObject({ mean: 10, expected: 5 });
+    expect(m.kpis.find((k) => k.id === 'items_done')).toMatchObject({ mean: 6, expected: null });
+    await page.setContent(art.renderArtifact(m));
+    const delta = (label) => page.locator('.kpi', { hasText: label }).locator('.d').textContent();
+    // half the figure of the plain average, but exactly what the week's messages give: 0%, not -50%
+    expect(await delta('Label units')).toBe('0% vs 4 earlier weeks at this week\u2019s level of work');
+    // an unadjusted figure keeps the plain percentage
+    expect(await delta('Label items_done')).toBe('-17% vs 4 earlier weeks');
+    expect(await page.locator('#went').isVisible()).toBe(true);
+    expect(await page.locator('#wentLead').textContent()).toBe(m.went.lead);
+    await page.setContent(art.renderArtifact(art.artifactModel({ retro: saved(), series: [] })));
+    expect(await page.locator('#went').isVisible()).toBe(false);
+  });
+
+  test('a saved week without a summary has no such section and does not throw', () => {
+    let m;
+    expect(() => { m = art.artifactModel({ retro: saved(), series: [] }); }).not.toThrow();
+    expect(m.went).toBeNull();
+    expect(() => art.renderArtifact(m)).not.toThrow();
+  });
+
+  test('its words travel as escaped JSON, never as markup', () => {
+    const evil = '</script><img src=x onerror=alert(1)>';
+    const html = art.renderArtifact(art.artifactModel({ retro: saved({ summary: { ...summary, losses: [{ id: 'wake', label: evil, share: 1, hours: null, change: evil }] } }), series: [] }));
+    expect(html).not.toContain('<img src=x');
+    expect(html.match(/<\/script>/g)).toHaveLength(2);
+  });
+});

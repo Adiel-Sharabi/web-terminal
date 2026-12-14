@@ -1147,6 +1147,11 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md). Stuck work items are named, with their title and state read from
   their tracker (#629). With `retro.artifact.slug` set, a short visual version with charts is also published to
   your private claude.ai artifact after each build; `node scripts/retro-artifact.js --publish` refreshes it on demand.
+  The page opens with "Where the week went" (#675): out of every 100 units, how much went to the sessions you
+  drive, child and scripted sessions, the bug hunter, reviews and watchers, and to which projects, how much ran in
+  sessions past 200k and 300k, what the week produced and the biggest avoidable costs, in plain sentences; the owner's
+  page carries the same section. A total or count is compared with the earlier weeks at this week's level of work
+  (per message sent), so a short week no longer reads as a good one.
   Each figure says how many cases it rests on, is compared only with weeks that recorded the same things, and
   gets no verdict on a handful of cases (#634).
 - **Change log (#638):** record a change meant to move a figure (`node scripts/change-log.js add`, then `live`), and
