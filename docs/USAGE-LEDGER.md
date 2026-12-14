@@ -61,13 +61,13 @@ ledger lives in `logs/` (git-ignored) and travels only between the cluster's own
 ## Classes
 
 `bh-worker` / `bh-orchestrator` (the bug hunter, found by the web-terminal session name and the run's event
-log), `pr-review`, `pipeline-check`, `wt-automation`, `slash` (first-prompt classes), `headless` (a script ran
+log), `remote` (a Remote Control session, below), `pr-review`, `pipeline-check`, `wt-automation`, `slash` (first-prompt classes), `headless` (a script ran
 it, see below), `handoff` (a session that `replaces` another), `child` (a session with a parent), `interactive`
 (the rest). The *routine* classes (`pr-review`, `pipeline-check`, `wt-automation`, `headless`, `child`,
 `handoff`) are summed in the report as routine work.
 
-**Precedence** (first match wins): bug-hunter worker (by name) → bug-hunter orchestrator → the first prompt's
-class → `headless` → `handoff` → `child` → `interactive`. A headless bug-hunter worker therefore stays a
+**Precedence** (first match wins): bug-hunter worker (by name) → bug-hunter orchestrator → `remote` → the first
+prompt's class → `headless` → `handoff` → `child` → `interactive`. A headless bug-hunter worker therefore stays a
 `bh-worker`, and a headless `pr-review` stays a `pr-review`; `headless` is what is left of the scripts.
 
 **Headless and the entrypoint.** Every transcript line carries an `entrypoint`: `cli` (the terminal UI),
@@ -81,6 +81,16 @@ Before this class a script that no first prompt named (a model replay, a `claude
 sessions since 2026-11-24, none mixed); the first one seen is kept, so a `claude -p` session later resumed in a
 terminal stays `headless`. Any `sdk-` entrypoint counts, so an interactive editor built on the Agent SDK would
 read as headless: none appears in the data today.
+
+**Remote Control (`remote`).** A session someone drives from claude.ai, the phone app or Claude Duet through
+`claude --remote-control`: Claude writes a `bridge-session` line (ids only) into its transcript at each connect, and
+no other session has one (measured on Home, claude 2.1.346: the line is in the 5 Duet-bridge transcripts and in none of
+the rest). Who drives it decides the class, so it ranks above the first prompt; it is not routine work. Sessions
+recorded before this class keep `interactive` until their transcript grows (they are not re-read for it). The report
+gives it its own figure, `Remote Control (Duet bridge)`: units, questions (the prompts that came in), units per
+question, sessions, peak context, units by day and model, and the tools whose results filled its context most.
+**It is only the machine side of a Duet question:** Duet's own model turns run in Anthropic's cloud and are in no
+transcript on any machine, so no ledger counts them; they show only on the account's usage meter.
 
 **Past sessions are re-classed once.** The collector's state remembers per session `{sig, at, hash, cls, ev}`.
 A session recorded under `interactive`, `handoff` or `child` with no `ev` (or an older `ENTRYPOINT_REV`) is
@@ -148,7 +158,7 @@ repository `(none)`.
 
 ```
 node scripts/usage-report.js [--days 7] [--work | --private] [--machine <name>] [--json]
-                             [--server <url|name>]
+                             [--server <url|name>] [--remote]
 ```
 
 Reads this machine's copy of the ledger directly (read-only, so it works with the server stopped);
@@ -157,6 +167,7 @@ class, project (top 10) and model; the cost of **wake-ups** and how many of them
 compactions; where the time goes (active / waiting on you / idle, median and 90th percentile of the waits);
 the most expensive sessions; the **bug hunter** (per item: outcome, attempts, gate failures, worker units,
 the orchestrator's overhead); **quality by context**; and **what a landed fix took, by model** (below).
+`--remote` prints only the Remote Control lines (the Duet bridge), with `--json` only that object.
 
 ### What a landed fix took, by model (#632)
 
@@ -324,6 +335,8 @@ compacted; a record is capped at 64 KB.
   that machine's later records, sessions included, so its report undercounts that machine, and it fetches the same page
   again every round: update the machines together.** A machine rolled back to an older server cuts its OWN file at the
   first such record (a `.corrupt-*` copy is kept) and gets the rest back from its peers once updated again.
+- A Remote Control session is counted on the machine it runs on; the cloud side (Claude Duet's own model, claude.ai)
+  is not in the ledger.
 - A bug-hunter item run twice is two records (one per run); each carries only its own run's events.
 - (#632) A record written before it, whose transcript is gone, has no commits and, with two models, no per-model
   tokens: its item reads as `not attributed` and its price is left out.
