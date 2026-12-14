@@ -443,3 +443,278 @@ test.describe('#633 work-item state in the ledger and the retro', () => {
     expect(out.oldest.map((i) => i.item)).toEqual(['o/r#2']);
   });
 });
+
+// #675 - totals are compared at the week's level of work, and the page opens with where the week went. Fixtures
+// carry made-up numbers; nothing here is read from a real ledger.
+test.describe('#675 totals at the week\'s level of work', () => {
+  const scaled = retro.METRICS.filter((m) => m.per);
+  const blank = () => Object.fromEntries(retro.METRICS.map((m) => [m.id, null]));
+  const week = (v) => ({ ...blank(), ...Object.fromEntries(scaled.map((m) => [m.id, v])) });
+  const earlier = () => [1, 2, 3, 4].map(() => week(10));
+  const card = (now, before, current = week(5), base = earlier()) => retro.scorecard(current, base, {}, [], { now, before });
+  const row = (c, id) => c.find((m) => m.id === id);
+
+  test('only the figures that grow with the work declare it', () => {
+    expect(scaled.map((m) => m.id).sort()).toEqual(['automation_units', 'big_ctx_units', 'cold_units', 'compactions', 'items_done', 'review_units', 'routine_opus', 'units', 'wake_units']);
+    // a share, ratio, median, the waiting figures and every operations or GitHub figure are not scaled
+    for (const id of ['units_per_item', 'units_per_prompt', 'opus_share', 'peak_ctx', 'prompts', 'wait_you_h', 'wait_you_median', 'ci_first_try', 'red_test_h', 'server_errors']) {
+      expect(retro.METRICS.find((m) => m.id === id).per, id).toBeNull();
+    }
+  });
+
+  test('half the messages and half of every total read "same", where a plain average read "better"', () => {
+    const c = card(50, [100, 100, 100, 100]);
+    for (const m of scaled) {
+      expect(row(c, m.id), m.id).toMatchObject({ per: 'message', basis: 'rate', mean: 10, expected: 5, rateWeeks: 4, trend: 'same' });
+    }
+    // the plain comparison still reads 'better' for the cost rows, which is what was wrong
+    expect(retro.trendOf(5, 10, 'down', { kind: 'amount' })).toBe('better');
+  });
+
+  test('the same messages with half the units still read "better" (and fewer finished items "worse")', () => {
+    const c = card(100, [100, 100, 100, 100]);
+    for (const m of scaled) expect(row(c, m.id).trend, m.id).toBe(m.better === 'down' ? 'better' : 'worse');
+    // more messages and proportionally more units is still the same week
+    expect(row(card(200, [100, 100, 100, 100], week(20)), 'units')).toMatchObject({ trend: 'same', expected: 20 });
+  });
+
+  test('a week with no messages recorded falls back to the plain comparison and says it was not adjusted', () => {
+    for (const now of [null, 0, undefined]) {
+      for (const m of scaled) expect(row(card(now, [100, 100, 100, 100]), m.id), `${m.id} ${now}`).toMatchObject({ basis: 'raw', expected: null, rateWeeks: 0, trend: m.better === 'down' ? 'better' : 'worse', mean: 10 });
+    }
+    // and so does a week whose earlier weeks recorded none
+    expect(row(card(50, [null, null, null, null]), 'units')).toMatchObject({ basis: 'raw', expected: null, trend: 'better' });
+    expect(row(card(50, [0, 0, 0, 0]), 'units')).toMatchObject({ basis: 'raw', expected: null });
+  });
+
+  test('the rate is pooled over the earlier weeks that sent messages, never a mean of rates', () => {
+    // 10 over 100 messages, and 30 over 300: the pooled rate is 0.1 a message; a mean of the two rates would be 0.1 too,
+    // so give the second week another rate: 40 over 200 = 0.2. Pooled: 50 over 300.
+    const base = [week(10), week(40), week(99)];
+    const c = card(60, [100, 200, null], week(10), base);
+    expect(row(c, 'units')).toMatchObject({ basis: 'rate', rateWeeks: 2, expected: 10, trend: 'same' });
+  });
+
+  test('a count keeps its chance spread: one more item or compaction is no verdict, and the verdict is against the number shown', () => {
+    const base = [1, 2, 3, 4].map(() => ({ ...blank(), items_done: 6, compactions: 2 }));
+    const at = (cur, b = base) => card(300, [300, 300, 300, 300], { ...blank(), ...cur }, b);
+    expect(row(at({ items_done: 7, compactions: 3 }), 'items_done')).toMatchObject({ basis: 'rate', expected: 6, trend: 'same' });
+    expect(row(at({ items_done: 7, compactions: 3 }), 'compactions')).toMatchObject({ basis: 'rate', expected: 2, trend: 'same' });
+    // a far move still reads: twice the items is better, twice the compactions worse
+    expect(row(at({ items_done: 12, compactions: 6 }), 'items_done').trend).toBe('better');
+    expect(row(at({ items_done: 12, compactions: 6 }), 'compactions').trend).toBe('worse');
+    // an earlier rate of 2.6 shows as 3; 3 against the 3 shown is "same", not "worse"
+    const odd = [1, 2, 3, 4].map(() => ({ ...blank(), compactions: 2.6 }));
+    expect(row(at({ compactions: 3 }, odd), 'compactions')).toMatchObject({ expected: 3, trend: 'same' });
+  });
+
+  test('a figure that does not scale is compared as before', () => {
+    const base = [1, 2, 3, 4].map(() => ({ ...blank(), prompts: 100, opus_share: 50 }));
+    const c = retro.scorecard({ ...blank(), prompts: 50, opus_share: 50 }, base, {}, [], { now: 50, before: [100, 100, 100, 100] });
+    expect(row(c, 'prompts')).toMatchObject({ per: null, basis: 'raw', expected: null, trend: 'better' });
+    expect(row(c, 'opus_share')).toMatchObject({ per: null, basis: 'raw', expected: null });
+  });
+
+  test('under 10 messages a rate has too few cases to judge', () => {
+    expect(row(card(5, [100, 100, 100, 100], week(0.5)), 'units')).toMatchObject({ basis: 'rate', trend: 'few' });
+  });
+
+  test('last week\'s proposals are judged on the same basis', () => {
+    const previous = { proposals: [{ id: 'wake', change: 'Close idle sessions.', metric: 'wake_units' }] };
+    const at = (v, messages) => ({ values: { ...blank(), wake_units: v }, meta: {}, messages });
+    // half the messages, half the re-reading: not an improvement
+    expect(retro.checkProposals(previous, at(5, 50), at(10, 100))).toMatchObject([{ basis: 'rate', expected: 5, valueThen: 10, valueNow: 5, moved: 'same' }]);
+    // the same messages, half the re-reading: it moved
+    expect(retro.checkProposals(previous, at(5, 100), at(10, 100))).toMatchObject([{ basis: 'rate', moved: 'better' }]);
+    // no messages recorded for last week: the plain comparison
+    expect(retro.checkProposals(previous, at(5, 50), at(10, null))).toMatchObject([{ basis: 'raw', expected: null, moved: 'better' }]);
+  });
+
+  test('the model is given an adjusted row as its figure, the expected one and the direction', () => {
+    const c = card(50, [100, 100, 100, 100]);
+    const prompt = retro.buildPrompt({ week: '2026-12-07', card: c, losses: [], lastWeek: [], where: ['sessions you drive: 43%', 'units in sessions with no project: 21%'] });
+    expect(prompt).toContain('- Units spent: 5 M | 5 M at this week\'s level of work | down');
+    expect(prompt).toContain('- Compactions: 5 | 5 at this week\'s level of work | down');
+    expect(prompt).toContain('level of work" is the earlier weeks\' figure per message');
+    expect(prompt).toContain('WHERE THE WEEK\'S UNITS WENT');
+    expect(prompt).toContain('- sessions you drive: 43%');
+    // a row that could not be adjusted keeps its plain average
+    expect(retro.buildPrompt({ week: '2026-12-07', card: card(null, [100, 100, 100, 100]), losses: [], lastWeek: [] })).toContain('- Units spent: 5 M | 10 M | down');
+    const last = [{ change: 'Close idle sessions.', label: 'Re-reading', unit: 'M', valueThen: 10, valueNow: 5, basis: 'rate', expected: 5 }];
+    expect(retro.buildPrompt({ week: '2026-12-07', card: c, losses: [], lastWeek: last })).toContain('10 M then, 5 M now, 5 M expected at this week\'s level of work');
+  });
+});
+
+test.describe('#675 where the week went', () => {
+  const NOW = Date.parse('2026-12-14T12:00:00Z');
+  const sess = (sid, day, units, o = {}) => ({
+    type: 'session', sid, origin: 'Home', key: `Home|${sid}`, at: `${day}T12:00:00Z`, start: `${day}T10:00:00Z`, project: 'alpha', cls: 'interactive',
+    units, byDay: { [day]: units }, models: { 'opus-5-5': { calls: 1, units } }, prompts: { human: 1, auto: 0 }, ...o,
+  });
+  const DAY = '2026-12-08';
+  const mix = [
+    sess('a', DAY, 40e6, { peakCtx: 250000 }),
+    sess('b', DAY, 10e6, { peakCtx: 350000, replaces: ['x'], wtId: 'wb' }),
+    sess('c', DAY, 10e6, { cls: 'bh-worker', project: 'beta', bh: { role: 'worker', item: 1 } }),
+    sess('d', DAY, 5e6, { cls: 'bh-orchestrator', project: 'beta', bh: { role: 'orchestrator', item: null } }),
+    sess('e', DAY, 10e6, { cls: 'pr-review', project: null }),
+    sess('f', DAY, 5e6, { cls: 'pipeline-check' }),
+    sess('g', DAY, 15e6, { cls: 'child', project: 'gamma' }),
+    sess('h', DAY, 5e6, { cls: 'wt-automation', parentWt: 'p', replaces: ['y'], project: 'gamma' }),
+  ];
+  const where = () => buildReport(mix, { now: NOW, days: 7 }).where;
+  const group = (id) => where().groups.find((g) => g.id === id);
+
+  test('the units split into disjoint groups that add up to the window', () => {
+    const w = where();
+    expect(w.groups.map((g) => [g.id, g.sharePct, g.sessions])).toEqual([
+      ['bug-hunter', 15, 2], ['review', 10, 1], ['automation', 5, 1], ['routine', 20, 2], ['driven', 50, 2],
+    ]);
+    expect(w.groups.reduce((n, g) => n + g.sharePct, 0)).toBe(100);
+    expect(w.groups.reduce((n, g) => n + g.sessions, 0)).toBe(buildReport(mix, { now: NOW, days: 7 }).totals.sessions);
+  });
+
+  test('a group is the report\'s own predicate, not a second one', () => {
+    const rep = buildReport(mix, { now: NOW, days: 7 });
+    const by = (id) => rep.where.groups.find((g) => g.id === id);
+    // routine = the report's routine figure (a child's hand-off successor included), automation = its automation figure
+    expect([by('routine').unitsM, by('routine').sessions]).toEqual([rep.routine.unitsM, rep.routine.sessions]);
+    expect([by('automation').unitsM, by('automation').sessions]).toEqual([rep.automation.unitsM, rep.automation.sessions]);
+    expect(by('review').unitsM).toBe(rep.byClass.find((c) => c.cls === 'pr-review').unitsM);
+  });
+
+  test('each group has its biggest projects, and the part that ran as something narrower', () => {
+    expect(group('driven').projects).toEqual([{ project: 'alpha', sharePct: 50 }]);
+    expect(group('driven').part).toEqual({ id: 'after-hand-off', label: 'ran after a hand-off', ofGroupPct: 20 });
+    expect(group('bug-hunter').part).toMatchObject({ id: 'orchestrator', ofGroupPct: 33.3 });
+    expect(group('routine').projects).toEqual([{ project: 'gamma', sharePct: 20 }]);
+    // units with no project are named once, not as a project of their group
+    expect(group('review').projects).toEqual([]);
+    expect(where().noProjectSharePct).toBe(10);
+    expect(group('review').part).toBeNull();
+  });
+
+  test('the share in sessions whose peak context passed 200k and 300k', () => {
+    expect(where().size).toEqual({ over200kPct: 50, over300kPct: 10 });
+  });
+
+  test('whole shares add up to 100 where the one-decimal ones do not round to it', () => {
+    expect(retro.wholeShares([33.4, 33.3, 33.3])).toEqual([34, 33, 33]);
+    expect(retro.wholeShares([10.4, 20.4, 69.2])).toEqual([11, 20, 69]);
+    expect(retro.wholeShares([0, 0])).toEqual([0, 0]);
+    expect(retro.wholeShares([49.5, 50.5])).toEqual([50, 50]);
+  });
+
+  // a made-up ledger: three earlier weeks of 100 messages, then a week of 50
+  const records = (() => {
+    const out = [];
+    const weeks = [['2026-11-09', '2026-11-10'], ['2026-11-16', '2026-11-17'], ['2026-11-23', '2026-11-24'], ['2026-11-30', '2026-12-01'], ['2026-12-07', '2026-12-08']];
+    for (const [w, day] of weeks) {
+      const current = w === '2026-12-07';
+      const k = current ? 0.5 : 1;
+      out.push({ type: 'week', origin: 'Home', key: `Home|week|${w}`, at: '2026-12-14T00:00:00Z', week: w, devices: {}, prompts: { local: current ? 50 : 100 } });
+      out.push(sess(`m-${w}`, day, 40e6 * k, { wakes: { n: 2, units: 4e6 * k }, compactions: Math.round(8 * k) }));
+      out.push(sess(`r-${w}`, day, 10e6 * k, { cls: 'pr-review', project: null }));
+      out.push(sess(`c-${w}`, day, 20e6 * k, { cls: 'child', project: 'gamma', peakCtx: 250000 }));
+    }
+    return out;
+  })();
+  const build = (recs = records, extra = {}) => retro.buildRetro('2026-12-07', { records: recs, now: NOW, gh: null, model: null, waiting: null, limit: null, ...extra });
+
+  test('a short week reads "same" end to end, and the saved summary says how full it was', async () => {
+    const data = await build();
+    const of = (id) => data.card.find((m) => m.id === id);
+    expect(of('units')).toMatchObject({ value: 35, mean: 70, expected: 35, basis: 'rate', trend: 'same' });
+    expect(of('wake_units')).toMatchObject({ basis: 'rate', trend: 'same' });
+    expect(of('compactions')).toMatchObject({ basis: 'rate', trend: 'same' });
+    expect(data.summary.level).toEqual({ messages: 50, average: 100, pct: 50, weeks: 3 });
+    // the same week with half the units reads "better"
+    const lean = records.map((r) => (r.type === 'session' && r.start.startsWith('2026-12-08') ? { ...r, units: r.units / 2, byDay: { '2026-12-08': r.units / 2 } } : r));
+    expect((await build(lean)).card.find((m) => m.id === 'units').trend).toBe('better');
+  });
+
+  test('a recorded change is judged at the week\'s level of work too, where it names its baseline week', async () => {
+    const ops = require('../lib/usage-ops');
+    const when = (s) => Date.parse(s);
+    const change = (baselineWeek, base) => [
+      ops.changeRecord('add', { ref: '#1', repo: 'demo', kind: 'behaviour', title: 'Fewer units', figures: [{ id: 'units', ...(base === undefined ? {} : { base }) }], baselineWeek }, when('2026-11-24T10:00:00Z')),
+      ops.changeRecord('live', { ref: '#1', repo: 'demo' }, when('2026-12-01T10:00:00Z')),
+    ];
+    const withChange = (events) => [...records, { type: 'week', origin: 'Other', key: 'Other|week|2026-11-30', at: '2026-12-14T00:00:00Z', week: '2026-11-30', changes: events }];
+    const figure = async (events) => (await build(withChange(events))).changes.live[0].figures[0].weeks[0];
+    // half the messages and half the units: the baseline week's rate gives what the week sent, so no gain is credited
+    expect(await figure(change('2026-11-23'))).toMatchObject({ value: 35, trend: 'same', expected: 35 });
+    expect(retro.renderHtml(await build(withChange(change('2026-11-23'))))).toContain('expected 35&nbsp;M at this week\'s level of work');
+    // the same messages with half the units still reads "better"
+    const lean = withChange(change('2026-11-23')).map((r) => (r.type === 'session' && r.start.startsWith('2026-12-08') ? { ...r, units: r.units / 2, byDay: { '2026-12-08': r.units / 2 } } : r));
+    expect((await build(lean)).changes.live[0].figures[0].weeks[0]).toMatchObject({ trend: 'better', expected: 35 });
+    // no baseline week named: the written value's messages are not known, so the plain comparison stands
+    const raw = await figure(change(undefined, 70));
+    expect(raw).toMatchObject({ value: 35, trend: 'better' });
+    expect(raw).not.toHaveProperty('expected');
+  });
+
+  test('without messages recorded the week is not adjusted, and the page says so', async () => {
+    const noMessages = records.filter((r) => r.type !== 'week');
+    const data = await build(noMessages);
+    expect(data.card.find((m) => m.id === 'units')).toMatchObject({ basis: 'raw', expected: null, trend: 'better' });
+    expect(data.summary.level).toBeNull();
+    expect(retro.renderHtml(data)).toContain('not adjusted');
+  });
+
+  test('the page opens with the summary in plain sentences, ahead of every table', async () => {
+    const data = await build(records, { model: async () => ({ ok: true, text: JSON.stringify({ judgement: 'Fine week.', losses: [{ id: 'wake', change: 'Close idle sessions sooner.' }] }) }) });
+    const html = retro.renderHtml(data);
+    expect(html.match(/Where the week went/g)).toHaveLength(1);
+    expect(html.indexOf('Where the week went')).toBeLessThan(html.indexOf('Biggest losses and what to change'));
+    expect(html.indexOf('Where the week went')).toBeLessThan(html.indexOf('Scorecard'));
+    const text = retro.summaryText(data.summary);
+    expect(text.lead).toMatch(/^Out of every 100 units: \d+ in sessions you drive/);
+    const shown = [text.title, text.lead, ...text.groups, ...text.facts, text.lossesTitle, ...text.losses].join('\n');
+    // no millions, no cache, no token kinds, in the section
+    expect(shown).not.toMatch(/M/);
+    expect(shown).not.toMatch(/cache|token/i);
+    expect(text.losses[0]).toContain('Re-reading everything when an idle session was woken');
+    expect(text.losses[0]).toMatch(/of every 100 units\. Change: Close idle sessions sooner\.$/);
+    // the level-of-work line sits above the scorecard, in the same words
+    const level = 'You sent 50 messages from your devices, 50% of the 100 the earlier weeks averaged.';
+    expect(html.split(level)).toHaveLength(3); // in the summary, and again under the scorecard heading
+    expect(html.lastIndexOf(level)).toBeLessThan(html.indexOf('<h3>Cost</h3>'));
+    expect(html.lastIndexOf(level)).toBeGreaterThan(html.indexOf('<h2>Scorecard</h2>'));
+    expect(html).toContain("expected at this week's level of work");
+    // the existing tables are still there
+    for (const t of ['Biggest losses and what to change', 'Scorecard']) expect(html).toContain(t);
+  });
+
+  test('a group that rounds to 0 is in the list but not in the opening sentence; a damaged group gives no summary', () => {
+    const group = (id, label, share, projects = []) => ({ id, label, share, sessions: 2, projects, part: null });
+    const s = { groups: [group('driven', 'sessions you drive', 99), group('review', 'pull request reviews', 1), group('routine', 'child sessions', 0)], noProject: 0, size: { over200: 0, over300: 0 }, produced: {}, level: null, losses: [] };
+    const t = retro.summaryText(s);
+    expect(t.lead).toBe('Out of every 100 units: 99 in sessions you drive and 1 in pull request reviews.');
+    expect(t.groups).toHaveLength(3);
+    expect(retro.summaryText({ ...s, groups: [{ id: 'driven', label: 'x', share: 100, sessions: 1 }] })).toBeNull();
+    expect(retro.summaryText({ ...s, groups: [group('a', 'a', 0)] }).lead).toBe('Out of every 100 units: 0 in a.');
+  });
+
+  test('a saved week from before the summary renders without the section and does not throw', () => {
+    const old = { week: '2026-11-30', to: '2026-12-06', generatedAt: '2026-12-07T00:00:00Z', partial: false, judgement: 'x', modelError: null, losses: [], proposals: [], lastWeek: [],
+      card: [{ id: 'units', area: 'cost', label: 'Units spent', unit: 'M', value: 4, mean: 9, weeks: 2, trend: 'better', kind: 'amount', source: 'ledger', n: 3, baseN: null }],
+      preview: { issues: null, waiting: null, limit: null, staleItems: { total: 0, unknown: 0, oldest: [] } }, sources: { machines: [], logsMissing: [], opsFrom: [], githubErrors: [] } };
+    let html;
+    expect(() => { html = retro.renderHtml(old); }).not.toThrow();
+    expect(html).not.toContain('Where the week went');
+    expect(html).toContain('Scorecard');
+    // a damaged summary is no summary
+    for (const bad of [null, {}, { groups: 'x' }, { groups: [] }]) expect(() => retro.renderHtml({ ...old, summary: bad })).not.toThrow();
+    expect(retro.summaryText({ groups: [] })).toBeNull();
+  });
+
+  test('the summary text is escaped on the page', () => {
+    const bad = '<script>alert(1)</script>';
+    const s = { groups: [{ id: 'driven', label: 'sessions you drive', share: 100, sessions: 1, projects: [{ name: bad, share: 50 }], part: null }], noProject: 0, size: { over200: 0, over300: 0 }, produced: {}, level: null, losses: [{ id: 'wake', label: 'x', share: 1, hours: null, change: bad }] };
+    const html = retro.renderHtml({ week: '2026-11-30', to: '2026-12-06', generatedAt: '2026-12-07T00:00:00Z', partial: false, card: [], losses: [], judgement: null, modelError: null, proposals: [], lastWeek: [], summary: s,
+      preview: { issues: null, waiting: null, limit: null, staleItems: { total: 0, unknown: 0, oldest: [] } }, sources: { machines: [], logsMissing: [], opsFrom: [], githubErrors: [] } });
+    expect(html).not.toContain('<script');
+    expect(html).toContain('&lt;script&gt;');
+  });
+});
