@@ -241,12 +241,15 @@ Future<void> mcRun(BuildContext context, Future<String?> Function() action) asyn
 /// #546 - the card of one wait on the person as a work item's page, or the banner of a line or
 /// project page, offers it: a thing to DO (#522) is an action card, never phrased as a question;
 /// anything else is answered in place. ONE builder for the subject screen and the banner.
+/// [reads]: how many reads of the list [card] comes from have arrived (a held card's [McHeld.reads], the
+/// efforts', a page's own loads), never another list's: "not taken" is judged on it ([McSentWatch]).
 Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     {required void Function(McCard card) onAnswer,
     required void Function(String sessionId) onOpenSession,
     DateTime? now,
     McHeldState state = McHeldState.live,
     McCard? old,
+    required int? reads,
     bool held = false,
     bool roomy = false,
     String? slotKey}) {
@@ -278,6 +281,7 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     sent: held ? feed.sentFor(card.id) : null,
     state: state,
     old: old,
+    reads: reads,
     holdAnswered: held,
     roomy: roomy,
   );
@@ -287,7 +291,10 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
 /// (never on every item it covers: five items of one session all said the same line). Empty when
 /// there are none.
 List<Widget> mcWaitBanners(BuildContext context, McFeed feed, McSubjects data,
-    {required void Function(McCard card) onAnswer, required void Function(String sessionId) onOpenSession, DateTime? now}) {
+    {required void Function(McCard card) onAnswer,
+    required void Function(String sessionId) onOpenSession,
+    required int? reads,
+    DateTime? now}) {
   if (data.waits.isEmpty) return const [];
   final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
   return [
@@ -297,7 +304,7 @@ List<Widget> mcWaitBanners(BuildContext context, McFeed feed, McSubjects data,
         key: ValueKey('mc-wait-${w.card.id}'),
         padding: const EdgeInsets.only(bottom: 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          mcWaitCard(context, feed, w.card, onAnswer: onAnswer, onOpenSession: onOpenSession, now: now),
+          mcWaitCard(context, feed, w.card, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: reads, now: now),
           if (w.card.subjectKey == null && w.subjects.length > 1)
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
@@ -357,6 +364,10 @@ class _AnswerNowSectionState extends State<_AnswerNowSection> {
   /// What is on screen, in the order it was shown.
   late List<McCard> _shown = [...widget.cards];
 
+  /// How many server lists came in ([McAnswerCard.reads]): the feed keeps the same list through a
+  /// failed read, so only a read that arrived is counted.
+  int _reads = 0;
+
   /// What each shown card says about itself ([McAnswerCard.onUse]); absent: idle.
   final Map<String, McCardUse> _use = {};
   final Map<String, GlobalKey> _boxes = {};
@@ -383,6 +394,7 @@ class _AnswerNowSectionState extends State<_AnswerNowSection> {
   @override
   void didUpdateWidget(_AnswerNowSection old) {
     super.didUpdateWidget(old);
+    if (!identical(widget.cards, old.cards)) _reads++;
     final merge = widget.epoch != old.epoch;
     if (!merge && identical(widget.cards, old.cards)) return;
     final live = _shown.where((c) => !_spent(c.id)).toList();
@@ -557,6 +569,7 @@ class _AnswerNowSectionState extends State<_AnswerNowSection> {
             key: ValueKey('mc-card-${c.id}'),
             card: c,
             sent: widget.feed.sentFor(c.id),
+            reads: _reads,
             projectName: c.project == null ? null : widget.projectNames[c.project],
             now: widget.now,
             onAnswer: () => widget.onAnswer(c),
@@ -612,6 +625,7 @@ class McAnswerCard extends StatefulWidget {
     this.now,
     this.state = McHeldState.live,
     this.old,
+    this.reads,
     this.holdAnswered = false,
     this.roomy = false,
   });
@@ -631,6 +645,11 @@ class McAnswerCard extends StatefulWidget {
 
   /// The card whose words were replaced ([McHeldState.changed]).
   final McCard? old;
+
+  /// How many reads of the list this card is drawn from have come in ([McHeld.reads]); "not taken" is
+  /// judged only on one that came in after the grace ([McSentWatch]). Null: the card cannot tell, and
+  /// an answer that went out is never called "not taken".
+  final int? reads;
 
   /// #649 - a held screen: the "Answered" row stays (no fade, no collapse) until the person asks to
   /// see the latest list, so nothing below it moves.
@@ -667,7 +686,8 @@ class McAnswerCard extends StatefulWidget {
 
 /// Where a reply from the card stands: nothing yet, an option inside its Undo window, on its
 /// way, sent (#550: the card folds into its "Answered" row, then fades out), or sent and still
-/// listed after [kMcSentGrace] (the session did not take it: the card is back and answers again).
+/// listed by a read after [kMcSentGrace] (the session did not take it: the card is back and answers
+/// again, [McSentWatch]).
 enum _McReplyPhase { idle, undo, sending, sent, stale }
 
 class _McAnswerCardState extends State<McAnswerCard> {
@@ -701,8 +721,9 @@ class _McAnswerCardState extends State<McAnswerCard> {
   /// take back a later one.
   int _pickSeq = 0;
 
-  /// Runs out [kMcSentGrace] after a send; a card still here then was not taken.
+  /// Runs out [kMcSentGrace] after a send; a card a later read still lists was not taken.
   Timer? _sentTimer;
+  final McSentWatch _watch = McSentWatch();
 
   /// The [McSent.seq] of the latest answer this card has taken account of (set in [initState]: a
   /// lazy initializer would first run in [didUpdateWidget], against the new widget).
@@ -738,6 +759,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
   void didUpdateWidget(McAnswerCard old) {
     super.didUpdateWidget(old);
     _openRoomyOnce();
+    _judgeAfterFrame();
     final s = widget.sent;
     if (s == null || s.seq == _sentSeen) return;
     _sentSeen = s.seq;
@@ -902,22 +924,32 @@ class _McAnswerCardState extends State<McAnswerCard> {
   }
 
   /// The "Answered" row's clocks (#550): it fades after [kMcAnsweredShow] and is out of the way
-  /// [kMcAnsweredFade] later; [kMcSentGrace] after the answer a card still sent is "not taken".
+  /// [kMcAnsweredFade] later; once [kMcSentGrace] has run out, a read that still lists the card says
+  /// it was "not taken" ([McSentWatch]; #649: one the server no longer lists was taken).
   void _armSentTimers() {
     _sentTimer?.cancel();
     _fadeTimer?.cancel();
     _hideTimer?.cancel();
+    _watch.sent();
     if (!widget.holdAnswered) _armFade();
     _sentTimer = Timer(kMcSentGrace, () {
-      // #649 - a card the server no longer lists was taken: it stays answered.
-      final listed = widget.state == McHeldState.live || widget.state == McHeldState.changed;
-      if (mounted && _phase == _McReplyPhase.sent && listed) {
-        _set(() {
-          _phase = _McReplyPhase.stale;
-          _faded = false;
-          _hidden = false;
-        });
-      }
+      if (mounted) _watch.graceOver(widget.reads);
+    });
+  }
+
+  bool get _notTaken => _phase == _McReplyPhase.sent && _watch.notTaken(reads: widget.reads, listed: widget.state.listed);
+
+  /// A new read came in ([didUpdateWidget]): judged after the frame, because the list is told of a
+  /// change of use and it is building now.
+  void _judgeAfterFrame() {
+    if (!_notTaken) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_notTaken) return;
+      _set(() {
+        _phase = _McReplyPhase.stale;
+        _faded = false;
+        _hidden = false;
+      });
     });
   }
 

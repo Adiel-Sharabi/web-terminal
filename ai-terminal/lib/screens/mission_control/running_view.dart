@@ -123,7 +123,8 @@ class McRunningView extends StatelessWidget {
                       for (final c in loose)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
-                          child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, now: now),
+                          // From Now's list, not the efforts': counted by Now's reads.
+                          child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: feed.nowReads, now: now),
                         ),
                       const SizedBox(height: 8),
                     ],
@@ -151,7 +152,7 @@ class McRunningView extends StatelessWidget {
                           for (final c in e.needsYou)
                             Padding(
                               padding: const EdgeInsets.only(left: 14, top: 6),
-                              child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, now: now),
+                              child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: feed.effortsReads, now: now),
                             ),
                         ]),
                       ),
@@ -640,7 +641,7 @@ class _McEffortScreenState extends State<McEffortScreen> {
             for (final c in e.needsYou)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, now: now),
+                child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: feed.effortsReads, now: now),
               ),
           ],
           if (e.todo.isNotEmpty) ...[
@@ -649,7 +650,7 @@ class _McEffortScreenState extends State<McEffortScreen> {
             for (final c in e.todo)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, now: now),
+                child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: feed.effortsReads, now: now),
               ),
           ],
           const SizedBox(height: 16),

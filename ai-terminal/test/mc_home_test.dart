@@ -570,6 +570,28 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('a poll that changes no card shows no pill, however old the screen; the rows are the latest',
+        (tester) async {
+      await pump(tester);
+      final top = _top(tester, 'mc-home-cardbox-$_look');
+      // Two minutes later the same cards, but a running item moved on and the counts changed.
+      final h = _home();
+      final rows = ((h['now'] as Map)['rows'] as List).cast<Map<String, dynamic>>();
+      rows[1]['doing'] = 'Reading the results';
+      rows.removeLast();
+      ((h['now'] as Map)['counts'] as Map)['rows'] = 3;
+      h['generatedAt'] = _t0 + 120000;
+      server.homeBody = h;
+      await feed.refresh();
+      await tester.pump();
+      expect(_k('mc-home-latest'), findsNothing, reason: 'no card is new or done: an arrow would promise news that is not there');
+      expect(find.text('Reading the results'), findsOneWidget, reason: 'the rows below the cards are drawn live');
+      expect(_k('mc-home-row-ado:10'), findsNothing);
+      expect(find.textContaining('3 in progress'), findsOneWidget);
+      expect(_top(tester, 'mc-home-cardbox-$_look'), top, reason: 'the cards above did not move');
+      await tester.pumpWidget(const SizedBox());
+    });
+
     // #661 - an older server renames a card at every report; a question can change under the person.
     testWidgets('#661 a renamed card stays in its place and answers with the NEW id; a changed one shows both wordings', (tester) async {
       await pump(tester);

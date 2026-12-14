@@ -164,6 +164,15 @@ class McFeed extends ChangeNotifier {
   /// When [now] was received.
   DateTime? get receivedAt => _at;
 
+  /// How many reads of [efforts] came in; a failed or timed-out one is not counted (it keeps the last
+  /// efforts). The cards drawn from the efforts judge "not taken" by it ([McSentWatch]).
+  int get effortsReads => _effortsReads;
+  int _effortsReads = 0;
+
+  /// How many reads of [now] came in, the same way: the cards drawn from [McNow.answerNow] judge by it.
+  int get nowReads => _nowReads;
+  int _nowReads = 0;
+
   /// #550 - changes whenever the person asks to see what is there NOW: pull-to-refresh, the Refresh
   /// button, the "N new" pill, coming back to Mission Control. Between two changes the Now screen
   /// holds back the cards that arrived since it last showed the list, so the one the person is
@@ -300,6 +309,7 @@ class McFeed extends ChangeNotifier {
         _applyEfforts(sv, await efforts);
         _applyHome(sv, await home);
         _now = now;
+        _nowReads++;
         _at = DateTime.now();
         // An answer for a card the server no longer lists has done its work.
         _sent.removeWhere((id, _) => !now.answerNow.any((c) => c.id == id));
@@ -374,6 +384,7 @@ class McFeed extends ChangeNotifier {
     if (efforts != null) {
       _noEfforts.remove(sv.baseUrl);
       _efforts = efforts;
+      _effortsReads++;
       _effortsMessage = null;
     } else if (unsupported) {
       _efforts = null;

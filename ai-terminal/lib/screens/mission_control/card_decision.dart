@@ -13,12 +13,41 @@ import '../../theme/app_theme.dart';
 const Duration kMcUndoWindow = Duration(seconds: 5);
 
 /// How long after a send the card is taken to have been heard: the server drops the ask at once
-/// when the session takes the reply, so a card still here this long after was not taken.
+/// when the session takes the reply, so a card a later read still lists was not taken ([McSentWatch]).
 const Duration kMcSentGrace = Duration(seconds: 20);
+
+/// Whether an answer that went out was NOT taken: the ONE rule, for every card that answers in place
+/// (the home's and the old Now list's [McAnswerCard], the Missions tab's wait card). The card is still
+/// listed in a read that came in AFTER [kMcSentGrace] ran out. The clock alone proves nothing: a read
+/// that failed or timed out leaves the list the screen holds as it was before the answer, and judging
+/// that list said "Not taken" of an answer the session had taken, so the person answered twice. No read
+/// since the grace, or a card that cannot count its reads (null): no verdict, the answer stands.
+class McSentWatch {
+  bool _over = false;
+  int? _mark;
+
+  /// An answer went out: a verdict waits for a new grace.
+  void sent() {
+    _over = false;
+    _mark = null;
+  }
+
+  /// The grace ran out while the card was drawn from the [reads]th read.
+  void graceOver(int? reads) {
+    _over = true;
+    _mark = reads;
+  }
+
+  /// Not taken: the grace is over, the card is drawn from a later read than then, and it still lists it.
+  bool notTaken({required int? reads, required bool listed}) {
+    final mark = _mark;
+    return _over && listed && mark != null && reads != null && reads > mark;
+  }
+}
 
 /// #550 - once an answer went out, the card collapses at once into a slim `Answered: <choice>`
 /// row; the row stays this long, then fades out over [kMcAnsweredFade] and leaves no space. The
-/// card is not dropped meanwhile: if the server still lists it after [kMcSentGrace] it comes back
+/// card is not dropped meanwhile: if a read after [kMcSentGrace] still lists it, it comes back
 /// as "not taken".
 const Duration kMcAnsweredShow = Duration(seconds: 3);
 const Duration kMcAnsweredFade = Duration(milliseconds: 500);

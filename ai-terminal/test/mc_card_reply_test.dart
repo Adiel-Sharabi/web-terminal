@@ -92,7 +92,7 @@ void main() {
   });
 
   Future<void> pump(WidgetTester tester, Map<String, dynamic> json,
-      {bool withReply = true, McHeldState state = McHeldState.live, McCard? old, bool holdAnswered = false}) async {
+      {bool withReply = true, McHeldState state = McHeldState.live, McCard? old, bool holdAnswered = false, int? reads = 0}) async {
     tester.view.physicalSize = const Size(900, 1800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -106,6 +106,7 @@ void main() {
             card: card,
             state: state,
             old: old,
+            reads: reads,
             holdAnswered: holdAnswered,
             onAnswer: () {},
             onOpenSession: () {},
@@ -145,21 +146,61 @@ void main() {
       await tester.tap(key('mc-card-option-0'));
       await tester.pump();
       await _pastUndo(tester);
-      await pump(tester, _askJson(), holdAnswered: true, state: McHeldState.gone);
       await tester.pump(kMcSentGrace + const Duration(seconds: 1));
+      await pump(tester, _askJson(), holdAnswered: true, state: McHeldState.gone, reads: 1);
       await tester.pumpAndSettle();
       expect(find.textContaining('Not taken'), findsNothing);
       expect(key('mc-card-answered'), findsOneWidget);
     });
 
-    testWidgets('one still listed after the grace is "Not taken", as ever', (tester) async {
+    testWidgets('one a read after the grace still lists is "Not taken"', (tester) async {
       await pump(tester, _askJson(), holdAnswered: true);
       await tester.tap(key('mc-card-option-0'));
       await tester.pump();
       await _pastUndo(tester);
       await tester.pump(kMcSentGrace + const Duration(seconds: 1));
+      await pump(tester, _askJson(), holdAnswered: true, reads: 1);
       await tester.pumpAndSettle();
       expect(find.textContaining('Not taken'), findsOneWidget);
+    });
+
+    // The phone saw "Not taken" for an answer the session had taken: every read since the answer
+    // timed out, and the card judged the list read before it.
+    testWidgets('no read since the grace (they failed or timed out): the answer stands, never "Not taken"', (tester) async {
+      await pump(tester, _askJson(), holdAnswered: true);
+      await tester.tap(key('mc-card-option-0'));
+      await tester.pump();
+      await _pastUndo(tester);
+      await tester.pump(kMcSentGrace * 3);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Not taken'), findsNothing);
+      expect(key('mc-card-answered'), findsOneWidget);
+      // The first read that does come in and still lists it decides.
+      await pump(tester, _askJson(), holdAnswered: true, reads: 1);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Not taken'), findsOneWidget);
+    });
+
+    testWidgets('a read inside the grace decides nothing: the session may not have reported yet', (tester) async {
+      await pump(tester, _askJson(), holdAnswered: true);
+      await tester.tap(key('mc-card-option-0'));
+      await tester.pump();
+      await _pastUndo(tester);
+      await pump(tester, _askJson(), holdAnswered: true, reads: 1);
+      await tester.pump(kMcSentGrace + const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Not taken'), findsNothing);
+    });
+
+    testWidgets('a card that cannot count its reads never says "Not taken"', (tester) async {
+      await pump(tester, _askJson(), holdAnswered: true, reads: null);
+      await tester.tap(key('mc-card-option-0'));
+      await tester.pump();
+      await _pastUndo(tester);
+      await tester.pump(kMcSentGrace + const Duration(seconds: 1));
+      await pump(tester, _askJson(), holdAnswered: true, reads: null);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Not taken'), findsNothing);
     });
 
     testWidgets('a card the server dropped without an answer from here is dimmed, at the same height', (tester) async {
@@ -375,6 +416,7 @@ void main() {
       expect(key('mc-card-answered'), findsOneWidget);
       expect(key('mc-card-option-1'), findsNothing, reason: 'inside the grace the card is folded: nothing to press');
       await tester.pump(kMcSentGrace + const Duration(seconds: 1));
+      await pump(tester, _askJson(), reads: 1);
       await tester.pumpAndSettle();
       expect(key('mc-card-answered'), findsNothing);
       expect(find.textContaining('Not taken'), findsOneWidget);
@@ -393,6 +435,7 @@ void main() {
       final earlierUndo = tester.widget<SnackBarAction>(find.byType(SnackBarAction)).onPressed;
       await _pastUndo(tester);
       await tester.pump(kMcSentGrace + const Duration(seconds: 1));
+      await pump(tester, _askJson(), reads: 1);
       await tester.pumpAndSettle();
       await tester.tap(key('mc-card-option-1'));
       await tester.pump();
@@ -619,6 +662,27 @@ void main() {
       await tester.pump();
       await _pastUndo(tester);
       expect(viaScope, ['sqlite']);
+    });
+  });
+
+  group('McSentWatch - the one "not taken" rule', () {
+    test('only a read after the grace that still lists the card', () {
+      final w = McSentWatch()..sent();
+      expect(w.notTaken(reads: 5, listed: true), isFalse, reason: 'the grace has not run out');
+      w.graceOver(3);
+      expect(w.notTaken(reads: 3, listed: true), isFalse, reason: 'the read the grace ran out on is from before');
+      expect(w.notTaken(reads: 4, listed: false), isFalse, reason: 'a later read without it: taken');
+      expect(w.notTaken(reads: 4, listed: true), isTrue);
+      expect(w.notTaken(reads: null, listed: true), isFalse, reason: 'no count: no verdict');
+      w.sent();
+      expect(w.notTaken(reads: 9, listed: true), isFalse, reason: 'a new answer waits for its own grace');
+    });
+
+    test('a grace that ran out on no count gives no verdict', () {
+      final w = McSentWatch()
+        ..sent()
+        ..graceOver(null);
+      expect(w.notTaken(reads: 1, listed: true), isFalse);
     });
   });
 }

@@ -24,11 +24,19 @@
 import '../api/mc_models.dart';
 
 /// #661 - what the latest answer says about a held card.
-enum McHeldState { live, changed, gone, unread }
+enum McHeldState {
+  live,
+  changed,
+  gone,
+  unread;
+
+  /// The latest answer still lists the card: as it was, or with new words.
+  bool get listed => this == live || this == changed;
+}
 
 /// #661 - a held card as it is drawn.
 class McHeld {
-  const McHeld(this.card, {required this.key, this.state = McHeldState.live, this.old});
+  const McHeld(this.card, {required this.key, this.state = McHeldState.live, this.old, this.reads = 0});
 
   /// The card to draw: the successor when the latest answer has one.
   final McCard card;
@@ -39,6 +47,10 @@ class McHeld {
 
   /// The card whose words were replaced ([McHeldState.changed]); struck out beside the new ones.
   final McCard? old;
+
+  /// How many answers the hold has taken in so far ([McHold.reads]): [state] is as of the latest. A card
+  /// judges "not taken" only on a read that came in after its grace ([McSentWatch]), never on an old one.
+  final int reads;
 }
 
 class McHold<T extends Object> {
@@ -57,6 +69,11 @@ class McHold<T extends Object> {
   T? _followed;
   int? _epoch;
   int _changes = 0;
+  int _reads = 0;
+
+  /// How many answers were taken in: each new [take] of an answer not seen before (the feed keeps the
+  /// same object through a failed read, so a read that failed or timed out is not counted).
+  int get reads => _reads;
 
   /// The slots, by the id each card had when its answer was taken.
   final Map<String, McHeld> _slots = {};
@@ -68,6 +85,7 @@ class McHold<T extends Object> {
   /// yet, or lost) keeps what is shown.
   T? take(T? latest, int epoch) {
     if (latest == null) return _shown;
+    if (!identical(latest, _followed)) _reads++;
     final shown = _shown;
     if (shown == null || epoch != _epoch || cards(shown).isEmpty) {
       _shown = latest;
@@ -84,7 +102,10 @@ class McHold<T extends Object> {
   }
 
   /// How [card] of the shown answer is drawn now.
-  McHeld held(McCard card) => _slots[card.id] ?? McHeld(card, key: card.id);
+  McHeld held(McCard card) {
+    final h = _slots[card.id];
+    return h == null ? McHeld(card, key: card.id, reads: _reads) : McHeld(h.card, key: h.key, state: h.state, old: h.old, reads: _reads);
+  }
 
   /// How many cards [latest] lists that no slot holds.
   int fresh(T? latest) {
@@ -158,14 +179,10 @@ class McHold<T extends Object> {
       [for (var i = 0; i < a.questions.length; i++) a.questions[i].text == b.questions[i].text].every((x) => x);
 }
 
-/// How much older than the latest answer a held one may be before its pill says so, though no card changed:
-/// a held screen also holds what is around the cards (a mission's state), and must not hide that it is old.
-const Duration kMcHoldStale = Duration(minutes: 1);
-
-/// The label of the pill that shows the latest list, or null when there is nothing to show. [older]: the
-/// screen is [kMcHoldStale] or more behind the latest answer.
-String? mcHoldPillLabel(int fresh, int done, {bool older = false}) {
-  if (fresh <= 0 && done <= 0) return older ? 'Updated' : null;
+/// The label of the pill that shows the latest list, or null when no held card is new or done. Only cards:
+/// the home draws what is around them from the latest answer, so there is nothing else to wait behind it.
+String? mcHoldPillLabel(int fresh, int done) {
+  if (fresh <= 0 && done <= 0) return null;
   return [
     if (fresh > 0) '$fresh new',
     if (done > 0) '$done done',

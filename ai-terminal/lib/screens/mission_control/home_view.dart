@@ -117,6 +117,10 @@ class McHomeViewState extends State<McHomeView> {
         final nowData = widget.feed.now;
         if (sent == null || nowData == null) return const Center(child: CircularProgressIndicator());
         final home = sent.filtered(_query);
+        // Only the cards are held (#649): the counts, the In progress rows and the rest sit beside or
+        // below them and are drawn from the latest answer, so nothing there waits behind the pill.
+        final live = latest ?? sent;
+        final liveHome = live.filtered(_query);
         final cards = _needsYou(context, home);
         final todo = !_searching && nowData.todo.isNotEmpty;
         return Stack(children: [
@@ -132,7 +136,7 @@ class McHomeViewState extends State<McHomeView> {
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 900),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        _header(context, sent),
+                        _header(context, live),
                         if (_searchOpen) _searchField(),
                         if (widget.feed.message != null) McStaleBanner(message: widget.feed.message!, at: widget.feed.receivedAt),
                         if (widget.feed.homeMessage != null)
@@ -149,9 +153,9 @@ class McHomeViewState extends State<McHomeView> {
                           ],
                           const SizedBox(height: 8),
                         ],
-                        ..._inProgress(context, sent, home),
+                        ..._inProgress(context, live, liveHome),
                         const SizedBox(height: 12),
-                        _rest(context, sent, home),
+                        _rest(context, live, liveHome),
                       ]),
                     ),
                   ),
@@ -167,11 +171,10 @@ class McHomeViewState extends State<McHomeView> {
   }
 
   /// #649 - the cards that arrived or left since the screen last took the latest: one tap shows them.
+  /// Only cards: what is around them is drawn live, so a pill with no new or done card would promise
+  /// news that is not there.
   Widget _latestPill(McHome? latest) {
-    final shown = _hold.shown;
-    final a = shown?.generatedAt, b = latest?.generatedAt;
-    final older = a != null && b != null && b.difference(a) >= kMcHoldStale;
-    final label = mcHoldPillLabel(_hold.fresh(latest), _hold.done(latest), older: older);
+    final label = mcHoldPillLabel(_hold.fresh(latest), _hold.done(latest));
     if (label == null) return const SizedBox.shrink();
     return Center(
       child: ActionChip(
@@ -185,7 +188,7 @@ class McHomeViewState extends State<McHomeView> {
     );
   }
 
-  /// "Now", what waits and runs in one line, and the search toggle. Counted on the home as sent: a
+  /// "Now", what waits and runs in one line, and the search toggle. Counted on the latest home: a
   /// search cuts the lists, not the totals.
   Widget _header(BuildContext context, McHome sent) {
     final theme = Theme.of(context);
@@ -201,8 +204,11 @@ class McHomeViewState extends State<McHomeView> {
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Now', key: const ValueKey('mc-home-title'), style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+          // One line: the counts are live while the cards below are held, so a wrap must not push them.
           Text(parts.isEmpty ? 'Nothing waits on you' : parts.join(' · '),
               key: const ValueKey('mc-home-counts'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodyMedium?.copyWith(color: owed > 0 ? AppColors.caution : AppColors.onSurfaceVariant)),
         ]),
       ),
@@ -279,6 +285,7 @@ class McHomeViewState extends State<McHomeView> {
           slotKey: held.key,
           state: held.state,
           old: held.old,
+          reads: held.reads,
           held: true,
           roomy: true),
     );

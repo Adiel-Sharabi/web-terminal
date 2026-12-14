@@ -959,8 +959,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   a card the server drops goes, and the scroll stays anchored on the card you have open. An answered
   card folds into a slim "Answered: <choice>" row at once (not after the next poll), wherever the
   answer was typed (the card, the answer sheet, the ask dialog); the row fades out, and Now is
-  re-read every 2 seconds for 24 seconds after an answer; a card the server still lists after
-  20 seconds comes back as "not taken - answer again". The Mission Control server is unchanged:
+  re-read every 2 seconds for 24 seconds after an answer; a card that a read made after
+  20 seconds still lists comes back as "not taken - answer again". A read that fails or times out
+  proves nothing, so the answer stands until a fresh read decides. The Mission Control server is unchanged:
   from the send to its list the card took about 2 s, the rest was the Undo window and the 10 s poll.
   **Which item a card is about (#541):** a wait or an ask may name its work item (`"ref"`, one of the
   session's own items; a wrong one is refused with the list). A card shows that item's title; with no
@@ -1003,9 +1004,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
 - **The homes hold still while you answer (#649, companion):** the Mission Control home and the Missions
   tab keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
   its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a
-  "N new · M done - show the latest" pill floating over the list ("Updated" once the held home is a
-  minute behind); the latest shows on the pill, Refresh, a pull, or switching back to Mission Control
-  (at once when no card is on screen). The Missions tab's session rows stay live under held cards.
+  "N new · M done - show the latest" pill floating over the list (only for cards: the counts, the
+  In progress rows and the rest are drawn live); the latest shows on the pill, Refresh, a pull, or
+  switching back to Mission Control (at once when no card is on screen). The Missions tab's session
+  rows stay live under held cards too.
   A held card does not go stale under you (#661): the server keeps a re-reported wait's card id, so
   an answer is still taken, and on screen a card follows the same question's newer words (the old
   ones struck out), is dimmed and tagged "no longer asked" once nothing asks it, or says which
