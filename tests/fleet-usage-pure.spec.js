@@ -475,6 +475,17 @@ test.describe('the report', () => {
     expect(txt).toMatch(/in no transcript/);
     expect(buildReport(recs, { now, days: 7, workSource: 'Office' }).remote).toMatchObject({ sessions: 0, questions: 0, kUnitsPerQuestion: null });
     expect(renderText(buildReport(recs, { now, days: 7, workSource: 'Office' }))).toMatch(/^Remote Control \(Duet bridge\): no session in this window$/m);
+    // a report from a server older than the figure: said so, never a false "no session"
+    const { remote: _r, ...older } = buildReport(recs, { now, days: 7, workSource: 'Office' });
+    expect(renderText(older)).toMatch(/^Remote Control \(Duet bridge\): not reported/m);
+  });
+  test('usage-report.js --remote [--json] prints only the Remote Control figure, as text or JSON', () => {
+    const dir = mk('wt-usage-remote-cli-');
+    try {
+      const run = (...a) => require('child_process').execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'usage-report.js'), '--dir', dir, '--remote', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      expect(JSON.parse(run('--json'))).toMatchObject({ kUnits: 0, sessions: 0, questions: 0, kUnitsPerQuestion: null });
+      expect(run()).toBe('Remote Control (Duet bridge): no session in this window\n');
+    } finally { rmTmp(dir); }
   });
   test('wake-ups, compactions, and the wait-on-you median and p90 over the individual waits', () => {
     const r = buildReport(recs, { now, days: 7, workSource: 'Office' });

@@ -45,7 +45,7 @@ async function main() {
     report = buildReport(store.records(), { now: Date.now(), days, scope, machine, workSource });
     if (!Object.keys(store.heads()).length) process.stderr.write(`note: no ledger files in ${dir}\n`);
   }
-  if (args.includes('--remote')) report = args.includes('--json') ? report.remote : renderRemote(report.remote).join('\n') + '\n';
+  if (args.includes('--remote')) report = args.includes('--json') ? (report.remote || null) : renderRemote(report.remote).join('\n') + '\n';
   else if (!args.includes('--json')) report = renderText(report);
   process.stdout.write(typeof report === 'string' ? report : `${JSON.stringify(report, null, 2)}\n`);
 }
