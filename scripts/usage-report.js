@@ -3,7 +3,7 @@
 // The fleet usage report (#529), from this machine's copy of the ledger.
 //
 //   node scripts/usage-report.js [--days 7] [--work | --private] [--machine <name>] [--json]
-//                                [--server <url|name>] [--dir <ledger dir>] [--work-source <machine>]
+//                                [--server <url|name>] [--dir <ledger dir>] [--work-source <machine>] [--remote]
 //
 // Every machine holds every machine's ledger (lib/usage-sync.js), so any of them answers; the files are read
 // directly (read-only: a running server may be appending to them), so this works with the server stopped too.
@@ -13,11 +13,13 @@
 //
 // `--work` / `--private`: only projects classed as work / private (lib/usage-classify.js); change a class
 // with scripts/usage-classify.js.
+//
+// `--remote`: only the Remote Control lines (the Duet bridge: units, questions, units per question, by day).
 
 const path = require('path');
 const api = require('./wt-api');
 const { createUsageStore } = require('../lib/usage-store');
-const { buildReport, renderText } = require('../lib/usage-report');
+const { buildReport, renderText, renderRemote } = require('../lib/usage-report');
 const { configFrom } = require('../lib/usage-service');
 
 const args = process.argv.slice(2);
@@ -43,7 +45,9 @@ async function main() {
     report = buildReport(store.records(), { now: Date.now(), days, scope, machine, workSource });
     if (!Object.keys(store.heads()).length) process.stderr.write(`note: no ledger files in ${dir}\n`);
   }
-  process.stdout.write(args.includes('--json') ? `${JSON.stringify(report, null, 2)}\n` : renderText(report));
+  if (args.includes('--remote')) report = args.includes('--json') ? (report.remote || null) : renderRemote(report.remote).join('\n') + '\n';
+  else if (!args.includes('--json')) report = renderText(report);
+  process.stdout.write(typeof report === 'string' ? report : `${JSON.stringify(report, null, 2)}\n`);
 }
 
 main().catch((e) => { process.stderr.write(`usage-report: ${e.message}\n`); process.exit(2); });

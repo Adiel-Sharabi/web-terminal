@@ -114,11 +114,39 @@ test.describe('one session from its transcript lines', () => {
     const s = run();
     expect(s.prompts).toEqual({ human: 2, auto: 1 }); // the compaction summary is no prompt
     expect(s.compactions).toBe(1);                    // a boundary and its summary line are ONE compaction
-    expect(s.facts).toEqual({ firstClass: 'human', startsBugHunter: false, entrypoint: null }); // this fixture's lines name none
+    expect(s.facts).toEqual({ firstClass: 'human', startsBugHunter: false, entrypoint: null, remote: false }); // this fixture's lines name none
     expect(Object.values(s.byDay).reduce((n, x) => n + x, 0)).toBeGreaterThan(0);
     expect(Math.abs(Object.values(s.byDay).reduce((n, x) => n + x, 0) - s.units)).toBeLessThanOrEqual(Object.keys(s.byDay).length);
     expect(Object.keys(s.byDay)).toContain(localDay(T0));
     expect(s.start).toBe(at(0).replace(/\.000Z$/, '.000Z'));
+  });
+
+  test('a Remote Control session is known by the bridge-session line Claude writes; any other session is not', () => {
+    const remote = (...lines) => { const a = createSessionAccumulator(); for (const l of lines) a.main(l); a.main(asst(5, 'm', { output_tokens: 1 })); return a.finish().facts.remote; };
+    // the shape measured on a real bridge transcript (claude 2.1.346): one line per (re)connect, ids only
+    const bridge = { type: 'bridge-session', sessionId: 's', bridgeSessionId: 'cse_x', lastSequenceNum: 0 };
+    expect(remote(user(0, 'who needs me?'), bridge)).toBe(true);
+    expect(remote(bridge, user(0, 'who needs me?'), bridge)).toBe(true);
+    expect(remote(user(0, 'who needs me?'))).toBe(false);
+    expect(remote({ ...user(0, 'x'), type: 'bridge' }, { type: 'remote_session_change' })).toBe(false); // only that exact line type
+    // a subagent's lines never make the session remote
+    const a = createSessionAccumulator();
+    a.main(user(0, 'x')); a.sub(bridge, 'Explore', 'agent-1'); a.main(asst(5, 'm', { output_tokens: 1 }));
+    expect(a.finish().facts.remote).toBe(false);
+  });
+
+  test('a Remote Control session read from its transcript FILE (the real pre-filter and parse) is `remote`', async () => {
+    const dir = mk('wt-usage-remote-');
+    try {
+      const write = (name, lines) => { const p = path.join(dir, name); fs.writeFileSync(p, lines.map((l) => JSON.stringify(l)).join('\n') + '\n'); return p; };
+      const bridge = { type: 'bridge-session', sessionId: 's', bridgeSessionId: 'cse_x', lastSequenceNum: 0 };
+      const read = async (p) => col.summarizeSession({ main: { path: p }, subs: [] }, { projectCache: new Map() });
+      const rc = await read(write('rc.jsonl', [user(0, 'who needs me?'), bridge, asst(1, 'm', { output_tokens: 3 })]));
+      expect(rc.facts.remote).toBe(true);
+      expect(col.classOf({ facts: rc.facts, wt: { name: 'Duet bridge' } })).toBe('remote');
+      const plain = await read(write('plain.jsonl', [user(0, 'hello'), asst(1, 'm', { output_tokens: 3 })]));
+      expect(plain.facts.remote).toBe(false);
+    } finally { rmTmp(dir); }
   });
 
   test('#597 the entrypoint is read from the first main line that names one, kept as a short word only, and never changes', () => {
@@ -194,6 +222,15 @@ test.describe('classes, attribution and the scan rules', () => {
     expect(col.classOf({ facts: facts(), wt: null })).toBe('interactive');
     expect(col.bhOf('bh-worker', { name: 'BH worker #77 retry' })).toEqual({ item: 77, role: 'worker' });
     expect(col.bhOf('child', {})).toBeNull();
+  });
+  test('classOf: a Remote Control session is `remote` (who drives it decides), behind only the bug hunter', () => {
+    const f = (firstClass, entrypoint, remote) => ({ firstClass, startsBugHunter: false, entrypoint, remote });
+    expect(col.classOf({ facts: f('human', 'cli', true), wt: null })).toBe('remote');
+    expect(col.classOf({ facts: f('slash', 'cli', true), wt: null })).toBe('remote');           // whatever its first prompt is
+    expect(col.classOf({ facts: f('human', 'cli', true), wt: { replaces: ['a'], parentId: 'p' } })).toBe('remote');
+    expect(col.classOf({ facts: f('human', 'cli', true), wt: { name: 'BH worker #9' } })).toBe('bh-worker');
+    expect(col.classOf({ facts: f('human', 'cli', false), wt: null })).toBe('interactive');
+    expect(col.classOf({ facts: f('human', 'cli', undefined), wt: null })).toBe('interactive'); // a summary from before the field
   });
   test('#597 classOf: a headless entrypoint (claude -p, the Agent SDK) is `headless`, ahead of hand-off and child, behind the bug hunter and the first prompt', () => {
     const f = (firstClass, entrypoint, startsBugHunter = false) => ({ firstClass, startsBugHunter, entrypoint });
@@ -422,6 +459,33 @@ test.describe('the report', () => {
     expect(r.byClass.find((c) => c.cls === 'headless')).toMatchObject({ unitsM: 2, sessions: 1 });
     expect(r.routine).toMatchObject({ unitsM: 2, opusUnitsM: 2, opusSharePct: 100, sessions: 1 });
     expect(renderText(r)).toMatch(/^ {2}headless +2 /m);
+  });
+  test('Remote Control (the Duet bridge): its own figure - units, questions, units per question, by day, tools - and a class row', () => {
+    const rc = ses({ sid: 'rc', cls: 'remote', project: '(none)', units: 300e3, prompts: { human: 6, auto: 0 }, peakCtx: 52000,
+      models: { 'haiku-5-5': { calls: 12, units: 300e3 } }, byDay: { [day(1)]: 120e3, [day(0)]: 180e3 },
+      toolOut: { mcp__wt__wt_sessions: 9000, 'mcp__azure-devops__wit_my_work_items': 7000 } });
+    const r = buildReport([...recs, rc], { now, days: 7, workSource: 'Office' });
+    expect(r.remote).toEqual({ kUnits: 300, sessions: 1, questions: 6, kUnitsPerQuestion: 50, peakCtxK: 52,
+      byDay: [{ day: day(1), kUnits: 120 }, { day: day(0), kUnits: 180 }], models: [{ model: 'haiku-5-5', kUnits: 300 }],
+      toolOutK: [{ tool: 'mcp__wt__wt_sessions', kChars: 9 }, { tool: 'mcp__azure-devops__wit_my_work_items', kChars: 7 }] });
+    expect(r.byClass.find((c) => c.cls === 'remote')).toMatchObject({ sessions: 1 });
+    expect(r.routine.unitsM).toBe(0);                                                   // nobody's script: not routine
+    const txt = renderText(r);
+    expect(txt).toMatch(/^Remote Control \(Duet bridge\): 300k units, 6 question\(s\), 50k per question, 1 session\(s\), peak context 52k$/m);
+    expect(txt).toMatch(/in no transcript/);
+    expect(buildReport(recs, { now, days: 7, workSource: 'Office' }).remote).toMatchObject({ sessions: 0, questions: 0, kUnitsPerQuestion: null });
+    expect(renderText(buildReport(recs, { now, days: 7, workSource: 'Office' }))).toMatch(/^Remote Control \(Duet bridge\): no session in this window$/m);
+    // a report from a server older than the figure: said so, never a false "no session"
+    const { remote: _r, ...older } = buildReport(recs, { now, days: 7, workSource: 'Office' });
+    expect(renderText(older)).toMatch(/^Remote Control \(Duet bridge\): not reported/m);
+  });
+  test('usage-report.js --remote [--json] prints only the Remote Control figure, as text or JSON', () => {
+    const dir = mk('wt-usage-remote-cli-');
+    try {
+      const run = (...a) => require('child_process').execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'usage-report.js'), '--dir', dir, '--remote', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      expect(JSON.parse(run('--json'))).toMatchObject({ kUnits: 0, sessions: 0, questions: 0, kUnitsPerQuestion: null });
+      expect(run()).toBe('Remote Control (Duet bridge): no session in this window\n');
+    } finally { rmTmp(dir); }
   });
   test('wake-ups, compactions, and the wait-on-you median and p90 over the individual waits', () => {
     const r = buildReport(recs, { now, days: 7, workSource: 'Office' });
