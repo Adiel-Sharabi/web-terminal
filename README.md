@@ -1119,7 +1119,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
 - **Fleet usage ledger (#529):** what every Claude session on every machine cost - tokens and weighted units
   per day, model and subagent, the cost of wake-ups after an idle hour, cache reads and writes by context
   size, cold starts and which tools filled the context (#630), active versus waiting-on-you time, who
-  started it (a person, a hand-off, a script such as `claude -p`) and what it was for, per project (work or private), plus the bug hunter per work item and a
+  started it (a person, a hand-off, a script such as `claude -p`, a Remote Control session such as the Claude Duet bridge - #671, its own report figure, `usage-report.js --remote`) and what it was for, per project (work or private), plus the bug hunter per work item and a
   "quality by context" section (does a smaller context give better results?), and a "Machines" section (#596:
   each machine's last record and its usage alert monitor's state and version). Each machine appends to its own
   file and copies the others' through the cluster, so any machine answers; nothing is ever sent to a model and
