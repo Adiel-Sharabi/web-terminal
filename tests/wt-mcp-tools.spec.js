@@ -124,6 +124,20 @@ test.describe('the wait rule', () => {
     expect(v.hit).toBe('gone');
   });
 
+  test('wt_sessions status needs-you uses the needsYou rule (waiting, a you wait, a menu)', () => {
+    const rows = [
+      row(ID_A, { status: 'idle', reason: { kind: 'you', text: '3 decisions' } }),
+      row('bbbbbbbb-0000-0000-0000-000000000002', { status: 'working', reason: { kind: 'working' } }),
+      row('cccccccc-0000-0000-0000-000000000003', { status: 'waiting' }),
+      row('dddddddd-0000-0000-0000-000000000004', { status: 'idle', reason: { kind: 'menu' } }),
+      row('eeeeeeee-0000-0000-0000-000000000005', { status: 'idle', reason: { kind: 'self' } }),
+    ];
+    const out = T.formatSessions({ sessions: rows, servers: [] }, null, { status: 'needs-you' }, null);
+    expect(out).toContain('3 session(s)');
+    for (const id of [ID_A, 'cccccccc', 'dddddddd']) expect(out).toContain(id.slice(0, 8));
+    for (const id of ['bbbbbbbb', 'eeeeeeee']) expect(out).not.toContain(id);
+  });
+
   test('change: status or reason kind, never lastActivity', () => {
     const r = row(ID_A, { status: 'working', reason: { kind: 'working' }, lastActivity: 1 });
     expect(T.judge(w0(r), 'change', true, { ...r, lastActivity: 999 }).hit).toBeNull();
