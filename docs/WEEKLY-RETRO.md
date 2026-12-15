@@ -111,6 +111,16 @@ bug hunter bugs taken and fixed, usage per finished item against the earlier wee
 proposed loss as a share of the week's units (hours stay hours) with its change. The model is given the group
 labels and shares only. A week saved before this has no `summary` and renders without the section.
 
+**Automatic wake-ups (#680).** A session that sat idle for over an hour has lost its cached context, so whatever wakes it makes it read
+the whole context in again. `lib/usage-wake.js` owns the cause, the "changed nothing" test and the idle bands (`docs/USAGE-LEDGER.md`,
+"Wake-ups by cause"); `lib/usage-retro.js` `wakeOf` turns the report's `wake` into the saved week's `summary.wake` and the summary prints one
+plain fact line: how many times automation woke an idle session, their share of the week's units, how many of those whose cause was
+recorded changed nothing (the session only looked and reported), and each cause's share of those units, in words ("check-ins 56, finished
+background tasks 27, ..."), never a million or a token kind. It is left out in a week with no automatic wake-up. The model is given the same
+counts and shares in an "AUTOMATIC WAKE-UPS" section, with a note that "changed nothing" only counts looks and reports, and that a
+check-in which finds nothing to do is the plainest waste. This change adjusts no check-in, supervisor or hand-off setting: the first full
+week of data decides whether one should wait longer or look earlier. A saved week from before this has no `summary.wake` and prints without the line.
+
 ## Step 3: the owner's page (#629)
 
 `lib/retro-artifact.js` turns a saved week into one short page with charts: five weeks of units by model family
