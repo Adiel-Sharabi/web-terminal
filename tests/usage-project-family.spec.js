@@ -294,7 +294,7 @@ test.describe('#679 the collector re-reads what it recorded with no project, onc
       getConfig: () => null, defaultRoots: () => ['r'], readConfig: () => null, getPeers: () => [], getJson: async () => ({ status: 404, json: null }), setTimer: () => ({}), clearTimer: () => {} });
     return { svc, store, asked, dir };
   }
-  const entry = (extra = {}) => ({ sig: 's1', at: Date.parse('2026-03-10T11:00:00Z'), hash: 'h', cls: 'interactive', ev: col.ENTRYPOINT_REV, hv: col.HOW_REV, cv: col.CONTEXT_REV, ...extra });
+  const entry = (extra = {}) => ({ sig: 's1', at: Date.parse('2026-03-10T11:00:00Z'), hash: 'h', cls: 'interactive', ev: col.ENTRYPOINT_REV, hv: col.HOW_REV, cv: col.CONTEXT_REV, wv: col.WAKE_REV, ...extra });
 
   test('a recorded (none) is read again and takes the repository its calls named; a project already recorded is not read; the stamp ends it', async () => {
     const state = { v: 1, sessions: { lost: entry(), kept: entry(), stamped: entry({ pv: col.PROJECT_REV }) }, projectCache: {}, bh: {}, inventoryAt: Date.parse('2026-03-10T11:00:00Z'), inventoryHash: '', fv: col.FAMILY_REV };
