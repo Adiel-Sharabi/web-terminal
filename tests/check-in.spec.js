@@ -140,20 +140,22 @@ test.describe('checkInBlock (#443)', () => {
     expect(block({ ...none, reason: sessionReason(none) })).toBe('not-stale');
   });
 
-  test('the threshold: afterMin past the point the self-wait went stale (default 30 + 30, #458)', () => {
-    expect(C.DEFAULTS.afterMin).toBe(30);
+  test('the threshold: afterMin past the point the self-wait went stale (default 30 + 90 = 2 h, #458, #685)', () => {
+    expect(C.DEFAULTS.afterMin).toBe(90);
+    // #685: only the check-in's gap moved. The hand-off's own stale mark did not (it still takes a
+    // stale self-wait at 30 min idle), so a 2 h check-in never delays a hand-off.
     expect(H.handoffConfig(null).staleSelfMin).toBe(30);
-    expect(block(candidate(59))).toBe('recent');
-    expect(block(candidate(60))).toBeNull();
+    expect(block(candidate(119))).toBe('recent');
+    expect(block(candidate(120))).toBeNull();
     // 20 min idle is not even stale yet.
     expect(block(candidate(20))).toBe('not-stale');
     // Both halves are configurable; bad values fall back. (The backstop is moved out of the
-    // way: by default it asks at the same hour, whatever afterMin says.)
+    // way: by default it asks at the same idle time, whatever afterMin says.)
     expect(block(candidate(90), { cfg: C.checkInConfig({ afterMin: 120, withLiveWorkMin: 500 }) })).toBe('recent');
     expect(block(candidate(45), { cfg: C.checkInConfig({ afterMin: 10 }) })).toBeNull();
     expect(block(candidate(45), { hcfg: H.handoffConfig({ staleSelfMin: 60 }), cfg: C.checkInConfig({ afterMin: 10 }) })).toBe('not-stale');
-    expect(C.checkInConfig({ afterMin: -5 }).afterMin).toBe(30);
-    expect(C.checkInConfig({ afterMin: 'x' }).afterMin).toBe(30);
+    expect(C.checkInConfig({ afterMin: -5 }).afterMin).toBe(90);
+    expect(C.checkInConfig({ afterMin: 'x' }).afterMin).toBe(90);
   });
 
   test('someone typing in the last 10 minutes defers it', () => {
@@ -206,10 +208,13 @@ test.describe('once per idle period (#443)', () => {
     const again = { ...a, reason: sessionReason(a) };
     expect(again.reason).toMatchObject({ kind: 'self', source: 'reported' });
     expect(block(again, { now: sent + 60000 + 59 * MIN })).toBe('asked');
-    // #463: an hour after its answer the CLOCK allows another (see the #463 block below); #540: and
+    // #463: after its answer the CLOCK allows another (see the #463 block below); #540: and
     // only a change since the answer asks. An answer with NO baseline (an older server's) counts as
-    // changed once: nobody saw its world, so the clock alone asks, as before #540.
-    const late = { now: sent + 60000 + 60 * MIN };
+    // changed once: nobody saw its world, so the clock alone asks, as before #540. #685: the session
+    // must also have been idle 2 h since that answer (repeatMin, 60, is the ladder's step, not the gate),
+    // so an hour after it is still 'recent'.
+    expect(block(again, { now: sent + 60000 + 60 * MIN })).toBe('recent');
+    const late = { now: sent + 60000 + 120 * MIN };
     expect(block(again, late)).toBeNull();
     expect(block(baselined(again), late)).toBe('unchanged');
     expect(block(withItems(baselined(again)), late)).toBeNull();
@@ -399,51 +404,51 @@ test.describe('a self-wait whose live work cannot wake it (#456)', () => {
   const why = (row, over = {}) => C.checkInReading(row, { now: T, ...over });
 
   test('the old reading is named: a stale self-wait with nothing alive', () => {
-    expect(why(candidate(60))).toBe('stale-self');
-    expect(why(candidate(59))).toBeNull();
+    expect(why(candidate(120))).toBe('stale-self');
+    expect(why(candidate(119))).toBeNull();
   });
 
   test('children parked: every child stopped, so the lead is asked despite its watcher', () => {
     // The backstop moved out of the way (by default it asks at the same hour, #458), so
     // this reading is pinned on its own.
     const cfg = C.checkInConfig({ withLiveWorkMin: 10000 });
-    const r = lead(120);
+    const r = lead(180);
     expect(r.reason).toMatchObject({ kind: 'self', source: 'background' });
     // Without children: live work, not stale.
     expect(block(r, { cfg })).toBe('not-stale');
-    const kids = [parked(100), parked(95)];
+    const kids = [parked(150), parked(140)];
     expect(block(r, { cfg, children: kids })).toBeNull();
     expect(why(r, { cfg, children: kids })).toBe('children-parked');
     // At the default backstop too, the words are the children's.
     expect(why(r, { children: kids })).toBe('children-parked');
     // Break each condition ALONE.
-    expect(block(r, { cfg, children: [parked(100), { live: true, endedAt: T - 95 * MIN }] })).toBe('not-stale');
-    expect(block(r, { cfg, children: [parked(100), parked(59)] })).toBe('not-stale');  // the last child stopped too recently
-    expect(block(lead(59), { cfg, children: kids })).toBe('not-stale');                // the lead itself too recently
+    expect(block(r, { cfg, children: [parked(150), { live: true, endedAt: T - 140 * MIN }] })).toBe('not-stale');
+    expect(block(r, { cfg, children: [parked(150), parked(119)] })).toBe('not-stale'); // the last child stopped too recently
+    expect(block(lead(119), { cfg, children: kids })).toBe('not-stale');               // the lead itself too recently
     expect(block(r, { cfg, children: [] })).toBe('not-stale');                         // no children: nothing parked
-    expect(block(r, { cfg, children: [parked(100), { live: false, endedAt: null }] })).toBe('not-stale'); // unknown end: fail closed
+    expect(block(r, { cfg, children: [parked(150), { live: false, endedAt: null }] })).toBe('not-stale'); // unknown end: fail closed
     // Same clock as the stale-self reading: staleSelfMin + afterMin.
-    expect(block(r, { children: kids, cfg: C.checkInConfig({ afterMin: 70, withLiveWorkMin: 10000 }) })).toBe('not-stale');
+    expect(block(r, { children: kids, cfg: C.checkInConfig({ afterMin: 120, withLiveWorkMin: 10000 }) })).toBe('not-stale');
   });
 
-  test('the backstop: a self-wait idle withLiveWorkMin (default 60, #458) is asked even with live work', () => {
-    expect(C.DEFAULTS.withLiveWorkMin).toBe(60);
-    expect(block(lead(59))).toBe('not-stale');
-    expect(block(lead(60))).toBeNull();
-    expect(why(lead(60))).toBe('long-self');
+  test('the backstop: a self-wait idle withLiveWorkMin (default 120, #458, #685) is asked even with live work', () => {
+    expect(C.DEFAULTS.withLiveWorkMin).toBe(120);
+    expect(block(lead(119))).toBe('not-stale');
+    expect(block(lead(120))).toBeNull();
+    expect(why(lead(120))).toBe('long-self');
     // A live child is live work like any other: the backstop still asks.
     const kid = lead(200);
     expect(block(kid, { children: [{ live: true, endedAt: null }] })).toBeNull();
     expect(why(kid, { children: [{ live: true, endedAt: null }] })).toBe('long-self');
     // Configurable; bad values fall back.
     expect(block(lead(200), { cfg: C.checkInConfig({ withLiveWorkMin: 240 }) })).toBe('not-stale');
-    expect(block(lead(130), { cfg: C.checkInConfig({ withLiveWorkMin: 120 }) })).toBeNull();
+    expect(block(lead(130), { cfg: C.checkInConfig({ withLiveWorkMin: 90 }) })).toBeNull();
     // A backstop shorter than the stale-self clock: nothing alive still reads stale-self,
     // so the words never claim work is listed as running.
     expect(why(candidate(35), { cfg: C.checkInConfig({ withLiveWorkMin: 20 }) })).toBe('stale-self');
     expect(why(lead(35), { cfg: C.checkInConfig({ withLiveWorkMin: 20 }) })).toBe('long-self');
-    expect(C.checkInConfig({ withLiveWorkMin: 0 }).withLiveWorkMin).toBe(60);
-    expect(C.checkInConfig({ withLiveWorkMin: 'x' }).withLiveWorkMin).toBe(60);
+    expect(C.checkInConfig({ withLiveWorkMin: 0 }).withLiveWorkMin).toBe(120);
+    expect(C.checkInConfig({ withLiveWorkMin: 'x' }).withLiveWorkMin).toBe(120);
   });
 
   test('only a REPORTED self or external wait: you, done or no report are never asked, however long', () => {
@@ -473,8 +478,8 @@ test.describe('a self-wait whose live work cannot wake it (#456)', () => {
     const e = (stoppedMin) => ({ turnAt: T - (stoppedMin + 5) * MIN, stoppedAt: T - stoppedMin * MIN,
       reported: { wait: { on: 'self', what: 'x', at: T - stoppedMin * MIN - 1000 } }, checkIn: null });
     const late = { cfg: C.checkInConfig({ afterMin: 300 }) };
-    expect(C.worthReading(e(59), { now: T, ...late })).toBe(false);
-    expect(C.worthReading(e(60), { now: T, ...late })).toBe(true);  // the backstop comes first here
+    expect(C.worthReading(e(119), { now: T, ...late })).toBe(false);
+    expect(C.worthReading(e(120), { now: T, ...late })).toBe(true); // the backstop comes first here
   });
 
   test('each reading asks in its own words, never claiming nothing runs when something does', () => {
@@ -523,26 +528,26 @@ test.describe('an external wait idle an hour is asked too (#458)', () => {
   }
   const why = (row, over = {}) => C.checkInReading(row, { now: T, ...over });
 
-  test('asked at externalMin (default 60), not before', () => {
-    expect(C.DEFAULTS.externalMin).toBe(60);
-    expect(block(ext(59))).toBe('not-stale');
-    expect(block(ext(60))).toBeNull();
-    expect(why(ext(60))).toBe('external');
+  test('asked at externalMin (default 120, #685), not before', () => {
+    expect(C.DEFAULTS.externalMin).toBe(120);
+    expect(block(ext(119))).toBe('not-stale');
+    expect(block(ext(120))).toBeNull();
+    expect(why(ext(120))).toBe('external');
     // Configurable; bad values fall back.
-    expect(block(ext(100), { cfg: C.checkInConfig({ externalMin: 120 }) })).toBe('not-stale');
+    expect(block(ext(130), { cfg: C.checkInConfig({ externalMin: 180 }) })).toBe('not-stale');
     expect(block(ext(30), { cfg: C.checkInConfig({ externalMin: 20 }) })).toBeNull();
-    expect(C.checkInConfig({ externalMin: 0 }).externalMin).toBe(60);
-    expect(C.checkInConfig({ externalMin: 'x' }).externalMin).toBe(60);
+    expect(C.checkInConfig({ externalMin: 0 }).externalMin).toBe(120);
+    expect(C.checkInConfig({ externalMin: 'x' }).externalMin).toBe(120);
   });
 
   test('its own clock: the self-wait clocks do not move it, nor it them', () => {
     const fast = C.checkInConfig({ afterMin: 1, withLiveWorkMin: 1 });
     expect(block(ext(40), { cfg: fast, hcfg: H.handoffConfig({ staleSelfMin: 1 }) })).toBe('not-stale');
-    expect(block(candidate(60), { cfg: C.checkInConfig({ externalMin: 500 }) })).toBeNull();
+    expect(block(candidate(120), { cfg: C.checkInConfig({ externalMin: 500 }) })).toBeNull();
   });
 
   test('live work and children do not hold it back: it waits on neither', () => {
-    const busy = ext(90, { backgroundTasks: [{ id: 'w1', kind: 'monitor', description: 'PR watcher', startedAt: T - 90 * MIN }] });
+    const busy = ext(150, { backgroundTasks: [{ id: 'w1', kind: 'monitor', description: 'PR watcher', startedAt: T - 150 * MIN }] });
     expect(block(busy, { children: [{ live: true, endedAt: null }] })).toBeNull();
     expect(why(busy, { children: [{ live: true, endedAt: null }] })).toBe('external');
   });
@@ -565,11 +570,11 @@ test.describe('an external wait idle an hour is asked too (#458)', () => {
   test('the cheap pre-filter lets an external wait through on its own clock, never you or done', () => {
     const e = (on, stoppedMin) => ({ turnAt: T - (stoppedMin + 5) * MIN, stoppedAt: T - stoppedMin * MIN,
       reported: { wait: { on, what: 'x', at: T - stoppedMin * MIN - 1000 } }, checkIn: null });
-    expect(C.worthReading(e('external', 59), { now: T })).toBe(false);
-    expect(C.worthReading(e('external', 60), { now: T })).toBe(true);
-    const cfg = C.checkInConfig({ externalMin: 120, afterMin: 1, withLiveWorkMin: 1 });
-    expect(C.worthReading(e('external', 100), { now: T, cfg })).toBe(false);
-    expect(C.worthReading(e('self', 100), { now: T, cfg })).toBe(true);
+    expect(C.worthReading(e('external', 119), { now: T })).toBe(false);
+    expect(C.worthReading(e('external', 120), { now: T })).toBe(true);
+    const cfg = C.checkInConfig({ externalMin: 180, afterMin: 1, withLiveWorkMin: 1 });
+    expect(C.worthReading(e('external', 150), { now: T, cfg })).toBe(false);
+    expect(C.worthReading(e('self', 150), { now: T, cfg })).toBe(true);
     for (const on of ['you', 'done']) expect(C.worthReading(e(on, 600), { now: T })).toBe(false);
   });
 
@@ -618,18 +623,18 @@ test.describe('an external wait whose target is still pending is not asked (#609
   }
 
   test('a positive pending holds it; every other reading asks (fails closed)', () => {
-    expect(block(ext(90), { targetState: 'pending' })).toBe('target-pending');
-    for (const s of ['resolved', 'gone', 'unknown', null, undefined]) expect(block(ext(90), { targetState: s }), String(s)).toBeNull();
+    expect(block(ext(150), { targetState: 'pending' })).toBe('target-pending');
+    for (const s of ['resolved', 'gone', 'unknown', null, undefined]) expect(block(ext(150), { targetState: s }), String(s)).toBeNull();
     // Before externalMin it is not asked anyway, and the reading is still the one that says so.
     expect(block(ext(30), { targetState: 'pending' })).toBe('not-stale');
     expect(C.skipWorthLogging('target-pending')).toBe(true);
   });
 
   test('only until the wait is overdue (checkBy), and never for a wait with no target', () => {
-    const due = ext(90, { checkBy: 120 });
+    const due = ext(150, { checkBy: 200 });
     expect(block(due, { targetState: 'pending' })).toBe('target-pending');
-    expect(block(ext(90, { checkBy: 60 }), { targetState: 'pending' })).toBeNull(); // 60 min, idle 90: overdue
-    expect(block(ext(90, { target: null }), { targetState: 'pending' })).toBeNull();
+    expect(block(ext(150, { checkBy: 100 }), { targetState: 'pending' })).toBeNull(); // 100 min, idle 150: overdue
+    expect(block(ext(150, { target: null }), { targetState: 'pending' })).toBeNull();
     expect(C.targetPending({ on: 'self', target: { kind: 'time' }, at: T }, 'pending', T)).toBe(false);
     // No checkBy: held at most the longest checkBy (a week), since some pendings only mean "not started".
     const week = WT.CHECK_BY_MAX_MIN * MIN;
@@ -812,12 +817,12 @@ test.describe('a stuck watcher with no report, and a repeat after the answer (#4
   const why = (row, over = {}) => C.checkInReading(row, { now: T, ...over });
 
   test('no wait reported, live work listed: asked at withLiveWorkMin, as live-unreported', () => {
-    expect(unreported(60).reason).toMatchObject({ kind: 'self', source: 'background' });
-    expect(block(unreported(59))).toBe('not-stale');
-    expect(block(unreported(60))).toBeNull();
-    expect(why(unreported(60))).toBe('live-unreported');
-    expect(block(unreported(130), { cfg: C.checkInConfig({ withLiveWorkMin: 120 }) })).toBeNull();
-    expect(block(unreported(119), { cfg: C.checkInConfig({ withLiveWorkMin: 120 }) })).toBe('not-stale');
+    expect(unreported(120).reason).toMatchObject({ kind: 'self', source: 'background' });
+    expect(block(unreported(119))).toBe('not-stale');
+    expect(block(unreported(120))).toBeNull();
+    expect(why(unreported(120))).toBe('live-unreported');
+    expect(block(unreported(190), { cfg: C.checkInConfig({ withLiveWorkMin: 180 }) })).toBeNull();
+    expect(block(unreported(179), { cfg: C.checkInConfig({ withLiveWorkMin: 180 }) })).toBe('not-stale');
   });
 
   test('each of its conditions, broken alone, says no', () => {
@@ -849,8 +854,8 @@ test.describe('a stuck watcher with no report, and a repeat after the answer (#4
   test('the cheap pre-filter lets an unreported session through at withLiveWorkMin, only if it reported before', () => {
     const e = (stoppedMin, reported) => ({ turnAt: T - (stoppedMin + 5) * MIN, stoppedAt: T - stoppedMin * MIN, reported, checkIn: null });
     const cleared = { items: [], headline: 'h', at: T - 200 * MIN, wait: null };
-    expect(C.worthReading(e(59, cleared), { now: T })).toBe(false);
-    expect(C.worthReading(e(60, cleared), { now: T })).toBe(true);
+    expect(C.worthReading(e(119, cleared), { now: T })).toBe(false);
+    expect(C.worthReading(e(120, cleared), { now: T })).toBe(true);
     expect(C.worthReading(e(600, null), { now: T })).toBe(false);
     expect(C.worthReading(e(600, { wait: null }), { now: T })).toBe(false); // no report time
   });
@@ -893,10 +898,14 @@ test.describe('a stuck watcher with no report, and a repeat after the answer (#4
     return r;
   };
 
-  test('answered self with a fresh watcher: asked again an hour after the answer, then 2 h, then 4 h', () => {
+  test('answered self with a fresh watcher: the ladder steps 1 h, 2 h, 4 h after the answer, but never before 2 h idle (#685)', () => {
     expect(block(answered(59, 'self', 1, watching(59)))).toBe('asked');
-    expect(block(answered(60, 'self', 1, watching(60)))).toBeNull();
-    expect(why(answered(60, 'self', 1, watching(60)))).toBe('long-self');
+    // #685: the ladder's first step (repeatMin, 60) is due, the session's own clock (2 h idle since the answer's
+    // Stop, the reading's gate) is not: so the first repeat comes at 2 h, together with the second step's time.
+    expect(block(answered(60, 'self', 1, watching(60)))).toBe('not-stale');
+    expect(block(answered(119, 'self', 1, watching(119)))).toBe('not-stale');
+    expect(block(answered(120, 'self', 1, watching(120)))).toBeNull();
+    expect(why(answered(120, 'self', 1, watching(120)))).toBe('long-self');
     expect(block(answered(119, 'self', 2, watching(119)))).toBe('asked');
     expect(block(answered(120, 'self', 2, watching(120)))).toBeNull();
     expect(block(answered(239, 'self', 3, watching(239)))).toBe('asked');
@@ -911,13 +920,14 @@ test.describe('a stuck watcher with no report, and a repeat after the answer (#4
 
   test('answered external (waiting on a lead that reported done) repeats too; no report repeats only while work is listed', () => {
     expect(block(answered(59, 'external'))).toBe('asked');
-    expect(block(answered(60, 'external'))).toBeNull();
-    expect(why(answered(60, 'external'))).toBe('external');
+    expect(block(answered(60, 'external'))).toBe('not-stale'); // ladder due, 2 h idle not yet (#685)
+    expect(block(answered(120, 'external'))).toBeNull();
+    expect(why(answered(120, 'external'))).toBe('external');
     // No report in the check-in's turn. The check-in is a SYSTEM turn, so its own
     // UserPromptSubmit cleared the self-wait (session-brief foldHook): the wait is gone, as
     // in production. With work still listed it repeats as live-unreported...
-    const listed = watching(60); listed.brief.wait = null; listed.brief.reporting = 'on'; listed.brief.reportAt = T - 200 * MIN;
-    const a = answered(60, null, 1, listed);
+    const listed = watching(120); listed.brief.wait = null; listed.brief.reporting = 'on'; listed.brief.reportAt = T - 200 * MIN;
+    const a = answered(120, null, 1, listed);
     expect(a.brief.wait).toBeNull();
     expect(block(a)).toBeNull();
     expect(why(a)).toBe('live-unreported');
@@ -949,7 +959,7 @@ test.describe('a stuck watcher with no report, and a repeat after the answer (#4
   });
 
   test('a repeat due also passes the cheap pre-filter; a real turn still ends the period', () => {
-    const ended = T - 61 * MIN;
+    const ended = T - 121 * MIN;
     const rec = { ...C.startRecord(ended - 2 * MIN, 61, 'long-self'), deliveredAt: ended - MIN, endedAt: ended, answer: { on: 'self', what: 'x' } };
     const e = { turnAt: ended - MIN, stoppedAt: ended, reported: { at: ended - 1000, wait: { on: 'self', what: 'x', at: ended - 1000 } }, checkIn: rec };
     // #540: an answered check-in with no baseline is looked at once, to record it, whatever the clock says -
@@ -962,7 +972,7 @@ test.describe('a stuck watcher with no report, and a repeat after the answer (#4
     // every changeCheckMin, not every scan.
     const based = { ...e, checkIn: { ...rec, base: C.changeSignature(candidate(60)) } };
     expect(C.worthReading(based, { now: T })).toBe(true);
-    expect(C.worthReading(based, { now: T - 2 * MIN })).toBe(false); // repeat not due yet
+    expect(C.worthReading(based, { now: T - 2 * MIN })).toBe(false); // 119 min idle: the 2 h gate (#685) is not reached yet
     expect(C.worthReading({ ...based, checkIn: { ...based.checkIn, checkedAt: T - 9 * MIN } }, { now: T })).toBe(false);
     expect(C.worthReading({ ...based, checkIn: { ...based.checkIn, checkedAt: T - 11 * MIN } }, { now: T })).toBe(true);
     // A later turn (a person, a notification): the period is over, the count starts again.

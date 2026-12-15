@@ -240,7 +240,11 @@ session the board would offer it for, with no press. The successor is named like
 session with a number after it, `name (2)`. A **Cancel** or **Dismiss**, or an attempt that ended
 kept or failed, stops it trying that session again until you type into it. The successor of an
 automatic hand-off is not handed off on its own again until its context has grown 50k past its size
-at the end of its first turn, or has reached its budget's own hand-off point. Every start and every
+at the end of its first turn, or has reached its budget's own hand-off point. That successor (the server's own, and a
+session's own, #685) starts on **Sonnet** when the old session's launch command names no model: it takes the work up at a
+task boundary from a brief, and Opus was the main model of 17.5% of the routine sessions' spend (usage report, 2026-12-15).
+A command that names a model keeps it; a hand-off you press, a replacement of a dead agent and a resumed conversation are
+left as they were; `handoff.successorModel` names another model, `""` or `false` runs the command as written. Every start and every
 outcome (closed, kept, failed, cancelled) is appended to `handoffs/handoff-log.jsonl`, with who
 started it, the context size, the verdict and the successor, so the automatic hand-offs can be
 judged afterwards. The briefs are kept for a week.
@@ -277,8 +281,8 @@ The log line says `beforeCompaction: true`.
 **Check-in on an idle session (#443, #458, #461)** — a session that said it would resume on its own
 (`wait: self`) can lose whatever was meant to wake it: a watcher killed by a restart, a timer
 cut off by a compaction, a report another session never posts. Once such a session has been
-stale (nothing alive that could wake it, see `staleSelfMin` above) for another half hour,
-web-terminal types **one** short, tagged question into it: are you finished (report wait
+stale (nothing alive that could wake it, see `staleSelfMin` above) for another hour and a half (so, with the defaults, once
+it has been idle **2 hours**, #685: at an hour 47.5% of the check-ins found nothing changed), web-terminal types **one** short, tagged question into it: are you finished (report wait
 `done`), or was a watcher lost (pick the work back up), or do you need the owner (report wait
 `you`)? The answer is the wait the session reports, not its prose. The session list and the
 dashboard show it: "Checked in 14:02 → done", "→ resumed", "→ needs you", or "→ still nothing
@@ -286,7 +290,8 @@ running" when it reported self again with nothing to wake it. Its answer often s
 watcher, and that one can miss its event too, so a session that answered self or external (or
 reported nothing while work is still listed as running) is asked again once it has been idle
 `repeatMin` (default 60) minutes since that
-answer, then twice that, then four times (1 h, 2 h, 4 h), at most `maxPerPeriod` (default 4)
+answer, then twice that, then four times (1 h, 2 h, 4 h; but never before the session has been idle 2 h since its answer, so the
+first repeat comes at 2 h), at most `maxPerPeriod` (default 4)
 times per idle period (#463). A session that answered "you" or "done", or pressed Esc, is not
 asked again until it has been active again. Never typed into a session that is
 working, compacting, booting, capped or armed to auto-resume, in a menu, asking you a question,
@@ -296,16 +301,16 @@ active since), under a restart hold, or that someone typed into in the last 10 m
 because "nothing running" must be a reading, not a failed read; Claude only. The chat lens shows it as a **Check-in** system turn,
 never as "You". Every check-in and every answer is appended to `handoffs/check-in-log.jsonl`.
 On by default: a `checkIn` block in `config.json` turns it off fleet-wide (`enabled: false`) or
-tunes it (`afterMin`, default 30: minutes after the session became stale, so 60 min idle with
-the default `staleSelfMin`; `everyMs`, default 60000: at most one check-in per scan), and
+tunes it (`afterMin`, default 90: minutes after the session became stale, so 120 min idle with
+the default `staleSelfMin`, which the hand-off keeps at 30; `everyMs`, default 60000: at most one check-in per scan), and
 `PATCH /api/sessions/:id/brief` with `{"checkInOff": true}` turns it off for one session.
 Two more cases are asked even though something is still listed as running (#456), each in its own
 words: a lead whose child sessions have **all** stopped (finished, or waiting on someone - often
-on it), once the last of them and the lead have been idle 60 min, whatever its own watchers say;
-and, as a backstop, any reported self-wait idle `withLiveWorkMin` (default 60) minutes, because
-a running watcher is not proof it will ever fire. So every reported self-wait is asked at an idle
-hour, and raising `afterMin` alone delays nothing: raise `withLiveWorkMin` with it. A session that reported waiting on someone or something else (`external`: CI, a PR, another
-session) is asked too once idle `externalMin` (default 60) minutes (#458): what it waited for may
+on it), once the last of them and the lead have been idle 120 min, whatever its own watchers say;
+and, as a backstop, any reported self-wait idle `withLiveWorkMin` (default 120) minutes, because
+a running watcher is not proof it will ever fire. So every reported self-wait is first asked at 2 h
+idle, and raising `afterMin` alone delays nothing: raise `withLiveWorkMin` with it. A session that reported waiting on someone or something else (`external`: CI, a PR, another
+session) is asked too once idle `externalMin` (default 120) minutes (#458, #685): what it waited for may
 have come without waking it; if it is still pending it reports `external` again, and one that
 reports nothing keeps its standing wait ("→ blocked on others"). A wait on you
 and a session that reported done are never asked. The log line records which case asked (`why`).
