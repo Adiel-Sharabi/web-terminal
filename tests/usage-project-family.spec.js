@@ -173,6 +173,15 @@ test.describe('#679 rule 1: the project of a session that started outside a repo
     expect(proj.repoOf(path.join(root, 'scratch'), { dirs })).toBeNull();
   });
 
+  test('a 20 KB command cannot make the path scan slow: the patterns do not backtrack, and only the first 20000 characters are read', () => {
+    const shapes = ['/'.repeat(20000), 'a/'.repeat(10000), 'C:'.repeat(10000), 'C:/'.repeat(6666), `/c/${'a'.repeat(19990)}`, `C:\\${'x\\'.repeat(9990)}`, '/a b '.repeat(4000), './c/./c/'.repeat(2500), '"/c/x" '.repeat(2800)];
+    const started = process.hrtime.bigint();
+    for (const platform of ['win32', 'linux']) for (const command of shapes) expect(proj.pathsOfCall({ cwd: 'C:/x', name: 'Bash', input: { command }, platform }).length).toBeLessThanOrEqual(12);
+    expect(Number(process.hrtime.bigint() - started) / 1e6).toBeLessThan(1000);   // measured about 5 ms in all; a backtracking pattern takes minutes
+    // a path past the first 20000 characters is not read
+    expect(proj.pathsOfCall({ cwd: '', name: 'Bash', input: { command: `${' '.repeat(20000)}C:/late/x` }, platform: 'win32' })).toEqual([]);
+  });
+
   test('the candidate paths of a call, as text (no lookup)', () => {
     const p = (command, platform = 'win32') => proj.pathsOfCall({ cwd: null, name: 'Bash', input: { command }, platform });
     expect(p('cd C:\\dev\\x && ls C:/dev/y/z.txt')).toEqual(['C:\\dev\\x', 'C:/dev/y/z.txt']);
