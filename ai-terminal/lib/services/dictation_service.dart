@@ -388,6 +388,12 @@ class DictationService extends ChangeNotifier {
         final next = merge.render();
         _written = next.text;
         target.value = next;
+      case 'boundary':
+        // #683 - an utterance began or ended without a final: words already on
+        // screen are never dropped, so the one being heard is kept as it is.
+        // Its text is already in the field; this only stops the next partial
+        // from replacing it.
+        _merge?.commitPartial();
       case 'mic':
         if (raw['headsetMissed'] == true) _headsetMissed = true;
         final kind = raw['kind'];

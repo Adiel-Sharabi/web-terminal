@@ -241,6 +241,11 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
             intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
             intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, HeadsetMic.SAMPLE_RATE)
+            // A fed run does not end at a pause, it ends at end-of-stream: one run
+            // holds many utterances. Segmented, each arrives as onSegmentResults
+            // (measured on the S25: unsegmented, five utterances came back as ONE
+            // empty result at stop, and only the last partial was on screen).
+            intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
         }
         DictationLog.i("run $run: ${if (source != null) "fed from the headset" else "service mic"}, $language")
         r.startListening(intent)
@@ -274,7 +279,11 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
             reportRecordings()
             emit(mapOf("type" to "ready"))
         }
-        override fun onBeginningOfSpeech() {}
+        override fun onBeginningOfSpeech() {
+            // #683 - a new utterance: Dart keeps the words of the one before, even
+            // when it ended without a final (its next partials start over).
+            if (current) emit(mapOf("type" to "boundary"))
+        }
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
@@ -299,7 +308,33 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
                 heardSomething = true
                 failures = 0
                 emit(mapOf("type" to "final", "text" to text))
+            } else {
+                // Ended with no words of its own: what was shown stays (#683).
+                emit(mapOf("type" to "boundary"))
             }
+            if (active) relisten() else emitState(false)
+        }
+
+        // #683 - a segmented (headset-fed) run: one final per utterance.
+        override fun onSegmentResults(segmentResults: Bundle) {
+            if (!current) return
+            val text = firstResult(segmentResults)
+            DictationLog.i("run $id: segment, ${text?.length ?: 0} chars")
+            if (!text.isNullOrBlank()) {
+                heardSomething = true
+                failures = 0
+                emit(mapOf("type" to "final", "text" to text))
+            } else {
+                emit(mapOf("type" to "boundary"))
+            }
+        }
+
+        // The segmented run is over (end-of-stream, or the service's own limit).
+        override fun onEndOfSegmentedSession() {
+            if (!current) return
+            headset?.detach()
+            DictationLog.i("run $id: segmented session ended")
+            emit(mapOf("type" to "boundary"))
             if (active) relisten() else emitState(false)
         }
 
@@ -307,6 +342,8 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
             if (!current) return
             headset?.detach()
             DictationLog.i("run $id: error $error")
+            // Whatever ends this run, the words already shown stay (#683).
+            emit(mapOf("type" to "boundary"))
             if (!active) {
                 // stop() flushed and the service had nothing more to say.
                 emitState(false)

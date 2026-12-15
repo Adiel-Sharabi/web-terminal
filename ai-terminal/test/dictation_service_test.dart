@@ -226,6 +226,50 @@ void main() {
       expect(svc.isListeningTo(other), isTrue);
     });
 
+    // #683 (owner, 2026-12-15: "only the last sentence, everything before is
+    // deleted") — a headset-fed run holds MANY utterances. Each one's partials
+    // start over, so a partial that is replaced without a final must be kept when
+    // its utterance ends. Shape taken from the S25 log: start of speech, partials,
+    // end, five times in one run, and a blank result at stop.
+    test('several utterances in one run: every one is kept, none twice', () async {
+      await svc.start(field);
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'first', 'session': 1});
+      await send({'type': 'partial', 'text': 'first sentence', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'second', 'session': 1});
+      await send({'type': 'partial', 'text': 'second one', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'third', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'fourth here', 'session': 1});
+      await send({'type': 'boundary', 'session': 1}); // a blank result at the end
+      expect(field.text, 'first sentence second one third fourth here');
+    });
+
+    test('a segment final replaces its own partial: nothing is written twice', () async {
+      await svc.start(field);
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'one two', 'session': 1});
+      await send({'type': 'final', 'text': 'One two.', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'three', 'session': 1});
+      await send({'type': 'final', 'text': 'Three.', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      expect(field.text, 'One two. Three.');
+    });
+
+    test('the service-mic shape (one utterance per run) is unchanged', () async {
+      await svc.start(field);
+      for (final w in ['alpha', 'beta']) {
+        await send({'type': 'ready', 'session': 1});
+        await send({'type': 'boundary', 'session': 1});
+        await send({'type': 'partial', 'text': w, 'session': 1});
+        await send({'type': 'final', 'text': '$w.', 'session': 1});
+      }
+      expect(field.text, 'alpha. beta.');
+    });
+
     // #683 — which microphone is heard is what native REPORTS, per session.
     test('the reported microphone is kept, and a later move replaces it', () async {
       await svc.start(field);
