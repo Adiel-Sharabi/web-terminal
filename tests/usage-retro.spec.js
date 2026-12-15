@@ -797,6 +797,7 @@ test.describe('#680 automatic wake-ups in the retro', () => {
     const prompt = retro.buildPrompt({ week: '2026-12-07', card: [], losses: [], lastWeek: [], wake: lines });
     expect(prompt).toContain('AUTOMATIC WAKE-UPS (an idle session woken by automation after more than an hour):\n- automatic wake-ups: 8, 8% of all units');
     expect(retro.buildPrompt({ week: '2026-12-07', card: [], losses: [], lastWeek: [] })).not.toContain('AUTOMATIC WAKE-UPS');
+    expect(retro.buildPrompt({ week: '2026-12-07', card: [], losses: [], lastWeek: [], wake: [] })).not.toContain('AUTOMATIC WAKE-UPS');
     // the note the model reads says what "changed nothing" means
     expect(prompt).toContain('"changed nothing" only looked and reported');
   });

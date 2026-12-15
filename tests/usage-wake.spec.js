@@ -92,6 +92,22 @@ test.describe('the cause of a wake-up', () => {
     }
   });
 
+  test('a scheduled line is told by any ONE of its own fields, and by none of the text', () => {
+    for (const line of [{ turnOrigin: 'scheduled' }, { wakeupSource: 'loop_wakeup' }, { scheduledTaskId: 't1' }]) {
+      expect(wk.isScheduledLine(line), JSON.stringify(line)).toBe(true);
+      expect(wk.wakeCause('check the deploy', line), JSON.stringify(line)).toBe('scheduled');
+    }
+    for (const line of [{}, { turnOrigin: 'human' }, { promptSource: 'typed' }, null, undefined]) {
+      expect(wk.isScheduledLine(line), JSON.stringify(line)).toBe(false);
+      expect(wk.wakeCause('check the deploy', line), JSON.stringify(line)).toBe('human');
+    }
+  });
+
+  test('a typed slash command that opens with its own tag is the person\'s turn', () => {
+    expect(wk.wakeCause('<command-name>/clear</command-name>', {})).toBe('human');
+    expect(wk.wakeCause('<command-name>/dds-recap</command-name><command-args>633</command-args>', {})).toBe('human');
+  });
+
   test('a turn of nothing but injected reminders is not typed text', () => {
     expect(wk.wakeCause('<system-reminder>context only</system-reminder>', {})).toBe('other');
   });
