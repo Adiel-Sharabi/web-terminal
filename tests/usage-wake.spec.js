@@ -55,6 +55,7 @@ test.describe('the cause of a wake-up', () => {
     ['a cross-session message', '<cross-session-message from="uds:x" from-name="lead">hi</cross-session-message>', {}, 'message'],
     ['the older peer wrapper', 'Another Claude session sent a message: hello', {}, 'message'],
     ['a scheduled wake-up (the line says so, the text is a plain loop prompt)', 'check the deploy', { turnOrigin: 'scheduled', wakeupSource: 'loop_wakeup', scheduledTaskId: 't1' }, 'scheduled'],
+    ['a scheduled wake-up as Claude really writes it, a META line', 'check the deploy', { isMeta: true, turnOrigin: 'scheduled', wakeupSource: 'loop_wakeup', scheduledTaskId: 't1' }, 'scheduled'],
     ['a pull-request review script', 'You are reviewing a pull request. Read the diff', {}, 'other'],
     ['a pipeline check script', 'You are checking an automated run', {}, 'other'],
     ['a mission-control line', '[mission control] the board changed', {}, 'other'],
@@ -78,6 +79,18 @@ test.describe('the cause of a wake-up', () => {
     expect(Object.keys(s.wakes.by)).toEqual(['message']);
     expect(s.wakes.auto.n).toBe(1);
     expect(s.prompts).toEqual({ human: 1, auto: 0 }); // it is not a prompt: the prompt counts do not move
+  });
+
+  test('a meta line with no text of its own still says it was scheduled', () => {
+    const a = createSessionAccumulator();
+    a.main(user(0, 'start the work'));
+    a.main(end(1, { cw: 100 }));
+    a.main({ type: 'user', timestamp: at(120), isMeta: true, turnOrigin: 'scheduled', message: { role: 'user', content: [] } });
+    a.main(call(121, [say()], { stop: 'end_turn', cw: 500 }));
+    const s = a.finish();
+    expect(Object.keys(s.wakes.by)).toEqual(['scheduled']);
+    expect(s.wakes.auto.n).toBe(1);
+    expect(s.prompts).toEqual({ human: 1, auto: 0 });
   });
 
   test('any other meta line leaves the cause of the wake-up as it was', () => {

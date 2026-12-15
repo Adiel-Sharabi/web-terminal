@@ -802,7 +802,14 @@ test.describe('#680 automatic wake-ups in the retro', () => {
     expect(prompt).toContain('"changed nothing" only looked and reported');
   });
 
-  test('the page and the owner\'s page both carry the line (the summary is the one place it is written)', async () => {
+  test('a saved week with a damaged wake-up summary prints without the line and does not throw', async () => {
+    const data = await build([woken()]);
+    const damaged = { ...data.summary, wake: { n: 1, causes: [null] } };
+    expect(() => retro.summaryText(damaged)).not.toThrow();
+    expect(JSON.stringify(retro.summaryText(damaged))).not.toContain('Automation woke');
+  });
+
+  test('the retro page carries the line (the summary is the one place it is written; the owner\'s page reads the same summaryText)', async () => {
     const data = await build([woken()]);
     expect(retro.renderHtml(data)).toContain('Automation woke an idle session 8 times');
   });

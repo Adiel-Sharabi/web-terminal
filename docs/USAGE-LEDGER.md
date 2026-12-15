@@ -227,8 +227,8 @@ against 47 automatic wake-ups on Home read by hand: right on 41 (87%); of 33 hel
 **Idle time** = the gap between the last model call and the wake call, in four bands: 1-1.5 h, 1.5-3 h, 3-8 h, over 8 h; the upper edge belongs to its own band
 and a gap of exactly one hour is no wake-up.
 
-**Totals do not move**: `wakes.n` and `wakes.units` are what they were (tested). `wakes.auto` **rises**: a finished background task or a usage-freeze notice used to be
-counted as whatever typed prompt came before it (usually a human one), and now it is automatic; a typed slash command is now human. A record from before the map
+**Totals do not move**: `wakes.n` and `wakes.units` are what they were (tested). `wakes.auto` **rises**: a finished background task, a usage-freeze notice, a message from
+another session, hook feedback and a scheduled wake-up used to be counted as whatever typed prompt came before them (usually a human one), and now they are automatic; a typed slash command is now human. A record from before the map
 (`wv` below 1; every session is re-read once) has no `by`: the report shows its automatic wake-ups as "cause not recorded" and the rest as `human`, and the rows add up.
 
 The report carries it as `report.wake.byCause[]` (cause, label, plain name, `auto`, n, unitsM, sharePct, nothingN, nothingPct, toolsPerWake, idle bands), `automatic`
