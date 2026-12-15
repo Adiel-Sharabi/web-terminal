@@ -133,7 +133,9 @@ test.describe('#679 rule 1: the project of a session that started outside a repo
     expect((await read({ main: [prompt(root), ...n(root, A(), 2), ...n(root, B(), 3)] })).project).toBe('beta');
     expect((await read({ main: [prompt(root), ...n(root, A(), 2), ...n(root, B(), 2)] })).project).toBe('(none)');
     // a tie for the top only; a third repository below it does not break it
-    expect((await read({ main: [prompt(root), ...n(root, A(), 3), ...n(root, B(), 3), ...n(root, path.join(root, 'alpha-wt'), 0)] })).project).toBe('(none)');
+    repoAt(path.join(root, 'gamma'), 'https://github.com/someone/gamma.git');
+    expect((await read({ main: [prompt(root), ...n(root, A(), 3), ...n(root, B(), 3), ...n(root, path.join(root, 'gamma'), 1)] })).project).toBe('(none)');
+    expect((await read({ main: [prompt(root), ...n(root, path.join(root, 'gamma'), 1), ...n(root, A(), 3), ...n(root, B(), 3)] })).project).toBe('(none)');
   });
 
   test('one count per repository per call: a command naming a repository three times is one call', async () => {
@@ -174,12 +176,16 @@ test.describe('#679 rule 1: the project of a session that started outside a repo
   });
 
   test('a 20 KB command cannot make the path scan slow: the patterns do not backtrack, and only the first 20000 characters are read', () => {
-    const shapes = ['/'.repeat(20000), 'a/'.repeat(10000), 'C:'.repeat(10000), 'C:/'.repeat(6666), `/c/${'a'.repeat(19990)}`, `C:\\${'x\\'.repeat(9990)}`, '/a b '.repeat(4000), './c/./c/'.repeat(2500), '"/c/x" '.repeat(2800)];
+    const shapes = ['/'.repeat(20000), 'a/'.repeat(10000), 'C:'.repeat(10000), 'C:/'.repeat(6666), `/c/${'a'.repeat(19990)}`, `C:\\${'x\\'.repeat(9990)}`, '/a b '.repeat(4000), './c/./c/'.repeat(2500), '"/c/x" '.repeat(2800), `C:/${'.'.repeat(19990)}x`, `C:/x${':'.repeat(19990)}`];
     const started = process.hrtime.bigint();
-    for (const platform of ['win32', 'linux']) for (const command of shapes) expect(proj.pathsOfCall({ cwd: 'C:/x', name: 'Bash', input: { command }, platform }).length).toBeLessThanOrEqual(12);
-    expect(Number(process.hrtime.bigint() - started) / 1e6).toBeLessThan(1000);   // measured about 5 ms in all; a backtracking pattern takes minutes
+    for (let i = 0; i < 3; i++) for (const platform of ['win32', 'linux']) for (const command of shapes) expect(proj.pathsOfCall({ cwd: 'C:/x', name: 'Bash', input: { command }, platform }).length).toBeLessThanOrEqual(12);
+    expect(Number(process.hrtime.bigint() - started) / 1e6).toBeLessThan(400);    // measured about 15 ms in all; a backtracking pattern takes seconds to minutes (a quadratic trim of a dotted tail, 600 ms)
     // a path past the first 20000 characters is not read
     expect(proj.pathsOfCall({ cwd: '', name: 'Bash', input: { command: `${' '.repeat(20000)}C:/late/x` }, platform: 'win32' })).toEqual([]);
+    // one path in a command is read to 1024 characters, as a file tool's is
+    const long = `C:/${'a'.repeat(1030)}`;
+    expect(proj.pathsOfCall({ cwd: null, name: 'Bash', input: { command: `ls ${long} C:/ok` }, platform: 'win32' })).toEqual(['C:/ok']);
+    expect(proj.pathsOfCall({ cwd: null, name: 'Read', input: { file_path: long }, platform: 'win32' })).toEqual([]);
   });
 
   test('the candidate paths of a call, as text (no lookup)', () => {
@@ -191,6 +197,16 @@ test.describe('#679 rule 1: the project of a session that started outside a repo
     expect(p('cd /home/me/repo && ls', 'linux')).toEqual(['/home/me/repo']);
     expect(p('cd /c/dev/x', 'linux')).toEqual(['/c/dev/x']);
     expect(proj.pathsOfCall({ cwd: 'C:\\dev', name: 'TodoWrite', input: {}, platform: 'win32' })).toEqual(['C:\\dev']);
+    // a network path is never a candidate - it would be looked up with blocking reads (a dead host stalls the collector for ~20 s;
+    // a live one is sent the user's credentials): whichever way it arrives
+    const unc = (name, input, cwd = 'C:\\dev') => proj.pathsOfCall({ cwd, name, input, platform: 'win32' });
+    expect(unc('Read', { file_path: '\\\\192.0.2.1\\share\\x.txt' })).toEqual(['C:\\dev']);
+    expect(unc('Edit', { file_path: '//192.0.2.1/share/x.txt' })).toEqual(['C:\\dev']);
+    expect(unc('Read', { file_path: 'x.txt' }, '\\\\192.0.2.1\\share')).toEqual([]);          // relative to a network folder
+    expect(unc('Read', { file_path: '\\\\?\\C:\\dev\\x.txt' })).toEqual(['C:\\dev']);
+    // an MCP tool's `path` belongs to the remote, not to a folder here
+    expect(unc('mcp__azure-devops__repo_get_file_content', { path: 'C:\\dev\\x' })).toEqual(['C:\\dev']);
+    expect(unc('Grep', { pattern: 'x', path: 'C:\\dev\\y' })).toEqual(['C:\\dev', 'C:\\dev\\y']);
   });
 });
 
@@ -450,12 +466,16 @@ test.describe('#679 the retrospective names families', () => {
       { name: 'tool', share: 14 }, { name: 'someone-repo', share: 5 }]);
     const t = textOf(shape).groups.find((x) => x.startsWith('Sessions you drive'));
     expect(t).toContain('biggest projects, of every 100 units: amadeus8 73 (of which am8_core 46 and am8_web 27), tool 14, someone-repo 5');
+    // a group that used ONE project of an organisation names the project, as it always did
+    const withReview = shapeOf([...fleet(), ses({ sid: 'r', cls: 'pr-review', project: 'am8_core', units: 2e6 })]);
+    expect(withReview.groups.find((x) => x.id === 'review').projects.map((p) => p.name)).toEqual(['am8_core']);
+    expect(withReview.groups.find((x) => x.id === 'driven').projects[0].name).toBe('amadeus8');
   });
 
   test('a part that rounds to nothing is left out, a family with one such part keeps its name alone', () => {
     const records = [inv('Office', ['a1', 'a2'], { a1: 'org', a2: 'org' }), ses({ sid: 'x', project: 'a1', units: 100e6 }), ses({ sid: 'y', project: 'a2', units: 0.1e6 })];
     const g = shapeOf(records).groups.find((x) => x.id === 'driven');
-    expect(g.projects).toEqual([{ name: 'org', share: 100, parts: [{ name: 'a1', share: 100 }] }]);
+    expect(g.projects).toEqual([{ name: 'org', share: 100 }]);                   // one part left: no "of which"
   });
 
   test('with no family known, or a saved week from before, the sentence is what it was', () => {
