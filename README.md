@@ -1119,7 +1119,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
 - **Fleet usage ledger (#529):** what every Claude session on every machine cost - tokens and weighted units
   per day, model and subagent, the cost of wake-ups after an idle hour, cache reads and writes by context
   size, cold starts and which tools filled the context (#630), active versus waiting-on-you time, who
-  started it (a person, a hand-off, a script such as `claude -p`, a Remote Control session such as the Claude Duet bridge - #671, its own report figure, `usage-report.js --remote`) and what it was for, per project (work or private), plus the bug hunter per work item and a
+  started it (a person, a hand-off, a script such as `claude -p`, a Remote Control session such as the Claude Duet bridge - #671, its own report figure, `usage-report.js --remote`) and what it was for, per project (work or private; #679: a session that started in the folder holding the repositories takes the repository its tool calls named most, and the projects of one Azure DevOps organisation are grouped under it), plus the bug hunter per work item and a
   "quality by context" section (does a smaller context give better results?), and a "Machines" section (#596:
   each machine's last record and its usage alert monitor's state and version). Each machine appends to its own
   file and copies the others' through the cluster, so any machine answers; nothing is ever sent to a model and
@@ -1148,7 +1148,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   their tracker (#629). With `retro.artifact.slug` set, a short visual version with charts is also published to
   your private claude.ai artifact after each build; `node scripts/retro-artifact.js --publish` refreshes it on demand.
   The page opens with "Where the week went" (#675): out of every 100 units, how much went to the sessions you
-  drive, child and scripted sessions, the bug hunter, reviews and watchers, and to which projects, how much ran in
+  drive, child and scripted sessions, the bug hunter, reviews and watchers, and to which projects (an Azure DevOps organisation's projects are named as one, with the biggest parts - #679), how much ran in
   sessions past 200k and 300k, what the week produced and the biggest avoidable costs, in plain sentences; the owner's
   page carries the same section. A total or count is compared with the earlier weeks at this week's level of work
   (per message sent), so a short week no longer reads as a good one.

@@ -92,6 +92,14 @@ question, sessions, peak context, units by day and model, and the tools whose re
 **It is only the machine side of a Duet question:** Duet's own model turns run in Anthropic's cloud and are in no
 transcript on any machine, so no ledger counts them; they show only on the account's usage meter.
 
+**A session recorded with no project is re-read once (#679).** The state entry carries `pv` (`PROJECT_REV`). A session whose
+stored record says `(none)` and whose entry has no `pv` is read again though its transcript did not change
+(`needsProjectRead`; the service leaves it out of `known`, the same pattern as the entrypoint re-class below), and
+every read stamps `pv`. A session recorded with a project is never re-read for this, so one that started inside a
+repository keeps its project. The re-read works from the machine's own transcripts: a machine whose transcripts are
+gone keeps the old record. The inventory is asked for once more when `state.fv` is not `FAMILY_REV` (the families
+below), so a machine writes its families the first time it runs this version.
+
 **Past sessions are re-classed once.** The collector's state remembers per session `{sig, at, hash, cls, ev}`.
 A session recorded under `interactive`, `handoff` or `child` with no `ev` (or an older `ENTRYPOINT_REV`) is
 read again once though its transcript did not change (`needsEntrypointRead`, the same pattern as the
@@ -154,6 +162,27 @@ The project of a session is read from its folder's `.git` (a worktree's `.git` f
 `origin` URL's last segment, lower case) **without starting git**; no origin means the folder's name, no
 repository `(none)`.
 
+**A session that started outside a repository (#679).** The large sessions start in the folder that HOLDS the
+repositories, which is no repository, so the first folder alone gave them `(none)` (counted private: a third of one
+week's units). Rule 1: a session whose first folder is inside a repository keeps that project, whatever its calls
+name. Otherwise its project is the repository its tool calls named most. Per tool call (main transcript and subagents;
+a `tool_use` id counts once) the candidate paths are the `cwd` of its line, the path inputs of the file tools
+(`file_path`, `notebook_path`, `path`, `filePath`; a relative one against that folder) and the absolute paths in a
+Bash/PowerShell `command` (`C:\x`, `C:/x`, Git Bash `/c/x`); a path counts when walking up from it (a file, a missing
+path and a plain folder all walk up) reaches a repository, once per repository per call. The most named wins; no
+repository named, or a tie, stays `(none)`. `lib/usage-project.js` owns it (`repoOf`, the one walk-up `projectKey`
+shares; `namedProject`); the accumulator only tallies the paths as text (no file system) and a path never reaches a
+record, only the key.
+
+**Families (#679).** A project's family is the **Azure DevOps organisation** of its `origin` (both https forms and
+both ssh forms give the same one: `am8_core` and `am8_testhub` are `amadeus8`). A GitHub repository, a repository
+with no origin and `(none)` are each their own family: grouping by a GitHub owner would lump unrelated personal
+repositories under a person's name. The family is a fact about the project, not the session, so it is not on a session
+record: each machine's `inventory` record carries `families: {project: organisation}` (only when it has any; a
+machine with no organisation repository writes nothing new), and the report reads them from every machine's
+inventory, the work-source machine's first. An inventory from an older server names none: every project is then its
+own family and the report reads as before. Work or private still follows the project.
+
 ## Reports
 
 ```
@@ -163,7 +192,8 @@ node scripts/usage-report.js [--days 7] [--work | --private] [--machine <name>] 
 
 Reads this machine's copy of the ledger directly (read-only, so it works with the server stopped);
 `--server` asks a peer's `GET /api/usage/report` instead. It shows, for the window: units by machine, scope,
-class, project (top 10) and model; the cost of **wake-ups** and how many of them there were; routine work;
+class, project (top 10) and model, with each project's family and the top 10 **families** (the projects of a family
+indented under its total in the text, `byFamily` in the JSON; a family of one prints as a project does); the cost of **wake-ups** and how many of them there were; routine work;
 compactions; where the time goes (active / waiting on you / idle, median and 90th percentile of the waits);
 the most expensive sessions; the **bug hunter** (per item: outcome, attempts, gate failures, worker units,
 the orchestrator's overhead); **quality by context**; and **what a landed fix took, by model** (below).

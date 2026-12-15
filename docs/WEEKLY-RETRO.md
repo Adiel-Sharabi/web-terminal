@@ -104,7 +104,8 @@ owns the numbers: `buildReport(...).where` splits the window's units into disjoi
 with the predicates that file already owns: the bug hunter (`bh-worker`, `bh-orchestrator`; its orchestrator's part),
 pull request reviews (`pr-review`), automated checks and watchers (`isAutomation`), work handed to child and
 scripted sessions (`isRoutine`) and the sessions you drive (the rest; the part that ran after a hand-off). Each
-group has its share, sessions and top projects; beside them the share with no project and the shares spent in
+group has its share, sessions and top projects (and, #679, its top three families, each with its top three projects: the
+page names a family, and the projects inside it only when the family has several); beside them the share with no project and the shares spent in
 sessions whose peak context passed 200k and 300k. `lib/usage-retro.js` adds what the week produced (items finished,
 bug hunter bugs taken and fixed, usage per finished item against the earlier weeks), the level-of-work line and each
 proposed loss as a share of the week's units (hours stay hours) with its change. The model is given the group
