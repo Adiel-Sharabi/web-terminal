@@ -348,6 +348,47 @@ test.describe('prompts and launch (#340)', () => {
     expect(agents.handoffPolicy('codex')).toBeNull();
   });
 
+  // #685 - Opus was the main model of 17.5% of the routine classes' spend (usage report 2026-12-15), the
+  // hand-off successor among them: an AUTOMATIC successor starts on Sonnet when its command names no model.
+  test('#685 an automatic successor runs on the routine model; its own choice, a person, a resume and other agents are left alone', () => {
+    const c = H.handoffConfig(null);
+    expect(c.successorModel).toBe('sonnet');
+    const fresh = 'claude --dangerously-skip-permissions';
+    const auto = (cmd, over = {}) => H.successorCommand(cmd, { trigger: 'auto', cfg: c, ...over });
+    // The flag goes right after the program word (lib/model-flag.js), for both automatic triggers.
+    expect(auto(fresh)).toBe('claude --model sonnet --dangerously-skip-permissions');
+    expect(auto(fresh, { trigger: 'self' })).toBe('claude --model sonnet --dangerously-skip-permissions');
+    // Break each condition ALONE:
+    expect(auto('claude --model opus --dangerously-skip-permissions')).toBe('claude --model opus --dangerously-skip-permissions'); // the command's own model wins
+    expect(auto('claude --model=opus[1m]')).toBe('claude --model=opus[1m]');
+    for (const trigger of ['manual', 'forced', 'supervisor', undefined]) expect(auto(fresh, { trigger }), String(trigger)).toBe(fresh); // a person pressed it / a replacement
+    expect(auto(fresh, { resumed: true })).toBe(fresh);                                    // a resumed conversation keeps its model
+    expect(auto(fresh, { cfg: H.handoffConfig({ successorModel: '' }) })).toBe(fresh);      // the off switches
+    expect(auto(fresh, { cfg: H.handoffConfig({ successorModel: false }) })).toBe(fresh);
+    expect(auto('pwsh')).toBe('pwsh');                                                       // no claude call: never guessed at
+    expect(auto('codex --yolo')).toBe('codex --yolo');
+    expect(auto(null, { cfg: undefined })).toBeNull();
+    // An explicit model in the config wins over the default; a bad name falls back, never reaches a shell.
+    expect(auto(fresh, { cfg: H.handoffConfig({ successorModel: 'opus' }) })).toBe('claude --model opus --dangerously-skip-permissions');
+    expect(H.handoffConfig({ successorModel: 'opus[1m]' }).successorModel).toBe('opus[1m]');
+    for (const bad of ['--print', 'a b', 'x;rm', 5, {}]) expect(H.handoffConfig({ successorModel: bad }).successorModel, String(bad)).toBe('sonnet');
+    // The 500-character launch limit: a flag that would push the command past it is not added (never cut mid-flag).
+    const long = `claude --append-system-prompt "${'x'.repeat(460)}"`;
+    expect(long.length).toBeLessThanOrEqual(500);
+    expect(auto(long)).toBe(long);
+    // What the server runs is the fresh command, flag added after the old launch prompt is stripped.
+    const launches = (cmd) => agents.commandLaunches('claude', cmd);
+    const f = H.freshLaunchCommand('claude --resume 1234 --dangerously-skip-permissions "Read C:/temp/t.md."', launches, agents.handoffPolicy('claude'), agents.launchGrammar('claude'));
+    expect(auto(f)).toBe('claude --model sonnet --dangerously-skip-permissions');
+  });
+
+  test('#685 server.js starts the successor through successorCommand with the live config, never on a resume', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+    const at = src.indexOf('async function spawnSuccessor(');
+    const body = src.slice(at, src.indexOf('async function verifySuccessor'));
+    expect(body).toContain('resume || handoffLib.successorCommand(fresh, { trigger: run.trigger, cfg: handoffCfg() })');
+  });
+
   test('successor names count up instead of stacking', () => {
     expect(H.successorName('Fix login')).toBe('Fix login (2)');
     expect(H.successorName('Fix login (2)')).toBe('Fix login (3)');

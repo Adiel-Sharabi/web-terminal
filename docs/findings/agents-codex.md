@@ -902,3 +902,18 @@ Rule (`lib/handoff.js` beforeIdleCompaction, registry `contextBudget.idleCompact
 command or a Monitor, which a successor starts again from the brief. A child session, subagent,
 wake-up or cron job, a wait on the person, a menu and a cap still block, and a caller's own terms
 (#525 dispatcher) are not widened. The mid-turn class is #409's.
+
+## Ask at 2 h idle, not 1 h; routine sessions start on Sonnet (#685)
+
+Evidence (`scripts/usage-report.js --days 5`, Home, 2026-12-15): of 24 automatic wake-ups with a recorded cause, 19 were check-ins that asked an idle session; 47.5% of them changed nothing; 16 of 19 fired at 1-1.5 h idle. Opus was the main model of 17.5% (36.6M units) of the routine classes (child, headless, hand-off successor). Owner, 2026-12-15: "apply them".
+
+**Check-in:** every reported self or external wait is first asked at 120 min idle. `afterMin` 30 -> 90 (stale-self and children-parked at `staleSelfMin` 30 + 90), `withLiveWorkMin` 60 -> 120 (the #456 backstop and `live-unreported`), `externalMin` 60 -> 120. `handoff.staleSelfMin` stays 30: it is the hand-off's own stale mark (`isStaleSelf`), which the check-in only reads, so a longer check-in gap delays no hand-off. `apiErrorMin` (60) and `repeatMin` (60) are unchanged.
+- Consequence, by construction: the reading gate counts idle from the last Stop, which for an answered check-in is the answer's own. So the ladder's first step (60 min after the answer) is now due before the session has been idle 2 h, and the first repeat goes out at 120 min after the answer, together with the second step (ladder 120, 120, 240 instead of 60, 120, 240). The `repeatMin` constant was left as asked; moving the first repeat back to 1 h needs its own gate.
+- `bigIdleMin` (60) is now always true at a first ask (a session idle 2 h), so a big session's check-in the pre-check says to type becomes a hand-off when the hand-off rule offers one. Unchanged rule, new frequency.
+- Cost accepted: a wait that legitimately ends between 1 and 2 h is noticed an hour later; the log (`handoffs/check-in-log.jsonl`, `idleMin`) shows how many answers were "resumed" by idle band, to judge it after a week (change-log entry #685, part checkin-2h).
+
+**Model default for routine sessions our code starts** (the sweep, every `createSession` in `server.js`):
+- Supervisor dispatcher: already Sonnet since #525 (`DISPATCHER_MODEL`), nothing to change.
+- Hand-off successor: `lib/handoff.js successorCommand` adds `--model <handoff.successorModel>` (default `sonnet`; `""`/`false` off) to the fresh launch command of an AUTOMATIC hand-off (`AUTOMATIC_TRIGGERS`: the server's own and a session's own). A command that names a model keeps it; a resume (a dead agent's replacement, `run.dead`), a hand-off a person pressed (`manual`, `forced`) and a `supervisor` replacement are left alone; a command with no claude call, or one the flag would push past 500 characters, runs as it was. The usage ledger's `handoff` class is the figure to watch (change-log part routine-sonnet; `routine_opus`).
+- Left alone: Mission Control start (`/api/mc/start`, `lib/mc-start.js`: a person picks the project and the task, the model is theirs), `POST /api/sessions` (the caller owns the command; `model` is its parameter since #533), the import-and-resume route, the rig probes (they measure the default model on purpose). Every model call of our own (`lib/model-cli.js` callers: digest, analyst, check-in pre-check, weekly retro) already names a model.
+- Not measured: the effect on cost (a week of the ledger after the deploy) and on quality (a successor on Sonnet that stalls on a design-heavy brief); the off switch is the config key.
