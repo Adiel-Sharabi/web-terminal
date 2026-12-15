@@ -1,0 +1,263 @@
+{
+"_note": "#683: the events Dictation.kt sends for ONE headset-fed, segmented run, captured on an S25 (Android 17, Google speech service) from a synthetic recording of four sentences with 2 s pauses. Replayed by dictation_service_test.dart.",
+"events": [
+{
+"type": "ready"
+},
+{
+"type": "boundary"
+},
+{
+"type": "partial",
+"text": "the"
+},
+{
+"type": "partial",
+"text": "the"
+},
+{
+"type": "partial",
+"text": "the"
+},
+{
+"type": "partial",
+"text": "the first"
+},
+{
+"type": "partial",
+"text": "the first"
+},
+{
+"type": "partial",
+"text": "the first"
+},
+{
+"type": "partial",
+"text": "the first sentence"
+},
+{
+"type": "partial",
+"text": "the first sentence is"
+},
+{
+"type": "partial",
+"text": "the first sentence is"
+},
+{
+"type": "partial",
+"text": "the first sentence is about"
+},
+{
+"type": "partial",
+"text": "the first sentence is about"
+},
+{
+"type": "partial",
+"text": "the first sentence is about the"
+},
+{
+"type": "partial",
+"text": "the first sentence is about the weather"
+},
+{
+"type": "partial",
+"text": "the first sentence is about the weather today"
+},
+{
+"type": "final",
+"text": "the first sentence is about the weather today"
+},
+{
+"type": "boundary"
+},
+{
+"type": "partial",
+"text": " second"
+},
+{
+"type": "partial",
+"text": " second"
+},
+{
+"type": "partial",
+"text": " second"
+},
+{
+"type": "partial",
+"text": " second"
+},
+{
+"type": "partial",
+"text": " second please"
+},
+{
+"type": "partial",
+"text": " second please open"
+},
+{
+"type": "partial",
+"text": " second please open"
+},
+{
+"type": "partial",
+"text": " second please open"
+},
+{
+"type": "partial",
+"text": " second please open the"
+},
+{
+"type": "partial",
+"text": " second please open the"
+},
+{
+"type": "partial",
+"text": " second please open the"
+},
+{
+"type": "partial",
+"text": " second please open the pull"
+},
+{
+"type": "partial",
+"text": " second please open the pull request"
+},
+{
+"type": "partial",
+"text": " second please open the pull request"
+},
+{
+"type": "partial",
+"text": " second please open the pull request on"
+},
+{
+"type": "final",
+"text": " second please open the pull request on GitHub"
+},
+{
+"type": "boundary"
+},
+{
+"type": "partial",
+"text": " the"
+},
+{
+"type": "partial",
+"text": " the"
+},
+{
+"type": "partial",
+"text": " the"
+},
+{
+"type": "partial",
+"text": " the third"
+},
+{
+"type": "partial",
+"text": " the third"
+},
+{
+"type": "partial",
+"text": " the third"
+},
+{
+"type": "partial",
+"text": " the third sentence"
+},
+{
+"type": "partial",
+"text": " the third sentence"
+},
+{
+"type": "partial",
+"text": " the third sentence checks"
+},
+{
+"type": "partial",
+"text": " the third sentence checks the"
+},
+{
+"type": "partial",
+"text": " the third sentence checks the"
+},
+{
+"type": "partial",
+"text": " the third sentence checks the"
+},
+{
+"type": "partial",
+"text": " the third sentence checks the"
+},
+{
+"type": "partial",
+"text": " the third sentence checks the headset"
+},
+{
+"type": "final",
+"text": " the third sentence checks the headset microphone"
+},
+{
+"type": "boundary"
+},
+{
+"type": "partial",
+"text": " finally"
+},
+{
+"type": "partial",
+"text": " finally"
+},
+{
+"type": "partial",
+"text": " finally"
+},
+{
+"type": "partial",
+"text": " finally"
+},
+{
+"type": "partial",
+"text": " finally"
+},
+{
+"type": "partial",
+"text": " finally the"
+},
+{
+"type": "partial",
+"text": " finally the"
+},
+{
+"type": "partial",
+"text": " finally the fourth"
+},
+{
+"type": "partial",
+"text": " finally the fourth"
+},
+{
+"type": "partial",
+"text": " finally the fourth one"
+},
+{
+"type": "partial",
+"text": " finally the fourth one"
+},
+{
+"type": "partial",
+"text": " finally the fourth one ends"
+},
+{
+"type": "partial",
+"text": " finally the fourth one ends this"
+},
+{
+"type": "final",
+"text": " finally the fourth one ends this test"
+},
+{
+"type": "boundary"
+}
+]
+}

@@ -5,6 +5,8 @@
 // the phone hears anything: that is Android's SpeechRecognizer behind a channel,
 // and only a real device shows it (and only a person can judge Hebrew quality).
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -257,6 +259,25 @@ void main() {
       await send({'type': 'final', 'text': 'Three.', 'session': 1});
       await send({'type': 'boundary', 'session': 1});
       expect(field.text, 'One two. Three.');
+    });
+
+    // The same, replayed from a REAL run: the events Dictation.kt sends for one
+    // headset-fed, segmented run, captured on the S25 (four sentences, 2 s apart).
+    test('replay of a real segmented run from the S25 keeps all four sentences', () async {
+      final fx = jsonDecode(
+        File('test/fixtures/dictation_segmented_run_s25.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      await svc.start(field);
+      for (final e in (fx['events'] as List).cast<Map<String, dynamic>>()) {
+        await send({...e, 'session': 1});
+      }
+      expect(
+        field.text,
+        'the first sentence is about the weather today '
+        'second please open the pull request on GitHub '
+        'the third sentence checks the headset microphone '
+        'finally the fourth one ends this test',
+      );
     });
 
     test('the service-mic shape (one utterance per run) is unchanged', () async {
