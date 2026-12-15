@@ -52,6 +52,7 @@ import '../util/terminal_links.dart';
 import '../util/terminal_tail.dart';
 import '../widgets/attach_source_sheet.dart';
 import '../widgets/compose_bar.dart';
+import '../widgets/dictation_controls.dart';
 import '../widgets/conversation_view.dart';
 import '../widgets/disconnect_hairline.dart';
 import '../widgets/format_utils.dart';
@@ -2993,12 +2994,7 @@ class _SessionScreenState extends State<SessionScreen>
   void _toggleDictation() {
     final d = _dictation;
     if (d == null) return;
-    if (d.isListeningTo(_composeController)) {
-      d.stop();
-    } else {
-      _composeFocusNode.unfocus();
-      d.start(_composeController);
-    }
+    toggleDictation(d, _composeController, _composeFocusNode);
   }
 
   /// Puts the caret in the compose field — unless the mic is listening there.
@@ -3012,13 +3008,8 @@ class _SessionScreenState extends State<SessionScreen>
 
   /// Tapping the field means "I want to type": the keyboard opens as it always
   /// has, and dictation ends rather than writing into text being edited.
-  void _onComposeFocusForDictation() {
-    if (!_composeFocusNode.hasFocus) return;
-    final d = _dictation;
-    if (d == null) return;
-    d.cancelFor(_composeController);
-    if (d.errorFor(_composeController) != null) d.clearError();
-  }
+  void _onComposeFocusForDictation() =>
+      endDictationOnFocus(_dictation, _composeController, _composeFocusNode);
 
   void _sendCompose() {
     final conn = _connection;

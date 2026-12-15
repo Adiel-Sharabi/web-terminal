@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.127.0', [
+    'New session: the "What should it do?" box has the same mic as a session\'s message box. Tap it and say what the session should do - no keyboard - then Create. It switches English and Hebrew the same way, and stops when you press Create or close the sheet.',
+  ]),
   WhatsNewEntry('1.126.0', [
     'Dictation hears you through your Bluetooth headset: with earbuds or a headset connected, the mic button records from their microphone, so the phone can stay in your pocket. The line above the message box names the microphone in use, for example "Listening · English · AirPods".',
     'While the mic is open the headset switches to its call link, so music in it sounds like a phone call until you stop. With no headset, or if its link does not come up within a few seconds, the phone\'s own microphone is used as before, and the line says so.',
