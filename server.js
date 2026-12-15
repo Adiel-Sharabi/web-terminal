@@ -8,6 +8,8 @@ const { execFile, spawn } = require('child_process');
 const { performance } = require('perf_hooks');
 const workerClientLib = require('./lib/worker-client');
 const { mintDirectToken, verifyDirectToken } = require('./lib/cluster-token');
+const readTokensLib = require('./lib/read-tokens');
+const readRoutes = require('./lib/wt-read-routes');
 const { sanitizeReplay } = require('./lib/replay-sanitize');
 const { normalizeCwd } = require('./lib/cwd');
 const { createBackgroundScanner, notEnded: notEndedTasks, addChildWork, childVerdicts } = require('./lib/background-tasks');
@@ -1987,6 +1989,8 @@ function authenticateWs(ws, req, opts) {
 // they drive, so they honour the same variable — an override read by the server and
 // not by its smoke test would split one setting across the pair.
 const API_TOKENS_FILE = process.env.WT_API_TOKENS_FILE || path.join(__dirname, 'api-tokens.json');
+// #686 - read-only tokens live in a store of their own (lib/read-tokens.js says why); the auth gate below is its only reader.
+const readTokenStore = readTokensLib.createStore(process.env.WT_READ_TOKENS_FILE || path.join(__dirname, 'read-tokens.json'));
 
 let _apiTokensCache = null, _apiTokensTime = 0;
 function loadApiTokens() {
@@ -5872,6 +5876,18 @@ app.use((req, res, next) => {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.substring(7);
+    // #686 - a read-only token: its own store, GET only, the wt-mcp routes only (lib/wt-read-routes.js).
+    // It is never in api-tokens.json, so no other check in this file can accept it.
+    if (token.startsWith(readTokensLib.PREFIX)) {
+      const rt = readTokensLib.verify(readTokenStore.load(), token);
+      if (!rt) return res.status(401).json({ error: 'Unauthorized' });
+      if (!readRoutes.isReadAllowed(req.method, req.originalUrl)) {
+        console.warn(`[${new Date().toISOString()}] read-only token "${rt.label}" refused: ${req.method} ${req.path}`);
+        return res.status(403).json({ error: 'This token is read-only and may fetch the wt-mcp routes only' });
+      }
+      req._wtAuth = { mode: 'read', identity: `read:${rt.label}`, label: rt.label };
+      return next();
+    }
     if (verifyApiToken(token)) {
       const tok = loadApiTokens()[token];
       req._wtAuth = { mode: 'bearer', identity: `bearer:${token}`, label: (tok && tok.label) || 'bearer' };
