@@ -225,6 +225,66 @@ void main() {
       expect(svc.isListeningTo(field), isFalse);
       expect(svc.isListeningTo(other), isTrue);
     });
+
+    // #683 — which microphone is heard is what native REPORTS, per session.
+    test('the reported microphone is kept, and a later move replaces it', () async {
+      await svc.start(field);
+      expect(svc.mic, isNull, reason: 'nothing reported yet: nothing is claimed');
+      await send({'type': 'mic', 'kind': 'headset', 'name': 'AirPods', 'session': 1});
+      expect(svc.mic, const DictationMic('headset', 'AirPods'));
+      await send({'type': 'mic', 'kind': 'phone', 'name': null, 'session': 1});
+      expect(svc.mic, const DictationMic('phone', null));
+    });
+
+    test('a headset that did not connect in time is remembered beside the fallback', () async {
+      await svc.start(field);
+      await send({'type': 'mic', 'headsetMissed': true, 'session': 1});
+      expect(svc.headsetMissed, isTrue);
+      expect(svc.mic, isNull);
+      await send({'type': 'mic', 'kind': 'phone', 'name': null, 'session': 1});
+      expect(svc.headsetMissed, isTrue, reason: 'the phone-mic report does not erase why');
+      expect(svc.mic, const DictationMic('phone', null));
+    });
+
+    test('a mic report from an ended session is ignored; a new session starts blank', () async {
+      await svc.start(field);
+      await send({'type': 'mic', 'kind': 'headset', 'name': 'AirPods', 'session': 1});
+      await send({'type': 'mic', 'headsetMissed': true, 'session': 1});
+      await svc.start(field);
+      expect(svc.mic, isNull);
+      expect(svc.headsetMissed, isFalse);
+      await send({'type': 'mic', 'kind': 'headset', 'name': 'Old', 'session': 1});
+      expect(svc.mic, isNull);
+    });
+  });
+
+  group('dictationStatusText (#683)', () {
+    const en = DictationLanguage('en-US', 'EN', 'English');
+    String line({bool ready = true, DictationMic? mic, bool missed = false}) =>
+        dictationStatusText(ready: ready, language: en, mic: mic, headsetMissed: missed);
+
+    test('no report: the line claims no microphone (as before #683)', () {
+      expect(line(), 'Listening · English');
+      expect(line(ready: false), 'Starting the mic · English');
+    });
+    test('a headset is named by what Android calls it', () {
+      expect(line(mic: const DictationMic('headset', 'AirPods')), 'Listening · English · AirPods');
+      expect(line(mic: const DictationMic('headset', null)), 'Listening · English · headset mic');
+    });
+    test("the phone's own mic and another device", () {
+      expect(line(mic: const DictationMic('phone', 'SM-S938B')), 'Listening · English · phone mic');
+      expect(line(mic: const DictationMic('other', 'USB-C')), 'Listening · English · USB-C');
+      expect(line(mic: const DictationMic('other', null)), 'Listening · English · external mic');
+    });
+    test('a headset whose call link dropped says nothing is heard through it', () {
+      expect(line(mic: const DictationMic('nolink', 'AirPods')),
+          'Listening · English · AirPods link lost');
+    });
+    test('the fallback says why the headset is not used', () {
+      expect(line(missed: true, mic: const DictationMic('phone', null)),
+          'Listening · English · phone mic (headset did not connect)');
+      expect(line(missed: true), 'Listening · English · headset did not connect');
+    });
   });
 
   group('dictationErrorMessage', () {
@@ -317,6 +377,19 @@ void main() {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await t.pump();
       expect(find.text('Listening · Hebrew'), findsOneWidget);
+    });
+
+    testWidgets('#683: the status line names the reported microphone', (t) async {
+      final c = TextEditingController();
+      await t.pumpWidget(bar(c, d: svc, onDictate: () {}));
+      await t.runAsync(() async {
+        await svc.start(c);
+        events.add({'type': 'mic', 'kind': 'headset', 'name': 'AirPods', 'session': 1});
+        events.add({'type': 'ready', 'session': 1});
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await t.pump();
+      expect(find.text('Listening · English · AirPods'), findsOneWidget);
     });
 
     testWidgets('a failure is shown on the bar until dismissed', (t) async {

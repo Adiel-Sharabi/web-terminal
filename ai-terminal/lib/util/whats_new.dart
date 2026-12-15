@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.126.0', [
+    'Dictation hears you through your Bluetooth headset: with earbuds or a headset connected, the mic button records from their microphone, so the phone can stay in your pocket. The line above the message box names the microphone in use, for example "Listening · English · AirPods".',
+    'While the mic is open the headset switches to its call link, so music in it sounds like a phone call until you stop. With no headset, or if its link does not come up within a few seconds, the phone\'s own microphone is used as before, and the line says so.',
+  ]),
   WhatsNewEntry('1.125.1', [
     'Mission Control: a card you answered no longer comes back as "Not taken" when the app simply could not reach the server for a while. It says so only when a fresh read shows the session still asks, so you are not asked to answer twice.',
     'The "show the latest" button appears only when a card is new or answered elsewhere. The work in progress under the cards now updates by itself, so the button no longer shows up when nothing new is waiting for you.',

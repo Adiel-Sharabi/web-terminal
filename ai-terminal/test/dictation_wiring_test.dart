@@ -81,11 +81,56 @@ void main() {
       expect(kt, contains('SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail(error)'));
     });
 
+    // #683 — the headset's call link (music drops to call quality while it is up)
+    // must come down on EVERY way a dictation ends, and a run's pipe must end
+    // with its run. Proven on the phone; pinned here so an edit cannot quietly
+    // drop one of them.
+    test('#683: every end of a dictation releases the headset', () {
+      expect(body('fun start(lang: String, sessionId: Int)'), contains('releaseHeadset()'));
+      expect(body('fun stop()'), contains('releaseHeadset()'));
+      expect(body('fun cancel()'), contains('releaseHeadset()'));
+      expect(body('private fun fail(error: Int)'), contains('releaseHeadset()'));
+      expect(body('fun destroy()'), contains('cancel()'));
+      expect(body('private fun supersede()'), contains('headset?.detach()'));
+    });
+
     test('the retry bound resets whenever a session actually opens', () {
       final at = kt.indexOf('override fun onReadyForSpeech(params: Bundle?)');
       expect(at, greaterThanOrEqualTo(0));
       final ready = kt.substring(at, kt.indexOf('override fun onBeginningOfSpeech', at));
       expect(ready, contains('failures = 0'));
+    });
+  });
+
+  // #683 — HeadsetMic.kt: the order AOSP needs, and the release.
+  group('HeadsetMic.kt (#683)', () {
+    final kt = File(
+      'android/app/src/main/kotlin/net/hilashnet/ai_terminal/HeadsetMic.kt',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+
+    test('the call link is asked for only once this app is recording', () {
+      // AOSP honours setCommunicationDevice only while the asker records or
+      // plays (an idle asker is dropped after 6 s).
+      final rec = kt.indexOf('r.startRecording()');
+      final ask = kt.indexOf('am.setCommunicationDevice(out)');
+      expect(rec, greaterThan(0));
+      expect(ask, greaterThan(rec));
+    });
+
+    test('close clears the call link it set and stops the recording', () {
+      final at = kt.indexOf('fun close()');
+      final close = kt.substring(at, kt.indexOf('\n    }\n', at));
+      expect(close, contains('am.clearCommunicationDevice()'));
+      expect(close, contains('r.stop()'));
+      expect(close, contains('r.release()'));
+    });
+
+    test('the bar is told what the recording is ROUTED to, not what was asked', () {
+      expect(kt, contains('record?.routedDevice'));
+    });
+
+    test('the pipe never blocks the recording', () {
+      expect(kt, contains('OsConstants.O_NONBLOCK'));
     });
   });
 }

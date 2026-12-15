@@ -548,9 +548,12 @@ class ComposeBar extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  d.ready
-                      ? 'Listening · ${d.language.name}'
-                      : 'Starting the mic · ${d.language.name}',
+                  dictationStatusText(
+                    ready: d.ready,
+                    language: d.language,
+                    mic: d.mic,
+                    headsetMissed: d.headsetMissed,
+                  ),
                   style: small?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
