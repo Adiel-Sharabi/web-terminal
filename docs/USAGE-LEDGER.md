@@ -170,7 +170,10 @@ a `tool_use` id counts once) the candidate paths are the `cwd` of its line, the 
 (`file_path`, `notebook_path`, `path`, `filePath`; a relative one against that folder) and the absolute paths in a
 Bash/PowerShell `command` (`C:\x`, `C:/x`, Git Bash `/c/x`); a path counts when walking up from it (a file, a missing
 path and a plain folder all walk up) reaches a repository, once per repository per call. The most named wins; no
-repository named, or a tie, stays `(none)`. `lib/usage-project.js` owns it (`repoOf`, the one walk-up `projectKey`
+repository named, or a tie, stays `(none)`. A network path (`\\host\share`, `//host/share`) is never a candidate: the walk-up reads
+`.git` files with blocking calls, and a dead host would stall the collector's worker for about 20 s while a live one is sent
+the user's credentials; a path over 1024 characters and an MCP tool's `path` (the remote's, not a folder here) are not
+candidates either. `lib/usage-project.js` owns it (`repoOf`, the one walk-up `projectKey`
 shares; `namedProject`); the accumulator only tallies the paths as text (no file system) and a path never reaches a
 record, only the key.
 
