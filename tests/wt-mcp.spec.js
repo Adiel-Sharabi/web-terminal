@@ -91,6 +91,15 @@ test.describe('wt-mcp over stdio (stub server)', () => {
     expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait']);
   });
 
+  test('one version: serverInfo.version and the first line of wt_sessions both read WT_MCP_VERSION', async () => {
+    const T = require('../lib/wt-mcp-tools');
+    expect(T.WT_MCP_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    const info = (await mcp.ask('initialize', { protocolVersion: '2025-06-18' }).p).result.serverInfo;
+    expect(info.version).toBe(T.WT_MCP_VERSION);
+    const text = (await mcp.call('wt_sessions', {})).content[0].text;
+    expect(text.split('\n')[0]).toBe(`wt-mcp ${info.version}`);
+  });
+
   test('notifications get no answer; unknown methods and tools are protocol errors', async () => {
     mcp.write({ jsonrpc: '2.0', method: 'notifications/initialized' });
     expect((await mcp.ask('bogus', {}).p).error.code).toBe(-32601);

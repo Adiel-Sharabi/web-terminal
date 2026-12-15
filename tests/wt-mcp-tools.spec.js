@@ -162,7 +162,7 @@ test.describe('wt_sessions formatting', () => {
       row(ID_C, { spawn: { probe: true } }),
     ];
     const out = T.formatSessions({ sessions, servers: [{ name: 'MachineA', online: true, version: '1.2.3 (abc)' }] }, { frozen: true }, {}, null);
-    expect(out.split('\n')[0]).toBe('machines: MachineA(up 1.2.3) | usage freeze: FROZEN');
+    expect(out.split('\n').slice(0, 2)).toEqual([`wt-mcp ${T.WT_MCP_VERSION}`, 'machines: MachineA(up 1.2.3) | usage freeze: FROZEN']);
     const lines = out.split('\n').filter((l) => l.startsWith('MachineA '));
     expect(lines.map((l) => l.split(' ')[1])).toEqual([ID_B.slice(0, 8), ID_A.slice(0, 8)]);
     expect(() => T.formatSessions({ sessions }, null, { mine: true }, null)).toThrow(/WT_SESSION_ID/);

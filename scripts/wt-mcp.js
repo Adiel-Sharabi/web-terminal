@@ -16,11 +16,9 @@
 // a remote session is read through this server's own /cluster/<peer>/api proxy.
 
 const readline = require('readline');
-const path = require('path');
 const api = require('./wt-api');
 const T = require('../lib/wt-mcp-tools');
 
-const VERSION = (() => { try { return require(path.join(api.ROOT, 'package.json')).version || '0'; } catch { return '0'; } })();
 const POLL_MS = Math.max(10, Number(process.env.WT_MCP_POLL_MS) || T.POLL_MS_DEFAULT);
 const SELF = process.env.WT_SESSION_ID ? String(process.env.WT_SESSION_ID).toLowerCase() : null;
 const TOKEN_LABEL = 'client:wt-mcp';
@@ -173,7 +171,7 @@ async function onMessage(m) {
       return reply({
         protocolVersion: T.PROTOCOL_VERSIONS.includes(asked) ? asked : T.PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'web-terminal', version: VERSION },
+        serverInfo: { name: 'web-terminal', version: T.WT_MCP_VERSION },
         instructions: T.INSTRUCTIONS,
       });
     }
