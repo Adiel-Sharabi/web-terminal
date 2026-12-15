@@ -169,8 +169,8 @@ test.describe('a skip or a tell is a virtual check-in: answered, counted, held q
     expect(C.outcome(rec, r, T)).toBe('skipped');
     expect(C.periodOpen(rec, T - 1000)).toBe(true);
     expect(C.checkInField({ ...r, brief: { ...r.brief, checkIn: C.publicRecord(rec) } }, { now: T, supported: true }).state).toBe('skipped');
-    // An hour later (the clock is due), the world is as it was: held. Moved: asked.
-    const quiet = answeredBy('skip', r, 61);
+    // Two hours later (the ladder's clock is due and the 2 h idle gate is met, #685), the world is as it was: held. Moved: asked.
+    const quiet = answeredBy('skip', r, 121);
     expect(C.checkInBlock(quiet, { now: T, supported: true })).toBe('unchanged');
     const moved = { ...quiet, backgroundTasks: [{ id: 'w2', kind: 'command', description: 'watch CI again', startedAt: T }] };
     expect(C.checkInBlock({ ...moved, reason: sessionReason(moved) }, { now: T, supported: true })).toBeNull();
