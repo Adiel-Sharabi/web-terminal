@@ -108,6 +108,18 @@ test.describe('#675 the owner\'s page opens with where the week went', () => {
     expect(html).toContain('style.display=\'none\'');
   });
 
+  test('#679 a family and its parts reach the owner\'s page as text: a name like markup is escaped, and the parts read in plain words', () => {
+    const evil = '</script><img src=x onerror=alert(1)>';
+    const s = { ...summary, groups: [{ id: 'driven', label: 'sessions you drive', share: 100, sessions: 2, projects: [{ name: evil, share: 70, parts: [{ name: 'am8_core', share: 40 }, { name: evil, share: 30 }] }, { name: 'tool', share: 20 }], part: null }] };
+    const m = art.artifactModel({ retro: saved({ summary: s }), series: [] });
+    expect(m.went.groups[0]).toContain('of which am8_core 40 and ' + evil + ' 30)');
+    const html = art.renderArtifact(m);
+    expect(html).not.toContain('<img src=x');
+    expect(html.match(/<\/script>/g)).toHaveLength(2);   // the data element and the page's own script, never the name's
+    const json = /<script type="application\/json" id="data">([\s\S]*?)<\/script>/.exec(html)[1];
+    expect(JSON.parse(json).went.groups[0]).toContain(evil);
+  });
+
   test('an adjusted key figure is read against what the earlier weeks give at the week\'s level of work, and the section shows only with a summary', async ({ page }) => {
     const rows = [card('units', 5, 10, { trend: 'same', basis: 'rate', expected: 5 }), card('items_done', 5, 6)];
     const m = art.artifactModel({ retro: saved({ card: rows, summary }), series: [] });
