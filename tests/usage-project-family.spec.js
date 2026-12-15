@@ -14,6 +14,8 @@ const { createScoper } = require('../lib/usage-classify');
 const { createUsageStore } = require('../lib/usage-store');
 const { createUsageService } = require('../lib/usage-service');
 const { createAgentSessionMap } = require('../lib/usage-agent-sessions');
+const { buildReport, renderText } = require('../lib/usage-report');
+const retro = require('../lib/usage-retro');
 
 const WIN = process.platform === 'win32';
 const rmTmp = (d) => { try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* left for the OS */ } };
@@ -295,5 +297,184 @@ test.describe('#679 the collector re-reads what it recorded with no project, onc
     expect(without.store.records('inventory')).toEqual([]);
     // and the state remembers it asked: not again within the day
     expect(JSON.parse(fs.readFileSync(path.join(without.dir, 'state.json'), 'utf8')).fv).toBe(col.FAMILY_REV);
+  });
+});
+
+// --- the report: projects under their family ---------------------------------------------------
+const NOW = Date.parse('2026-03-12T12:00:00');
+const dayOf = (n) => require('../lib/usage-session').localDay(NOW - n * 864e5);
+const ses = (o) => ({ type: 'session', origin: 'Home', seq: 1, at: new Date(NOW).toISOString(), key: `${o.origin || 'Home'}|${o.sid}`, cls: 'interactive', project: 'alpha',
+  tok: { in: 0, out: 0, cr: 0, cw: 0, cw1h: 0 }, models: { 'opus-5-5': { calls: 10, units: o.units } }, sub: { n: 0, units: 0, byType: {} }, prompts: { human: 4, auto: 1 },
+  wakes: { n: 0, units: 0, auto: { n: 0, units: 0 } }, time: { activeMs: 36e5, idleMs: 0, waitYouMs: 0, waits: 0, waitsMin: [] }, compactions: 0, peakCtx: 0, byDay: { [dayOf(0)]: o.units }, ...o });
+const inv = (origin, projects, families) => ({ type: 'inventory', origin, seq: 1, at: new Date(NOW).toISOString(), key: `${origin}|inventory`, projects, ...(families ? { families } : {}) });
+const FAM = { am8_core: 'amadeus8', am8_web: 'amadeus8', am8_qa: 'amadeus8' };
+const fleet = (...extra) => [
+  inv('Office', ['am8_core', 'am8_web', 'am8_qa', 'tool'], FAM),
+  ses({ sid: 'a', project: 'am8_core', units: 10e6 }),
+  ses({ sid: 'b', project: 'am8_web', units: 4e6, origin: 'Office' }),
+  ses({ sid: 'c', project: 'am8_web', units: 2e6 }),
+  ses({ sid: 'd', project: 'tool', units: 3e6 }),
+  ses({ sid: 'e', project: 'someone-repo', units: 1e6 }),
+  ses({ sid: 'f', project: '(none)', units: 2e6 }),
+  ...extra,
+];
+
+test.describe('#679 the report names the family of each project', () => {
+  test('byFamily: the family\'s total, its sessions, all its projects; a lone project is its own family; (none) stays alone', () => {
+    const r = buildReport(fleet(), { now: NOW, days: 7, workSource: 'Office' });
+    expect(r.filter.familiesKnown).toBe(true);
+    expect(r.byFamily).toEqual([
+      { family: 'amadeus8', scope: 'work', unitsM: 16, sessions: 3, sharePct: 72.7, projects: [
+        { project: 'am8_core', scope: 'work', unitsM: 10, sessions: 1, sharePct: 45.5 }, { project: 'am8_web', scope: 'work', unitsM: 6, sessions: 2, sharePct: 27.3 }] },
+      { family: 'tool', scope: 'work', unitsM: 3, sessions: 1, sharePct: 13.6, projects: [{ project: 'tool', scope: 'work', unitsM: 3, sessions: 1, sharePct: 13.6 }] },
+      { family: '(none)', scope: 'private', unitsM: 2, sessions: 1, sharePct: 9.1, projects: [{ project: '(none)', scope: 'private', unitsM: 2, sessions: 1, sharePct: 9.1 }] },
+      { family: 'someone-repo', scope: 'private', unitsM: 1, sessions: 1, sharePct: 4.5, projects: [{ project: 'someone-repo', scope: 'private', unitsM: 1, sessions: 1, sharePct: 4.5 }] },
+    ]);
+    // one project per session: the families' sessions and units add up to the report's
+    expect(r.byFamily.reduce((n, f) => n + f.sessions, 0)).toBe(r.totals.sessions);
+    expect(r.byFamily.reduce((n, f) => n + f.unitsM, 0)).toBe(r.totals.unitsM);
+  });
+
+  test('byProject keeps every field it had and gains its family', () => {
+    const r = buildReport(fleet(), { now: NOW, days: 7, workSource: 'Office' });
+    expect(r.byProject.map((p) => [p.project, p.scope, p.unitsM, p.sessions, p.sharePct])).toEqual([
+      ['am8_core', 'work', 10, 1, 45.5], ['am8_web', 'work', 6, 2, 27.3], ['tool', 'work', 3, 1, 13.6], ['(none)', 'private', 2, 1, 9.1], ['someone-repo', 'private', 1, 1, 4.5]]);
+    expect(r.byProject.map((p) => p.family)).toEqual(['amadeus8', 'amadeus8', 'tool', '(none)', 'someone-repo']);
+    expect(Object.keys(r.byProject[0])).toEqual(['project', 'family', 'scope', 'unitsM', 'sessions', 'sharePct']);
+  });
+
+  test('both Azure DevOps URL forms are ONE family; a GitHub repository is its own', () => {
+    const root = mk('wt-679-fam-');
+    try {
+      repoAt(path.join(root, 'one'), 'https://dev.azure.com/Amadeus8/Amadeus8Core/_git/One_Core');
+      repoAt(path.join(root, 'two'), `${ADO}Two_Web`);
+      repoAt(path.join(root, 'three'), 'git@ssh.dev.azure.com:v3/Amadeus8/Amadeus8Core/Three_Qa');
+      repoAt(path.join(root, 'gh1'), 'https://github.com/someone/gh_one.git');
+      repoAt(path.join(root, 'gh2'), 'https://github.com/someone/gh_two.git');
+      const found = proj.inventoryOf([root]);
+      const records = [inv('Office', found.projects, found.families), ...found.projects.map((p, i) => ses({ sid: `s${i}`, project: p, units: 1e6 * (i + 1) }))];
+      const r = buildReport(records, { now: NOW, days: 7, workSource: 'Office' });
+      expect(r.byFamily.map((f) => [f.family, f.projects.map((p) => p.project).sort()])).toEqual(expect.arrayContaining([['amadeus8', ['one_core', 'three_qa', 'two_web']], ['gh_one', ['gh_one']], ['gh_two', ['gh_two']]]));
+      expect(r.byFamily).toHaveLength(3);                                        // the two GitHub repositories do not share "someone"
+    } finally { rmTmp(root); }
+  });
+
+  test('records and inventories from an older server (no family anywhere) still report: every project is its own family', () => {
+    const records = fleet().map((r) => { if (r.type !== 'inventory') return r; const { families: _f, ...old } = r; return old; });
+    const r = buildReport(records, { now: NOW, days: 7, workSource: 'Office' });
+    expect(r.filter.familiesKnown).toBe(false);
+    expect(r.byFamily.map((f) => f.family)).toEqual(['am8_core', 'am8_web', 'tool', '(none)', 'someone-repo']);
+    expect(r.byFamily.every((f) => f.projects.length === 1)).toBe(true);
+    expect(r.byProject.map((p) => p.family)).toEqual(r.byProject.map((p) => p.project));
+  });
+
+  test('a family whose projects are not all work is mixed; the scope still follows each project', () => {
+    const r = buildReport(fleet({ type: 'classify', project: 'am8_web', as: 'private' }), { now: NOW, days: 7, workSource: 'Office' });
+    const f = r.byFamily.find((x) => x.family === 'amadeus8');
+    expect(f.scope).toBe('mixed');
+    expect(f.projects.map((p) => [p.project, p.scope])).toEqual([['am8_core', 'work'], ['am8_web', 'private']]);
+    // asked for work only, the family holds the work project alone
+    const work = buildReport(fleet({ type: 'classify', project: 'am8_web', as: 'private' }), { now: NOW, days: 7, scope: 'work', workSource: 'Office' });
+    expect(work.byFamily.find((x) => x.family === 'amadeus8')).toMatchObject({ scope: 'work', projects: [{ project: 'am8_core' }] });
+  });
+
+  test('where: each group names its biggest families with their biggest projects; its projects stay as they were', () => {
+    const r = buildReport(fleet(), { now: NOW, days: 7, workSource: 'Office' });
+    const g = r.where.groups.find((x) => x.id === 'driven');
+    expect(g.projects.map((p) => p.project)).toEqual(['am8_core', 'am8_web', 'tool']);           // unchanged
+    expect(g.families).toEqual([
+      { family: 'amadeus8', sharePct: 72.7, projects: [{ project: 'am8_core', sharePct: 45.5 }, { project: 'am8_web', sharePct: 27.3 }] },
+      { family: 'tool', sharePct: 13.6, projects: [{ project: 'tool', sharePct: 13.6 }] },
+      { family: 'someone-repo', sharePct: 4.5, projects: [{ project: 'someone-repo', sharePct: 4.5 }] }]); // (none) is never a family row
+    expect(r.where.noProjectSharePct).toBe(9.1);
+  });
+});
+
+test.describe('#679 the text report', () => {
+  const topBlock = (text) => { const l = text.split('\n'); const i = l.indexOf('Top projects:'); return l.slice(i, l.findIndex((x, j) => j > i && !x.startsWith('  '))).join('\n'); };
+
+  test('a family of several projects is one row with its total, its projects indented under it; a family of one prints as today', () => {
+    const t = topBlock(renderText(buildReport(fleet(), { now: NOW, days: 7, workSource: 'Office' })));
+    expect(t.split('\n').map((x) => x.trim().split(/\s+/).join(' '))).toEqual([
+      'Top projects:', 'amadeus8 work 16 72.7 3', 'am8_core work 10 45.5 1', 'am8_web work 6 27.3 2', 'tool work 3 13.6 1', '(none) private 2 9.1 1', 'someone-repo private 1 4.5 1']);
+    const lines = t.split('\n');
+    expect(lines[2].startsWith('    am8_core')).toBe(true);        // under its family: two spaces further in
+    expect(lines[4].startsWith('  tool')).toBe(true);              // a lone project: where it always was
+    expect(lines[4].startsWith('   ')).toBe(false);
+  });
+
+  test('with no family known the text is exactly what it was before', () => {
+    const old = fleet().map((r) => { if (r.type !== 'inventory') return r; const { families: _f, ...o } = r; return o; });
+    const rep = buildReport(old, { now: NOW, days: 7, workSource: 'Office' });
+    const before = { ...rep, byProject: rep.byProject.map(({ family: _f, ...p }) => p) };
+    delete before.byFamily; delete before.filter.familiesKnown;
+    expect(renderText(rep)).toBe(renderText(before));
+    // and a report from a server that never had the fields prints the project table
+    const real = buildReport(fleet(), { now: NOW, days: 7, workSource: 'Office' });
+    const older = { ...real, byProject: real.byProject.map(({ family: _f, ...p }) => p) };
+    delete older.byFamily; delete older.filter.familiesKnown;
+    expect(topBlock(renderText(older))).toContain('am8_core');
+    expect(topBlock(renderText(older))).not.toContain('amadeus8');
+  });
+
+  test('a family with many projects prints the biggest eight and says how many more', () => {
+    const names = Array.from({ length: 11 }, (_, i) => `p${String(i).padStart(2, '0')}`);
+    const records = [inv('Office', names, Object.fromEntries(names.map((n) => [n, 'bigorg']))), ...names.map((n, i) => ses({ sid: n, project: n, units: (20 - i) * 1e6 }))];
+    const t = topBlock(renderText(buildReport(records, { now: NOW, days: 7, workSource: 'Office' })));
+    const lines = t.split('\n');
+    expect(lines[1].trim().startsWith('bigorg')).toBe(true);
+    expect(lines.filter((x) => /^ {4}p\d\d/.test(x))).toHaveLength(8);
+    expect(lines[lines.length - 1].trim()).toBe('... and 3 more');
+  });
+});
+
+// --- the weekly retrospective's plain summary --------------------------------------------------
+test.describe('#679 the retrospective names families', () => {
+  const shapeOf = (records) => retro.whereOf(buildReport(records, { now: NOW, days: 7, workSource: 'Office' }).where);
+  const textOf = (shape) => retro.summaryText({ ...shape, produced: {}, level: null, losses: [] });
+
+  test('a family is named with its biggest parts; a project with no family is named as before', () => {
+    const shape = shapeOf(fleet());
+    const g = shape.groups.find((x) => x.id === 'driven');
+    expect(g.projects).toEqual([
+      { name: 'amadeus8', share: 73, parts: [{ name: 'am8_core', share: 46 }, { name: 'am8_web', share: 27 }] },
+      { name: 'tool', share: 14 }, { name: 'someone-repo', share: 5 }]);
+    const t = textOf(shape).groups.find((x) => x.startsWith('Sessions you drive'));
+    expect(t).toContain('biggest projects, of every 100 units: amadeus8 73 (of which am8_core 46 and am8_web 27), tool 14, someone-repo 5');
+  });
+
+  test('a part that rounds to nothing is left out, a family with one such part keeps its name alone', () => {
+    const records = [inv('Office', ['a1', 'a2'], { a1: 'org', a2: 'org' }), ses({ sid: 'x', project: 'a1', units: 100e6 }), ses({ sid: 'y', project: 'a2', units: 0.1e6 })];
+    const g = shapeOf(records).groups.find((x) => x.id === 'driven');
+    expect(g.projects).toEqual([{ name: 'org', share: 100, parts: [{ name: 'a1', share: 100 }] }]);
+  });
+
+  test('with no family known, or a saved week from before, the sentence is what it was', () => {
+    const old = fleet().map((r) => { if (r.type !== 'inventory') return r; const { families: _f, ...o } = r; return o; });
+    const shape = shapeOf(old);
+    expect(shape.groups.find((x) => x.id === 'driven').projects.map((p) => p.name)).toEqual(['am8_core', 'am8_web', 'tool']);
+    expect(shape.groups.every((g) => g.projects.every((p) => !('parts' in p)))).toBe(true);
+    expect(textOf(shape).groups.join('\n')).not.toContain('of which');
+    // a report written by a server that sent no `families` at all
+    const rep = buildReport(fleet(), { now: NOW, days: 7, workSource: 'Office' }).where;
+    for (const g of rep.groups) delete g.families;
+    expect(retro.whereOf(rep).groups.find((x) => x.id === 'driven').projects.map((p) => p.name)).toEqual(['am8_core', 'am8_web', 'tool']);
+    // a saved summary with no parts renders exactly as it did
+    const saved = { groups: [{ id: 'driven', label: 'sessions you drive', share: 100, sessions: 2, projects: [{ name: 'am8_core', share: 60 }, { name: 'tool', share: 30 }], part: null }], noProject: 0, size: { over200: 0, over300: 0 }, produced: {}, level: null, losses: [] };
+    expect(retro.summaryText(saved).groups[0]).toBe('Sessions you drive: 100 of every 100 units, in 2 sessions; biggest projects, of every 100 units: am8_core 60, tool 30.');
+    // a damaged parts list is no parts, not a crash
+    saved.groups[0].projects[0].parts = 'x';
+    expect(retro.summaryText(saved).groups[0]).toContain('am8_core 60, tool 30.');
+  });
+
+  test('a family or a project named like markup is escaped on the page', () => {
+    const bad = '<script>alert(1)</script>';
+    const s = { groups: [{ id: 'driven', label: 'sessions you drive', share: 100, sessions: 1, projects: [{ name: bad, share: 50, parts: [{ name: '<img src=x onerror=1>', share: 20 }] }], part: null }], noProject: 0, size: { over200: 0, over300: 0 }, produced: {}, level: null, losses: [] };
+    const html = retro.renderHtml({ week: '2026-11-30', to: '2026-12-06', generatedAt: '2026-12-07T00:00:00Z', partial: false, card: [], losses: [], judgement: null, modelError: null, proposals: [], lastWeek: [], summary: s,
+      preview: { issues: null, waiting: null, limit: null, staleItems: { total: 0, unknown: 0, oldest: [] } }, sources: { machines: [], logsMissing: [], opsFrom: [], githubErrors: [] } });
+    expect(html).not.toContain('<script>alert');
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain('&lt;script&gt;');
+    expect(html).toContain('&lt;img src=x onerror=1&gt;');
   });
 });
