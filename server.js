@@ -8312,7 +8312,7 @@ app.post('/api/mc/later/cancel', express.json({ limit: '8kb' }), (req, res) => {
   try {
     const now = Date.now();
     const later = mcNeeds.pruneLater(mcState.later(), now);
-    const had = Boolean(later[inp.cardId]);
+    const had = Object.hasOwn(later, inp.cardId);
     delete later[inp.cardId];
     if (!mcState.setLater(later)) return res.status(500).json({ error: 'could not bring the card back' });
     res.json({ cardId: inp.cardId, cancelled: had, generatedAt: now });
