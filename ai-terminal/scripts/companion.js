@@ -29,7 +29,7 @@ const { spawn, spawnSync } = require('child_process');
 const PINS = {
   flutter: '3.44.4',
   jdkMajor: 17,
-  sdkPackages: ['platform-tools', 'platforms;android-36', 'build-tools;36.0.0', 'ndk;28.2.13676358'],
+  sdkPackages: ['platform-tools', 'platforms;android-36', 'build-tools;36.0.0', 'ndk;28.2.13676358', 'cmake;3.22.1'],
   buildTools: '36.0.0',
   compileSdk: 36,
   ndk: '28.2.13676358',
