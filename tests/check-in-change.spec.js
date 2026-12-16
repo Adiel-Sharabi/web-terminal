@@ -12,7 +12,7 @@ const MIN = 60 * 1000;
 
 /** A session that answered `external` to its check-in [ago] minutes ago and has been idle since: one item on a PR,
  *  one watcher running, one stopped child. Its record carries the baseline its answer left. */
-function answered({ on = 'external', n = 1, ago = 61 } = {}) {
+function answered({ on = 'external', n = 1, ago = 121 } = {}) {
   const ended = T - ago * MIN;
   const sent = ended - 2 * MIN;
   const r = {
@@ -21,7 +21,7 @@ function answered({ on = 'external', n = 1, ago = 61 } = {}) {
     backgroundTasks: [{ id: 'w1', kind: 'command', description: 'watch CI', startedAt: ended - 5 * MIN }],
     brief: { turnAt: sent + 1000, stoppedAt: ended, wait: { on, what: 'CI of PR 12', at: ended - 1000 },
       items: [{ ref: '#12', state: 'in-progress', stage: 'pr-open' }], handoff: null, checkInOff: false,
-      checkIn: C.publicRecord({ ...C.startRecord(sent, 61, 'external', n), deliveredAt: sent + 1000, endedAt: ended, answer: { on, what: 'CI of PR 12' } }) },
+      checkIn: C.publicRecord({ ...C.startRecord(sent, 121, 'external', n), deliveredAt: sent + 1000, endedAt: ended, answer: { on, what: 'CI of PR 12' } }) },
   };
   const row = { ...r, reason: sessionReason(r) };
   const children = [{ id: 'c1', live: false, endedAt: ended - 30 * MIN }];
@@ -105,7 +105,8 @@ test.describe('the change signature (#540)', () => {
       sig({ ...w0, target: { kind: 'pr', provider: 'github', repo: 'o/r', number: 13 } }))).toEqual(['w']);
     expect(C.changedParts(base, sig({ ...w0, checkBy: 90 }))).toEqual(['w', 'o']);
     // Overdue: the same wait, the same world, an hour later - only `o` moved, and the rule asks.
-    const timed = { ...w0, checkBy: 120 };
+    // The wait is reported 121 min before T (#685's default), so checkBy 180 falls due 59 min after T, as 120 did at 61.
+    const timed = { ...w0, checkBy: 180 };
     const b0 = sig(timed, T);
     expect(C.changedParts(b0, sig(timed, T + 30 * MIN))).toEqual([]);
     expect(C.changedParts(b0, sig(timed, T + 70 * MIN))).toEqual(['o']);
@@ -142,7 +143,7 @@ test.describe('the change signature (#540)', () => {
 
 test.describe('the repeat is the clock AND a change (#540)', () => {
   test('the clock alone never asks; a change before the clock does not either', () => {
-    const due = answered({ ago: 61 });
+    const due = answered({ ago: 121 });
     expect(ask(due)).toBe('unchanged');
     // Moved, but the ladder's clock is not due (59 min): 'asked', the old once-per-period answer.
     const early = answered({ ago: 59 });
@@ -150,6 +151,14 @@ test.describe('the repeat is the clock AND a change (#540)', () => {
     expect(ask(movedEarly)).toBe('asked');
     // Moved AND due: asked.
     expect(ask({ ...due, row: { ...due.row, backgroundTasks: [] } })).toBeNull();
+    // #685: the ladder's first step (60 min) is shadowed by the reading's 2 h idle gate: at 61 min the world has moved
+    // and the clock is due, yet it is not asked until 120 min of idleness (externalMin), a minute before: 'not-stale'.
+    const sixty = answered({ ago: 61 });
+    expect(ask({ ...sixty, row: { ...sixty.row, backgroundTasks: [] } })).toBe('not-stale');
+    const nearly = answered({ ago: 119 });
+    expect(ask({ ...nearly, row: { ...nearly.row, backgroundTasks: [] } })).toBe('not-stale');
+    const twoH = answered({ ago: 120 });
+    expect(ask({ ...twoH, row: { ...twoH.row, backgroundTasks: [] } })).toBeNull();
     // The ladder keeps its steps after a change: the second ask waits 2 h, the third 4 h.
     const second = answered({ n: 2, ago: 119 });
     expect(ask({ ...second, row: { ...second.row, backgroundTasks: [] } })).toBe('asked');
@@ -204,12 +213,12 @@ test.describe('the repeat is the clock AND a change (#540)', () => {
   });
 
   test('a new turn is the change: the period is over and the next check-in is the first of a new one', () => {
-    const s = answered({ ago: 61 });
+    const s = answered({ ago: 121 });
     // The session woke on its own 10 min ago and went idle again: a turn after the check-in's own.
     const woke = { ...s.row, brief: { ...s.row.brief, turnAt: T - 12 * MIN, stoppedAt: T - 10 * MIN } };
     expect(C.periodOpen(woke.brief.checkIn, woke.brief.turnAt)).toBe(false);
-    // Idle only 10 min: not yet a reading. At an hour of idleness it is asked, as n = 1.
-    const late = { ...woke, brief: { ...woke.brief, turnAt: T - 62 * MIN, stoppedAt: T - 61 * MIN } };
+    // Idle only 10 min: not yet a reading. At 2 h of idleness (#685) it is asked, as n = 1.
+    const late = { ...woke, brief: { ...woke.brief, turnAt: T - 122 * MIN, stoppedAt: T - 121 * MIN } };
     expect(C.checkInBlock(late, { now: T, supported: true, children: s.children })).toBeNull();
   });
 });
@@ -266,8 +275,9 @@ test.describe('the review of #540 (PR 542)', () => {
     const merged = { ...noBase, row: { ...noBase.row, brief: { ...noBase.row.brief, items: [{ ref: '#12', state: 'done', stage: 'merged' }] } }, tracker: 'gh#12|closed|true||org/repo#12:merged' };
     // The first look is 50 min after the answer: too late to trust a baseline, so none is recorded...
     expect(C.needsBaseline(rec, undefined, T)).toBe(false);
-    // ...and 10 min later the clock is due, no baseline means changed once, and it is asked - as the old ladder did.
-    const hourLater = T + 10 * MIN;
+    // ...and 70 min later (2 h since the answer: the clock is due and so is the 2 h idle gate, #685), no baseline means
+    // changed once, and it is asked - as the old ladder did.
+    const hourLater = T + 70 * MIN;
     expect(ask(noBase, { now: hourLater })).toBeNull();
     expect(ask(merged, { now: hourLater })).toBeNull();
     // Before the clock is due it is the old once-per-period answer.
@@ -278,7 +288,7 @@ test.describe('the review of #540 (PR 542)', () => {
   });
 
   test('a skip is not a check-in that was asked: it never uses the cap or doubles the wait; three skips, then a change, asks', () => {
-    const s = answered({ ago: 61 });
+    const s = answered({ ago: 121 });
     const o = { supported: true, children: s.children, tracker: s.tracker, ci: s.ci };
     // One real check-in (n = 1) was typed and answered; the world then moves and the pre-check says skip, three times.
     let rec = s.row.brief.checkIn;
