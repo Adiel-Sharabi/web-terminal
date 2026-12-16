@@ -5,6 +5,8 @@
 // the phone hears anything: that is Android's SpeechRecognizer behind a channel,
 // and only a real device shows it (and only a person can judge Hebrew quality).
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -225,6 +227,164 @@ void main() {
       expect(svc.isListeningTo(field), isFalse);
       expect(svc.isListeningTo(other), isTrue);
     });
+
+    // #683 (owner, 2026-12-15: "only the last sentence, everything before is
+    // deleted") — a headset-fed run holds MANY utterances. Each one's partials
+    // start over, so a partial that is replaced without a final must be kept when
+    // its utterance ends. Shape taken from the S25 log: start of speech, partials,
+    // end, five times in one run, and a blank result at stop.
+    test('several utterances in one run: every one is kept, none twice', () async {
+      await svc.start(field);
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'first', 'session': 1});
+      await send({'type': 'partial', 'text': 'first sentence', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'second', 'session': 1});
+      await send({'type': 'partial', 'text': 'second one', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'third', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'fourth here', 'session': 1});
+      await send({'type': 'boundary', 'session': 1}); // a blank result at the end
+      expect(field.text, 'first sentence second one third fourth here');
+    });
+
+    test('a segment final replaces its own partial: nothing is written twice', () async {
+      await svc.start(field);
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'one two', 'session': 1});
+      await send({'type': 'final', 'text': 'One two.', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'partial', 'text': 'three', 'session': 1});
+      await send({'type': 'final', 'text': 'Three.', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      expect(field.text, 'One two. Three.');
+    });
+
+    // The same, replayed from a REAL run: the events Dictation.kt sends for one
+    // headset-fed, segmented run, captured on the S25 (four sentences, 2 s apart).
+    test('replay of a real segmented run from the S25 keeps all four sentences', () async {
+      final fx = jsonDecode(
+        File('test/fixtures/dictation_segmented_run_s25.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      await svc.start(field);
+      for (final e in (fx['events'] as List).cast<Map<String, dynamic>>()) {
+        await send({...e, 'session': 1});
+      }
+      expect(
+        field.text,
+        'the first sentence is about the weather today '
+        'second please open the pull request on GitHub '
+        'the third sentence checks the headset microphone '
+        'finally the fourth one ends this test',
+      );
+    });
+
+    test('the service-mic shape (one utterance per run) is unchanged', () async {
+      await svc.start(field);
+      for (final w in ['alpha', 'beta']) {
+        await send({'type': 'ready', 'session': 1});
+        await send({'type': 'boundary', 'session': 1});
+        await send({'type': 'partial', 'text': w, 'session': 1});
+        await send({'type': 'final', 'text': '$w.', 'session': 1});
+      }
+      expect(field.text, 'alpha. beta.');
+    });
+
+    // #683 — which microphone is heard is what native REPORTS, per session.
+    test('the reported microphone is kept, and a later move replaces it', () async {
+      await svc.start(field);
+      expect(svc.mic, isNull, reason: 'nothing reported yet: nothing is claimed');
+      await send({'type': 'mic', 'kind': 'headset', 'name': 'AirPods', 'session': 1});
+      expect(svc.mic, const DictationMic('headset', 'AirPods'));
+      await send({'type': 'mic', 'kind': 'phone', 'name': null, 'session': 1});
+      expect(svc.mic, const DictationMic('phone', null));
+    });
+
+    test('a headset that did not connect in time is remembered beside the fallback', () async {
+      await svc.start(field);
+      await send({'type': 'mic', 'headsetMissed': true, 'session': 1});
+      expect(svc.headsetMissed, isTrue);
+      expect(svc.mic, isNull);
+      await send({'type': 'mic', 'kind': 'phone', 'name': null, 'session': 1});
+      expect(svc.headsetMissed, isTrue, reason: 'the phone-mic report does not erase why');
+      expect(svc.mic, const DictationMic('phone', null));
+    });
+
+    test('a headset that fails mid-dictation is no longer named, and the words stay', () async {
+      await svc.start(field);
+      await send({'type': 'mic', 'kind': 'headset', 'name': 'AirPods', 'session': 1});
+      await send({'type': 'partial', 'text': 'alpha', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'mic', 'headsetMissed': true, 'session': 1});
+      expect(svc.mic, isNull);
+      expect(svc.headsetMissed, isTrue);
+      await send({'type': 'partial', 'text': 'beta', 'session': 1});
+      expect(field.text, 'alpha beta');
+    });
+
+    // #291, #684 - the service owns this, so every field that dictates is covered.
+    test('leaving the app ends dictation, whichever field it runs into', () async {
+      // Over the engine's own channel: it is what walks the states in between
+      // (inactive, hidden, paused), as a phone does.
+      Future<void> app(String state) async {
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+          'flutter/lifecycle',
+          const StringCodec().encodeMessage('AppLifecycleState.$state'),
+          (_) {},
+        );
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      await app('resumed');
+      addTearDown(() => app('resumed'));
+      await svc.start(field);
+      await app('inactive');
+      expect(svc.isListeningTo(field), isTrue, reason: 'a permission prompt must not end it');
+      await app('paused');
+      expect(svc.isListeningTo(field), isFalse);
+      expect(calls.map((c) => c.method), contains('cancel'));
+    });
+
+    test('a mic report from an ended session is ignored; a new session starts blank', () async {
+      await svc.start(field);
+      await send({'type': 'mic', 'kind': 'headset', 'name': 'AirPods', 'session': 1});
+      await send({'type': 'mic', 'headsetMissed': true, 'session': 1});
+      await svc.start(field);
+      expect(svc.mic, isNull);
+      expect(svc.headsetMissed, isFalse);
+      await send({'type': 'mic', 'kind': 'headset', 'name': 'Old', 'session': 1});
+      expect(svc.mic, isNull);
+    });
+  });
+
+  group('dictationStatusText (#683)', () {
+    const en = DictationLanguage('en-US', 'EN', 'English');
+    String line({bool ready = true, DictationMic? mic, bool missed = false}) =>
+        dictationStatusText(ready: ready, language: en, mic: mic, headsetMissed: missed);
+
+    test('no report: the line claims no microphone (as before #683)', () {
+      expect(line(), 'Listening · English');
+      expect(line(ready: false), 'Starting the mic · English');
+    });
+    test('a headset is named by what Android calls it', () {
+      expect(line(mic: const DictationMic('headset', 'AirPods')), 'Listening · English · AirPods');
+      expect(line(mic: const DictationMic('headset', null)), 'Listening · English · headset mic');
+    });
+    test("the phone's own mic and another device", () {
+      expect(line(mic: const DictationMic('phone', 'SM-S938B')), 'Listening · English · phone mic');
+      expect(line(mic: const DictationMic('other', 'USB-C')), 'Listening · English · USB-C');
+      expect(line(mic: const DictationMic('other', null)), 'Listening · English · external mic');
+    });
+    test('a headset whose call link dropped says nothing is heard through it', () {
+      expect(line(mic: const DictationMic('nolink', 'AirPods')),
+          'Listening · English · AirPods link lost');
+    });
+    test('the fallback says why the headset is not used', () {
+      expect(line(missed: true, mic: const DictationMic('phone', null)),
+          'Listening · English · phone mic (headset not available)');
+      expect(line(missed: true), 'Listening · English · headset not available');
+    });
   });
 
   group('dictationErrorMessage', () {
@@ -317,6 +477,19 @@ void main() {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await t.pump();
       expect(find.text('Listening · Hebrew'), findsOneWidget);
+    });
+
+    testWidgets('#683: the status line names the reported microphone', (t) async {
+      final c = TextEditingController();
+      await t.pumpWidget(bar(c, d: svc, onDictate: () {}));
+      await t.runAsync(() async {
+        await svc.start(c);
+        events.add({'type': 'mic', 'kind': 'headset', 'name': 'AirPods', 'session': 1});
+        events.add({'type': 'ready', 'session': 1});
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await t.pump();
+      expect(find.text('Listening · English · AirPods'), findsOneWidget);
     });
 
     testWidgets('a failure is shown on the bar until dismissed', (t) async {

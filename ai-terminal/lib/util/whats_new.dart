@@ -16,6 +16,17 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.127.1', [
+    'Dictating in the New session sheet stops when you leave the app or lock the screen, as it already did in a session.',
+    'Dictation through a headset falls back to the phone\'s microphone, and says so, when the headset fails or your speech service does not accept its sound. With two headsets connected, it listens through the one you hear sound in.',
+  ]),
+  WhatsNewEntry('1.127.0', [
+    'New session: the "What should it do?" box has the same mic as a session\'s message box. Tap it and say what the session should do - no keyboard - then Create. It switches English and Hebrew the same way, and stops when you press Create or close the sheet.',
+  ]),
+  WhatsNewEntry('1.126.0', [
+    'Dictation hears you through your Bluetooth headset: with earbuds or a headset connected, the mic button records from their microphone, so the phone can stay in your pocket. The line above the message box names the microphone in use, for example "Listening · English · AirPods".',
+    'While the mic is open the headset switches to its call link, so music in it sounds like a phone call until you stop. With no headset, or if its link does not come up within a few seconds, the phone\'s own microphone is used as before, and the line says so.',
+  ]),
   WhatsNewEntry('1.125.1', [
     'Mission Control: a card you answered no longer comes back as "Not taken" when the app simply could not reach the server for a while. It says so only when a fresh read shows the session still asks, so you are not asked to answer twice.',
     'The "show the latest" button appears only when a card is new or answered elsewhere. The work in progress under the cards now updates by itself, so the button no longer shows up when nothing new is waiting for you.',

@@ -3,9 +3,10 @@
 /// The keyboard's own mic already dictates, but only from inside a keyboard
 /// that takes ~330 dp of the screen. This reaches the SAME recognizer (Android's
 /// `SpeechRecognizer`, i.e. the device's speech service) through a hand-rolled
-/// channel pair implemented in `Dictation.kt`, so recognition quality and where
-/// the audio goes are unchanged - only the button moves. #70 dropped building our
-/// own speech-to-text; this builds none.
+/// channel pair implemented in `Dictation.kt`, so recognition quality is unchanged
+/// - only the button moves. #70 dropped building our own speech-to-text; this
+/// builds none. With a Bluetooth headset connected the app records from the
+/// headset's microphone and feeds that recognizer (#683, `HeadsetMic.kt`).
 ///
 /// Native code only reports what it heard (`partial` / `final` / `state` /
 /// `error` events). Everything about what to DO with it - where the words land
@@ -107,6 +108,52 @@ class DictationMerge {
   static bool _startsWithSpace(String s) => RegExp(r'^\s').hasMatch(s);
 }
 
+/// The microphone a dictation is heard through, as Android REPORTS it (#683):
+/// native reads it off the recording itself, never off what it asked for.
+/// [kind] is `headset`, `phone`, `other`, or `nolink` (routed to a headset whose
+/// call link is down, so nothing is heard); [name] is Android's name for the
+/// device, if any.
+@immutable
+class DictationMic {
+  const DictationMic(this.kind, this.name);
+  final String kind;
+  final String? name;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DictationMic && other.kind == kind && other.name == name;
+  @override
+  int get hashCode => Object.hash(kind, name);
+  @override
+  String toString() => 'DictationMic($kind, $name)';
+}
+
+/// The line above the field while dictating: whether the mic is open yet, the
+/// language, and which microphone Android reports. No report, no claim.
+/// [headsetMissed]: a headset was connected but could not be used (its call link
+/// did not come up in time, or recording from it failed), so the phone's microphone is used instead (#683).
+String dictationStatusText({
+  required bool ready,
+  required DictationLanguage language,
+  DictationMic? mic,
+  bool headsetMissed = false,
+}) {
+  final parts = [ready ? 'Listening' : 'Starting the mic', language.name];
+  final String? device = switch (mic?.kind) {
+    null => null,
+    'headset' => mic!.name ?? 'headset mic',
+    'phone' => 'phone mic',
+    'nolink' => '${mic!.name ?? 'headset'} link lost',
+    _ => mic!.name ?? 'external mic',
+  };
+  if (device != null) {
+    parts.add(headsetMissed ? '$device (headset not available)' : device);
+  } else if (headsetMissed) {
+    parts.add('headset not available');
+  }
+  return parts.join(' · ');
+}
+
 /// What a native error code means to the person holding the phone.
 String dictationErrorMessage(String code, DictationLanguage lang) {
   switch (code) {
@@ -164,6 +211,7 @@ class DictationService extends ChangeNotifier {
   final MethodChannel _channel;
   final Stream<dynamic> Function() _events;
   StreamSubscription<dynamic>? _sub;
+  AppLifecycleListener? _lifecycle;
 
   TextEditingController? _target;
   DictationMerge? _merge;
@@ -181,6 +229,14 @@ class DictationService extends ChangeNotifier {
   /// says it is starting: words spoken before this are not heard.
   bool _ready = false;
   bool get ready => _ready;
+
+  /// The microphone native reports this session is heard through (#683).
+  DictationMic? _mic;
+  DictationMic? get mic => _mic;
+
+  /// A headset was connected but could not be used (#683).
+  bool _headsetMissed = false;
+  bool get headsetMissed => _headsetMissed;
 
   DictationLanguage _language = kDictationLanguages.first;
   bool _languageLoaded = false;
@@ -224,6 +280,9 @@ class DictationService extends ChangeNotifier {
     if (_target != null) await cancel();
     await _loadLanguage();
     _sub ??= _events().listen(_onEvent);
+    // #291 - the mic must not stay open behind another app. Owned here, not by the
+    // screens: every field that dictates is covered, whatever is mounted (#684).
+    _lifecycle ??= AppLifecycleListener(onPause: cancel, onDetach: cancel);
     _error = null;
     _errorTarget = null;
     final sel = controller.selection;
@@ -235,6 +294,8 @@ class DictationService extends ChangeNotifier {
     _merge = DictationMerge(controller.text, from, to);
     _written = controller.text;
     _ready = false;
+    _mic = null;
+    _headsetMissed = false;
     notifyListeners();
     try {
       await _channel.invokeMethod<bool>('start', {
@@ -331,6 +392,21 @@ class DictationService extends ChangeNotifier {
         final next = merge.render();
         _written = next.text;
         target.value = next;
+      case 'boundary':
+        // #683 - an utterance began or ended without a final: words already on
+        // screen are never dropped, so the one being heard is kept as it is.
+        // Its text is already in the field; this only stops the next partial
+        // from replacing it.
+        _merge?.commitPartial();
+      case 'mic':
+        if (raw['headsetMissed'] == true) {
+          // Also sent when a headset that WAS used fails: it is not heard any more.
+          _headsetMissed = true;
+          _mic = null;
+        }
+        final kind = raw['kind'];
+        if (kind is String) _mic = DictationMic(kind, raw['name'] as String?);
+        notifyListeners();
       case 'ready':
         if (!_ready) {
           _ready = true;

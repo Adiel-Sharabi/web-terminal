@@ -2,6 +2,7 @@
 // filter, mirroring the web's showFolders: case-insensitive substring match,
 // empty query shows everything) and the server dropdown's visibility (owner:
 // "there is no server selection" — it must show even with a single server).
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/models.dart';
+import 'package:ai_terminal/services/dictation_service.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:ai_terminal/util/launch_command.dart';
 import 'package:ai_terminal/util/session_draft.dart';
@@ -512,6 +514,125 @@ void main() {
       expect(body['firstPrompt'], long.trim());
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(sessionDraftKey('old-1')), long.trim());
+    });
+  });
+
+  // #684 - the description dictates with the compose bar's mic: the same service and widgets.
+  group('dictating the description', () {
+    const server = ServerConfig(name: 'Dict', baseUrl: 'http://x', bearerToken: 't');
+    const channel = MethodChannel('wt/dictation-sheet-test');
+    late List<String> calls;
+    late StreamController<dynamic> events;
+    Map<String, dynamic>? body;
+
+    setUp(() {
+      calls = [];
+      body = null;
+      events = StreamController<dynamic>.broadcast();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return true;
+      });
+    });
+    tearDown(() => events.close());
+
+    Future<void> open(WidgetTester tester, DictationService? d) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showNewSessionSheet(
+                  context,
+                  servers: const [server],
+                  initialServer: server,
+                  onCreated: (_) {},
+                  recordCreated: (_) {},
+                  dictation: d,
+                  clientBuilder: (server) => ApiClient(
+                    server,
+                    httpClient: MockClient((req) async {
+                      if (req.method == 'POST' && req.url.path == '/api/sessions') {
+                        body = jsonDecode(req.body) as Map<String, dynamic>;
+                        return http.Response('{"id":"d-1","name":"x","agent":"claude"}', 200);
+                      }
+                      return http.Response('{}', 200);
+                    }),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> hear(WidgetTester tester, String type, String text) async {
+      await tester.runAsync(() async {
+        events.add({'type': type, 'text': text, 'session': 1});
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pump();
+    }
+
+    testWidgets('no dictation service (desktop): no mic', (tester) async {
+      await open(tester, null);
+      expect(find.byKey(const ValueKey('new-session-mic')), findsNothing);
+    });
+
+    testWidgets('the mic dictates into the description, and the command follows the words', (tester) async {
+      final d = DictationService.forTest(channel, events.stream);
+      await open(tester, d);
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('new-session-mic')));
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pump();
+      expect(calls, contains('start'));
+      expect(find.byKey(const ValueKey('new-session-dictation-status')), findsOneWidget);
+      await hear(tester, 'final', 'fix the login bug');
+      final field = tester.widget<TextField>(find.byKey(const ValueKey('new-session-description')));
+      expect(field.controller!.text, 'fix the login bug');
+      // Dictation writes the field in code (no onChanged): the command line must still follow it.
+      expect(find.byKey(const ValueKey('new-session-will-run')), findsOneWidget);
+    });
+
+    testWidgets('Create ends dictation first and sends the dictated words', (tester) async {
+      final d = DictationService.forTest(channel, events.stream);
+      await open(tester, d);
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('new-session-mic')));
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await hear(tester, 'final', 'fix the login bug');
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Create'));
+      await tester.runAsync(() async {
+        await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pumpAndSettle();
+      expect(calls, contains('cancel'));
+      expect(body?['autoCommand'], claudeCommandFor('fix the login bug').command);
+    });
+
+    testWidgets('closing the sheet ends dictation', (tester) async {
+      final d = DictationService.forTest(channel, events.stream);
+      await open(tester, d);
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('new-session-mic')));
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pump();
+      await tester.ensureVisible(find.widgetWithText(OutlinedButton, 'Cancel'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      expect(calls, contains('cancel'));
+      expect(d.isListeningTo(TextEditingController()), isFalse);
     });
   });
 

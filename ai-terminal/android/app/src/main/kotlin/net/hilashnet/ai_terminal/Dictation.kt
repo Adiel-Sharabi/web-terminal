@@ -4,6 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -17,8 +20,9 @@ import io.flutter.plugin.common.EventChannel
 // The keyboard's own mic already dictates, but only from inside a keyboard that
 // takes ~330 dp of the screen. This is the same recognizer the keyboard mic
 // reaches (Android's SpeechRecognizer, i.e. the device's speech service), so
-// recognition quality and where the audio goes are unchanged from today - only
-// the button moves. #70 dropped building our OWN speech-to-text; this builds none.
+// recognition quality is unchanged - only the button moves. #70 dropped building
+// our OWN speech-to-text; this builds none. #683: with a Bluetooth headset
+// connected, the audio comes from its microphone (HeadsetMic.kt).
 //
 // Kotlin under android/ only, for the same reason as read-aloud (MainActivity.kt):
 // a Flutter plugin would reach the Windows desktop build, which this cannot.
@@ -56,6 +60,20 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
     /** Consecutive restarts that produced nothing; bounds a recognizer that keeps failing. */
     private var failures = 0
 
+    /**
+     * #683 - the headset microphone, on API 33+ (feeding the recognizer our own
+     * audio needs RecognizerIntent.EXTRA_AUDIO_SOURCE). [fed] = this session's runs
+     * read from it; false = the speech service records with its own mic, as before.
+     */
+    private val headset: HeadsetMic? =
+        if (Build.VERSION.SDK_INT >= 33) {
+            HeadsetMic(activity, { onHeadsetMoved(it) }, { onHeadsetLost() })
+        } else null
+    private var fed = false
+
+    /** The headset's call link is coming up; listening starts when it settles. */
+    private var opening = false
+
     /** Punctuation/capitalisation request (API 33+). Dropped for one start if the service rejects it. */
     private var formatting = FORMATTING_SUPPORTED
     private var heardSomething = false
@@ -74,6 +92,7 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
         // voice-input service was changed, until the app was force-stopped.
         recognizer?.destroy()
         recognizer = null
+        releaseHeadset()
         session = sessionId
         language = lang
         if (!available()) {
@@ -92,7 +111,58 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
         heardSomething = false
         // One offline attempt must not cost punctuation for the rest of the day.
         formatting = FORMATTING_SUPPORTED
+        // #683 - a connected headset with a microphone is the input. Listening
+        // starts once its call link is up, or without it (the phone's mic, as
+        // before) if that does not happen in time.
+        val mic = headset
+        if (mic != null && mic.open { onHeadsetOpened(it) }) {
+            opening = true
+            return
+        }
         listen()
+    }
+
+    private fun onHeadsetOpened(report: MicReport?) {
+        opening = false
+        if (!active) return
+        if (report != null) {
+            fed = true
+            emitMic(report)
+        } else {
+            emit(mapOf("type" to "mic", "headsetMissed" to true))
+        }
+        listen()
+    }
+
+    private fun onHeadsetMoved(report: MicReport) {
+        if (active && fed) emitMic(report)
+    }
+
+    private fun onHeadsetLost() {
+        if (active && fed) useServiceMic()
+    }
+
+    /**
+     * The headset cannot be used for this dictation after all: go on with the
+     * speech service's own mic, keeping the words already shown. Cannot repeat -
+     * [fed] is false from here to the end of the session.
+     */
+    private fun useServiceMic() {
+        DictationLog.i("headset: given up, going on with the service mic")
+        supersede()
+        releaseHeadset()
+        failures = 0
+        formatting = FORMATTING_SUPPORTED
+        emit(mapOf("type" to "boundary"))
+        emit(mapOf("type" to "mic", "headsetMissed" to true))
+        relisten(recreate = true)
+    }
+
+    /** Stop recording from the headset and release its call link. */
+    private fun releaseHeadset() {
+        fed = false
+        opening = false
+        headset?.close()
     }
 
     /**
@@ -102,7 +172,9 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
      */
     fun setLanguage(lang: String) {
         language = lang
-        if (active) {
+        // While the headset link comes up nothing runs yet: the first run will
+        // start in the new language.
+        if (active && !opening) {
             supersede()
             relisten()
         }
@@ -122,6 +194,14 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
         active = false
         handler.removeCallbacksAndMessages(null)
         recognizer?.stopListening()
+        // The fed run reads end-of-stream and finishes with what it heard; the
+        // headset's call link goes down now, not after the final words arrive.
+        releaseHeadset()
+        if (recognizer == null) {
+            // Stopped while the headset link was still coming up: nothing ran.
+            emitState(false)
+            return
+        }
         // A recognizer that never answers must not leave the button stuck on.
         handler.postDelayed({ emitState(false) }, 1500)
     }
@@ -134,6 +214,7 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
         active = false
         awaitingPermission = false
         supersede()
+        releaseHeadset()
     }
 
     fun destroy() {
@@ -156,6 +237,7 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
         handler.removeCallbacksAndMessages(null)
         run += 1
         recognizer?.cancel()
+        headset?.detach()
     }
 
     private fun listen() {
@@ -173,6 +255,21 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
                 putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
             }
         }
+        // #683 - a fed run reads the headset recording instead of opening a mic.
+        // No pipe (it failed) means this run uses the service's own mic.
+        val source = if (fed && Build.VERSION.SDK_INT >= 33) headset?.attach() else null
+        if (source != null && Build.VERSION.SDK_INT >= 33) {
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, source)
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, HeadsetMic.SAMPLE_RATE)
+            // A fed run does not end at a pause, it ends at end-of-stream: one run
+            // holds many utterances. Segmented, each arrives as onSegmentResults
+            // (measured on the S25: unsegmented, five utterances came back as ONE
+            // empty result at stop, and only the last partial was on screen).
+            intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
+        }
+        DictationLog.i("run $run: ${if (source != null) "fed from the headset" else "service mic"}, $language")
         r.startListening(intent)
     }
 
@@ -201,9 +298,14 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
             // alone let silent pauses accumulate disconnect retries until a long,
             // healthy dictation died with "disconnected" (#304 review).
             failures = 0
+            reportRecordings()
             emit(mapOf("type" to "ready"))
         }
-        override fun onBeginningOfSpeech() {}
+        override fun onBeginningOfSpeech() {
+            // #683 - a new utterance: Dart keeps the words of the one before, even
+            // when it ended without a final (its next partials start over).
+            if (current) emit(mapOf("type" to "boundary"))
+        }
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
@@ -221,17 +323,49 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
 
         override fun onResults(results: Bundle?) {
             if (!current) return
+            headset?.detach()
             val text = firstResult(results)
+            DictationLog.i("run $id: result, ${text?.length ?: 0} chars")
             if (!text.isNullOrBlank()) {
                 heardSomething = true
                 failures = 0
                 emit(mapOf("type" to "final", "text" to text))
+            } else {
+                // Ended with no words of its own: what was shown stays (#683).
+                emit(mapOf("type" to "boundary"))
             }
+            if (active) relisten() else emitState(false)
+        }
+
+        // #683 - a segmented (headset-fed) run: one final per utterance.
+        override fun onSegmentResults(segmentResults: Bundle) {
+            if (!current) return
+            val text = firstResult(segmentResults)
+            DictationLog.i("run $id: segment, ${text?.length ?: 0} chars")
+            if (!text.isNullOrBlank()) {
+                heardSomething = true
+                failures = 0
+                emit(mapOf("type" to "final", "text" to text))
+            } else {
+                emit(mapOf("type" to "boundary"))
+            }
+        }
+
+        // The segmented run is over (end-of-stream, or the service's own limit).
+        override fun onEndOfSegmentedSession() {
+            if (!current) return
+            headset?.detach()
+            DictationLog.i("run $id: segmented session ended")
+            emit(mapOf("type" to "boundary"))
             if (active) relisten() else emitState(false)
         }
 
         override fun onError(error: Int) {
             if (!current) return
+            headset?.detach()
+            DictationLog.i("run $id: error $error")
+            // Whatever ends this run, the words already shown stay (#683).
+            emit(mapOf("type" to "boundary"))
             if (!active) {
                 // stop() flushed and the service had nothing more to say.
                 emitState(false)
@@ -281,9 +415,41 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
     }
 
     private fun fail(error: Int) {
+        // A speech service that cannot take the app's audio fails before any word.
+        // Its own mic worked before #683, so that is tried before giving up.
+        if (fed && !heardSomething) {
+            useServiceMic()
+            return
+        }
         active = false
         supersede()
+        releaseHeadset()
         emitError(error.toString())
+    }
+
+    /**
+     * #683 - which microphone the recognition is heard through, as Android REPORTS
+     * it (getActiveRecordingConfigurations), never as asked. A fed session's report
+     * is the headset recording's own (HeadsetMic); this one names the device the
+     * speech service records from. Every active recording is logged for the proof.
+     */
+    private fun reportRecordings() {
+        val am = activity.getSystemService(AudioManager::class.java) ?: return
+        val configs = am.activeRecordingConfigurations
+        DictationLog.i("ready: ${configs.size} recording(s) " + configs.joinToString {
+            "src ${it.clientAudioSource} dev ${it.audioDevice?.type}/${it.audioDevice?.productName}" +
+                if (Build.VERSION.SDK_INT >= 29 && it.isClientSilenced) " silenced" else ""
+        })
+        if (fed) return
+        val c = configs.firstOrNull { it.clientAudioSource == MediaRecorder.AudioSource.VOICE_RECOGNITION }
+            ?: configs.singleOrNull()
+            ?: return
+        val dev = c.audioDevice ?: return
+        emitMic(MicReport.of(dev))
+    }
+
+    private fun emitMic(report: MicReport) {
+        emit(mapOf("type" to "mic", "kind" to report.kind, "name" to report.name))
     }
 
     private fun firstResult(b: Bundle?): String? =

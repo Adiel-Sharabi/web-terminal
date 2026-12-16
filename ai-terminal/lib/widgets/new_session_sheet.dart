@@ -12,12 +12,14 @@ import 'package:flutter/services.dart';
 import '../api/agent_catalog.dart';
 import '../api/api_client.dart';
 import '../api/models.dart';
+import '../services/dictation_service.dart';
 import '../services/pin_started_settings.dart';
 import '../services/session_repository.dart';
 import '../theme/app_theme.dart';
 import '../util/launch_command.dart';
 import '../util/session_draft.dart';
 import 'app_bottom_sheet.dart';
+import 'dictation_controls.dart';
 import 'format_utils.dart' show kWarnAmber;
 
 /// #603 - a mission a new session can be part of: the main session's id and the name the home shows.
@@ -50,6 +52,8 @@ Future<void> showNewSessionSheet(
   ApiClient Function(ServerConfig server)? clientBuilder,
   void Function(Session created)? recordCreated,
   List<NewSessionMission> missions = const [],
+  // #684 - the description's mic. Null: the platform's own (Android), none elsewhere. Injectable for tests.
+  DictationService? dictation,
 }) {
   return showAppBottomSheet<void>(
     context: context,
@@ -62,6 +66,7 @@ Future<void> showNewSessionSheet(
       clientBuilder: clientBuilder ?? ApiClient.new,
       recordCreated: recordCreated ?? SessionRepository.instance.noteCreated,
       missions: missions,
+      dictation: dictation ?? (DictationService.supported ? DictationService.instance : null),
     ),
   );
 }
@@ -175,7 +180,11 @@ class _NewSessionSheet extends StatefulWidget {
     required this.clientBuilder,
     required this.recordCreated,
     this.missions = const [],
+    this.dictation,
   });
+
+  /// The description's mic (#684); null hides it (desktop).
+  final DictationService? dictation;
 
   final List<NewSessionMission> missions;
   final List<ServerConfig> servers;
@@ -194,6 +203,7 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
   final _cwd = TextEditingController();
   final _command = TextEditingController();
   final _description = TextEditingController();
+  final _descriptionFocus = FocusNode();
   final _cwdFocus = FocusNode();
 
   // #603 - the mission this session is part of (its main session's id); null: its own.
@@ -252,11 +262,27 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
     _cwdFocus.addListener(() {
       if (mounted) setState(() => _showSuggestions = _cwdFocus.hasFocus);
     });
+    // #684 - dictation writes the description in code, which fires no onChanged: the
+    // command line and the Command field's lock must still follow the words.
+    _description.addListener(_onDescriptionChanged);
+    _descriptionFocus.addListener(
+      () => endDictationOnFocus(widget.dictation, _description, _descriptionFocus),
+    );
     _loadForServer(_server);
+  }
+
+  String _lastDescription = '';
+  void _onDescriptionChanged() {
+    if (_description.text == _lastDescription || !mounted) return;
+    _lastDescription = _description.text;
+    setState(() {});
   }
 
   @override
   void dispose() {
+    // #684 - the sheet is going: nothing more may be written into its field.
+    widget.dictation?.cancelFor(_description);
+    _descriptionFocus.dispose();
     _name.dispose();
     _cwd.dispose();
     _command.dispose();
@@ -420,6 +446,8 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
 
   Future<void> _submit() async {
     if (_creating) return;
+    // #684 - what is in the box is what starts the session: a word still being heard must not land after.
+    widget.dictation?.cancelFor(_description);
     // #603 - a description makes the command (Claude, the mode the owner always uses, the text as its first
     // prompt). #659: one too long for the command starts Claude alone, and the server types it in as the first
     // prompt once Claude is ready; an older server that does not hold it gets #650's paste into the compose bar.
@@ -653,15 +681,26 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
               const SizedBox(height: 12),
             ],
             // #603 - what it should do, in the person's own words: the app builds the command.
+            if (widget.dictation != null)
+              DictationStatusLine(dictation: widget.dictation!, controller: _description, keyPrefix: 'new-session'),
             TextField(
               key: const ValueKey('new-session-description'),
               controller: _description,
+              focusNode: _descriptionFocus,
               minLines: 2,
               maxLines: 5,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'What should it do?',
                 helperText: 'Claude starts with this as its first prompt, in the mode you always use. You never type the command.',
                 helperMaxLines: 3,
+                suffixIcon: widget.dictation == null
+                    ? null
+                    : DictationMicButton(
+                        dictation: widget.dictation!,
+                        controller: _description,
+                        onPressed: () => toggleDictation(widget.dictation!, _description, _descriptionFocus),
+                        keyPrefix: 'new-session',
+                      ),
               ),
               onChanged: (_) => setState(() => _error = null),
             ),
