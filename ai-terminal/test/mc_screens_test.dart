@@ -190,7 +190,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('My to-do: open ones listed, done ones folded; Done and Back post the action', (tester) async {
+    testWidgets('My to-do: open ones listed, done ones folded; Done and Reopen post the action (#711: at the tap)', (tester) async {
       await pump(tester);
       expect(find.text('My to-do (1)'), findsOneWidget);
       expect(find.text('Try it on the tablet'), findsOneWidget);
@@ -200,13 +200,13 @@ void main() {
       expect(find.text('Flash the board'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mc-todo-done-t-1')));
       await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('mc-todo-back-t-1')));
-      await tester.pump();
+      // #711: it moved under Done at the tap: no second Done, a Reopen in its place.
+      expect(find.byKey(const ValueKey('mc-todo-done-t-1')), findsNothing);
+      expect(find.byKey(const ValueKey('mc-todo-reopen-t-1')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mc-todo-reopen-t-2')));
       await tester.pump();
       expect(server.posts.map((r) => '${r.url.path} ${r.body}'), [
         '/api/mc/todo/t-1 {"action":"done"}',
-        '/api/mc/todo/t-1 {"action":"back"}',
         '/api/mc/todo/t-2 {"action":"reopen"}',
       ]);
       await tester.pumpWidget(const SizedBox());
