@@ -9,7 +9,7 @@
 #
 # Usage:  scripts/build-apk.sh [--allow-stale]
 # Output: build/app/outputs/flutter-apk/app-release.apk
-# Requires flutter on PATH (Git Bash:  export PATH="/c/src/flutter/bin:$PATH").
+# Run it through `node scripts/companion.js build` (#698): that gives it the pinned toolchain.
 set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # ai-terminal/
 source "$SRC/scripts/release-preflight.sh" "$@"   # sets RELEASE_VERSION, or exits

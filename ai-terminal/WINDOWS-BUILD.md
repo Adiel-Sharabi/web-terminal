@@ -4,15 +4,23 @@ AiTerminal lives in `web-terminal/ai-terminal/` and builds from here — no
 separate repo/worktree. Keep the Windows and Android builds **version-matched**
 and deploy **both** after any change.
 
-## Local files the build needs (gitignored — never committed)
-These are not in git; they must exist in your working tree to build:
-- `lib/spike_config.dart` — seed server list (imported by `server_store.dart`).
-- `android/app/google-services.json` — FCM config for the **Android** build only.
-
-If you clone fresh, recreate these two before building. For `spike_config.dart` there is a committed template with empty values — `cp lib/spike_config.example.dart lib/spike_config.dart` — which is enough to compile and to run `flutter test`; the Android build additionally needs a real `google-services.json`.
+## Android: one way, on every PC (#698)
+`scripts/companion.js` is the only supported way to build and install the Android app. It needs only Node and Git for Windows.
+```bash
+node scripts/companion.js doctor          # read-only: what is missing here
+node scripts/companion.js setup           # per user, no admin: Flutter, JDK 17, Android SDK
+node scripts/companion.js build           # build-apk.sh, then checks version and signature
+node scripts/companion.js deploy --dry-run   # what would happen on each device
+node scripts/companion.js deploy             # adb install -r, never uninstall, never a downgrade
+```
+- **Tools folder:** `--tools DIR` (or `WT_COMPANION_TOOLS`), default `~/.wt-companion-tools`; use another drive when C: is short. The choice is remembered. The script sets its own child environment: it never changes PATH or JAVA_HOME. Versions are pinned in `PINS` at the top of the script, nowhere else.
+- **Downloads** come only from Google (Flutter, Android SDK) and Adoptium (JDK), each checked against the checksum the source publishes. `setup` accepts the Android SDK licences for the pinned packages.
+- **Local files (git-ignored, never committed):** `~/.config/web-terminal/google-services.json` is the FCM config's one home; `build` copies it to `android/app/` and refuses to overwrite a different file there. `lib/spike_config.dart` is made from `lib/spike_config.example.dart` when absent. `~/.config/web-terminal/companion.json` holds `toolsDir`, optional `paths` (reuse an existing Flutter/JDK/SDK/Gradle/pub cache) and `devices` (`{"name": "<adb serial or host:port>"}`; device addresses are private, so they live here only).
+- **Signing:** release builds use `~/.android/debug.keystore`, which must be the same file on every build PC. `build` and `deploy` check the APK's signing certificate against the expected SHA-256 fingerprint in `PINS.signerSha256` and refuse a mismatch, because such an APK cannot update the installed app.
+- **Devices:** a device must trust the PC (the "Allow USB debugging" prompt); `unauthorized` is reported and skipped. `deploy` reads versionName/versionCode back with `dumpsys`. It never uninstalls, clears data or drives a screen.
 
 ## The version label (#278)
-Both release scripts source `scripts/release-preflight.sh`. It reads the version from
+Both release scripts (`build-apk.sh` through `companion.js build`) source `scripts/release-preflight.sh`. It reads the version from
 `pubspec.yaml` (there is no version argument - bump `pubspec.yaml` to ship a new
 build), **refuses a checkout that does not contain `origin/master`**, and warns on
 uncommitted changes. `1.66.12+152` was built from a stale 1.66.9 tree with
@@ -20,13 +28,7 @@ uncommitted changes. `1.66.12+152` was built from a stale 1.66.9 tree with
 Pass `--allow-stale` only for a deliberate test build of an old branch.
 
 ## Android (FCM / Firebase)
-Builds straight from this directory — Firebase is Android-only:
-```bash
-export PATH="/c/src/flutter/bin:$PATH"
-bash scripts/build-apk.sh
-# -> build/app/outputs/flutter-apk/app-release.apk
-adb -s <device> install -r build/app/outputs/flutter-apk/app-release.apk
-```
+Built from this directory (Firebase is Android-only) by `node scripts/companion.js build`, which runs `scripts/build-apk.sh` with the pinned toolchain; see the section above. Output: `build/app/outputs/flutter-apk/app-release.apk`.
 
 ## Windows (Firebase stripped)
 `firebase_core`'s Windows plugin tries to download+extract the Firebase C++ SDK

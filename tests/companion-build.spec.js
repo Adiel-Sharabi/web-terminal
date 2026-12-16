@@ -60,6 +60,7 @@ test('the child environment puts the toolchain first and leaves the caller env a
   expect(e.JAVA_HOME).toBe(l.jdk);
   expect(e.GRADLE_USER_HOME).toBe(l.gradleHome);
   expect(base).toEqual({ Path: 'X', KEEP: '1' });
+  expect(c.childEnv({ PATH: 'A;B"bad;C' }, l).PATH.includes('bad')).toBe(false);
   expect(c.layout('T', { sdk: 'S' }).sdk).toBe('S');
 });
 

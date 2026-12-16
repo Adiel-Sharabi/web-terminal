@@ -60,12 +60,15 @@ function isOfficialUrl(u) {
 }
 
 /** A child environment: the toolchain first on PATH, our homes set, the caller's env untouched. */
-function childEnv(base, l) {
+function childEnv(base, l, tail = []) {
   const env = { ...base };
   const key = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH';
   const sep = WIN ? ';' : ':';
   const add = [path.join(l.flutter, 'bin'), path.join(l.jdk, 'bin'), path.join(l.sdk, 'platform-tools')];
-  env[key] = add.concat(env[key] ? [env[key]] : []).join(sep);
+  // A stray quote in one inherited PATH entry makes cmd.exe lose the whole PATH (seen on a real PC): drop such entries.
+  const inherited = (env[key] || '').split(sep).filter((d) => d && !d.includes('"'));
+  env[key] = add.concat(inherited, tail).join(sep);
+  if (WIN && !Object.keys(env).some((k) => k.toLowerCase() === 'pathext')) env.PATHEXT = '.COM;.EXE;.BAT;.CMD'; // a Git Bash parent may not pass it
   Object.assign(env, {
     JAVA_HOME: l.jdk, ANDROID_HOME: l.sdk, ANDROID_SDK_ROOT: l.sdk,
     GRADLE_USER_HOME: l.gradleHome, PUB_CACHE: l.pubCache,
@@ -217,6 +220,7 @@ function stream(cmd, args, o = {}) {
 async function download(url, dest, algo, want, label) {
   if (!isOfficialUrl(url)) fail(`refusing to download from a host that is not an official source: ${url}`);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
+  if (exists(dest) && crypto.createHash(algo).update(fs.readFileSync(dest)).digest('hex') === want.toLowerCase()) { say(`  ${label}: already downloaded`); return; }
   const r = await fetch(url);
   if (!r.ok) fail(`download of ${label} failed: HTTP ${r.status}`);
   const total = Number(r.headers.get('content-length')) || 0;
@@ -247,17 +251,30 @@ function unzip(zip, dest) {
 function moveInto(extractedRoot, target) {
   fs.rmSync(target, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.renameSync(extractedRoot, target);
+  // Right after a big extract, a virus scanner or the indexer can hold the folder for a while (EPERM).
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(extractedRoot, target); return; } catch (e) {
+      if (i >= 40 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+    }
+  }
 }
 
 // ---- state probes --------------------------------------------------------------------------
 
-const flutterVersionOf = (l) => (readJson(path.join(l.flutter, 'bin', 'cache', 'flutter.version.json')) || {}).flutterVersion || null;
+const flutterVersionOf = (l) => (readJson(path.join(l.flutter, 'bin', 'cache', 'flutter.version.json')) || {}).frameworkVersion || null;
 const javaExe = (l) => path.join(l.jdk, 'bin', 'java' + EXE);
 const javaMajorOf = (l) => (exists(javaExe(l)) ? javaMajor(capture(javaExe(l), ['-version']).out) : null);
 const sdkHas = (l, pkg) => exists(path.join(l.sdk, ...pkg.split(';')));
 const apkTool = (l, name) => path.join(l.sdk, 'build-tools', PINS.buildTools, name + EXE);
 const adbExe = (l) => { const p = path.join(l.sdk, 'platform-tools', 'adb' + EXE); return exists(p) ? p : 'adb'; };
+
+/** Directories flutter.bat needs but a stripped PATH may lack: System32 (where) and Git's cmd dir (git). */
+function winTail() {
+  if (!WIN) return [];
+  const b = (() => { try { return findBash(); } catch { return null; } })();
+  return [path.join(process.env.SystemRoot || 'C:\\Windows', 'System32'), ...(b ? [path.join(path.dirname(path.dirname(b)), 'cmd')] : [])];
+}
 
 function findBash() {
   if (!WIN) return 'bash';
@@ -315,7 +332,7 @@ async function setup(opts) {
     moveInto(path.join(scratch, 'cmdline-tools'), latest); fs.rmSync(zip, { force: true });
   }
   fs.rmSync(scratch, { recursive: true, force: true });
-  const env = childEnv(process.env, l);
+  const env = childEnv(process.env, l, winTail());
   const sdkm = (args, input) => stream(javaExe(l), ['-Dcom.android.sdklib.toolsdir=' + latest, '-classpath', path.join(latest, 'lib', '*'),
     'com.android.sdklib.tool.sdkmanager.SdkManagerCli', '--sdk_root=' + l.sdk, ...args], { env, input });
   const missing = PINS.sdkPackages.filter((p) => !sdkHas(l, p));
@@ -325,7 +342,9 @@ async function setup(opts) {
     if (await sdkm(missing) !== 0) fail('sdkmanager could not install: ' + missing.join(', '));
   } else say('android sdk packages: present');
   say('flutter: fetching the Android build artifacts ...');
-  if (await stream(path.join(l.flutter, 'bin', WIN ? 'flutter.bat' : 'flutter'), ['--suppress-analytics', 'precache', '--android'], { env: { ...env, ...(WIN ? { ComSpec: process.env.ComSpec } : {}) } }) !== 0) fail('flutter precache failed');
+  const fl = path.join(l.flutter, 'bin', WIN ? 'flutter.bat' : 'flutter'); // a .bat cannot be spawned directly
+  const pre = ['--suppress-analytics', 'precache', '--android'];
+  if (await (WIN ? stream(process.env.ComSpec || 'cmd.exe', ['/d', '/c', fl, ...pre], { env }) : stream(fl, pre, { env })) !== 0) fail('flutter precache failed');
   say('\nsetup done. Next: `doctor`, then `build`.');
   say(`Devices: to deploy, list them in ${CONFIG_FILE} as "devices": { "tablet": "<adb serial or host:port>" }. Addresses are private: keep them there, not in the repo.`);
 }
@@ -387,7 +406,7 @@ async function build(opts) {
   if (!exists(spike)) { fs.copyFileSync(path.join(SRC, 'lib', 'spike_config.example.dart'), spike); say('created lib/spike_config.dart from the example'); }
 
   fs.rmSync(APK, { force: true }); // a failed build must never leave an old APK to be mistaken for the new one
-  const code = await stream(findBash(), ['scripts/build-apk.sh', ...(opts.allowStale ? ['--allow-stale'] : [])], { env: childEnv(process.env, l), cwd: SRC });
+  const code = await stream(findBash(), ['scripts/build-apk.sh', ...(opts.allowStale ? ['--allow-stale'] : [])], { env: childEnv(process.env, l, winTail()), cwd: SRC });
   if (code !== 0) fail(`build-apk.sh exited ${code}`);
   const v = verifyApk(l, APK);
   say(`\nAPK ${APK}\n  versionName ${v.badging.name}  versionCode ${v.badging.code}\n  signer SHA-256 ${v.signer.sha256}  -> ${v.check.ok ? 'MATCHES the expected certificate' : 'MISMATCH'}\n  apk SHA-256 ${sha256File(APK)}`);

@@ -34,18 +34,10 @@ The browser app needs nothing installed and remains the primary client. Install 
 
 Full instructions, prerequisites, and install steps: **[WINDOWS-BUILD.md](WINDOWS-BUILD.md)**.
 
-Two **gitignored** local files must exist in your working tree before a build — recreate them after a fresh clone:
-
-- `lib/spike_config.dart` — seed server list, imported by `server_store.dart`. **Copy the committed template:** `cp lib/spike_config.example.dart lib/spike_config.dart`. Empty values are supported — the app just starts with no servers and you add them in the UI. The real file is gitignored because it holds bearer tokens
-- `android/app/google-services.json` — FCM config, **Android build only**
+**Android, on any PC:** `node scripts/companion.js doctor | setup | build | deploy` (details, git-ignored inputs, devices and signing in [WINDOWS-BUILD.md](WINDOWS-BUILD.md)). The version comes from pubspec.yaml only; a checkout behind origin/master is refused (#278), `--allow-stale` is for deliberate test builds.
 
 ```bash
-# Android
-# The version comes from pubspec.yaml ONLY - bump it there. Both scripts refuse a
-# checkout behind origin/master (#278); --allow-stale is for deliberate test builds.
-bash scripts/build-apk.sh
-
-# Windows — builds from a scratch copy with the Firebase bits stripped
+# Windows - builds from a scratch copy with the Firebase bits stripped
 # (firebase_core has no working Windows build); the canonical tree is untouched
 bash scripts/build-windows.sh
 ```
