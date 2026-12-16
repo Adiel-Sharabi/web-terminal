@@ -117,11 +117,13 @@ void main() {
     });
 
     test('#697: a service that never reads the feed gets its own mic back', () {
-      final at = kt.indexOf('SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->');
-      expect(at, greaterThan(0));
-      final arm = kt.substring(at, kt.indexOf('SpeechRecognizer.ERROR_RECOGNIZER_BUSY', at));
-      expect(arm, contains('headset?.lastRunUnread == true'));
-      expect(arm, contains('giveUpFeed(ownMicNext = false)'));
+      final next = body('private fun nextRun()');
+      expect(next, contains('headset?.lastRunUnread == true'));
+      expect(next, contains('giveUpFeed(ownMicNext = false)'));
+      // Every way a run ends by itself: no match / silence, a result, the session's end.
+      expect(kt, contains('SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> nextRun()'));
+      expect('if (active) nextRun() else emitState(false)'.allMatches(kt).length, 2);
+      expect(kt, isNot(contains('if (active) relisten()')));
     });
 
     test('the retry bound resets whenever a session actually opens', () {
@@ -147,6 +149,9 @@ void main() {
       expect(ask, greaterThan(rec));
       final at = kt.indexOf('private fun startRecord(');
       expect(kt.substring(at, kt.indexOf('\n    }\n', at)), contains('r.startRecording()'));
+      // A refused start does not throw; reading such a recording never returns.
+      expect(kt.substring(at, kt.indexOf('\n    }\n', at)),
+          contains('r.recordingState != AudioRecord.RECORDSTATE_RECORDING'));
     });
 
     test('#697: the own mic is recorded without asking for a call link', () {

@@ -293,6 +293,18 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
         r.startListening(intent)
     }
 
+    /**
+     * A run ended by itself: start the next one. #697 - unless the service read none
+     * of our audio: it records for itself, and hears nothing while we hold the mic.
+     */
+    private fun nextRun() {
+        if (fed && !heardSomething && headset?.lastRunUnread == true) {
+            giveUpFeed(ownMicNext = false)
+        } else {
+            relisten()
+        }
+    }
+
     /** Next run after a pause. The delay avoids ERROR_RECOGNIZER_BUSY on a back-to-back start. */
     private fun relisten(delayMs: Long = RESTART_DELAY_MS, recreate: Boolean = false) {
         handler.postDelayed({
@@ -354,7 +366,7 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
                 // Ended with no words of its own: what was shown stays (#683).
                 emit(mapOf("type" to "boundary"))
             }
-            if (active) relisten() else emitState(false)
+            if (active) nextRun() else emitState(false)
         }
 
         // #683 - a segmented (headset-fed) run: one final per utterance.
@@ -377,7 +389,7 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
             headset?.detach()
             DictationLog.i("run $id: segmented session ended")
             emit(mapOf("type" to "boundary"))
-            if (active) relisten() else emitState(false)
+            if (active) nextRun() else emitState(false)
         }
 
         override fun onError(error: Int) {
@@ -395,14 +407,7 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
                 // A pause with no words, or a silence timeout: the normal end of a
                 // run in continuous dictation, not a failure.
                 SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                    // #697 - unless the service never read our audio: it is recording
-                    // for itself, and hears nothing while we hold the microphone.
-                    if (fed && !heardSomething && headset?.lastRunUnread == true) {
-                        giveUpFeed(ownMicNext = false)
-                    } else {
-                        relisten()
-                    }
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> nextRun()
                 // #302 - SERVER_DISCONNECTED is the speech service dropping its
                 // connection: the service changed or restarted under us, or (seen on
                 // the S25 with FILE-fed sessions, not with the mic) it closes between
