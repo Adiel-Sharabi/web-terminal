@@ -97,7 +97,11 @@ class McHomeViewState extends State<McHomeView> {
 
   /// #649 - the home on screen, held while it shows a card.
   late final McHold<McHome> _hold =
-      McHold(cards: (h) => h.allCards, silent: (h) => h.silent, answered: (id) => widget.feed.wasAnswered(id));
+      // A card put off with Later is spent like an answered one: its folded row keeps its slot.
+      McHold(
+          cards: (h) => h.allCards,
+          silent: (h) => h.silent,
+          answered: (id) => widget.feed.wasAnswered(id) || widget.feed.putOffFor(id) != null);
 
   @override
   void dispose() {
