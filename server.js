@@ -8269,6 +8269,7 @@ app.post('/api/mc/todo/:id', express.json({ limit: '8kb' }), async (req, res) =>
   if (r.error) return res.status(r.status).json({ error: r.error });
   try {
     // A retried park is marked `sending` on disk before it goes out, like the first one.
+    if (r.same) return res.json({ todo: mcNeeds.publicTodo(r.todo), generatedAt: Date.now() });
     const u = mcUpdateTodo(id, () => r.todo, Boolean(r.park));
     if (!u || !u.ok) return res.status(500).json({ error: 'could not change the to-do' });
     if (!r.park) return res.json({ todo: mcNeeds.publicTodo(u.todo), generatedAt: Date.now() });
@@ -8300,6 +8301,26 @@ app.post('/api/mc/later', express.json({ limit: '8kb' }), async (req, res) => {
   } catch (e) {
     console.error(`[mc] later: ${e.message}`);
     res.status(500).json({ error: 'could not put the card off' });
+  }
+});
+
+// #712: POST /api/mc/later/cancel {cardId} -> {cardId, cancelled, generatedAt}: a card put off with Later is
+// listed again at once. Idempotent: a card with no Later running answers cancelled:false.
+app.post('/api/mc/later/cancel', express.json({ limit: '8kb' }), (req, res) => {
+  const refused = mcRefusal(supervisorAuthority());
+  if (refused) return res.status(refused.status).json(refused.json);
+  const inp = mcNeeds.laterCancelInput(req.body);
+  if (inp.error) return res.status(400).json({ error: inp.error });
+  try {
+    const now = Date.now();
+    const later = mcNeeds.pruneLater(mcState.later(), now);
+    const had = Boolean(later[inp.cardId]);
+    delete later[inp.cardId];
+    if (!mcState.setLater(later)) return res.status(500).json({ error: 'could not bring the card back' });
+    res.json({ cardId: inp.cardId, cancelled: had, generatedAt: now });
+  } catch (e) {
+    console.error(`[mc] later cancel: ${e.message}`);
+    res.status(500).json({ error: 'could not bring the card back' });
   }
 });
 

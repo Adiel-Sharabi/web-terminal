@@ -437,6 +437,9 @@ class McTodo {
   final DateTime? createdAt;
   final DateTime? doneAt;
   final String? sessionName;
+
+  /// #711 - what the card asked (one line); a possible-ask or a decision has no title. Null from an older server.
+  final String? what;
   final McPark park;
 
   const McTodo({
@@ -452,6 +455,7 @@ class McTodo {
     this.createdAt,
     this.doneAt,
     this.sessionName,
+    this.what,
     this.park = const McPark(),
   });
 
@@ -472,6 +476,7 @@ class McTodo {
       createdAt: _at(m['createdAt']),
       doneAt: _at(m['doneAt']),
       sessionName: _str(m['sessionName']),
+      what: _str(m['what']),
       park: McPark.fromJson(m['park']),
     );
   }

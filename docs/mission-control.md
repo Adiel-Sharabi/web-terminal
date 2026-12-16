@@ -426,6 +426,10 @@ none may be sent: `none`) ->
 `{todo, parked?, generatedAt}`; an unknown id is 404, an unknown action 400.
 `POST /api/mc/later {cardId, hours: 1-24 whole}` -> `{cardId, until, generatedAt}`: hidden until
 then, back only if still pending (404 when the card no longer waits). Not the supervisor's later.
+`POST /api/mc/later/cancel {cardId}` -> `{cardId, cancelled, generatedAt}` (#712): ends that later now, so the
+card is listed again; idempotent (`cancelled: false` when none was running). A to-do action on a to-do already
+in the state it asks for (`done` on done, `reopen` on open, `back` on sent back) answers 200 with the to-do and
+changes nothing (#711); a to-do carries `what`, the one line its card asked.
 Capability `mc-needs`.
 
 ### Action waits (#522)

@@ -1395,12 +1395,15 @@ class _McAnswerCardState extends State<McAnswerCard> {
 
 /// The one-line row a card folds into: what happened to it, and which card it was.
 Widget mcFoldedRow(BuildContext context, McCard c,
-    {required IconData icon, required String label, required Key labelKey, Widget? trailing}) {
+    {required IconData icon, required String label, required Key labelKey, Widget? trailing, VoidCallback? onTap}) {
   final theme = Theme.of(context);
   final what = [?c.ref, ?c.title].join('  ');
   return Card(
     margin: EdgeInsets.zero,
-    child: Padding(
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: Padding(
       padding: EdgeInsets.fromLTRB(12, trailing == null ? 8 : 0, trailing == null ? 12 : 4, trailing == null ? 8 : 0),
       child: Row(children: [
         Icon(icon, size: 18, color: AppColors.primary),
@@ -1420,14 +1423,52 @@ Widget mcFoldedRow(BuildContext context, McCard c,
         ?trailing,
       ]),
     ),
+    ),
   );
 }
 
-/// The row of a card put off with Later from this app ([McFeed.putOffFor]).
+/// The row of a card put off with Later from this app ([McFeed.putOffFor]). A tap opens the card with a way
+/// to bring it back now (#712), where the Later was started from this app.
 Widget mcPutOffRow(BuildContext context, McCard c, McPutOff p) => mcFoldedRow(context, c,
     icon: Icons.snooze,
     label: p.hours == 1 ? 'Later: hidden for an hour' : 'Later: hidden for ${p.hours} hours',
-    labelKey: const ValueKey('mc-card-put-off'));
+    labelKey: const ValueKey('mc-card-put-off'),
+    onTap: p.bringBack == null ? null : () => mcPutOffDialog(context, c, p));
+
+/// #712 - the card put off, as far as the row knows it (its words and session), with Bring it back now.
+Future<void> mcPutOffDialog(BuildContext context, McCard c, McPutOff p) {
+  final bringBack = p.bringBack;
+  final words = c.askedWords;
+  return showDialog<void>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      key: const ValueKey('mc-put-off-dialog'),
+      title: Text([?c.ref, ?c.title].join('  ').isEmpty ? (c.sessionName ?? 'Put off') : [?c.ref, ?c.title].join('  ')),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (words != null) Text(words),
+          if (c.sessionName != null) Text(c.sessionName!, style: Theme.of(dialog).textTheme.bodySmall),
+          const SizedBox(height: 8),
+          Text(
+              p.hours == 1 ? 'Hidden for an hour; it comes back by itself if it still waits.' : 'Hidden for ${p.hours} hours; it comes back by itself if it still waits.',
+              style: Theme.of(dialog).textTheme.bodySmall),
+        ]),
+      ),
+      actions: [
+        TextButton(key: const ValueKey('mc-put-off-close'), onPressed: () => Navigator.of(dialog).pop(), child: const Text('Close')),
+        if (bringBack != null)
+          FilledButton(
+            key: const ValueKey('mc-put-off-bring-back'),
+            onPressed: () {
+              Navigator.of(dialog).pop();
+              mcRun(context, bringBack);
+            },
+            child: const Text('Bring it back now'),
+          ),
+      ],
+    ),
+  );
+}
 
 /// A card's place: the whole card, or the row it folded into. The fold runs for [kMcCollapse] the moment
 /// it starts. A card is often taller than the screen (#662's roomy card, scrolled down to its options):
@@ -1585,8 +1626,16 @@ class _McTodoSectionState extends State<McTodoSection> {
 
   @override
   Widget build(BuildContext context) {
-    final open = widget.todos.where((t) => !t.done).toList();
-    final done = widget.todos.where((t) => t.done).toList();
+    // #711: a to-do the person just acted on follows the tap, before the read that shows it: Done moves
+    // it under Done, Send back takes it off the list (its card is in Answer now again), Reopen opens it.
+    bool isDone(McTodo t) => switch (widget.feed.todoActedFor(t.id)?.action) {
+          'done' => true,
+          'reopen' => false,
+          _ => t.done,
+        };
+    final listed = widget.todos.where((t) => widget.feed.todoActedFor(t.id)?.action != 'back').toList();
+    final open = listed.where((t) => !isDone(t)).toList();
+    final done = listed.where(isDone).toList();
     final muted = Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.onSurfaceVariant);
     final actions = widget.actions;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1616,7 +1665,7 @@ class _McTodoSectionState extends State<McTodoSection> {
           ),
           ),
         ),
-      for (final t in open) _row(t),
+      for (final t in open) _row(t, done: false),
       if (done.isNotEmpty)
         TextButton.icon(
           key: const ValueKey('mc-todo-done-toggle'),
@@ -1624,23 +1673,27 @@ class _McTodoSectionState extends State<McTodoSection> {
           icon: Icon(_doneOpen ? Icons.expand_less : Icons.expand_more),
           label: Text('Done (${done.length})'),
         ),
-      if (_doneOpen) for (final t in done) _row(t),
+      if (_doneOpen) for (final t in done) _row(t, done: true),
     ]);
   }
 
-  Widget _row(McTodo t) {
+  Widget _row(McTodo t, {required bool done}) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    final headline = t.text ?? t.title ?? t.ref ?? 'To-do';
+    // #711: a possible-ask or a decision has no title and no ref: its session's name heads it, and what it
+    // asked sits under it.
+    final headline = t.text ?? t.title ?? t.ref ?? t.sessionName ?? 'To-do';
+    final asked = t.text == null && t.what != null && t.what != headline ? t.what : null;
     final line = [
       if (t.text != null) ...[?t.ref, ?t.title] else if (t.title != null) ?t.ref,
+      if (t.sessionName != null && t.sessionName != headline) t.sessionName!,
       ?t.project,
       if (t.createdAt != null) relativeTime(t.createdAt!.millisecondsSinceEpoch, now: widget.now),
     ].join(' · ');
     void act(String action) => mcRun(context, () => widget.feed.todoAction(t, action));
     // The park message, when the session was NOT told: why, and the one way to try again.
     final park = t.park;
-    final notTold = t.done
+    final notTold = done
         ? null
         : park.notSent
             ? 'Its session was not told: ${park.reason ?? park.refused ?? 'refused'}'
@@ -1654,15 +1707,16 @@ class _McTodoSectionState extends State<McTodoSection> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(headline,
-                  style: t.done
+                  style: done
                       ? theme.textTheme.bodyMedium?.copyWith(decoration: TextDecoration.lineThrough, color: AppColors.onSurfaceVariant)
                       : theme.textTheme.bodyMedium),
+              if (asked != null) Text(asked, key: ValueKey('mc-todo-asked-${t.id}'), maxLines: 3, overflow: TextOverflow.ellipsis, style: muted),
               if (line.isNotEmpty) Text(line, style: muted),
               if (notTold != null)
                 Text(notTold, key: ValueKey('mc-todo-park-${t.id}'), style: muted?.copyWith(color: AppColors.caution)),
             ]),
           ),
-          if (t.done)
+          if (done)
             TextButton(key: ValueKey('mc-todo-reopen-${t.id}'), onPressed: () => act('reopen'), child: const Text('Reopen'))
           else ...[
             if (park.isRefused)

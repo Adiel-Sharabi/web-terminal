@@ -181,6 +181,17 @@ test.describe('#506 the park message and the to-do actions', () => {
     expect(N.parkBody({ kind: 'wait', ref: null, askedAt: null }).text).toContain('your current wait on them');
   });
 
+  test('#711: a to-do keeps what its card asked, for a card with no title; the cancel input is checked', () => {
+    const t = N.newTodo({ id: 'card', kind: 'possible-ask', ref: null, title: null, sessionId: 's', sessionName: 'My session', what: '  Should I\n  go ahead?  ' }, { id: 't-9', text: null, now: NOW });
+    expect(t.what).toBe('Should I go ahead?');
+    expect(N.publicTodo(t)).toMatchObject({ what: 'Should I go ahead?', sessionName: 'My session', title: null, ref: null });
+    const dec = N.newTodo({ id: 'card', kind: 'decision', decision: { question: 'Merge it?' }, what: 'other' }, { id: 't-8', text: null, now: NOW });
+    expect(dec.what).toBe('Merge it?');
+    expect(N.newTodo({ id: 'card', kind: 'wait' }, { id: 't-7', text: null, now: NOW }).what).toBe(null);
+    expect(N.laterCancelInput({ cardId: 'a|b|wait:1' })).toEqual({ cardId: 'a|b|wait:1' });
+    for (const bad of [null, [], {}, { cardId: '' }, { cardId: 5 }, { cardId: 'x'.repeat(401) }]) expect(N.laterCancelInput(bad).error, JSON.stringify(bad)).toBeTruthy();
+  });
+
   test('actions: done, reopen, back; park retries a REFUSED message only, never one that was or may have been delivered', () => {
     const base = { id: 't-1', cardId: 'c', createdAt: NOW, state: 'open', doneAt: null, park: { state: 'delivered', body: { text: 'x' } } };
     expect(N.applyAction(base, 'nope', NOW)).toMatchObject({ status: 400 });
@@ -188,10 +199,13 @@ test.describe('#506 the park message and the to-do actions', () => {
     expect(N.applyAction({ ...base, state: 'back' }, 'done', NOW)).toMatchObject({ status: 404 });
     const d = N.applyAction(base, 'done', NOW + 1);
     expect(d.todo).toMatchObject({ state: 'done', doneAt: NOW + 1 });
-    expect(N.applyAction(d.todo, 'done', NOW)).toMatchObject({ status: 409 });
     expect(N.applyAction(d.todo, 'reopen', NOW).todo).toMatchObject({ state: 'open', doneAt: null });
-    expect(N.applyAction(base, 'reopen', NOW)).toMatchObject({ status: 409 });
-    expect(N.applyAction(base, 'back', NOW).todo).toMatchObject({ state: 'back', backAt: NOW });
+    const b = N.applyAction(base, 'back', NOW);
+    expect(b.todo).toMatchObject({ state: 'back', backAt: NOW });
+    // #711: an action on a to-do already in the state it asks for succeeds and changes nothing.
+    expect(N.applyAction(d.todo, 'done', NOW + 9)).toEqual({ todo: d.todo, same: true });
+    expect(N.applyAction(base, 'reopen', NOW + 9)).toEqual({ todo: base, same: true });
+    expect(N.applyAction(b.todo, 'back', NOW + 9)).toEqual({ todo: b.todo, same: true });
     for (const s of ['delivered', 'sending', 'uncertain']) {
       expect(N.applyAction({ ...base, park: { state: s } }, 'park', NOW), s).toMatchObject({ status: 409 });
     }

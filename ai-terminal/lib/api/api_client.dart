@@ -525,6 +525,9 @@ class ApiClient {
   Future<Map<String, dynamic>> mcLater(String cardId, int hours) =>
       _mcPost('/api/mc/later', {'cardId': cardId, 'hours': hours});
 
+  /// #712 - brings card [cardId] back now, ending its Later (`POST /api/mc/later/cancel`). Idempotent.
+  Future<Map<String, dynamic>> mcLaterCancel(String cardId) => _mcPost('/api/mc/later/cancel', {'cardId': cardId});
+
   /// The subjects of [project] (and of [area], when given), with their runs
   /// (`GET /api/mc/subjects?project=&area=`, #508).
   Future<McSubjects> mcSubjects({String? project, String? area, String? line}) async => McSubjects.fromJson(
