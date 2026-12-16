@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.127.2', [
+    'Mission Control: a card folds the moment you act on it. Pick Later and it shrinks to one line ("Later: hidden for 2 hours") at once, instead of staying open until the server answers. Pick an option and it shrinks to "Answering: ..." with Take it back right there, then "Answered". If the Later fails, you take the answer back, or the card comes back later, it opens again.',
+    'When a tall card folds while you are scrolled down to its options, the list follows it, so its one-line row stays in view instead of the cards below jumping past.',
+  ]),
   WhatsNewEntry('1.127.1', [
     'Dictating in the New session sheet stops when you leave the app or lock the screen, as it already did in a session.',
     'Dictation through a headset falls back to the phone\'s microphone, and says so, when the headset fails or your speech service does not accept its sound. With two headsets connected, it listens through the one you hear sound in.',
