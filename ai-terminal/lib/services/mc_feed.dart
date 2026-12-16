@@ -643,7 +643,7 @@ class McFeed extends ChangeNotifier {
     if (action != 'park') {
       mine = McTodoActed(action, clock());
       _todoActed[todo.id] = mine;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
     final McTodoResult r;
     try {

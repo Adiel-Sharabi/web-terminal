@@ -101,11 +101,12 @@ test.describe('#506 Answer now / My to-do routes', () => {
 
       // Done, reopen; an unknown action is 400.
       expect((await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'nope' } })).status()).toBe(400);
-      expect((await (await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'done' } })).json()).todo.doneAt).toBeGreaterThan(0);
+      const firstDoneAt = (await (await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'done' } })).json()).todo.doneAt;
+      expect(firstDoneAt).toBeGreaterThan(0);
       // #711: a second Done is a success that changes nothing (same doneAt), not "already done".
       const secondDone = await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'done' } });
       expect(secondDone.status()).toBe(200);
-      expect((await secondDone.json()).todo.doneAt).toBeGreaterThan(0);
+      expect((await secondDone.json()).todo.doneAt).toBe(firstDoneAt);
       expect((await (await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'reopen' } })).json()).todo.doneAt).toBe(null);
 
       // Back to Answer now: the card is there again; moving it once more sends nothing new.

@@ -1433,7 +1433,7 @@ Widget mcPutOffRow(BuildContext context, McCard c, McPutOff p) => mcFoldedRow(co
     icon: Icons.snooze,
     label: p.hours == 1 ? 'Later: hidden for an hour' : 'Later: hidden for ${p.hours} hours',
     labelKey: const ValueKey('mc-card-put-off'),
-    onTap: p.bringBack == null ? null : () => mcPutOffDialog(context, c, p));
+    onTap: p.bringBack == null || p.pending ? null : () => mcPutOffDialog(context, c, p));
 
 /// #712 - the card put off, as far as the row knows it (its words and session), with Bring it back now.
 Future<void> mcPutOffDialog(BuildContext context, McCard c, McPutOff p) {
