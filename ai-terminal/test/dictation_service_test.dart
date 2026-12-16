@@ -325,13 +325,23 @@ void main() {
 
     // #291, #684 - the service owns this, so every field that dictates is covered.
     test('leaving the app ends dictation, whichever field it runs into', () async {
-      final binding = TestWidgetsFlutterBinding.instance;
-      addTearDown(() => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      // Over the engine's own channel: it is what walks the states in between
+      // (inactive, hidden, paused), as a phone does.
+      Future<void> app(String state) async {
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+          'flutter/lifecycle',
+          const StringCodec().encodeMessage('AppLifecycleState.$state'),
+          (_) {},
+        );
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      await app('resumed');
+      addTearDown(() => app('resumed'));
       await svc.start(field);
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await app('inactive');
       expect(svc.isListeningTo(field), isTrue, reason: 'a permission prompt must not end it');
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      await Future<void>.delayed(Duration.zero);
+      await app('paused');
       expect(svc.isListeningTo(field), isFalse);
       expect(calls.map((c) => c.method), contains('cancel'));
     });
