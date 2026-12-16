@@ -33,6 +33,10 @@ import '../api/models.dart';
 /// How long an authority that answered 404 to the efforts is left alone before it is asked again.
 const Duration kEffortsRetry = Duration(minutes: 5);
 
+/// How long a card put off with Later may still be listed before the Later is taken as not done and the
+/// card opens again ([McFeed.putOffFor]). The server drops it at once, so the next read already should.
+const Duration kPutOffGrace = Duration(seconds: 20);
+
 enum McStatus {
   /// No answer yet.
   loading,
@@ -92,6 +96,22 @@ class McSent {
   final String? shown;
 }
 
+/// A card the person put off with Later from this app: it folds into its one-line row the moment the
+/// person picks the hours, before the server has heard.
+class McPutOff {
+  McPutOff(this.hours, this.at);
+  final int hours;
+
+  /// When the server took the Later (when it was asked, while [pending]).
+  DateTime at;
+
+  /// The Later is on its way: no read judges the card until the server has answered.
+  bool pending = true;
+
+  /// A read since the server took the Later no longer lists the card.
+  bool dropped = false;
+}
+
 class McFeed extends ChangeNotifier {
   McFeed({
     required this.servers,
@@ -99,7 +119,11 @@ class McFeed extends ChangeNotifier {
     this.pollInterval = const Duration(seconds: 10),
     this.isForeground,
     this.effortsRetry = kEffortsRetry,
+    this.clock = DateTime.now,
   });
+
+  /// The time, for the put-off cards' clocks ([putOffFor]); tests pass their own.
+  final DateTime Function() clock;
 
   /// The configured servers, read at every ask.
   final List<ServerConfig> Function() servers;
@@ -199,6 +223,30 @@ class McFeed extends ChangeNotifier {
     _answeredIds.add(card.id);
     notifyListeners();
     hurry();
+  }
+
+  /// Cards put off with Later from this app ([later]), by card id.
+  final Map<String, McPutOff> _putOff = {};
+
+  /// Whether card [id] was put off with Later from this app and has not come back: it is drawn as its
+  /// folded row, never as the whole card. It comes back (the whole card again) when the Later fails,
+  /// when a read lists it again after one had dropped it (its hours are over), or when reads still
+  /// list it [kPutOffGrace] after the Later (the server did not take it).
+  McPutOff? putOffFor(String id) => _putOff[id];
+
+  /// What a read that listed [listed] says of the cards put off. A Later still on its way is not judged
+  /// (a read that raced it says nothing of it); an entry whose hours are long over is let go.
+  void _followPutOff(Set<String> listed) {
+    final now = clock();
+    _putOff.removeWhere((id, p) {
+      if (p.pending) return false;
+      if (now.difference(p.at) > Duration(hours: p.hours) + kPutOffGrace) return true;
+      if (!listed.contains(id)) {
+        p.dropped = true;
+        return false;
+      }
+      return p.dropped || now.difference(p.at) > kPutOffGrace;
+    });
   }
 
   /// #550 - the person asks to see the latest list: the cards held back are shown. No network.
@@ -307,7 +355,13 @@ class McFeed extends ChangeNotifier {
         final home = _readOptional(sv, _noHome, c.mcHome);
         final now = await c.mcNow();
         _applyEfforts(sv, await efforts);
-        _applyHome(sv, await home);
+        final homeRead = await home;
+        _applyHome(sv, homeRead);
+        _followPutOff({
+          for (final c in now.answerNow) c.id,
+          for (final c in now.actions) c.id,
+          ...?homeRead.$1?.cardIds,
+        });
         _now = now;
         _nowReads++;
         _at = DateTime.now();
@@ -481,9 +535,24 @@ class McFeed extends ChangeNotifier {
     return 'The session was told it was answered in "${card.answeredIn?.name ?? 'another session'}"';
   }
 
-  /// Hides [card] for [hours].
+  /// Hides [card] for [hours]. The card folds at once ([putOffFor]) and opens again if the server
+  /// refuses (the error is thrown on, for the caller to say).
   Future<String> later(McCard card, int hours) async {
-    await _authority().mcLater(card.id, hours);
+    if (_disposed) return '';
+    final mine = McPutOff(hours, clock());
+    _putOff[card.id] = mine;
+    notifyListeners();
+    try {
+      await _authority().mcLater(card.id, hours);
+    } catch (_) {
+      if (identical(_putOff[card.id], mine)) _putOff.remove(card.id);
+      if (!_disposed) notifyListeners();
+      rethrow;
+    }
+    // The grace runs from when the server took it, not from the tap.
+    mine
+      ..pending = false
+      ..at = clock();
     unawaited(refresh());
     return hours == 1 ? 'Hidden for an hour' : 'Hidden for $hours hours';
   }

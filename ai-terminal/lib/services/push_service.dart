@@ -49,8 +49,8 @@ class PushService {
     if (token != null) await registerOnAllServers(token);
   }
 
-  /// Requests notification permission, registers the FCM token with every
-  /// configured server, and wires token-refresh + foreground handlers.
+  /// Requests notification permission, keeps this device's FCM token for
+  /// [registerCurrentToken], and wires token-refresh + foreground handlers.
   /// Idempotent.
   ///
   /// Assumes `Firebase.initializeApp()` has already run in `main()`.
@@ -70,6 +70,7 @@ class PushService {
     _token = await messaging.getToken();
 
     messaging.onTokenRefresh.listen((t) {
+      _token = t;
       unawaited(registerOnAllServers(t));
     });
 
