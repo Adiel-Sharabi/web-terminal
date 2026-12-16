@@ -311,6 +311,31 @@ void main() {
       expect(svc.mic, const DictationMic('phone', null));
     });
 
+    test('a headset that fails mid-dictation is no longer named, and the words stay', () async {
+      await svc.start(field);
+      await send({'type': 'mic', 'kind': 'headset', 'name': 'AirPods', 'session': 1});
+      await send({'type': 'partial', 'text': 'alpha', 'session': 1});
+      await send({'type': 'boundary', 'session': 1});
+      await send({'type': 'mic', 'headsetMissed': true, 'session': 1});
+      expect(svc.mic, isNull);
+      expect(svc.headsetMissed, isTrue);
+      await send({'type': 'partial', 'text': 'beta', 'session': 1});
+      expect(field.text, 'alpha beta');
+    });
+
+    // #291, #684 - the service owns this, so every field that dictates is covered.
+    test('leaving the app ends dictation, whichever field it runs into', () async {
+      final binding = TestWidgetsFlutterBinding.instance;
+      addTearDown(() => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      await svc.start(field);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      expect(svc.isListeningTo(field), isTrue, reason: 'a permission prompt must not end it');
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await Future<void>.delayed(Duration.zero);
+      expect(svc.isListeningTo(field), isFalse);
+      expect(calls.map((c) => c.method), contains('cancel'));
+    });
+
     test('a mic report from an ended session is ignored; a new session starts blank', () async {
       await svc.start(field);
       await send({'type': 'mic', 'kind': 'headset', 'name': 'AirPods', 'session': 1});
@@ -347,8 +372,8 @@ void main() {
     });
     test('the fallback says why the headset is not used', () {
       expect(line(missed: true, mic: const DictationMic('phone', null)),
-          'Listening · English · phone mic (headset did not connect)');
-      expect(line(missed: true), 'Listening · English · headset did not connect');
+          'Listening · English · phone mic (headset not available)');
+      expect(line(missed: true), 'Listening · English · headset not available');
     });
   });
 

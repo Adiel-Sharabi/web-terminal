@@ -66,7 +66,9 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
      * read from it; false = the speech service records with its own mic, as before.
      */
     private val headset: HeadsetMic? =
-        if (Build.VERSION.SDK_INT >= 33) HeadsetMic(activity) { onHeadsetMoved(it) } else null
+        if (Build.VERSION.SDK_INT >= 33) {
+            HeadsetMic(activity, { onHeadsetMoved(it) }, { onHeadsetLost() })
+        } else null
     private var fed = false
 
     /** The headset's call link is coming up; listening starts when it settles. */
@@ -134,6 +136,26 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
 
     private fun onHeadsetMoved(report: MicReport) {
         if (active && fed) emitMic(report)
+    }
+
+    private fun onHeadsetLost() {
+        if (active && fed) useServiceMic()
+    }
+
+    /**
+     * The headset cannot be used for this dictation after all: go on with the
+     * speech service's own mic, keeping the words already shown. Cannot repeat -
+     * [fed] is false from here to the end of the session.
+     */
+    private fun useServiceMic() {
+        DictationLog.i("headset: given up, going on with the service mic")
+        supersede()
+        releaseHeadset()
+        failures = 0
+        formatting = FORMATTING_SUPPORTED
+        emit(mapOf("type" to "boundary"))
+        emit(mapOf("type" to "mic", "headsetMissed" to true))
+        relisten(recreate = true)
     }
 
     /** Stop recording from the headset and release its call link. */
@@ -393,6 +415,12 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
     }
 
     private fun fail(error: Int) {
+        // A speech service that cannot take the app's audio fails before any word.
+        // Its own mic worked before #683, so that is tried before giving up.
+        if (fed && !heardSomething) {
+            useServiceMic()
+            return
+        }
         active = false
         supersede()
         releaseHeadset()

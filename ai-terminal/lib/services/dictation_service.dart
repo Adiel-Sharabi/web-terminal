@@ -130,8 +130,8 @@ class DictationMic {
 
 /// The line above the field while dictating: whether the mic is open yet, the
 /// language, and which microphone Android reports. No report, no claim.
-/// [headsetMissed]: a headset was connected but its call link did not come up
-/// in time, so the phone's microphone is used instead (#683).
+/// [headsetMissed]: a headset was connected but could not be used (its call link
+/// did not come up in time, or recording from it failed), so the phone's microphone is used instead (#683).
 String dictationStatusText({
   required bool ready,
   required DictationLanguage language,
@@ -147,9 +147,9 @@ String dictationStatusText({
     _ => mic!.name ?? 'external mic',
   };
   if (device != null) {
-    parts.add(headsetMissed ? '$device (headset did not connect)' : device);
+    parts.add(headsetMissed ? '$device (headset not available)' : device);
   } else if (headsetMissed) {
-    parts.add('headset did not connect');
+    parts.add('headset not available');
   }
   return parts.join(' · ');
 }
@@ -211,6 +211,7 @@ class DictationService extends ChangeNotifier {
   final MethodChannel _channel;
   final Stream<dynamic> Function() _events;
   StreamSubscription<dynamic>? _sub;
+  AppLifecycleListener? _lifecycle;
 
   TextEditingController? _target;
   DictationMerge? _merge;
@@ -233,7 +234,7 @@ class DictationService extends ChangeNotifier {
   DictationMic? _mic;
   DictationMic? get mic => _mic;
 
-  /// A headset was connected but did not come up in time (#683).
+  /// A headset was connected but could not be used (#683).
   bool _headsetMissed = false;
   bool get headsetMissed => _headsetMissed;
 
@@ -279,6 +280,9 @@ class DictationService extends ChangeNotifier {
     if (_target != null) await cancel();
     await _loadLanguage();
     _sub ??= _events().listen(_onEvent);
+    // #291 - the mic must not stay open behind another app. Owned here, not by the
+    // screens: every field that dictates is covered, whatever is mounted (#684).
+    _lifecycle ??= AppLifecycleListener(onPause: cancel, onDetach: cancel);
     _error = null;
     _errorTarget = null;
     final sel = controller.selection;
@@ -395,7 +399,11 @@ class DictationService extends ChangeNotifier {
         // from replacing it.
         _merge?.commitPartial();
       case 'mic':
-        if (raw['headsetMissed'] == true) _headsetMissed = true;
+        if (raw['headsetMissed'] == true) {
+          // Also sent when a headset that WAS used fails: it is not heard any more.
+          _headsetMissed = true;
+          _mic = null;
+        }
         final kind = raw['kind'];
         if (kind is String) _mic = DictationMic(kind, raw['name'] as String?);
         notifyListeners();

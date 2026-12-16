@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.127.1', [
+    'Dictating in the New session sheet stops when you leave the app or lock the screen, as it already did in a session.',
+    'Dictation through a headset falls back to the phone\'s microphone, and says so, when the headset fails or your speech service does not accept its sound. With two headsets connected, it listens through the one you hear sound in.',
+  ]),
   WhatsNewEntry('1.127.0', [
     'New session: the "What should it do?" box has the same mic as a session\'s message box. Tap it and say what the session should do - no keyboard - then Create. It switches English and Hebrew the same way, and stops when you press Create or close the sheet.',
   ]),

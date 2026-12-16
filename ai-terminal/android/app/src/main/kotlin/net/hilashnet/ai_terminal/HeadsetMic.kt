@@ -1,6 +1,7 @@
 package net.hilashnet.ai_terminal
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -67,6 +68,8 @@ class HeadsetMic(
     context: Context,
     /** The recording moved to another device mid-session (a headset taken off). */
     private val onRouteChanged: (MicReport) -> Unit,
+    /** The recording failed after [open] succeeded; everything is already released. */
+    private val onLost: () -> Unit,
 ) {
     private val am = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -104,7 +107,7 @@ class HeadsetMic(
     fun open(onOpened: (MicReport?) -> Unit): Boolean {
         close()
         val gen = generation
-        val out = am.availableCommunicationDevices.firstOrNull { it.type in MicReport.HEADSET_TYPES }
+        val out = pickHeadset()
         if (out == null) {
             DictationLog.i("headset: none among communication devices " +
                 am.availableCommunicationDevices.joinToString { "${it.type}/${it.productName}" })
@@ -147,12 +150,28 @@ class HeadsetMic(
             return false
         }
         record = r
-        startPump(r)
+        startPump(r) {
+            // The recording died (its reads fail): a run fed from it would wait for
+            // audio for ever while the bar says it is listening.
+            if (record === r) {
+                val wasOpen = settled
+                DictationLog.i("headset: recording failed")
+                close()
+                if (wasOpen) onLost() else onOpened(null)
+            }
+        }
         r.addOnRoutingChangedListener(routeListener, handler)
         am.addOnCommunicationDeviceChangedListener(handler::post, commListener)
         // After the recording started: an asker that is not recording counts only
         // for its first 6 s (AOSP); this one already is.
-        routeSet = am.setCommunicationDevice(out)
+        routeSet = try {
+            am.setCommunicationDevice(out)
+        } catch (e: IllegalArgumentException) {
+            // The headset went away since it was picked.
+            DictationLog.i("headset: ${out.productName} refused as the call device: $e")
+            close()
+            return false
+        }
         DictationLog.i("headset: asked for ${out.productName} (type ${out.type}) -> $routeSet; " +
             "input ${input.productName} (type ${input.type})")
 
@@ -258,6 +277,19 @@ class HeadsetMic(
         DictationLog.i("headset: released")
     }
 
+    /**
+     * The headset to record from. With several connected (earbuds and a car kit),
+     * the one sound is played to now; otherwise the first Android lists.
+     */
+    private fun pickHeadset(): AudioDeviceInfo? {
+        val headsets = am.availableCommunicationDevices.filter { it.type in MicReport.HEADSET_TYPES }
+        if (headsets.size < 2) return headsets.firstOrNull()
+        val playing = am.getAudioDevicesForAttributes(
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build(),
+        ).map { it.address }.filter { it.isNotEmpty() }
+        return headsets.firstOrNull { it.address in playing } ?: headsets.first()
+    }
+
     /** The device this recording comes from, as Android reports it. */
     private fun report(): MicReport? {
         val dev = record?.routedDevice ?: return null
@@ -277,13 +309,17 @@ class HeadsetMic(
         onRouteChanged(rep)
     }
 
-    private fun startPump(r: AudioRecord) {
+    /** [onFailed] runs on the main thread if the recording can no longer be read. */
+    private fun startPump(r: AudioRecord, onFailed: () -> Unit) {
         pumping = true
         pump = Thread({
             val buf = ByteArray(CHUNK_BYTES)
             while (pumping) {
                 val n = r.read(buf, 0, buf.size)
-                if (n < 0) break
+                if (n < 0) {
+                    if (pumping) handler.post(onFailed)
+                    break
+                }
                 if (n == 0) continue
                 synchronized(lock) {
                     if (sink != null) {

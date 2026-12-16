@@ -94,6 +94,15 @@ void main() {
       expect(body('private fun supersede()'), contains('headset?.detach()'));
     });
 
+    test('#683: a headset that cannot be used falls back to the service mic, once', () {
+      expect(body('private fun fail(error: Int)'),
+          matches(RegExp(r'if \(fed && !heardSomething\) \{\s*useServiceMic\(\)\s*return')));
+      expect(body('private fun onHeadsetLost()'), contains('useServiceMic()'));
+      // releaseHeadset clears [fed], which is what stops a second fallback.
+      expect(body('private fun useServiceMic()'), contains('releaseHeadset()'));
+      expect(body('private fun releaseHeadset()'), contains('fed = false'));
+    });
+
     test('the retry bound resets whenever a session actually opens', () {
       final at = kt.indexOf('override fun onReadyForSpeech(params: Bundle?)');
       expect(at, greaterThanOrEqualTo(0));

@@ -4307,8 +4307,6 @@ class _SessionScreenState extends State<SessionScreen>
         }
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
-        // #291 — the mic must not stay open behind another app.
-        _dictation?.cancelFor(_composeController);
         _outputSub?.cancel();
         _connectedSub?.cancel();
         _reconnectedSub?.cancel();
