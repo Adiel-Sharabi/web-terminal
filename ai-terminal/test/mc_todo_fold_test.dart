@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
+import 'package:ai_terminal/screens/mission_control/card_decision.dart';
 import 'package:ai_terminal/screens/mission_control/now_view.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
@@ -117,6 +118,7 @@ void main() {
       await pumpTodos(tester);
       await tester.tap(_key('mc-todo-back-t1'));
       await tester.pump();
+      expect(server.posts, ['/api/mc/todo/t1']);
       expect(_key('mc-todo-t1'), findsNothing);
       // A read that raced the action still lists it: the row does not come back.
       await feed.refresh();
