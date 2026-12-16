@@ -391,7 +391,7 @@ takes no action on any session yet.
 - `POST /api/sessions` takes an optional `goal` (one line, up to 300 characters). A hand-off
   successor inherits it.
 - `POST /api/sessions` also takes an optional `favorite: true` (#595): the new session is pinned to the
-  favorites, with the same timestamp rank a star gets. It is for a session a PERSON starts (the companion's
+  favorites, with the same rank a star gets: every new pin, started or starred, goes to the TOP of the favorites (#714; the rank is the negated wall clock, so no cluster coordination), and a drag-reorder keeps its explicit rank. It is for a session a PERSON starts (the companion's
   New session, Fork and Resume send it); an agent's call sends nothing, so children, hand-off successors and
   workers never fill the favorites group. Any value but the boolean `true` is ignored (the session is still
   created), and a hand-off successor keeps the pin and rank it inherited. The answer always carries

@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.128.1', [
+    'A session you start or star now goes to the top of your favorites, not the bottom. Dragging a favorite still puts it exactly where you drop it.',
+  ]),
   WhatsNewEntry('1.128.0', [
     'Tapping a notification now opens Mission Control on that session\'s card, outlined for a few seconds - for every kind of notification, whichever home you chose. When the session has no card there (it simply finished, say), or the servers do not answer, the session itself opens.',
     'The Questions page is hidden: Mission Control answers every question in place. The Questions button, the "need you" rows and "Open to the inbox at launch" are gone with it.',
