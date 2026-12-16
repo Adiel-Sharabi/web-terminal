@@ -110,6 +110,22 @@ class McPutOff {
 
   /// A read since the server took the Later no longer lists the card.
   bool dropped = false;
+
+  /// #712 - ends this Later now (set by [McFeed.later]); null where none was started from this app.
+  Future<String> Function()? bringBack;
+}
+
+/// #711 - a to-do action (`done`, `reopen`, `back`) the person took from this app: the row follows it at the
+/// tap, before the server has answered, like a card put off with Later ([McPutOff]).
+class McTodoActed {
+  McTodoActed(this.action, this.at);
+  final String action;
+
+  /// When the server took the action (when it was asked, while [pending]).
+  DateTime at;
+
+  /// The action is on its way: no read judges it until the server has answered.
+  bool pending = true;
 }
 
 class McFeed extends ChangeNotifier {
@@ -233,6 +249,29 @@ class McFeed extends ChangeNotifier {
   /// when a read lists it again after one had dropped it (its hours are over), or when reads still
   /// list it [kPutOffGrace] after the Later (the server did not take it).
   McPutOff? putOffFor(String id) => _putOff[id];
+
+  /// #711 - to-do actions taken from this app, by to-do id.
+  final Map<String, McTodoActed> _todoActed = {};
+
+  /// The `done` / `reopen` / `back` the person took on to-do [id] from this app that the list has not
+  /// caught up with yet; null once a read shows it, or [kPutOffGrace] after the server took it.
+  McTodoActed? todoActedFor(String id) => _todoActed[id];
+
+  /// What a read that listed [todos] says of the actions taken: one it shows has done its work. An action
+  /// still on its way is not judged; one the read never shows lets go after [kPutOffGrace].
+  void _followTodoActed(List<McTodo> todos) {
+    final now = clock();
+    _todoActed.removeWhere((id, a) {
+      if (a.pending) return false;
+      final t = todos.where((x) => x.id == id).firstOrNull;
+      final shown = switch (a.action) {
+        'back' => t == null,
+        'done' => t != null && t.done,
+        _ => t != null && !t.done,
+      };
+      return shown || now.difference(a.at) > kPutOffGrace;
+    });
+  }
 
   /// What a read that listed [listed] says of the cards put off. A Later still on its way is not judged
   /// (a read that raced it says nothing of it); an entry whose hours are long over is let go.
@@ -362,6 +401,7 @@ class McFeed extends ChangeNotifier {
           for (final c in now.actions) c.id,
           ...?homeRead.$1?.cardIds,
         });
+        _followTodoActed(now.todo);
         _now = now;
         _nowReads++;
         _at = DateTime.now();
@@ -540,6 +580,7 @@ class McFeed extends ChangeNotifier {
   Future<String> later(McCard card, int hours) async {
     if (_disposed) return '';
     final mine = McPutOff(hours, clock());
+    mine.bringBack = () => bringBack(card);
     _putOff[card.id] = mine;
     notifyListeners();
     try {
@@ -557,10 +598,39 @@ class McFeed extends ChangeNotifier {
     return hours == 1 ? 'Hidden for an hour' : 'Hidden for $hours hours';
   }
 
+  /// #712 - ends the Later of [card] now: its whole card is there again at once, and the server lists it
+  /// on the next read. Throws the server's reason when it did not take it (the row stays).
+  Future<String> bringBack(McCard card) async {
+    if (_disposed) return '';
+    await _authority().mcLaterCancel(card.id);
+    _putOff.remove(card.id);
+    if (!_disposed) notifyListeners();
+    unawaited(refresh());
+    return 'Back in Answer now';
+  }
+
   /// `done`, `reopen`, `back` (to Answer now) or `park` (tell its session again after a
-  /// refusal). Returns what to tell the person, or null when there is nothing to say.
+  /// refusal). Returns what to tell the person, or null when there is nothing to say. A `done`,
+  /// `reopen` or `back` shows at the tap ([todoActedFor], #711) and is undone if the server refuses.
   Future<String?> todoAction(McTodo todo, String action) async {
-    final r = await _authority().mcTodoAction(todo.id, action);
+    McTodoActed? mine;
+    if (action != 'park') {
+      mine = McTodoActed(action, clock());
+      _todoActed[todo.id] = mine;
+      notifyListeners();
+    }
+    final McTodoResult r;
+    try {
+      r = await _authority().mcTodoAction(todo.id, action);
+    } catch (_) {
+      if (mine != null && identical(_todoActed[todo.id], mine)) _todoActed.remove(todo.id);
+      if (!_disposed) notifyListeners();
+      rethrow;
+    }
+    // The grace runs from when the server took it, not from the tap.
+    mine
+      ?..pending = false
+      ..at = clock();
     unawaited(refresh());
     return action == 'park' ? 'Asked again${mcParkWords(r)}' : null;
   }

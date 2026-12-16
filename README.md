@@ -985,7 +985,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   **To my to-do** (`POST /api/mc/todo`) parks one for the desk and tells its session once, through
   the gated prompt, to carry on and report that wait as external; a refusal (unsent text in its
   prompt box, a turn running) is shown and sent again only when you ask. A to-do can be ticked done,
-  reopened or sent back; **Later** (`POST /api/mc/later`) hides a card for 1-24 hours.
+  reopened or sent back (the same action twice is a success, not an error); **Later** (`POST /api/mc/later`) hides a card for 1-24 hours, and `POST /api/mc/later/cancel` brings it back now.
 - **Action waits (#522):** a session that needs you to DO something (try a build on the phone, be
   at home for a drone test, plug in a device) reports `wait: {"on": "you", "kind": "action", "what",
   "steps": [...], "where"}`. It is never shown as a question: it lands at the top of **My to-do**
