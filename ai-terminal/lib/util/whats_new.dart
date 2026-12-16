@@ -16,10 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
-  WhatsNewEntry('1.127.5', [
+  WhatsNewEntry('1.127.6', [
     'Behind the scenes: the app can now be built and installed the same way from any of the owner\'s PCs, and a build is refused unless it is signed so that it can update the installed app.',
   ]),
-  WhatsNewEntry('1.127.4', [
+  WhatsNewEntry('1.127.5', [
     'Dictation through the phone\'s or tablet\'s own microphone no longer stops listening at every pause. The first word after a pause used to lose its beginning, so "weird" could come out as "beard" and "irrelevant" as "relevant".',
   ]),
   WhatsNewEntry('1.127.3', [

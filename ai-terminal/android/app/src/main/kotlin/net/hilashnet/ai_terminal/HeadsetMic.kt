@@ -81,10 +81,11 @@ class HeadsetMic(
     private val am = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
 
-    private var record: AudioRecord? = null
+    /** The one recording in use. The pump of any other one stops and writes nothing. */
+    @Volatile private var record: AudioRecord? = null
     private var pump: Thread? = null
-    @Volatile private var pumping = false
     private var routeSet = false
+    private var commListening = false
     private var settled = false
     private var last: MicReport? = null
 
@@ -147,6 +148,7 @@ class HeadsetMic(
         }
         r.addOnRoutingChangedListener(routeListener, handler)
         am.addOnCommunicationDeviceChangedListener(handler::post, commListener)
+        commListening = true
         // After the recording started: an asker that is not recording counts only
         // for its first 6 s (AOSP); this one already is.
         routeSet = try {
@@ -305,14 +307,19 @@ class HeadsetMic(
         val r = record ?: return
         record = null
         handler.removeCallbacksAndMessages(null)
-        r.removeOnRoutingChangedListener(routeListener)
-        am.removeOnCommunicationDeviceChangedListener(commListener)
-        detach()
-        pumping = false
+        // The microphone first: nothing below may leave it open.
         try { r.stop() } catch (_: IllegalStateException) {}
+        detach()
         pump?.join(500)
         pump = null
+        r.removeOnRoutingChangedListener(routeListener)
         r.release()
+        if (commListening) {
+            // Only what was added: Android throws on a listener it does not know,
+            // and the own mic ([openOwn]) adds none.
+            commListening = false
+            am.removeOnCommunicationDeviceChangedListener(commListener)
+        }
         synchronized(lock) { backlog.reset() }
         if (routeSet) {
             am.clearCommunicationDevice()
@@ -355,17 +362,17 @@ class HeadsetMic(
 
     /** [onFailed] runs on the main thread if the recording can no longer be read. */
     private fun startPump(r: AudioRecord, onFailed: () -> Unit) {
-        pumping = true
         pump = Thread({
             val buf = ByteArray(CHUNK_BYTES)
-            while (pumping) {
+            while (record === r) {
                 val n = r.read(buf, 0, buf.size)
                 if (n < 0) {
-                    if (pumping) handler.post(onFailed)
+                    if (record === r) handler.post(onFailed)
                     break
                 }
                 if (n == 0) continue
                 synchronized(lock) {
+                    if (record !== r) return@synchronized
                     if (sink != null) {
                         writeLocked(buf, n)
                     } else {
