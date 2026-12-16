@@ -46,6 +46,7 @@ const CONFIG_DIR = path.join(os.homedir(), '.config', 'web-terminal');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'companion.json');
 const GOOGLE_SERVICES_HOME = path.join(CONFIG_DIR, 'google-services.json');
 const GOOGLE_SERVICES_DEST = path.join(SRC, 'android', 'app', 'google-services.json');
+const KEYSTORE = path.join(os.homedir(), '.android', 'debug.keystore');
 const WIN = process.platform === 'win32';
 const EXE = WIN ? '.exe' : '';
 
@@ -97,10 +98,10 @@ function parseBadging(text) {
   return m ? { id: m[1], code: Number(m[2]), name: m[3] } : null;
 }
 
-/** `apksigner verify --print-certs` -> { verified, sha256 (lowercase hex, first signer) }. */
-function parseApksigner(text) {
+/** `apksigner verify --print-certs` (exit code `code`) -> { verified, sha256 (lowercase hex, first signer) }. */
+function parseApksigner(text, code) {
   const m = /Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)/.exec(text);
-  return { verified: /^Verifies/m.test(text), sha256: m ? m[1].toLowerCase() : null };
+  return { verified: code === 0, sha256: m ? m[1].toLowerCase() : null };
 }
 
 function checkSigner(parsed, expected = PINS.signerSha256) {
@@ -276,6 +277,12 @@ function winTail() {
   return [path.join(process.env.SystemRoot || 'C:\\Windows', 'System32'), ...(b ? [path.join(path.dirname(path.dirname(b)), 'cmd')] : [])];
 }
 
+/** Certificate fingerprint of the shared debug keystore, or null. */
+function keystoreSha256(l) {
+  if (!exists(KEYSTORE)) return null;
+  return parseKeytoolSha256(capture(path.join(l.jdk, 'bin', 'keytool' + EXE), ['-list', '-v', '-keystore', KEYSTORE, '-storepass', 'android', '-alias', 'androiddebugkey']).out);
+}
+
 function findBash() {
   if (!WIN) return 'bash';
   const pf = [process.env.EXEPATH, process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'Git'),
@@ -364,11 +371,10 @@ function doctor(opts) {
   for (const p of PINS.sdkPackages) row(sdkHas(l, p), `sdk ${p}`, sdkHas(l, p) ? 'present' : 'missing: run setup');
   row(exists(path.join(l.sdk, 'licenses')), 'sdk licences', exists(path.join(l.sdk, 'licenses')) ? 'accepted' : 'not accepted: run setup');
   try { row(!!findBash(), 'git bash', 'found'); } catch (e) { row(false, 'git bash', e.message); }
-  const ks = path.join(os.homedir(), '.android', 'debug.keystore');
-  if (exists(ks) && jm) {
-    const fp = parseKeytoolSha256(capture(path.join(l.jdk, 'bin', 'keytool' + EXE), ['-list', '-v', '-keystore', ks, '-storepass', 'android', '-alias', 'androiddebugkey']).out);
+  if (exists(KEYSTORE) && jm) {
+    const fp = keystoreSha256(l);
     row(fp === PINS.signerSha256, 'signing key', fp === PINS.signerSha256 ? 'matches the expected certificate' : `certificate ${fp || 'unreadable'} is not the expected one: its APK could not update the installed app`);
-  } else row(false, 'signing key', `${ks} missing or no JDK to read it`);
+  } else row(false, 'signing key', `${KEYSTORE} missing or no JDK to read it`);
   const home = exists(GOOGLE_SERVICES_HOME) ? sha256File(GOOGLE_SERVICES_HOME) : null;
   const dest = exists(GOOGLE_SERVICES_DEST) ? sha256File(GOOGLE_SERVICES_DEST) : null;
   const sec = planSecret(home, dest);
@@ -396,6 +402,8 @@ function deviceState(l, serial, quiet) {
 async function build(opts) {
   const { l } = resolveLayout(opts);
   if (!flutterVersionOf(l) || !javaMajorOf(l) || !exists(path.join(l.sdk, 'licenses'))) fail('the toolchain is not installed here: run `setup` first (and `doctor` to see what is missing)');
+  // Gradle would silently make a NEW debug keystore when it is absent: refuse before it can.
+  if (keystoreSha256(l) !== PINS.signerSha256) fail(`${KEYSTORE} is missing or is not the shared signing key, so this build could not update the installed app. The owner must put the shared keystore there (it is never copied by this script).`);
   const home = exists(GOOGLE_SERVICES_HOME) ? sha256File(GOOGLE_SERVICES_HOME) : null;
   const dest = exists(GOOGLE_SERVICES_DEST) ? sha256File(GOOGLE_SERVICES_DEST) : null;
   const sec = planSecret(home, dest);
@@ -421,7 +429,8 @@ function verifyApk(l, apk) {
   if (badging.id !== PINS.appId) fail(`APK application id is ${badging.id}, expected ${PINS.appId}`);
   const pub = parsePubspecVersion(fs.readFileSync(path.join(SRC, 'pubspec.yaml'), 'utf8'));
   if (!pub || pub.name !== badging.name || pub.code !== badging.code) fail(`APK is ${badging.name}+${badging.code} but pubspec.yaml says ${pub && pub.name}+${pub && pub.code}: this APK is not from this tree`);
-  const signer = parseApksigner(capture(javaExe(l), ['-jar', path.join(l.sdk, 'build-tools', PINS.buildTools, 'lib', 'apksigner.jar'), 'verify', '--print-certs', apk]).out);
+  const sg = capture(javaExe(l), ['-jar', path.join(l.sdk, 'build-tools', PINS.buildTools, 'lib', 'apksigner.jar'), 'verify', '--print-certs', apk]);
+  const signer = parseApksigner(sg.out, sg.code);
   return { badging, signer, check: checkSigner(signer) };
 }
 

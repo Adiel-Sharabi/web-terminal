@@ -14,10 +14,10 @@ test('only official hosts may be downloaded from, over https', () => {
 });
 
 test('a signature from another certificate, or an unverified one, is refused', () => {
-  const ok = `Verifies\nSigner #1 certificate SHA-256 digest: ${c.PINS.signerSha256.toUpperCase()}\n`;
-  expect(c.checkSigner(c.parseApksigner(ok)).ok).toBe(true);
-  expect(c.checkSigner(c.parseApksigner(ok.replace('00E117', 'FFE117'))).ok).toBe(false);
-  expect(c.checkSigner(c.parseApksigner('DOES NOT VERIFY\n')).ok).toBe(false);
+  const ok = `Signer #1 certificate SHA-256 digest: ${c.PINS.signerSha256.toUpperCase()}\n`;
+  expect(c.checkSigner(c.parseApksigner(ok, 0)).ok).toBe(true);
+  expect(c.checkSigner(c.parseApksigner(ok.replace('00E117', 'FFE117'), 0)).ok).toBe(false);
+  expect(c.checkSigner(c.parseApksigner(ok, 1)).ok).toBe(false);
 });
 
 test('keytool and badging output are read', () => {
