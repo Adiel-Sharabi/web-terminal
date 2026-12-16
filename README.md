@@ -1056,7 +1056,6 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   side by side. None of it reaches the waiting session: only a suggestion you pick and confirm is
   sent, as the answer, through the same path as any answer (a decision's or a wait's reply, a
   question's `Other` row - which exists only for one compact question).
-- **A notification tap opens Mission Control on its card (#702):** every kind of push (approval, question, idle, API error, auto-resume, owner wait, the quiet-hours summary's top session) pops the app to its home and brings Mission Control forward, whatever home was chosen. Now is read again; once that read is back the session's card is scrolled into view and outlined for a few seconds. With no card for it, or no answer from the servers within 8 s, the session itself opens. A newer tap wins. The Questions page is hidden (`questionsPageShown` in `open_inbox.dart`): its button, the "need you" rows and the "Open to the inbox at launch" setting are gone; the screen is kept.
 - **Questions on the card, answered in place (#531):** a question card on Now shows what it asks - each
   question's header and text, the first two and "+N more" - instead of "answer a question". **Answer**
   opens an answer sheet inside Mission Control (an AskUserQuestion with the session screen's answer
