@@ -151,6 +151,8 @@ Future<void> main(List<String> args) async {
     // nothing.
     unawaited(ClusterDiscovery(store: ServerStore.instance).refresh());
   }
+  // Push registration needs the loaded server list, so it follows bootApp.
+  if (pushSupported) unawaited(PushService.registerCurrentToken());
   runApp(root);
 }
 

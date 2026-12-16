@@ -18,6 +18,7 @@ class WhatsNewEntry {
 const List<WhatsNewEntry> kWhatsNew = [
   WhatsNewEntry('1.127.2', [
     'Push: each phone or tablet now registers under its own name (for example "Samsung SM-X306B") instead of every device being listed as "S25".',
+    'Push: the app now registers with your servers on every start. It used to try before its server list had loaded, so it registered with none.',
   ]),
   WhatsNewEntry('1.127.1', [
     'Dictating in the New session sheet stops when you leave the app or lock the screen, as it already did in a session.',

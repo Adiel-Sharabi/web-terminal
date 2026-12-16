@@ -39,6 +39,15 @@ class PushService {
   PushService._();
 
   static bool _initialized = false;
+  static String? _token;
+
+  /// Registers this device's FCM token with every configured server. Call it
+  /// AFTER the server store has loaded (see [init]); a no-op when push is off
+  /// or no token was issued.
+  static Future<void> registerCurrentToken() async {
+    final token = _token;
+    if (token != null) await registerOnAllServers(token);
+  }
 
   /// Requests notification permission, registers the FCM token with every
   /// configured server, and wires token-refresh + foreground handlers.
@@ -55,8 +64,10 @@ class PushService {
     final messaging = FirebaseMessaging.instance;
     await messaging.requestPermission();
 
-    final token = await messaging.getToken();
-    if (token != null) await registerOnAllServers(token);
+    // NOT registered here: at this point (before bootApp) ServerStore has not
+    // loaded its servers, so AppConfig.servers is empty and nothing would be
+    // registered. main() calls [registerCurrentToken] once the store is ready.
+    _token = await messaging.getToken();
 
     messaging.onTokenRefresh.listen((t) {
       unawaited(registerOnAllServers(t));
