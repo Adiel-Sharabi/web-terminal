@@ -17,6 +17,7 @@ import android.system.OsConstants
 import android.util.Log
 import androidx.annotation.RequiresApi
 import java.io.ByteArrayOutputStream
+import java.io.FileInputStream
 import java.io.IOException
 
 /** What Android reports a dictation recording comes from (#683). */
@@ -102,8 +103,8 @@ class HeadsetMic(
     private var dropped = 0L
 
     /**
-     * The last run never read its pipe: no more than the pipe itself holds went in
-     * and the rest was dropped. That speech service does not take an app's audio.
+     * The last run read none of its audio: all that went into the pipe was still in
+     * it at the end. That speech service does not take an app's audio.
      */
     var lastRunUnread = false
         private set
@@ -244,6 +245,13 @@ class HeadsetMic(
             DictationLog.i("mic: startRecording failed: $e")
             return null
         }
+        // A start the system refuses does not throw: the state just stays stopped,
+        // and reading such a recording blocks for ever.
+        if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            r.release()
+            DictationLog.i("mic: the recording did not start")
+            return null
+        }
         return r
     }
 
@@ -255,6 +263,7 @@ class HeadsetMic(
      */
     fun attach(): ParcelFileDescriptor? {
         detach()
+        lastRunUnread = false
         if (record == null) return null
         val (read, write) = try {
             ParcelFileDescriptor.createPipe().let { it[0] to it[1] }
@@ -292,12 +301,16 @@ class HeadsetMic(
             DictationLog.i("mic: run got ${delivered / BYTES_PER_MS} ms of audio" +
                 if (dropped > 0) ", ${dropped / BYTES_PER_MS} ms dropped (not read in time)" else "")
             try { sink?.close() } catch (_: IOException) {}
-            lastRunUnread = dropped > 0 && delivered <= PIPE_BYTES
+            lastRunUnread = delivered >= MIN_JUDGED_BYTES && unread(s) >= delivered
             sink = null
             try { s.close() } catch (_: IOException) {}
             sinkRead = null
         }
     }
+
+    /** Bytes written to a run's pipe that nobody has read yet. */
+    private fun unread(read: ParcelFileDescriptor): Int =
+        try { FileInputStream(read.fileDescriptor).available() } catch (_: IOException) { 0 }
 
     /** Stop recording and release the call link. Safe to call at any time. */
     fun close() {
@@ -418,7 +431,8 @@ class HeadsetMic(
         private const val BACKLOG_MS = 1500
         // Below a pipe's 64 KiB, so a whole backlog fits a fresh pipe.
         private const val BACKLOG_BYTES = BYTES_PER_MS * BACKLOG_MS
-        private const val PIPE_BYTES = 64 * 1024
+        /** A run shorter than this says nothing about whether the service reads. */
+        private const val MIN_JUDGED_BYTES = BYTES_PER_MS * 200
         const val OPEN_TIMEOUT_MS = 3000L
         private const val POLL_MS = 100L
     }
