@@ -110,8 +110,10 @@ and a desktop watch the same session, the shared terminal is sized to fit the **
 of them, so a full-width agent screen never arrives on the phone already wrapped — and
 backgrounding the phone hands the columns straight back.
 
-**Slash commands from a button** — `/compact`, `/context`, `/usage` and `/clear` are one
-tap in either client, instead of a command typed in full into an agent's TUI on a phone.
+**Slash commands from a button** — `/compact`, `/context`, `/usage`, `/dds-can-i-close` and
+`/clear` are one tap in either client, instead of a command typed in full into an agent's
+TUI on a phone. `/dds-can-i-close` runs the owner's session wrap-up skill, so it needs that
+skill installed; without it Claude answers "unknown command".
 The button row is **published by the server**, so which commands appear, what they are
 called and in what order is one table (`lib/commands.js`) rather than a copy in each
 client. Running one lands you where its result actually is: `/compact` stays in the chat

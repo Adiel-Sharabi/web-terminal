@@ -114,9 +114,19 @@ test.describe('#131 — GET /api/commands', () => {
 // this file — and with each other — the first time a command is added.
 // ---------------------------------------------------------------------------
 test.describe('#188 — the quick-command button set', () => {
-  test('exactly the measured four are buttons, and nothing else is', () => {
+  test('exactly the chosen five are buttons, and nothing else is', () => {
     const quick = commands.quickCommands();
-    expect(quick.map(c => c.name)).toEqual(['compact', 'context', 'usage', 'clear']);
+    expect(quick.map(c => c.name)).toEqual(['compact', 'context', 'usage', 'dds-can-i-close', 'clear']);
+  });
+
+  test('#688: the wrap-up skill is a Chat button that runs without asking', () => {
+    // A skill starts a real agent turn (Chat renders it), and the audit is
+    // read-only until the user approves its actions, so no confirm dialog.
+    const row = commands.quickCommands().find(c => c.name === 'dds-can-i-close');
+    expect(row).toBeTruthy();
+    expect(row.lens).toBe('chat');
+    expect(row.label).toBe('Can I close?');
+    expect(row.confirm).toBeUndefined();
   });
 
   test('order is the table\'s, not alphabetical — the destructive row sorts LAST', () => {
@@ -182,7 +192,7 @@ test.describe('#188 — GET /api/commands publishes the button row', () => {
     const body = await res.json();
 
     expect(Array.isArray(body.quick)).toBeTruthy();
-    expect(body.quick.map(c => c.name)).toEqual(['compact', 'context', 'usage', 'clear']);
+    expect(body.quick.map(c => c.name)).toEqual(['compact', 'context', 'usage', 'dds-can-i-close', 'clear']);
     for (const c of body.quick) {
       expect(typeof c.label).toBe('string');
       expect(['chat', 'terminal']).toContain(c.lens);
