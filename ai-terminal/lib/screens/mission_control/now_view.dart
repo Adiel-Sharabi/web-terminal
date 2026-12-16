@@ -3,8 +3,7 @@
 //
 // It renders the server's answer (`GET /api/mc/now`, read by [McFeed]) and re-derives
 // nothing: the order of the cards, why each ranks, the counts and the stages are all the
-// server's. Answering a question or a decision is NOT done here: "Answer" opens the
-// questions inbox focused on that session, where the one answer path lives (#383, #492).
+// server's. "Answer" is Mission Control's own: the answer sheet over this screen (#531).
 
 import 'dart:async';
 
@@ -23,6 +22,7 @@ import '../../widgets/timed_snack_bar.dart';
 import 'answer_sheet.dart' show McAnswerPort;
 import 'card_context_sheet.dart' show McCardContextSheet;
 import 'card_decision.dart';
+import 'card_focus.dart';
 import 'lines_view.dart';
 import 'question_panel.dart';
 
@@ -32,7 +32,7 @@ const List<int> kMcLaterHours = [1, 2, 4, 8, 24];
 /// Below this width the Now screen is one column (a phone, a narrow window).
 const double kMcNowTwoColumns = 900;
 
-/// The Now screen's body. [onAnswer] opens the inbox focused on a card's session;
+/// The Now screen's body. [onAnswer] answers a card in place (the answer sheet);
 /// [onOpenSession] opens a session by id.
 class McNowView extends StatelessWidget {
   const McNowView({
@@ -244,6 +244,33 @@ Future<void> mcRun(BuildContext context, Future<String?> Function() action) asyn
 /// [reads]: how many reads of the list [card] comes from have arrived (a held card's [McHeld.reads], the
 /// efforts', a page's own loads), never another list's: "not taken" is judged on it ([McSentWatch]).
 Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
+        {required void Function(McCard card) onAnswer,
+        required void Function(String sessionId) onOpenSession,
+        DateTime? now,
+        McHeldState state = McHeldState.live,
+        McCard? old,
+        required int? reads,
+        bool held = false,
+        bool roomy = false,
+        String? slotKey}) =>
+    // #702 - any card may be the one a notification tap asked for. Keyed like the card, so a list
+    // of cards still matches each one by its key.
+    McFocusable(
+      key: ValueKey('mc-focus-${slotKey ?? card.id}'),
+      cardId: card.id,
+      child: _mcWaitCard(context, feed, card,
+          onAnswer: onAnswer,
+          onOpenSession: onOpenSession,
+          now: now,
+          state: state,
+          old: old,
+          reads: reads,
+          held: held,
+          roomy: roomy,
+          slotKey: slotKey),
+    );
+
+Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
     {required void Function(McCard card) onAnswer,
     required void Function(String sessionId) onOpenSession,
     DateTime? now,
@@ -568,7 +595,10 @@ class _AnswerNowSectionState extends State<_AnswerNowSection> {
           key: _boxes.putIfAbsent(c.id, GlobalKey.new),
           duration: kMcCollapse,
           padding: EdgeInsets.only(bottom: _useOf(c.id) == McCardUse.gone ? 0 : 8),
-          child: McAnswerCard(
+          // #702 - a notification tap may ask for this card.
+          child: McFocusable(
+            cardId: c.id,
+            child: McAnswerCard(
             key: ValueKey('mc-card-${c.id}'),
             card: c,
             sent: widget.feed.sentFor(c.id),
@@ -583,6 +613,7 @@ class _AnswerNowSectionState extends State<_AnswerNowSection> {
             // #547: a wait the person may have answered in another session is told so, in one tap.
             onTell: c.answeredIn == null ? null : () => mcRun(context, () => widget.feed.tellAnswered(c)),
             onUse: (use) => _onUse(c.id, use),
+          ),
           ),
         ),
     ]);
@@ -1570,7 +1601,10 @@ class _McTodoSectionState extends State<McTodoSection> {
       for (final c in actions)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: McActionCard(
+          // #702 - a tap may ask for a to-do card too.
+          child: McFocusable(
+            cardId: c.id,
+            child: McActionCard(
             key: ValueKey('mc-action-${c.id}'),
             card: c,
             projectName: c.project == null ? null : widget.projectNames[c.project],
@@ -1579,6 +1613,7 @@ class _McTodoSectionState extends State<McTodoSection> {
             onLater: (h) => mcRun(context, () => widget.feed.later(c, h)),
             putOff: widget.feed.putOffFor(c.id),
             onOpenSession: c.sessionId == null ? null : () => widget.onOpenSession(c.sessionId!),
+          ),
           ),
         ),
       for (final t in open) _row(t),

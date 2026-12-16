@@ -1,7 +1,6 @@
 // #492 - an owner-wait push is shown (it had no spec, so it was dropped), on its own
-// channel, carries its kind in the payload, and a tap of that kind opens the inbox while
-// every other kind still opens its session.
-import 'package:ai_terminal/main.dart' show NotificationTarget, planNotificationTarget;
+// channel, and carries its kind in the payload. Where its tap goes is #702's
+// (notification_open_tap_test.dart): Mission Control, like every other kind.
 import 'package:ai_terminal/services/notification_service.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,13 +34,5 @@ void main() {
     expect(NotificationService.tapFromPayload('{"sessionId":"s1","kind":7}'), const NotificationTap('s1', null));
     expect(NotificationService.tapFromPayload(null), isNull);
     expect(NotificationService.tapFromPayload('{"kind":"owner-wait"}'), isNull, reason: 'no session, no tap');
-  });
-
-  test('routing: owner-wait opens the inbox; approval and the rest open the session', () {
-    expect(planNotificationTarget('owner-wait'), NotificationTarget.inbox);
-    expect(planNotificationTarget('approval'), NotificationTarget.session);
-    expect(planNotificationTarget('apierror'), NotificationTarget.session);
-    expect(planNotificationTarget('idle'), NotificationTarget.session);
-    expect(planNotificationTarget(null), NotificationTarget.session, reason: 'an old payload');
   });
 }

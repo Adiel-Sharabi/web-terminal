@@ -2050,6 +2050,21 @@ class McHome {
 
   Set<String> get cardIds => {for (final c in allCards) c.id};
 
+  /// Every card of the home, flat and each once, in the order Now shows them: the owed ones in the
+  /// server's [order], then the rest (possible asks, maybe-answered) in the order the home places them.
+  List<McCard> get cardsInOrder {
+    final all = allCards;
+    final byId = <String, McCard>{};
+    for (final c in all) {
+      byId.putIfAbsent(c.id, () => c);
+    }
+    final placed = <String>{};
+    return [
+      for (final c in [for (final id in order) ?byId[id], ...all])
+        if (placed.add(c.id)) c,
+    ];
+  }
+
   /// The home cut to what [query] names: every word of it must be in the text of a thing or of what
   /// holds it, so a match keeps its project and its mission. A project or a mission that matches is
   /// kept whole; else only its items, cards and not-running work that match. [order] keeps only the

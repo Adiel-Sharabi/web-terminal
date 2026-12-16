@@ -36,6 +36,7 @@ import '../services/speech_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_bottom_sheet.dart';
 import '../services/ui_events.dart';
+import '../util/open_inbox.dart' show questionsPageShown;
 
 /// The SharedPreferences key holding the global terminal font size, shared
 /// with `session_screen.dart`'s font-size dialog.
@@ -66,7 +67,7 @@ class SettingsScreen extends StatelessWidget {
         children: [
           const _FontSizeSection(),
           if (SpeechService.supported) const _SpeechRateSection(),
-          const _LaunchSection(),
+          if (questionsPageShown) const _LaunchSection(),
           const _PinStartedSection(),
           const _HomeSection(),
           const Divider(height: 1),
@@ -838,8 +839,8 @@ class _HomeSectionState extends State<_HomeSection> {
     return ListTile(
       title: const Text('Home on launch'),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Which home the app opens on. Either one switches to the other in a tap. '
-            'Opening to the inbox at launch applies to the Sessions home.'),
+        Text('Which home the app opens on. Either one switches to the other in a tap.'
+            '${questionsPageShown ? ' Opening to the inbox at launch applies to the Sessions home.' : ''}'),
         const SizedBox(height: 8),
         SegmentedButton<AppHome>(
         key: const ValueKey('settings-launch-home'),

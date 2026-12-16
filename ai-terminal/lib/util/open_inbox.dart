@@ -9,6 +9,13 @@ import '../screens/questions_inbox_screen.dart';
 import '../screens/session_screen.dart' show openSessionOnStack;
 import '../services/session_selection.dart';
 
+/// #702 - the Questions page is HIDDEN (owner, 2026-12-16): a notification tap opens Mission
+/// Control on its card, and Mission Control answers every card in place. Every way in - the
+/// dashboard's Questions button, the journal's and the supervisor's "open the inbox" rows, the
+/// sessions board's "Answer in Questions", "Open to the inbox at launch" - checks this one switch;
+/// the screen itself is kept. Tests of the page turn it on.
+bool questionsPageShown = false;
+
 /// Opens the inbox over [nav], with [focusSessionId]'s item focused when it has one.
 ///
 /// [showInPane] is how the caller shows it in a split's detail pane; null falls back to
