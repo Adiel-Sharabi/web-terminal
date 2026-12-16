@@ -7,17 +7,17 @@ and deploy **both** after any change.
 ## Android: one way, on every PC (#698)
 `scripts/companion.js` is the only supported way to build and install the Android app. It needs only Node and Git for Windows.
 ```bash
-node scripts/companion.js doctor          # read-only: what is missing here
-node scripts/companion.js setup           # per user, no admin: Flutter, JDK 17, Android SDK
+node scripts/companion.js doctor          # what is missing here; starts adb and connects to the configured tcp devices
+node scripts/companion.js setup           # Windows only; per user, no admin: Flutter, JDK 17, Android SDK
 node scripts/companion.js build           # build-apk.sh, then checks version and signature
 node scripts/companion.js deploy --dry-run   # what would happen on each device
 node scripts/companion.js deploy             # adb install -r, never uninstall, never a downgrade
 ```
-- **Tools folder:** `--tools DIR` (or `WT_COMPANION_TOOLS`), default `~/.wt-companion-tools`; use another drive when C: is short. The choice is remembered. The script sets its own child environment: it never changes PATH or JAVA_HOME. Versions are pinned in `PINS` at the top of the script, nowhere else.
+- **Tools folder:** `--tools DIR` (or `WT_COMPANION_TOOLS`), default `~/.wt-companion-tools`; use another drive when C: is short. The choice is remembered in `companion.json`. `setup` writes only the tools folder and that file; it never deletes or writes into an install outside the tools folder (a `paths` entry that does not meet the pins is reported and `setup` stops). The tools folder must not contain spaces or cmd.exe syntax characters (`& ^ % | < > ( ) ! " ; , =`). `build` enforces the same pin check that `doctor` shows. An unknown flag, a flag without its value or a flag of another command is refused (`deploy --dryrun` does nothing). The script sets its own child environment: it never changes PATH or JAVA_HOME. Versions are pinned in `PINS` at the top of the script, nowhere else.
 - **Downloads** come only from Google (Flutter, Android SDK) and Adoptium (JDK), each checked against the checksum the source publishes. `setup` accepts the Android SDK licences for the pinned packages.
 - **Local files (git-ignored, never committed):** `~/.config/web-terminal/google-services.json` is the FCM config's one home; `build` copies it to `android/app/` and refuses to overwrite a different file there. `lib/spike_config.dart` is made from `lib/spike_config.example.dart` when absent. `~/.config/web-terminal/companion.json` holds `toolsDir`, optional `paths` (reuse an existing Flutter/JDK/SDK/Gradle/pub cache) and `devices` (`{"name": "<adb serial or host:port>"}`; device addresses are private, so they live here only).
 - **Signing:** release builds use `~/.android/debug.keystore`, which must be the same file on every build PC. `build` and `deploy` check the APK's signing certificate against the expected SHA-256 fingerprint in `PINS.signerSha256` and refuse a mismatch, because such an APK cannot update the installed app.
-- **Devices:** a device must trust the PC (the "Allow USB debugging" prompt); `unauthorized` is reported and skipped. `deploy` reads versionName/versionCode back with `dumpsys`. It never uninstalls, clears data or drives a screen.
+- **Devices:** a device must trust the PC (the "Allow USB debugging" prompt); `unauthorized` is reported and skipped. `--device` only picks among the configured `devices` (by name or address). `deploy` reads versionName/versionCode back with `dumpsys`. It never uninstalls, clears data or drives a screen.
 
 ## The version label (#278)
 Both release scripts (`build-apk.sh` through `companion.js build`) source `scripts/release-preflight.sh`. It reads the version from

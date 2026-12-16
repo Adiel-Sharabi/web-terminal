@@ -2,13 +2,15 @@
 'use strict';
 // The ONE way to build and install the Android companion (#698), the same on every PC:
 //
-//   node scripts/companion.js doctor [--tools DIR]            what is missing, read-only
-//   node scripts/companion.js setup  [--tools DIR]            install Flutter, a JDK, the Android SDK
-//   node scripts/companion.js build  [--allow-stale]          build + verify the release APK
-//   node scripts/companion.js deploy [--device N] [--dry-run] adb install -r, per device
+//   node scripts/companion.js doctor [--tools DIR]            what is missing (starts adb, connects configured devices)
+//   node scripts/companion.js setup  [--tools DIR]            install Flutter, a JDK, the Android SDK (Windows only)
+//   node scripts/companion.js build  [--tools DIR] [--allow-stale]   build + verify the release APK
+//   node scripts/companion.js deploy [--tools DIR] [--device N] [--apk FILE] [--dry-run]   adb install -r, per device
 //
-// setup is per user: no admin rights, no PATH or JAVA_HOME change, nothing outside the tools
-// folder (default ~/.wt-companion-tools). Every download comes from an official host and is
+// setup is per user: no admin rights, no PATH or JAVA_HOME change. It writes only the tools folder
+// (default ~/.wt-companion-tools) and its own `toolsDir` line in ~/.config/web-terminal/companion.json;
+// it never deletes or writes into an install outside the tools folder (a `paths` entry that does not
+// meet the pins is reported and setup stops). Every download comes from an official host and is
 // checked against the checksum that host publishes. The build itself is scripts/build-apk.sh
 // (release preflight included) - this file only gives it a toolchain and checks the result.
 //
@@ -85,6 +87,53 @@ function layout(toolsDir, paths = {}) {
     flutter: paths.flutter || t('flutter'), jdk: paths.jdk || t('jdk'), sdk: paths.sdk || t('android-sdk'),
     gradleHome: paths.gradleHome || t('gradle-home'), pubCache: paths.pubCache || t('pub-cache'),
   };
+}
+
+/** Is p strictly inside root? setup deletes and writes only inside its tools folder. */
+function within(root, p) {
+  const r = path.relative(path.resolve(root), path.resolve(p));
+  return !!r && !r.startsWith('..') && !path.isAbsolute(r);
+}
+
+/** The first character that cmd.exe would read as syntax (or a delimiter) in a path, else null. */
+function cmdUnsafeChar(p) {
+  const m = /[\s&^%|<>()!";,=]/.exec(p);
+  return m ? m[0] : null;
+}
+
+function assertWindows(platform = process.platform) {
+  if (platform !== 'win32') fail(`setup downloads Windows tools and only runs on Windows (this is ${platform}): install Flutter, a JDK and the Android SDK yourself and list them under "paths" in ${CONFIG_FILE}`);
+}
+
+/** The result of `adb install -r` counts only with "Success" AND the new versionCode read back from the device. */
+function installSucceeded(out, after, wantCode) {
+  return /Success/.test(out) && !!after && after.code === wantCode;
+}
+
+/** Command line -> { cmd, o }. Refuses an unknown flag, a missing value, and a flag of another command. */
+const COMMAND_FLAGS = {
+  doctor: ['tools'], setup: ['tools'], build: ['tools', 'allow-stale'], deploy: ['tools', 'device', 'apk', 'dry-run'],
+};
+const VALUE_FLAGS = ['tools', 'device', 'apk'];
+function parseArgs(argv) {
+  const o = { _: [] }; const flags = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) { o._.push(a); continue; }
+    const name = a.slice(2);
+    if (!Object.values(COMMAND_FLAGS).some((f) => f.includes(name))) fail(`unknown flag ${a}`);
+    flags.push(name);
+    const key = name.replace(/-(\w)/g, (_, c) => c.toUpperCase());
+    if (VALUE_FLAGS.includes(name)) {
+      const v = argv[i + 1];
+      if (v === undefined || v === '' || v.startsWith('--')) fail(`${a} needs a value`);
+      o[key] = v; i++;
+    } else o[key] = true;
+  }
+  const cmd = o._[0];
+  if (o._.length > 1) fail(`unexpected argument "${o._[1]}"`);
+  if (COMMAND_FLAGS[cmd]) for (const f of flags) if (!COMMAND_FLAGS[cmd].includes(f)) fail(`--${f} does not belong to \`${cmd}\` (it takes: ${COMMAND_FLAGS[cmd].map((x) => '--' + x).join(' ')})`);
+  return o;
 }
 
 function parsePubspecVersion(text) {
@@ -249,7 +298,9 @@ function unzip(zip, dest) {
   if (r.code !== 0) fail(`could not extract ${zip}: ${r.out.slice(-300)}`);
 }
 
-function moveInto(extractedRoot, target) {
+/** Replace target with the extracted folder. Only ever inside the tools folder: anything else is the owner's own install. */
+function moveInto(extractedRoot, target, tools) {
+  if (!within(tools, target)) fail(`refusing to replace ${target}: it is outside the tools folder ${tools}`);
   fs.rmSync(target, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(target), { recursive: true });
   // Right after a big extract, a virus scanner or the indexer can hold the folder for a while (EPERM).
@@ -266,7 +317,7 @@ function moveInto(extractedRoot, target) {
 const flutterVersionOf = (l) => (readJson(path.join(l.flutter, 'bin', 'cache', 'flutter.version.json')) || {}).frameworkVersion || null;
 const javaExe = (l) => path.join(l.jdk, 'bin', 'java' + EXE);
 const javaMajorOf = (l) => (exists(javaExe(l)) ? javaMajor(capture(javaExe(l), ['-version']).out) : null);
-const sdkHas = (l, pkg) => exists(path.join(l.sdk, ...pkg.split(';')));
+const sdkHas = (l, pkg) => exists(path.join(l.sdk, ...pkg.split(';'), 'package.xml')); // a folder alone is a half-finished install
 const apkTool = (l, name) => path.join(l.sdk, 'build-tools', PINS.buildTools, name + EXE);
 const adbExe = (l) => { const p = path.join(l.sdk, 'platform-tools', 'adb' + EXE); return exists(p) ? p : 'adb'; };
 
@@ -294,9 +345,22 @@ function findBash() {
 
 // ---- commands ------------------------------------------------------------------------------
 
+/** A configured path outside the tools folder is the owner's own install: it must already meet the pins, setup will not touch it. */
+function assertSetupSafe(l) {
+  for (const r of pinRows(l)) {
+    if (r.ok || !r.blocks || !r.component || within(l.tools, l[r.component])) continue;
+    fail(`${r.component} is configured at ${l[r.component]}, outside the tools folder, and does not meet the pins (${r.name}: ${r.detail}). Setup never changes an install it did not make: fix that install, or remove "paths.${r.component}" from ${CONFIG_FILE} so setup installs its own.`);
+  }
+}
+
 async function setup(opts) {
+  assertWindows();
   const { cfg, l } = resolveLayout(opts);
-  if (l.sdk.includes(' ') || l.tools.includes(' ')) fail(`the tools folder must not contain spaces (${l.tools}): choose one with --tools`);
+  for (const [what, p] of [['the tools folder', l.tools], ['the SDK folder', l.sdk]]) {
+    const bad = cmdUnsafeChar(p);
+    if (bad) fail(`${what} (${p}) contains ${JSON.stringify(bad)}, which cmd.exe reads as syntax: choose a plain path with --tools`);
+  }
+  assertSetupSafe(l);
   fs.mkdirSync(l.tools, { recursive: true });
   saveConfig({ ...cfg, toolsDir: l.tools });
   say(`tools folder: ${l.tools}`);
@@ -311,7 +375,7 @@ async function setup(opts) {
     const zip = path.join(dl, path.basename(rel.url));
     await download(rel.url, zip, 'sha256', rel.sha256, `flutter ${PINS.flutter}`);
     fs.rmSync(scratch, { recursive: true, force: true }); unzip(zip, scratch);
-    moveInto(path.join(scratch, 'flutter'), l.flutter); fs.rmSync(zip, { force: true });
+    moveInto(path.join(scratch, 'flutter'), l.flutter, l.tools); fs.rmSync(zip, { force: true });
     say(`flutter ${PINS.flutter}: installed`);
   }
 
@@ -324,30 +388,32 @@ async function setup(opts) {
     await download(jdk.url, zip, 'sha256', jdk.sha256, jdk.name);
     fs.rmSync(scratch, { recursive: true, force: true }); unzip(zip, scratch);
     const root = fs.readdirSync(scratch).find((d) => d.startsWith('jdk'));
-    moveInto(path.join(scratch, root), l.jdk); fs.rmSync(zip, { force: true });
+    moveInto(path.join(scratch, root), l.jdk, l.tools); fs.rmSync(zip, { force: true });
     say(`jdk ${root}: installed`);
   }
 
   // Android SDK: command-line tools, licences, packages
   const latest = path.join(l.sdk, 'cmdline-tools', 'latest');
-  if (!exists(path.join(latest, 'lib'))) {
+  const sdkOwn = within(l.tools, l.sdk);
+  if (sdkOwn && !exists(path.join(latest, 'lib'))) {
     const t = pickCmdlineTools(await (await getJson('https://dl.google.com/android/repository/repository2-3.xml')).text());
     if (!t) fail('the Android SDK repository lists no command-line tools for this OS');
     const zip = path.join(dl, path.basename(t.url));
     await download(t.url, zip, 'sha1', t.sha1, 'android cmdline-tools');
     fs.rmSync(scratch, { recursive: true, force: true }); unzip(zip, scratch);
-    moveInto(path.join(scratch, 'cmdline-tools'), latest); fs.rmSync(zip, { force: true });
+    moveInto(path.join(scratch, 'cmdline-tools'), latest, l.tools); fs.rmSync(zip, { force: true });
   }
   fs.rmSync(scratch, { recursive: true, force: true });
   const env = childEnv(process.env, l, winTail());
   const sdkm = (args, input) => stream(javaExe(l), ['-Dcom.android.sdklib.toolsdir=' + latest, '-classpath', path.join(latest, 'lib', '*'),
     'com.android.sdklib.tool.sdkmanager.SdkManagerCli', '--sdk_root=' + l.sdk, ...args], { env, input });
   const missing = PINS.sdkPackages.filter((p) => !sdkHas(l, p));
-  if (missing.length) {
+  if (missing.length) { // a configured SDK outside the tools folder never gets here: assertSetupSafe stopped it
     // The owner already accepted these licences on their own PCs for these same packages.
     await sdkm(['--licenses'], 'y\n'.repeat(40));
     if (await sdkm(missing) !== 0) fail('sdkmanager could not install: ' + missing.join(', '));
   } else say('android sdk packages: present');
+  if (!within(l.tools, l.flutter)) { say('flutter: configured outside the tools folder, its artifacts are not touched'); say('\nsetup done. Next: `doctor`, then `build`.'); return; }
   say('flutter: fetching the Android build artifacts ...');
   const fl = path.join(l.flutter, 'bin', WIN ? 'flutter.bat' : 'flutter'); // a .bat cannot be spawned directly
   const pre = ['--suppress-analytics', 'precache', '--android'];
@@ -356,20 +422,39 @@ async function setup(opts) {
   say(`Devices: to deploy, list them in ${CONFIG_FILE} as "devices": { "tablet": "<adb serial or host:port>" }. Addresses are private: keep them there, not in the repo.`);
 }
 
+/** The pinned-toolchain checks: the ONE list that `doctor` shows and `build` enforces. */
+function pinRows(l) {
+  const rows = []; const row = (ok, name, detail, component) => rows.push({ ok, name, detail, blocks: true, component });
+  const fv = flutterVersionOf(l);
+  row(fv === PINS.flutter, 'flutter', fv ? `${fv} (want ${PINS.flutter})` : `missing at ${l.flutter}`, 'flutter');
+  if (fv) {
+    const kt = path.join(l.flutter, 'packages', 'flutter_tools', 'gradle', 'src', 'main', 'kotlin', 'FlutterExtension.kt');
+    let text = null; try { text = fs.readFileSync(kt, 'utf8'); } catch { /* reported below */ }
+    if (text === null) row(false, 'pins match flutter', `cannot read ${kt}: this Flutter install is incomplete`, 'flutter');
+    else {
+      const d = flutterGradleDefaults(text);
+      row(d.compileSdk === PINS.compileSdk && d.ndk === PINS.ndk, 'pins match flutter', `flutter wants compileSdk ${d.compileSdk}, ndk ${d.ndk}; PINS say ${PINS.compileSdk}, ${PINS.ndk}`, 'flutter');
+    }
+  }
+  const jm = javaMajorOf(l);
+  row((jm || 0) >= PINS.jdkMajor, 'jdk', jm ? `${jm} (want ${PINS.jdkMajor} or newer)` : `missing at ${l.jdk}`, 'jdk');
+  for (const p of PINS.sdkPackages) row(sdkHas(l, p), `sdk ${p}`, sdkHas(l, p) ? 'present' : 'missing', 'sdk');
+  row(exists(path.join(l.sdk, 'licenses')), 'sdk licences', exists(path.join(l.sdk, 'licenses')) ? 'accepted' : 'not accepted', 'sdk');
+  return rows;
+}
+
+/** build's gate: the same rows as `doctor`, refused with the same words. */
+function requirePins(l) {
+  const bad = pinRows(l).filter((r) => !r.ok && r.blocks);
+  if (bad.length) fail(`the toolchain does not meet the pins (\`doctor\` shows the same list; \`setup\` installs what is missing):\n${bad.map((r) => `  FAIL  ${r.name}: ${r.detail}`).join('\n')}`);
+}
+
 function doctor(opts) {
   const { cfg, l } = resolveLayout(opts);
   const rows = []; const row = (ok, name, detail, blocks = true) => rows.push({ ok, name, detail, blocks });
   row(true, 'tools folder', l.tools);
-  const fv = flutterVersionOf(l);
-  row(fv === PINS.flutter, 'flutter', fv ? `${fv} (want ${PINS.flutter})` : `missing at ${l.flutter}: run setup`);
-  if (fv) {
-    const d = flutterGradleDefaults(fs.readFileSync(path.join(l.flutter, 'packages', 'flutter_tools', 'gradle', 'src', 'main', 'kotlin', 'FlutterExtension.kt'), 'utf8'));
-    row(d.compileSdk === PINS.compileSdk && d.ndk === PINS.ndk, 'pins match flutter', `flutter wants compileSdk ${d.compileSdk}, ndk ${d.ndk}; PINS say ${PINS.compileSdk}, ${PINS.ndk}`);
-  }
+  rows.push(...pinRows(l));
   const jm = javaMajorOf(l);
-  row((jm || 0) >= PINS.jdkMajor, 'jdk', jm ? `${jm}` : `missing at ${l.jdk}: run setup`);
-  for (const p of PINS.sdkPackages) row(sdkHas(l, p), `sdk ${p}`, sdkHas(l, p) ? 'present' : 'missing: run setup');
-  row(exists(path.join(l.sdk, 'licenses')), 'sdk licences', exists(path.join(l.sdk, 'licenses')) ? 'accepted' : 'not accepted: run setup');
   try { row(!!findBash(), 'git bash', 'found'); } catch (e) { row(false, 'git bash', e.message); }
   if (exists(KEYSTORE) && jm) {
     const fp = keystoreSha256(l);
@@ -401,7 +486,7 @@ function deviceState(l, serial, quiet) {
 
 async function build(opts) {
   const { l } = resolveLayout(opts);
-  if (!flutterVersionOf(l) || !javaMajorOf(l) || !exists(path.join(l.sdk, 'licenses'))) fail('the toolchain is not installed here: run `setup` first (and `doctor` to see what is missing)');
+  requirePins(l);
   // Gradle would silently make a NEW debug keystore when it is absent: refuse before it can.
   if (keystoreSha256(l) !== PINS.signerSha256) fail(`${KEYSTORE} is missing or is not the shared signing key, so this build could not update the installed app. The owner must put the shared keystore there (it is never copied by this script).`);
   const home = exists(GOOGLE_SERVICES_HOME) ? sha256File(GOOGLE_SERVICES_HOME) : null;
@@ -440,7 +525,9 @@ async function deploy(opts) {
   const v = verifyApk(l, apk);
   if (!v.check.ok) fail(v.check.why);
   const devs = Object.entries(cfg.devices || {}).filter(([n, s]) => !opts.device || opts.device === n || opts.device === s);
-  if (!devs.length) fail(`no device to deploy to: list them in ${CONFIG_FILE} ("devices": {"name": "<serial or host:port>"}) or pass --device`);
+  if (!devs.length) fail(opts.device
+    ? '--device matches no configured device name or address: --device only picks among the "devices" listed in ' + CONFIG_FILE
+    : `no device to deploy to: list them in ${CONFIG_FILE} ("devices": {"name": "<serial or host:port>"})`);
   say(`${opts.dryRun ? 'DRY RUN ' : ''}APK ${v.badging.name}+${v.badging.code}, signer matches`);
   const adb = adbExe(l); let worst = 0;
   for (const [name, serial] of devs) {
@@ -452,7 +539,7 @@ async function deploy(opts) {
     if (plan.action === 'install' && !opts.dryRun) {
       const r = capture(adb, ['-s', serial, 'install', '-r', apk]); // -r only: never uninstall, never clear data
       const after = read();
-      const ok = /Success/.test(r.out) && after && after.code === v.badging.code;
+      const ok = installSucceeded(r.out, after, v.badging.code);
       line += ` -> ${ok ? 'now ' + after.name + '+' + after.code : 'FAILED: ' + r.out.trim().split(/\r?\n/).pop()}`;
       if (!ok) worst = 1;
     } else if (plan.action !== 'install') worst = 1;
@@ -461,20 +548,10 @@ async function deploy(opts) {
   return worst;
 }
 
-function parseArgs(argv) {
-  const o = { _: [] };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--tools') o.tools = argv[++i]; else if (a === '--device') o.device = argv[++i]; else if (a === '--apk') o.apk = argv[++i];
-    else if (a === '--dry-run') o.dryRun = true; else if (a === '--allow-stale') o.allowStale = true; else o._.push(a);
-  }
-  return o;
-}
-
 async function main() {
   const o = parseArgs(process.argv.slice(2)); const cmd = o._[0];
   const table = { doctor, setup, build, deploy };
-  if (!table[cmd]) { say('usage: node scripts/companion.js <doctor|setup|build|deploy> [--tools DIR] [--allow-stale] [--device NAME] [--apk FILE] [--dry-run]'); return 2; }
+  if (!table[cmd]) { say('usage: node scripts/companion.js <doctor|setup|build|deploy> [--tools DIR] [--allow-stale (build)] [--device NAME] [--apk FILE] [--dry-run] (deploy)'); return 2; }
   return (await table[cmd](o)) || 0;
 }
 
@@ -482,4 +559,4 @@ if (require.main === module) {
   main().then((c) => process.exit(c), (e) => { console.error(e.expected ? `REFUSED: ${e.message}` : e.stack); process.exit(1); });
 }
 
-module.exports = { PINS, isOfficialUrl, childEnv, layout, parsePubspecVersion, parseBadging, parseApksigner, checkSigner, parseKeytoolSha256, parseDumpsys, parseAdbDevices, planInstall, planSecret, pickFlutter, pickCmdlineTools, pickJdk, javaMajor, flutterGradleDefaults };
+module.exports = { PINS, within, cmdUnsafeChar, assertWindows, installSucceeded, parseArgs, moveInto, download, pinRows, requirePins, assertSetupSafe, sdkHas, flutterVersionOf, isOfficialUrl, childEnv, layout, parsePubspecVersion, parseBadging, parseApksigner, checkSigner, parseKeytoolSha256, parseDumpsys, parseAdbDevices, planInstall, planSecret, pickFlutter, pickCmdlineTools, pickJdk, javaMajor, flutterGradleDefaults };

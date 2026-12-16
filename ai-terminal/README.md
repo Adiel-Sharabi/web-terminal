@@ -34,7 +34,7 @@ The browser app needs nothing installed and remains the primary client. Install 
 
 Full instructions, prerequisites, and install steps: **[WINDOWS-BUILD.md](WINDOWS-BUILD.md)**.
 
-**Android, on any PC:** `node scripts/companion.js doctor | setup | build | deploy` (details, git-ignored inputs, devices and signing in [WINDOWS-BUILD.md](WINDOWS-BUILD.md)). The version comes from pubspec.yaml only; a checkout behind origin/master is refused (#278), `--allow-stale` is for deliberate test builds.
+**Android, on any PC:** `node scripts/companion.js doctor | setup | build | deploy` (details, git-ignored inputs, devices and signing in [WINDOWS-BUILD.md](WINDOWS-BUILD.md)). The version comes from pubspec.yaml only; a checkout behind origin/master is refused (#278), `--allow-stale` is for deliberate test builds. `doctor` starts adb and connects to the configured devices; `setup` is Windows only and never touches an install outside its tools folder; an unknown flag is refused.
 
 ```bash
 # Windows - builds from a scratch copy with the Firebase bits stripped

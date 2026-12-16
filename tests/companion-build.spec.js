@@ -74,7 +74,113 @@ test('the official listings are parsed to a url and the published checksum', () 
   expect(c.javaMajor('java version "1.8.0_341"')).toBe(8);
 });
 
-test('PINS match what Flutter itself assumes (compileSdk, ndk)', () => {
-  const kt = 'val compileSdkVersion: Int = 36\n    val ndkVersion: String = "28.2.13676358"';
-  expect(c.flutterGradleDefaults(kt)).toEqual({ compileSdk: c.PINS.compileSdk, ndk: c.PINS.ndk });
+
+// ---- fixtures: a tools folder in the OS temp dir ----
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wt-companion-'));
+const writeFlutter = (dir, version, kt) => {
+  fs.mkdirSync(path.join(dir, 'bin', 'cache'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'bin', 'cache', 'flutter.version.json'), JSON.stringify({ frameworkVersion: version }));
+  if (kt !== undefined) {
+    const d = path.join(dir, 'packages', 'flutter_tools', 'gradle', 'src', 'main', 'kotlin');
+    fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'FlutterExtension.kt'), kt);
+  }
+};
+const KT_OK = `val compileSdkVersion: Int = ${c.PINS.compileSdk}\n val ndkVersion: String = "${c.PINS.ndk}"`;
+const row = (rows, name) => rows.find((r) => r.name === name);
+
+test('a download whose checksum differs from the published one is refused and leaves nothing', async () => {
+  const dir = tmp(); const dest = path.join(dir, 'x.zip');
+  const real = global.fetch;
+  global.fetch = async () => ({ ok: true, headers: { get: () => '3' }, body: (async function* () { yield Buffer.from('abc'); })() });
+  try {
+    const sum = require('crypto').createHash('sha256').update('abc').digest('hex');
+    await expect(c.download('https://dl.google.com/x.zip', dest, 'sha256', '0'.repeat(64), 'x')).rejects.toThrow(/mismatch/);
+    expect(fs.existsSync(dest)).toBe(false);
+    expect(fs.existsSync(dest + '.part')).toBe(false);
+    await c.download('https://dl.google.com/x.zip', dest, 'sha256', sum, 'x'); // the right checksum installs
+    expect(fs.readFileSync(dest, 'utf8')).toBe('abc');
+    await expect(c.download('https://evil.example/x.zip', path.join(dir, 'y'), 'sha256', sum, 'y')).rejects.toThrow(/official/);
+  } finally { global.fetch = real; fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the command line refuses unknown flags, missing values and another command\'s flags', () => {
+  expect(c.parseArgs(['deploy', '--dry-run', '--device', 'tab'])).toMatchObject({ dryRun: true, device: 'tab' });
+  expect(c.parseArgs(['--tools', 'T', 'doctor'])).toMatchObject({ tools: 'T', _: ['doctor'] });
+  expect(c.parseArgs(['build', '--allow-stale']).allowStale).toBe(true);
+  expect(() => c.parseArgs(['deploy', '--dryrun'])).toThrow(/unknown flag/);
+  expect(() => c.parseArgs(['deploy', '--device'])).toThrow(/needs a value/);
+  expect(() => c.parseArgs(['deploy', '--device', '--dry-run'])).toThrow(/needs a value/);
+  expect(() => c.parseArgs(['doctor', '--dry-run'])).toThrow(/does not belong/);
+  expect(() => c.parseArgs(['deploy', '--allow-stale'])).toThrow(/does not belong/);
+  expect(() => c.parseArgs(['build', 'extra'])).toThrow(/unexpected/);
+});
+
+test('build and doctor share one pin check: a wrong or incomplete toolchain is refused with the same row', () => {
+  const dir = tmp();
+  try {
+    const l = c.layout(dir);
+    writeFlutter(l.flutter, '1.0.0', KT_OK);
+    expect(row(c.pinRows(l), 'flutter').ok).toBe(false);
+    expect(() => c.requirePins(l)).toThrow(/flutter: 1\.0\.0 \(want /);
+    writeFlutter(l.flutter, c.PINS.flutter, KT_OK);
+    expect(row(c.pinRows(l), 'flutter').ok).toBe(true);
+    expect(row(c.pinRows(l), 'pins match flutter').ok).toBe(true);
+    writeFlutter(l.flutter, c.PINS.flutter, KT_OK.replace(String(c.PINS.compileSdk), '99')); // Flutter moved on
+    expect(row(c.pinRows(l), 'pins match flutter').ok).toBe(false);
+    fs.rmSync(path.join(l.flutter, 'packages'), { recursive: true }); // FlutterExtension.kt missing: a failed row, no crash
+    expect(row(c.pinRows(l), 'pins match flutter').ok).toBe(false);
+    expect(() => c.requirePins(l)).toThrow(/pins match flutter/);
+    expect(c.pinRows(l).some((r) => r.name === 'jdk' && !r.ok)).toBe(true); // no JDK here
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an SDK package counts only when its package.xml is there', () => {
+  const dir = tmp();
+  try {
+    const l = c.layout(dir);
+    fs.mkdirSync(path.join(l.sdk, 'platform-tools'), { recursive: true });
+    expect(c.sdkHas(l, 'platform-tools')).toBe(false);
+    fs.writeFileSync(path.join(l.sdk, 'platform-tools', 'package.xml'), '<x/>');
+    expect(c.sdkHas(l, 'platform-tools')).toBe(true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('setup never deletes or writes into an install outside its tools folder', () => {
+  const dir = tmp(); const own = path.join(dir, 'tools'); const mine = path.join(dir, 'my-flutter');
+  try {
+    writeFlutter(mine, '1.0.0', KT_OK); // the owner's own Flutter of another version
+    const keep = path.join(mine, 'keep.txt'); fs.writeFileSync(keep, 'x');
+    const l = c.layout(own, { flutter: mine });
+    expect(() => c.assertSetupSafe(l)).toThrow(/outside the tools folder/);
+    const extracted = path.join(own, '_extract', 'flutter'); fs.mkdirSync(extracted, { recursive: true });
+    expect(() => c.moveInto(extracted, mine, own)).toThrow(/outside the tools folder/);
+    expect(fs.existsSync(keep)).toBe(true);
+    expect(fs.existsSync(extracted)).toBe(true);
+    // inside the tools folder replacing is fine
+    const inside = path.join(own, 'flutter'); fs.mkdirSync(inside, { recursive: true }); fs.writeFileSync(path.join(inside, 'old'), 'o');
+    c.moveInto(extracted, inside, own);
+    expect(fs.existsSync(path.join(inside, 'old'))).toBe(false);
+    // a configured install that meets the pins is left alone and is not an error
+    writeFlutter(mine, c.PINS.flutter, KT_OK);
+    expect(() => c.assertSetupSafe(c.layout(own, { flutter: mine }))).not.toThrow();
+    expect(c.within(own, own)).toBe(false);
+    expect(c.within(own, path.join(own, '..', 'x'))).toBe(false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('setup refuses paths cmd.exe would parse, and any platform but Windows', () => {
+  for (const ch of ['&', '^', '%', '|', '<', '>', '(', '!', ' ', ';']) expect(c.cmdUnsafeChar('C:\\a' + ch + 'b')).toBe(ch);
+  expect(c.cmdUnsafeChar('D:\\wt-companion-tools')).toBeNull();
+  expect(() => c.assertWindows('linux')).toThrow(/only runs on Windows/);
+  expect(() => c.assertWindows('win32')).not.toThrow();
+});
+
+test('an install counts only on "Success" AND the new versionCode read back from the device', () => {
+  expect(c.installSucceeded('Performing Streamed Install\nSuccess', { code: 247 }, 247)).toBe(true);
+  expect(c.installSucceeded('Success', null, 247)).toBe(false); // no read-back
+  expect(c.installSucceeded('Success', { code: 246 }, 247)).toBe(false); // device still on the old build
+  expect(c.installSucceeded('Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]', { code: 247 }, 247)).toBe(false);
 });
