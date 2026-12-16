@@ -336,12 +336,12 @@ void main() {
       expect(sent.map((s) => s.$2), ['postgres'], reason: 'the undone pick left nothing behind');
     });
 
-    testWidgets('a second chip inside the window changes nothing: one pick, one send', (tester) async {
+    testWidgets('inside the window there is no second chip: one pick, one send', (tester) async {
       await pump(tester, _askJson());
       await tester.tap(key('mc-card-option-0'));
       await tester.pump();
-      await tester.tap(key('mc-card-option-1'), warnIfMissed: false);
-      await tester.pump();
+      await tester.pump(kMcCollapse);
+      expect(key('mc-card-option-1'), findsNothing, reason: 'the card folded at the pick: nothing else to press');
       await _pastUndo(tester);
       expect(sent.map((s) => s.$2), ['sqlite']);
     });

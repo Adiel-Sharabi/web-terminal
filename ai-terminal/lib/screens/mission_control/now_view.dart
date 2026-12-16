@@ -264,6 +264,7 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
       old: old,
       onDone: () => mcRun(context, () => feed.actionDone(card)),
       onLater: (h) => mcRun(context, () => feed.later(card, h)),
+      putOff: feed.putOffFor(card.id),
       onOpenSession: open,
     );
   }
@@ -279,6 +280,7 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
     // #649 - a held screen (the home): an answer from the sheet folds the card too, its row stays,
     // and a card the server dropped says so.
     sent: held ? feed.sentFor(card.id) : null,
+    putOff: feed.putOffFor(card.id),
     state: state,
     old: old,
     reads: reads,
@@ -387,7 +389,8 @@ class _AnswerNowSectionState extends State<_AnswerNowSection> {
   McCardUse _useOf(String id) => _use[id] ?? McCardUse.idle;
 
   /// A card that is no longer a question the person has: answered (its row is leaving) or gone.
-  bool _spent(String id) => _useOf(id) == McCardUse.answered || _useOf(id) == McCardUse.gone;
+  bool _spent(String id) =>
+      _useOf(id) == McCardUse.answered || _useOf(id) == McCardUse.gone || widget.feed.putOffFor(id) != null;
 
   bool _listed(String id) => widget.cards.any((c) => c.id == id);
 
@@ -569,6 +572,7 @@ class _AnswerNowSectionState extends State<_AnswerNowSection> {
             key: ValueKey('mc-card-${c.id}'),
             card: c,
             sent: widget.feed.sentFor(c.id),
+            putOff: widget.feed.putOffFor(c.id),
             reads: _reads,
             projectName: c.project == null ? null : widget.projectNames[c.project],
             now: widget.now,
@@ -621,6 +625,7 @@ class McAnswerCard extends StatefulWidget {
     this.onTell,
     this.onUse,
     this.sent,
+    this.putOff,
     this.projectName,
     this.now,
     this.state = McHeldState.live,
@@ -631,6 +636,10 @@ class McAnswerCard extends StatefulWidget {
   });
 
   final McCard card;
+
+  /// Put off with Later from this app and not back yet ([McFeed.putOffFor]): the card is folded into its
+  /// row from the tap on, not from the server's next answer.
+  final McPutOff? putOff;
 
   /// #662 - the home's card: the question large, the context (3 lines) and the options with their
   /// consequences and the reply box shown without a tap, and a quiet footer (session, Open session,
@@ -972,51 +981,44 @@ class _McAnswerCardState extends State<McAnswerCard> {
     if (ok && mounted) _text.clear();
   }
 
-  String? get _status {
-    final w = _choice;
-    return switch (_phase) {
-      _McReplyPhase.idle => null,
-      _McReplyPhase.undo => 'About to answer "$w" - Undo stops it',
-      _McReplyPhase.sending => 'Sending "$w"...',
-      // The card is folded into its "Answered" row while sent (#550): it shows no status line.
-      _McReplyPhase.sent => null,
-      _McReplyPhase.stale => 'Not taken: "$w" was sent, but the session still asks. Answer again if you need to.',
-    };
-  }
+  /// The face's status line: only an answer that was not taken (while an answer is picked, on its way
+  /// or sent, the card is folded into its row and shows no face).
+  String? get _status => _phase == _McReplyPhase.stale
+      ? 'Not taken: "$_choice" was sent, but the session still asks. Answer again if you need to.'
+      : null;
 
-  /// #550 - the slim row an answered card folds into: what was answered, and which card it was.
-  Widget _answeredRow(BuildContext context) {
-    final theme = Theme.of(context);
-    final c = widget.card;
-    final what = [?c.ref, ?c.title].join('  ');
-    return AnimatedOpacity(
-      opacity: _faded ? 0 : 1,
-      duration: kMcAnsweredFade,
-      child: Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(children: [
-            const Icon(Icons.check_circle_outline, size: 18, color: AppColors.primary),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text.rich(
-                TextSpan(children: [
-                  TextSpan(
-                      text: (_choice ?? '').isEmpty ? 'Answered' : 'Answered: $_choice',
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
-                  if (what.isNotEmpty)
-                    TextSpan(text: '   $what', style: theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant)),
-                ]),
-                key: const ValueKey('mc-card-answered'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ]),
-        ),
-      ),
-    );
+  /// The folded card: answered (#550; fades unless the screen is held), being answered (inside its
+  /// Undo window, with the Undo, or on its way), or put off with Later. Null: the whole card shows.
+  Widget? _foldedRow(BuildContext context, {required bool putOff}) {
+    final w = _choice ?? '';
+    switch (_phase) {
+      case _McReplyPhase.sent:
+        if (_hidden) return const SizedBox.shrink();
+        return AnimatedOpacity(
+          opacity: _faded ? 0 : 1,
+          duration: kMcAnsweredFade,
+          child: mcFoldedRow(context, widget.card,
+              icon: Icons.check_circle_outline,
+              label: w.isEmpty ? 'Answered' : 'Answered: $w',
+              labelKey: const ValueKey('mc-card-answered')),
+        );
+      case _McReplyPhase.undo:
+        return mcFoldedRow(context, widget.card,
+            icon: Icons.schedule_send_outlined,
+            label: 'Answering: $w',
+            labelKey: const ValueKey('mc-card-answering'),
+            trailing: TextButton(
+              key: const ValueKey('mc-card-undo'),
+              onPressed: () => _undoPick(_pickSeq),
+              child: const Text('Take it back'),
+            ));
+      case _McReplyPhase.sending:
+        return mcFoldedRow(context, widget.card,
+            icon: Icons.schedule_send_outlined, label: 'Sending: $w', labelKey: const ValueKey('mc-card-answering'));
+      case _McReplyPhase.idle:
+      case _McReplyPhase.stale:
+        return putOff ? mcPutOffRow(context, widget.card, widget.putOff!) : null;
+    }
   }
 
   /// Later: hides the card for a while.
@@ -1274,12 +1276,6 @@ class _McAnswerCardState extends State<McAnswerCard> {
                       overflow: TextOverflow.ellipsis,
                       style: small?.copyWith(color: AppColors.primary)),
                 ),
-                if (_phase == _McReplyPhase.undo)
-                  TextButton(
-                    key: const ValueKey('mc-card-undo'),
-                    onPressed: () => _undoPick(_pickSeq),
-                    child: const Text('Take it back'),
-                  ),
               ]),
             ],
             if (why.text != null || blocked.isNotEmpty) ...[
@@ -1354,14 +1350,95 @@ class _McAnswerCardState extends State<McAnswerCard> {
         ),
       ),
     );
-    // #550: an answered card folds into its row at once; the row fades and leaves no space.
+    // The card folds into its row the moment the person acts on it (#550 answered; an option picked,
+    // inside its Undo; a reply on its way; Later), and opens again if that does not hold.
+    final row = _foldedRow(context, putOff: widget.putOff != null);
+    return McFold(
+      folded: row != null,
+      row: row ?? const SizedBox.shrink(),
+      // #649 - a held card the server no longer lists is dimmed, at the same height.
+      face: Opacity(key: const ValueKey('mc-card-dim'), opacity: gone && !_busy ? 0.5 : 1, child: face),
+    );
+  }
+}
+
+/// The one-line row a card folds into: what happened to it, and which card it was.
+Widget mcFoldedRow(BuildContext context, McCard c,
+    {required IconData icon, required String label, required Key labelKey, Widget? trailing}) {
+  final theme = Theme.of(context);
+  final what = [?c.ref, ?c.title].join('  ');
+  return Card(
+    margin: EdgeInsets.zero,
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(12, trailing == null ? 8 : 0, trailing == null ? 12 : 4, trailing == null ? 8 : 0),
+      child: Row(children: [
+        Icon(icon, size: 18, color: AppColors.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text.rich(
+            TextSpan(children: [
+              TextSpan(text: label, style: const TextStyle(fontWeight: FontWeight.w600)),
+              if (what.isNotEmpty)
+                TextSpan(text: '   $what', style: theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant)),
+            ]),
+            key: labelKey,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        ?trailing,
+      ]),
+    ),
+  );
+}
+
+/// The row of a card put off with Later from this app ([McFeed.putOffFor]).
+Widget mcPutOffRow(BuildContext context, McCard c, McPutOff p) => mcFoldedRow(context, c,
+    icon: Icons.snooze,
+    label: p.hours == 1 ? 'Later: hidden for an hour' : 'Later: hidden for ${p.hours} hours',
+    labelKey: const ValueKey('mc-card-put-off'));
+
+/// A card's place: the whole card, or the row it folded into. The fold runs for [kMcCollapse] the moment
+/// it starts. A card is often taller than the screen (#662's roomy card, scrolled down to its options):
+/// when its top is above the view as it folds, the list follows it, so the row stays in sight and what
+/// was below it does not jump past.
+class McFold extends StatefulWidget {
+  const McFold({super.key, required this.folded, required this.row, required this.face});
+
+  final bool folded;
+  final Widget row;
+  final Widget face;
+
+  @override
+  State<McFold> createState() => _McFoldState();
+}
+
+class _McFoldState extends State<McFold> {
+  @override
+  void didUpdateWidget(McFold old) {
+    super.didUpdateWidget(old);
+    if (!widget.folded || old.folded) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pos = Scrollable.maybeOf(context)?.position;
+      // Never on a screen not shown (a tab behind another), and the person's own scrolling wins.
+      if (pos == null || !_onScreen || pos.isScrollingNotifier.value) return;
+      // Only when its top is out of view above: a card in full view folds where it is.
+      Scrollable.ensureVisible(context,
+          duration: kMcCollapse, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart);
+    });
+  }
+
+  /// Whether the screen is shown (its tickers run), as of the last build.
+  bool _onScreen = true;
+
+  @override
+  Widget build(BuildContext context) {
+    _onScreen = TickerMode.valuesOf(context).enabled;
     return AnimatedSize(
       duration: kMcCollapse,
       alignment: Alignment.topCenter,
-      child: _phase == _McReplyPhase.sent
-          ? (_hidden ? const SizedBox.shrink() : _answeredRow(context))
-          // #649 - a held card the server no longer lists is dimmed, at the same height.
-          : Opacity(key: const ValueKey('mc-card-dim'), opacity: gone && !_busy ? 0.5 : 1, child: face),
+      child: widget.folded ? widget.row : widget.face,
     );
   }
 }
@@ -1500,6 +1577,7 @@ class _McTodoSectionState extends State<McTodoSection> {
             now: widget.now,
             onDone: () => mcRun(context, () => widget.feed.actionDone(c)),
             onLater: (h) => mcRun(context, () => widget.feed.later(c, h)),
+            putOff: widget.feed.putOffFor(c.id),
             onOpenSession: c.sessionId == null ? null : () => widget.onOpenSession(c.sessionId!),
           ),
         ),
@@ -1597,10 +1675,14 @@ class McActionCard extends StatelessWidget {
     this.now,
     this.state = McHeldState.live,
     this.old,
+    this.putOff,
   });
 
   final McCard card;
   final String? projectName;
+
+  /// As [McAnswerCard.putOff].
+  final McPutOff? putOff;
 
   /// #661 - as [McAnswerCard.state] and [McAnswerCard.old].
   final McHeldState state;
@@ -1736,7 +1818,12 @@ class McActionCard extends StatelessWidget {
       ),
     );
     // One Opacity always (a changed tree would rebuild the card).
-    return Opacity(key: const ValueKey('mc-card-dim'), opacity: gone ? 0.5 : 1, child: face);
+    final p = putOff;
+    return McFold(
+      folded: p != null,
+      row: p == null ? const SizedBox.shrink() : mcPutOffRow(context, c, p),
+      face: Opacity(key: const ValueKey('mc-card-dim'), opacity: gone ? 0.5 : 1, child: face),
+    );
   }
 }
 

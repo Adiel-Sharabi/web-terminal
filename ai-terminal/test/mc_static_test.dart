@@ -180,7 +180,9 @@ void main() {
       final before = tester.getSize(find.byType(McAnswerCard)).height;
       await tester.tap(key('mc-card-option-1'));
       await tester.pump();
-      expect(key('mc-card-heading'), findsOneWidget, reason: 'inside the Undo window the card is whole');
+      await tester.pump(kMcCollapse);
+      expect(key('mc-card-heading'), findsNothing, reason: 'folded at the pick, inside the Undo window too');
+      expect(find.textContaining('Answering: postgres'), findsOneWidget);
       await _pastUndo(tester);
       expect(sent, ['postgres']);
       expect(find.textContaining('Answered: postgres'), findsOneWidget);
