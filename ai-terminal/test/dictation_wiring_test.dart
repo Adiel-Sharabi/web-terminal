@@ -162,6 +162,25 @@ void main() {
       final close = kt.substring(at, kt.indexOf('\n    }\n', at));
       expect(close, contains('am.clearCommunicationDevice()'));
       expect(close, contains('r.stop()'));
+      // #697 - the own mic adds no communication listener, and Android throws when
+      // asked to remove one it does not know. That left the microphone open after a
+      // dictation, and the next one mixed two recordings (seen on the tablet).
+      expect(close, matches(RegExp(
+          r'if \(commListening\) \{[^}]*am\.removeOnCommunicationDeviceChangedListener\(commListener\)')));
+      expect(close.indexOf('r.release()'),
+          lessThan(close.indexOf('removeOnCommunicationDeviceChangedListener')));
+    });
+
+    test('#697: only the recording in use writes to the recognizer', () {
+      final at = kt.indexOf('private fun startPump(');
+      final pump = kt.substring(at, kt.indexOf('\n    }\n', at));
+      expect(pump, contains('while (record === r)'));
+      expect(pump, contains('if (record !== r) return@synchronized'));
+    });
+
+    test('close releases the recording', () {
+      final at = kt.indexOf('fun close()');
+      final close = kt.substring(at, kt.indexOf('\n    }\n', at));
       expect(close, contains('r.release()'));
     });
 
