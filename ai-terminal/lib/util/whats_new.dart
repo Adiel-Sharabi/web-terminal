@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.127.3', [
+    'Dictation through the phone\'s or tablet\'s own microphone no longer stops listening at every pause. The first word after a pause used to lose its beginning, so "weird" could come out as "beard" and "irrelevant" as "relevant".',
+  ]),
   WhatsNewEntry('1.127.2', [
     'Push: each phone or tablet now registers under its own name (for example "Samsung SM-X306B") instead of every device being listed as "S25".',
     'Push: the app now registers with your servers on every start. It used to try before its server list had loaded, so it registered with none.',

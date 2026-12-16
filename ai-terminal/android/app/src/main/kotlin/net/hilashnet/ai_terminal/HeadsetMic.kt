@@ -61,8 +61,15 @@ object DictationLog {
 // this recording, i.e. what Android reports it actually records from, never the
 // device that was asked for.
 //
-// Owns everything about the headset for one dictation session: the recording, the
-// call link, and the pipe each recognizer run reads. Dictation.kt decides when.
+// #697: the device's OWN microphone is recorded here too ([openOwn]). Left to
+// record for itself, the speech service ends its session at every pause, and the
+// ~0.2 s until the next one listens cost the start of the first word after it
+// ("weird" came out "beard", "irrelevant" came out "relevant"). Fed by us, one
+// segmented session hears through the pauses, as it already did for a headset.
+//
+// Owns everything about the recording for one dictation session: the microphone,
+// a headset's call link, and the pipe each recognizer run reads. Dictation.kt
+// decides when.
 @RequiresApi(33)
 class HeadsetMic(
     context: Context,
@@ -93,6 +100,13 @@ class HeadsetMic(
     private var delivered = 0L
     private var dropped = 0L
 
+    /**
+     * The last run never read its pipe: no more than the pipe itself holds went in
+     * and the rest was dropped. That speech service does not take an app's audio.
+     */
+    var lastRunUnread = false
+        private set
+
     private val routeListener = AudioRecord.OnRoutingChangedListener { onRouting() }
     private val commListener = AudioManager.OnCommunicationDeviceChangedListener { onRouting() }
 
@@ -119,36 +133,7 @@ class HeadsetMic(
             DictationLog.i("headset: ${out.productName} has no input device")
             return false
         }
-        val r = try {
-            AudioRecord.Builder()
-                .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setSampleRate(SAMPLE_RATE)
-                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .build(),
-                )
-                .setBufferSizeInBytes(maxOf(MIN_BUFFER, AudioRecord.getMinBufferSize(
-                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)))
-                .build()
-        } catch (e: Exception) {
-            DictationLog.i("headset: AudioRecord refused: $e")
-            return false
-        }
-        if (r.state != AudioRecord.STATE_INITIALIZED) {
-            r.release()
-            DictationLog.i("headset: AudioRecord not initialised")
-            return false
-        }
-        r.setPreferredDevice(input)
-        try {
-            r.startRecording()
-        } catch (e: IllegalStateException) {
-            r.release()
-            DictationLog.i("headset: startRecording failed: $e")
-            return false
-        }
+        val r = startRecord(input) ?: return false
         record = r
         startPump(r) {
             // The recording died (its reads fail): a run fed from it would wait for
@@ -203,6 +188,64 @@ class HeadsetMic(
     }
 
     /**
+     * #697 - records from the device's own microphone (whatever Android routes a
+     * voice recording to), with no call link to wait for. Returns false when the
+     * recording cannot start: the caller lets the speech service record.
+     */
+    fun openOwn(): Boolean {
+        close()
+        val r = startRecord(null) ?: return false
+        record = r
+        startPump(r) {
+            if (record === r) {
+                DictationLog.i("mic: recording failed")
+                close()
+                onLost()
+            }
+        }
+        settled = true
+        r.addOnRoutingChangedListener(routeListener, handler)
+        onRouting()
+        DictationLog.i("mic: recording from ${last?.kind ?: "(not routed yet)"}")
+        return true
+    }
+
+    /** A running 16 kHz mono recording, from [input] if given; null if refused. */
+    private fun startRecord(input: AudioDeviceInfo?): AudioRecord? {
+        val r = try {
+            AudioRecord.Builder()
+                .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build(),
+                )
+                .setBufferSizeInBytes(maxOf(MIN_BUFFER, AudioRecord.getMinBufferSize(
+                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)))
+                .build()
+        } catch (e: Exception) {
+            DictationLog.i("mic: AudioRecord refused: $e")
+            return null
+        }
+        if (r.state != AudioRecord.STATE_INITIALIZED) {
+            r.release()
+            DictationLog.i("mic: AudioRecord not initialised")
+            return null
+        }
+        if (input != null) r.setPreferredDevice(input)
+        try {
+            r.startRecording()
+        } catch (e: IllegalStateException) {
+            r.release()
+            DictationLog.i("mic: startRecording failed: $e")
+            return null
+        }
+        return r
+    }
+
+    /**
      * A pipe for the next recognizer run: the read end goes into its intent, and
      * the recording is written into the other until [detach]. What was heard
      * since the last run ended (at most [BACKLOG_MS]) is written first, so words
@@ -244,9 +287,10 @@ class HeadsetMic(
     fun detach() {
         synchronized(lock) {
             val s = sinkRead ?: return
-            DictationLog.i("headset: run got ${delivered / BYTES_PER_MS} ms of audio" +
+            DictationLog.i("mic: run got ${delivered / BYTES_PER_MS} ms of audio" +
                 if (dropped > 0) ", ${dropped / BYTES_PER_MS} ms dropped (not read in time)" else "")
             try { sink?.close() } catch (_: IOException) {}
+            lastRunUnread = dropped > 0 && delivered <= PIPE_BYTES
             sink = null
             try { s.close() } catch (_: IOException) {}
             sinkRead = null
@@ -274,7 +318,7 @@ class HeadsetMic(
             am.clearCommunicationDevice()
             routeSet = false
         }
-        DictationLog.i("headset: released")
+        DictationLog.i("mic: released")
     }
 
     /**
@@ -305,7 +349,7 @@ class HeadsetMic(
         val rep = report() ?: return
         if (rep == last) return
         last = rep
-        DictationLog.i("headset: recording moved to ${rep.kind} ${rep.name}")
+        DictationLog.i("mic: recording moved to ${rep.kind} ${rep.name}")
         onRouteChanged(rep)
     }
 
@@ -367,6 +411,7 @@ class HeadsetMic(
         private const val BACKLOG_MS = 1500
         // Below a pipe's 64 KiB, so a whole backlog fits a fresh pipe.
         private const val BACKLOG_BYTES = BYTES_PER_MS * BACKLOG_MS
+        private const val PIPE_BYTES = 64 * 1024
         const val OPEN_TIMEOUT_MS = 3000L
         private const val POLL_MS = 100L
     }

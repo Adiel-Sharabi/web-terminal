@@ -61,15 +61,17 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
     private var failures = 0
 
     /**
-     * #683 - the headset microphone, on API 33+ (feeding the recognizer our own
-     * audio needs RecognizerIntent.EXTRA_AUDIO_SOURCE). [fed] = this session's runs
-     * read from it; false = the speech service records with its own mic, as before.
+     * The app's own recording, on API 33+ (feeding the recognizer our own audio
+     * needs RecognizerIntent.EXTRA_AUDIO_SOURCE): a headset's microphone (#683) or
+     * the device's (#697). [fed] = this session's runs read from it; false = the
+     * speech service records for itself. [fromHeadset] = which of the two it is.
      */
     private val headset: HeadsetMic? =
         if (Build.VERSION.SDK_INT >= 33) {
             HeadsetMic(activity, { onHeadsetMoved(it) }, { onHeadsetLost() })
         } else null
     private var fed = false
+    private var fromHeadset = false
 
     /** The headset's call link is coming up; listening starts when it settles. */
     private var opening = false
@@ -112,14 +114,26 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
         // One offline attempt must not cost punctuation for the rest of the day.
         formatting = FORMATTING_SUPPORTED
         // #683 - a connected headset with a microphone is the input. Listening
-        // starts once its call link is up, or without it (the phone's mic, as
-        // before) if that does not happen in time.
+        // starts once its call link is up, or on the device's own mic if that does
+        // not happen in time.
         val mic = headset
         if (mic != null && mic.open { onHeadsetOpened(it) }) {
             opening = true
             return
         }
+        feedOwnMic()
         listen()
+    }
+
+    /**
+     * #697 - record the device's own mic ourselves, so a pause does not end the
+     * run. If that is refused, the speech service records for itself, as before.
+     */
+    private fun feedOwnMic() {
+        fromHeadset = false
+        // Before [openOwn]: it reports the microphone while it opens.
+        fed = true
+        fed = headset?.openOwn() == true
     }
 
     private fun onHeadsetOpened(report: MicReport?) {
@@ -127,9 +141,11 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
         if (!active) return
         if (report != null) {
             fed = true
+            fromHeadset = true
             emitMic(report)
         } else {
             emit(mapOf("type" to "mic", "headsetMissed" to true))
+            feedOwnMic()
         }
         listen()
     }
@@ -139,28 +155,32 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
     }
 
     private fun onHeadsetLost() {
-        if (active && fed) useServiceMic()
+        if (active && fed) giveUpFeed(ownMicNext = fromHeadset)
     }
 
     /**
-     * The headset cannot be used for this dictation after all: go on with the
-     * speech service's own mic, keeping the words already shown. Cannot repeat -
-     * [fed] is false from here to the end of the session.
+     * The microphone being fed cannot be used for this dictation after all: go on
+     * with the next one, keeping the words already shown. A failed headset recording
+     * goes to the device's own mic ([ownMicNext]); anything else goes to the speech
+     * service's own recording, and stays there to the end of the session.
      */
-    private fun useServiceMic() {
-        DictationLog.i("headset: given up, going on with the service mic")
+    private fun giveUpFeed(ownMicNext: Boolean) {
+        val missed = fromHeadset
+        DictationLog.i("mic: feed given up, next: ${if (ownMicNext) "own mic" else "service mic"}")
         supersede()
         releaseHeadset()
         failures = 0
         formatting = FORMATTING_SUPPORTED
         emit(mapOf("type" to "boundary"))
-        emit(mapOf("type" to "mic", "headsetMissed" to true))
+        if (missed) emit(mapOf("type" to "mic", "headsetMissed" to true))
+        if (ownMicNext) feedOwnMic()
         relisten(recreate = true)
     }
 
     /** Stop recording from the headset and release its call link. */
     private fun releaseHeadset() {
         fed = false
+        fromHeadset = false
         opening = false
         headset?.close()
     }
@@ -255,7 +275,7 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
                 putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
             }
         }
-        // #683 - a fed run reads the headset recording instead of opening a mic.
+        // #683 - a fed run reads our recording instead of opening a mic.
         // No pipe (it failed) means this run uses the service's own mic.
         val source = if (fed && Build.VERSION.SDK_INT >= 33) headset?.attach() else null
         if (source != null && Build.VERSION.SDK_INT >= 33) {
@@ -269,7 +289,7 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
             // empty result at stop, and only the last partial was on screen).
             intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
         }
-        DictationLog.i("run $run: ${if (source != null) "fed from the headset" else "service mic"}, $language")
+        DictationLog.i("run $run: ${if (source == null) "service mic" else if (fromHeadset) "fed from the headset" else "fed from the own mic"}, $language")
         r.startListening(intent)
     }
 
@@ -375,7 +395,14 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
                 // A pause with no words, or a silence timeout: the normal end of a
                 // run in continuous dictation, not a failure.
                 SpeechRecognizer.ERROR_NO_MATCH,
-                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> relisten()
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                    // #697 - unless the service never read our audio: it is recording
+                    // for itself, and hears nothing while we hold the microphone.
+                    if (fed && !heardSomething && headset?.lastRunUnread == true) {
+                        giveUpFeed(ownMicNext = false)
+                    } else {
+                        relisten()
+                    }
                 // #302 - SERVER_DISCONNECTED is the speech service dropping its
                 // connection: the service changed or restarted under us, or (seen on
                 // the S25 with FILE-fed sessions, not with the mic) it closes between
@@ -418,7 +445,7 @@ class Dictation(private val activity: Activity) : EventChannel.StreamHandler {
         // A speech service that cannot take the app's audio fails before any word.
         // Its own mic worked before #683, so that is tried before giving up.
         if (fed && !heardSomething) {
-            useServiceMic()
+            giveUpFeed(ownMicNext = false)
             return
         }
         active = false

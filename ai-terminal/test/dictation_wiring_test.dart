@@ -94,13 +94,34 @@ void main() {
       expect(body('private fun supersede()'), contains('headset?.detach()'));
     });
 
-    test('#683: a headset that cannot be used falls back to the service mic, once', () {
+    test('#683: a feed that cannot be used falls back, and never in a loop', () {
       expect(body('private fun fail(error: Int)'),
-          matches(RegExp(r'if \(fed && !heardSomething\) \{\s*useServiceMic\(\)\s*return')));
-      expect(body('private fun onHeadsetLost()'), contains('useServiceMic()'));
-      // releaseHeadset clears [fed], which is what stops a second fallback.
-      expect(body('private fun useServiceMic()'), contains('releaseHeadset()'));
+          matches(RegExp(r'if \(fed && !heardSomething\) \{\s*giveUpFeed\(ownMicNext = false\)\s*return')));
+      // A lost headset goes to the own mic, a lost own mic to the service's.
+      expect(body('private fun onHeadsetLost()'), contains('giveUpFeed(ownMicNext = fromHeadset)'));
+      final giveUp = body('private fun giveUpFeed(ownMicNext: Boolean)');
+      expect(giveUp, contains('releaseHeadset()'));
+      expect(giveUp, contains('if (ownMicNext) feedOwnMic()'));
+      // releaseHeadset clears [fed] and [fromHeadset]: each step is taken once.
       expect(body('private fun releaseHeadset()'), contains('fed = false'));
+      expect(body('private fun releaseHeadset()'), contains('fromHeadset = false'));
+    });
+
+    // #697 - the service's own recording ends at every pause, and the start of the
+    // next word is lost while it restarts. The app must record the device's mic too.
+    test("#697: with no headset the app records the device's own mic and feeds it", () {
+      expect(body('fun start(lang: String, sessionId: Int)'),
+          matches(RegExp(r'feedOwnMic\(\)\s*listen\(\)\s*$')));
+      expect(body('private fun onHeadsetOpened(report: MicReport?)'), contains('feedOwnMic()'));
+      expect(body('private fun feedOwnMic()'), contains('fed = headset?.openOwn() == true'));
+    });
+
+    test('#697: a service that never reads the feed gets its own mic back', () {
+      final at = kt.indexOf('SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->');
+      expect(at, greaterThan(0));
+      final arm = kt.substring(at, kt.indexOf('SpeechRecognizer.ERROR_RECOGNIZER_BUSY', at));
+      expect(arm, contains('headset?.lastRunUnread == true'));
+      expect(arm, contains('giveUpFeed(ownMicNext = false)'));
     });
 
     test('the retry bound resets whenever a session actually opens', () {
@@ -120,10 +141,20 @@ void main() {
     test('the call link is asked for only once this app is recording', () {
       // AOSP honours setCommunicationDevice only while the asker records or
       // plays (an idle asker is dropped after 6 s).
-      final rec = kt.indexOf('r.startRecording()');
+      final rec = kt.indexOf('val r = startRecord(input) ?: return false');
       final ask = kt.indexOf('am.setCommunicationDevice(out)');
       expect(rec, greaterThan(0));
       expect(ask, greaterThan(rec));
+      final at = kt.indexOf('private fun startRecord(');
+      expect(kt.substring(at, kt.indexOf('\n    }\n', at)), contains('r.startRecording()'));
+    });
+
+    test('#697: the own mic is recorded without asking for a call link', () {
+      final at = kt.indexOf('fun openOwn()');
+      expect(at, greaterThan(0));
+      final own = kt.substring(at, kt.indexOf('\n    }\n', at));
+      expect(own, contains('startRecord(null)'));
+      expect(own, isNot(contains('setCommunicationDevice(')));
     });
 
     test('close clears the call link it set and stops the recording', () {
