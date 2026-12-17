@@ -643,9 +643,9 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('phone: Board is in the bottom bar beside Now, Ask and Machines', (tester) async {
+    testWidgets('phone: Board is in the bottom bar beside Now and Machines', (tester) async {
       await pump(tester, const Size(400, 860));
-      for (final l in ['Now', 'Board', 'Ask', 'Machines']) {
+      for (final l in ['Now', 'Board', 'Machines']) {
         expect(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text(l)), findsOneWidget);
       }
       await tester.tap(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text('Board')));

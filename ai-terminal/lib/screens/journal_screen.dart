@@ -1,6 +1,6 @@
 // #466 - the Journal page: the supervisor's view of the whole cluster, read from the
 // lease authority (`GET /api/supervisor/state`). Four sections, in this order:
-//   * Needs you      - sessions whose reported wait is on you, oldest first, as served;
+//   * Needs you      - how many sessions wait on you, as served (answered in Mission Control);
 //   * Live           - every other live session: what it is doing, what it waits on,
 //                      and whether its lead is gone;
 //   * Ready to close - reported done, idle, nobody looking; one tap closes it through

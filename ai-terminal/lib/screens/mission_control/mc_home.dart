@@ -278,8 +278,6 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _projects.currentState?.openSubject(key));
   }
 
-  /// Desktop: whether the Ask panel is open beside the tab.
-
   @override
   void initState() {
     super.initState();
