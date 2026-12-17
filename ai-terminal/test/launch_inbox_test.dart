@@ -30,6 +30,9 @@ Widget _home({bool on = true, NotificationTap? tap, bool servers = true}) => Mat
     );
 
 void main() {
+  setUp(() => questionsPageShown = true); // #702: the page is hidden by default
+  tearDown(() => questionsPageShown = false);
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     SessionSelection.instance.reset();
@@ -74,6 +77,30 @@ void main() {
       await tester.pump();
       expect(tester.widget<SwitchListTile>(tile).value, isFalse);
       expect((await SharedPreferences.getInstance()).getBool('launch.openInbox'), isFalse);
+    });
+  });
+
+  group('the Questions page is hidden by default (#702)', () {
+
+    testWidgets('settings offers no "open to the inbox" switch', (tester) async {
+      questionsPageShown = false;
+      LaunchSettings.instance.phoneOverride = true;
+      final store = ServerStore.forTest();
+      await store.init();
+      await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: SettingsScreen(store: store)));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('settings-open-inbox')), findsNothing);
+    });
+
+    testWidgets('a launch with the setting ON pushes no inbox', (tester) async {
+      questionsPageShown = false;
+      await _size(tester, const Size(420, 900));
+      await tester.pumpWidget(_home());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(QuestionsInboxScreen), findsNothing);
+      await tester.pumpWidget(const SizedBox());
     });
   });
 

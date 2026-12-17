@@ -29,6 +29,8 @@ import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ai_terminal/services/mc_focus.dart';
+import 'package:ai_terminal/util/open_inbox.dart' show questionsPageShown;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -77,6 +79,9 @@ class _Server {
 }
 
 void main() {
+  setUp(() => questionsPageShown = true); // #702: the page is hidden by default
+  tearDown(() => questionsPageShown = false);
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     SessionSelection.instance.reset();
@@ -500,10 +505,11 @@ void main() {
 
   group('HomeShell', () {
     // [launch] null: no seam, so the stored setting decides.
-    Widget shell(AppHome? launch, {ValueNotifier<bool>? mcActive, List<ServerConfig> agentServers = const []}) => MaterialApp(
+    Widget shell(AppHome? launch, {ValueNotifier<bool>? mcActive, List<ServerConfig> agentServers = const [], McFocus? focus}) => MaterialApp(
           theme: AppTheme.dark,
           home: HomeShell(
             launchHome: launch == null ? null : () async => launch,
+            focus: focus,
             agentServers: () => agentServers,
             sessionsHomeBuilder: ({required bool launchInbox, required bool visible, required VoidCallback onOpenMissionControl}) {
               _launchInboxSeen?.add(launchInbox);
@@ -537,6 +543,32 @@ void main() {
       expect(find.text('sessions 0'), findsOneWidget);
       expect(find.text('mc 0'), findsNothing);
       expect(_launchInboxSeen, [true]);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    // #702 - a notification tap brings Mission Control forward, whatever home the person chose.
+    testWidgets('a tap waiting at launch opens Mission Control even when the chosen home is Sessions (#702)', (tester) async {
+      SharedPreferences.setMockInitialValues({'launch.home': 'sessions'});
+      final focus = McFocus()..request('s-1', kind: 'approval');
+      _launchInboxSeen = [];
+      await tester.pumpWidget(shell(null, focus: focus));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('mc 0'), findsOneWidget);
+      expect(find.text('sessions 0'), findsNothing);
+      expect(_launchInboxSeen, isEmpty, reason: 'the sessions home never ran, so no launch inbox');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a tap while the Sessions home is shown switches to Mission Control (#702)', (tester) async {
+      final focus = McFocus();
+      await tester.pumpWidget(shell(AppHome.sessions, focus: focus));
+      await tester.pump();
+      expect(find.text('sessions 0'), findsOneWidget);
+      focus.request('s-1', kind: 'idle');
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('mc 0'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 

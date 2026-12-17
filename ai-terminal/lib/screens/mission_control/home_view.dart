@@ -18,6 +18,7 @@
 // An authority without the home keeps the Running view - see [McFeed.home].
 
 import 'package:flutter/material.dart';
+import 'card_focus.dart';
 
 import '../../api/mc_models.dart';
 import '../../services/mc_feed.dart';
@@ -102,6 +103,24 @@ class McHomeViewState extends State<McHomeView> {
           cards: (h) => h.allCards,
           silent: (h) => h.silent,
           answered: (id) => widget.feed.wasAnswered(id) || widget.feed.putOffFor(id) != null);
+
+  int? _clearedFor;
+
+  /// #702 - a notification tap looks its card up in the whole home, so a search left in the box would
+  /// hide it: the search is cleared for the tap.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final t = McCardFocus.of(context);
+    if (t != null && t.seq != _clearedFor) {
+      _clearedFor = t.seq;
+      if (_query.isNotEmpty) {
+        _query = '';
+        _search.clear();
+        _searchOpen = false;
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -261,20 +280,8 @@ class McHomeViewState extends State<McHomeView> {
     );
   }
 
-  /// Every card of the home, flat and each once: the owed ones in the server's order, then the rest
-  /// (possible asks, maybe-answered) in the order the home places them.
-  List<Widget> _needsYou(BuildContext context, McHome home) {
-    final all = home.allCards;
-    final byId = <String, McCard>{};
-    for (final c in all) {
-      byId.putIfAbsent(c.id, () => c);
-    }
-    final placed = <String>{};
-    return [
-      for (final c in [for (final id in home.order) ?byId[id], ...all])
-        if (placed.add(c.id)) _card(context, c),
-    ];
-  }
+  /// Every card of the home, flat and each once ([McHome.cardsInOrder]).
+  List<Widget> _needsYou(BuildContext context, McHome home) => [for (final c in home.cardsInOrder) _card(context, c)];
 
   Widget _card(BuildContext context, McCard c) {
     // #661 - the place is the held answer's; what it draws follows the latest.

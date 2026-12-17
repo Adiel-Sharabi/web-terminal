@@ -448,6 +448,8 @@ now** (the same Later action under another name).
 **States:**
 - **Disabled:** every button except Open session is off when the card is gone.
 - **Focus:** the M3 focus ring in teal.
+- **Opened from a notification (#702):** the card is scrolled into view and outlined in Signal Teal, 2 dp,
+  for 4 s. **Today:** that outline's radius is 12 dp; the card's is 8.
 - **Error:** a failed send shows a snackbar "Could not send: ...", and the card reopens.
 
 ### Card lifecycle (normative, #718)

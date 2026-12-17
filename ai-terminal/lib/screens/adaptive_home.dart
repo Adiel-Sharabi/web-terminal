@@ -143,7 +143,7 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
   /// target). Wide: the pane shows the inbox, unless a session is already selected.
   /// Narrow: the inbox is pushed over the dashboard, so Back returns to it.
   Future<void> _launchInbox() async {
-    if (!widget.launchInbox) return;
+    if (!widget.launchInbox || !questionsPageShown) return; // #702: hidden with the Questions page
     final on = await (widget.openInboxAtLaunch ?? LaunchSettings.instance.restore)();
     if (!on || !mounted) return;
     final tap = await (widget.launchTap ?? NotificationService.initialTap)();
@@ -200,7 +200,7 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
   }
 
   static WorkBoardScreen _defaultBoard(void Function(Session) onOpenSession) => WorkBoardScreen(
-      embedded: true, onOpenSession: onOpenSession, onOpenInbox: SessionSelection.instance.showInbox);
+      embedded: true, onOpenSession: onOpenSession, onOpenInbox: questionsPageShown ? SessionSelection.instance.showInbox : null); // #702
 
   QuestionsInboxScreen _defaultInbox(void Function(Session) onOpenSession) => QuestionsInboxScreen(
       embedded: true, onOpenSession: onOpenSession, focusSessionId: _selection.pane.value.focusSessionId);

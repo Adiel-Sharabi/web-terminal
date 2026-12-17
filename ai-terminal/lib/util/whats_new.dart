@@ -16,8 +16,12 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
-  WhatsNewEntry('1.127.3', [
+  WhatsNewEntry('1.128.1', [
     'No change in the app: Mission Control\'s design is now written down in one place, so the coming changes make every screen use the same colours, words and card behaviour.',
+  ]),
+  WhatsNewEntry('1.128.0', [
+    'Tapping a notification now opens Mission Control on that session\'s card, outlined for a few seconds - for every kind of notification, whichever home you chose. When the session has no card there (it simply finished, say), or the servers do not answer, the session itself opens.',
+    'The Questions page is hidden: Mission Control answers every question in place. The Questions button, the "need you" rows and "Open to the inbox at launch" are gone with it.',
   ]),
   WhatsNewEntry('1.127.2', [
     'Mission Control: a card folds the moment you act on it. Pick Later and it shrinks to one line ("Later: hidden for 2 hours") at once, instead of staying open until the server answers. Pick an option and it shrinks to "Answering: ..." with Take it back right there, then "Answered". If the Later fails, you take the answer back, or the card comes back later, it opens again.',

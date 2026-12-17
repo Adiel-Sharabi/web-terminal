@@ -279,14 +279,17 @@ class McFeed extends ChangeNotifier {
   /// [show]: the person asked to see the latest list (#550): once an answer that was asked for
   /// AFTER this call arrives, [seenEpoch] changes with it, so the Now screen merges in the cards
   /// it held back. A poll or an action's follow-up passes none.
+  /// The returned future completes once an answer asked for after this call has arrived (#702): a
+  /// call made while an ask is out waits for the ask it queued, not only for the one already out.
   Future<void> refresh({bool show = false}) async {
     if (_disposed) return;
     if (show) _showWanted = true;
     if (_asking) {
       _again = true;
-      return;
+      return _round?.future;
     }
     _asking = true;
+    final round = _round = Completer<void>();
     try {
       do {
         _again = false;
@@ -298,7 +301,30 @@ class McFeed extends ChangeNotifier {
       } while (_again && !_disposed);
     } finally {
       _asking = false;
+      _round = null;
+      round.complete();
     }
+  }
+
+  /// The asks [refresh] is running now, done when the last one queued is back.
+  Completer<void>? _round;
+
+  /// #702 - reads Now again, showing the latest ([refresh] with show), and says whether that read
+  /// came back: false when the servers did not answer (the screen then still shows an older list).
+  Future<bool> readFresh() async {
+    await refresh(show: true);
+    return !_disposed && _status == McStatus.ok && _message == null;
+  }
+
+  /// #702 - the first card Now shows for [sessionId], in screen order; null: none. The home's cards
+  /// when the authority sends the home, else Now's (Answer now, then My to-do).
+  McCard? cardForSession(String sessionId) {
+    final home = _home;
+    final cards = home != null ? home.cardsInOrder : [...?_now?.answerNow, ...?_now?.actions];
+    for (final c in cards) {
+      if (c.sessionId == sessionId) return c;
+    }
+    return null;
   }
 
   /// #550 - an answer just went out: the card it answers leaves the server's list within a few

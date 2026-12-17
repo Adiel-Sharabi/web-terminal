@@ -14,6 +14,7 @@ import 'screens/session_screen.dart';
 import 'screens/whats_new_dialog.dart';
 import 'services/desktop_alert_service.dart';
 import 'services/detach_window_service.dart';
+import 'services/mc_focus.dart';
 import 'services/notification_service.dart';
 import 'services/prefs_file_guard.dart';
 import 'services/push_service.dart';
@@ -24,63 +25,23 @@ import 'services/resource_monitor.dart';
 // #380 - moved beside SessionScreen, which now opens sessions on the stack too.
 export 'screens/session_screen.dart' show sessionRouteName, resolveNotificationStack;
 import 'services/session_repository.dart';
-import 'services/session_selection.dart';
+
 import 'services/ui_events.dart';
 import 'theme/app_theme.dart';
-import 'util/open_inbox.dart';
+
 
 /// Lets the notification-tap listener navigate without a `BuildContext`.
 final navigatorKey = GlobalKey<NavigatorState>();
 
-/// What a notification tap should DO with the navigation stack (issue #76).
-///
-/// On a wide window the app's normal shape is a master-detail split, where a
-/// session is opened by SELECTING it — so pushing a route covers the very
-/// layout the user is in and forces a Back press to get the list back. On a
-/// narrow window there is no split to select into and the push is correct,
-/// which is exactly what #45 specified and verified.
-///
-/// Pure so the rule can be tested without a navigator: the *decision* is the
-/// part that was wrong, and it was wrong because nothing ever consulted the
-/// breakpoint. Mirrors [_AiTerminalAppState._openSession].
-enum NotificationOpen {
-  /// Set the shared selection and reveal the split (no route is pushed).
-  selectInSplit,
-
-  /// Push one screen above the list, per #45.
-  pushRoute,
-}
-
-NotificationOpen planNotificationOpen({required bool splitCanSelect}) =>
-    splitCanSelect ? NotificationOpen.selectInSplit : NotificationOpen.pushRoute;
-
-/// Where a notification tap goes (#492): the session it is about, or the one Needs-you
-/// inbox. Only an owner-wait push opens the inbox; every other kind keeps opening its
-/// session. Pure, so the decision is testable without a navigator.
-enum NotificationTarget { session, inbox }
-
-NotificationTarget planNotificationTarget(String? kind) =>
-    kind == 'owner-wait' ? NotificationTarget.inbox : NotificationTarget.session;
-
-/// How the inbox is opened: [openInbox], or a test's spy.
-typedef InboxOpener = void Function(NavigatorState nav, {String? focusSessionId});
-
-/// What a notification tap does (#492): a session kind opens its session
-/// ([openSession], by id); an owner-wait pops everything a session pushed earlier
-/// (back to the first route) and opens the ONE inbox with that session's item focused.
+/// What a notification tap does (#702): every kind - approval, idle, apierror, autoresume,
+/// owner-wait, a quiet-hours summary (which carries its top session) - pops everything
+/// pushed over the home (back to the first route) and asks Mission Control for that
+/// session's card ([McFocus]). The home shell brings Mission Control forward; Mission
+/// Control shows the card, or opens the session when Now lists none ([planMcFocus]).
 /// A seam apart from the widget, so the wiring is testable with a navigator.
-void handleNotificationTap(
-  NavigatorState nav,
-  NotificationTap tap, {
-  required void Function(String sessionId) openSession,
-  InboxOpener inbox = openInbox,
-}) {
-  if (planNotificationTarget(tap.kind) == NotificationTarget.session) {
-    openSession(tap.sessionId);
-    return;
-  }
+void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? focus}) {
   nav.popUntil((route) => route.isFirst);
-  inbox(nav, focusSessionId: tap.sessionId);
+  (focus ?? McFocus.instance).request(tap.sessionId, kind: tap.kind);
 }
 
 /// FCM push + local notifications are mobile-only (firebase_messaging has no
@@ -235,28 +196,7 @@ class _AiTerminalAppState extends State<AiTerminalApp>
     UiEvents.instance.pushOpened(tap.kind, via: pushSupported ? 'push' : 'toast');
     final nav = navigatorKey.currentState;
     if (nav == null) return;
-    handleNotificationTap(nav, tap, openSession: _openSession);
-  }
-
-  void _openSession(String sessionId) {
-    final nav = navigatorKey.currentState;
-    if (nav == null) return;
-
-    // #76: on a wide window, open the session the way the app normally does —
-    // by selecting it in the split — instead of pushing a full-screen route
-    // over the layout. Both paths now agree on one answer to "which session is
-    // showing" (SessionSelection), rather than each having its own.
-    if (planNotificationOpen(splitCanSelect: SessionSelection.instance.splitMounted) ==
-        NotificationOpen.selectInSplit) {
-      // Reveal the split: a route pushed while the window was narrow, or by
-      // Fork / the list, would otherwise still be covering it.
-      nav.popUntil((route) => route.isFirst);
-      SessionSelection.instance.select(sessionId);
-      return;
-    }
-
-    // Exactly one session screen above the list (#45); see openSessionOnStack.
-    openSessionOnStack(nav, sessionId);
+    handleNotificationTap(nav, tap);
   }
 
   @override

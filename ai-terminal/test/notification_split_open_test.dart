@@ -16,7 +16,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:ai_terminal/main.dart';
 import 'package:ai_terminal/screens/adaptive_home.dart';
 import 'package:ai_terminal/screens/work_board_screen.dart';
 import 'package:ai_terminal/services/session_selection.dart';
@@ -39,32 +38,11 @@ void main() {
     SessionSelection.instance.reset();
   });
 
-  group('planNotificationOpen', () {
-    test('wide split available → select, do not push', () {
-      expect(
-        planNotificationOpen(splitCanSelect: true),
-        NotificationOpen.selectInSplit,
-      );
-    });
-
-    test('no split → push, exactly as #45 specified', () {
-      expect(
-        planNotificationOpen(splitCanSelect: false),
-        NotificationOpen.pushRoute,
-      );
-    });
-  });
 
   group('AdaptiveHome publishes whether selecting is possible', () {
     testWidgets('a wide window can select', (tester) async {
       await _pumpAt(tester, const Size(1400, 900));
       expect(SessionSelection.instance.splitMounted, isTrue);
-      expect(
-        planNotificationOpen(
-          splitCanSelect: SessionSelection.instance.splitMounted,
-        ),
-        NotificationOpen.selectInSplit,
-      );
     });
 
     testWidgets('a narrow window cannot — the push path is preserved (#45)', (
@@ -72,12 +50,6 @@ void main() {
     ) async {
       await _pumpAt(tester, const Size(420, 900));
       expect(SessionSelection.instance.splitMounted, isFalse);
-      expect(
-        planNotificationOpen(
-          splitCanSelect: SessionSelection.instance.splitMounted,
-        ),
-        NotificationOpen.pushRoute,
-      );
     });
 
     testWidgets('crossing the breakpoint flips the decision, both ways', (
