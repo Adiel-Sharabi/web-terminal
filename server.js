@@ -8,8 +8,8 @@ const { execFile, spawn } = require('child_process');
 const { performance } = require('perf_hooks');
 const workerClientLib = require('./lib/worker-client');
 const { mintDirectToken, verifyDirectToken } = require('./lib/cluster-token');
-const readTokensLib = require('./lib/read-tokens');
-const readRoutes = require('./lib/wt-read-routes');
+const scopedTokensLib = require('./lib/scoped-tokens');
+const wtGrants = require('./lib/wt-grants');
 const { sanitizeReplay } = require('./lib/replay-sanitize');
 const { normalizeCwd } = require('./lib/cwd');
 const { createBackgroundScanner, notEnded: notEndedTasks, addChildWork, childVerdicts } = require('./lib/background-tasks');
@@ -1989,8 +1989,8 @@ function authenticateWs(ws, req, opts) {
 // they drive, so they honour the same variable — an override read by the server and
 // not by its smoke test would split one setting across the pair.
 const API_TOKENS_FILE = process.env.WT_API_TOKENS_FILE || path.join(__dirname, 'api-tokens.json');
-// #686 - read-only tokens live in a store of their own (lib/read-tokens.js says why); the auth gate below is its only reader.
-const readTokenStore = readTokensLib.createStore(process.env.WT_READ_TOKENS_FILE || path.join(__dirname, 'read-tokens.json'));
+// #686 - scoped tokens live in a store of their own (lib/scoped-tokens.js says why); the auth gate below is its only reader.
+const scopedTokenStore = scopedTokensLib.createStore(process.env.WT_SCOPED_TOKENS_FILE || path.join(__dirname, 'scoped-tokens.json'));
 
 let _apiTokensCache = null, _apiTokensTime = 0;
 function loadApiTokens() {
@@ -5876,16 +5876,16 @@ app.use((req, res, next) => {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.substring(7);
-    // #686 - a read-only token: its own store, GET only, the wt-mcp routes only (lib/wt-read-routes.js).
+    // #686 - a scoped token: its own store, and only what its grants list (lib/wt-grants.js).
     // It is never in api-tokens.json, so no other check in this file can accept it.
-    if (token.startsWith(readTokensLib.PREFIX)) {
-      const rt = readTokensLib.verify(readTokenStore.load(), token);
-      if (!rt) return res.status(401).json({ error: 'Unauthorized' });
-      if (!readRoutes.isReadAllowed(req.method, req.originalUrl)) {
-        console.warn(`[${new Date().toISOString()}] read-only token "${rt.label}" refused: ${req.method} ${req.path}`);
-        return res.status(403).json({ error: 'This token is read-only and may fetch the wt-mcp routes only' });
+    if (token.startsWith(scopedTokensLib.PREFIX)) {
+      const st = scopedTokensLib.verify(scopedTokenStore.load(), token);
+      if (!st) return res.status(401).json({ error: 'Unauthorized' });
+      if (!wtGrants.isAllowed(st.grants, req.method, req.originalUrl)) {
+        console.warn(`[${new Date().toISOString()}] scoped token "${st.label}" refused: ${req.method} ${req.path}`);
+        return res.status(403).json({ error: 'This token is not granted that request' });
       }
-      req._wtAuth = { mode: 'read', identity: `read:${rt.label}`, label: rt.label };
+      req._wtAuth = { mode: 'scoped', identity: `scoped:${st.label}`, label: st.label, grants: st.grants, expires: st.expires };
       return next();
     }
     if (verifyApiToken(token)) {
@@ -6241,6 +6241,14 @@ app.get('/api/commands', (req, res) => {
     quick: commandsLib.quickCommands(),
     default: commandsLib.DEFAULT_LENS,
   });
+});
+
+// #686 - what the presented scoped token may do. The connector's gateway asks here, so grants
+// have one owner: the token's own entry.
+app.get('/api/scoped-token/self', (req, res) => {
+  const a = req._wtAuth;
+  if (!a || a.mode !== 'scoped') return res.status(404).json({ error: 'Not a scoped token' });
+  res.json({ label: a.label, grants: a.grants, expires: a.expires });
 });
 
 app.get('/api/auth/tokens', (req, res) => {
