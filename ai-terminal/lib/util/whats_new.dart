@@ -16,6 +16,11 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.129.1', [
+    'Dictation through the phone\'s or tablet\'s own microphone no longer stops listening at every pause. The first word after a pause used to lose its beginning, so "weird" could come out as "beard" and "irrelevant" as "relevant".',
+    'Push: each phone or tablet now registers under its own name (for example "Samsung SM-X306B") instead of every device being listed as "S25".',
+    'Push: the app now registers with your servers on every start. It used to try before its server list had loaded, so it registered with none.',
+  ]),
   WhatsNewEntry('1.129.0', [
     'Mission Control: every card folds and comes back the same way, on every screen. A card you answered, put off or moved to your to-do comes back only when there is a reason, and the reason is shown on top of it - "Not taken: ... the session still asks", "Asked again", "Later ended", "Back from your to-do" - never just because some seconds went by.',
     'Done on a card that asks you to merge or land a pull request checks it first. If one is still open, nothing is sent and the card comes back saying "Still open: PR #...". A PR that cannot be read is named, and the session is told all the same.',
