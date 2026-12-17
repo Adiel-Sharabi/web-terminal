@@ -4,6 +4,7 @@
 // tab gate, and what a tap DOES (answer, attach, move). From SYNTHETIC rows in the documented shape
 // (`test/fixtures/mc_sessions.json`); the server owns every rule, so the tests feed its answer and read
 // what is on screen and what went over the wire.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,7 +13,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/answer_sheet.dart';
 import 'package:ai_terminal/screens/mission_control/card_context_sheet.dart';
-import 'package:ai_terminal/screens/mission_control/card_decision.dart' show kMcSentGrace, kMcUndoWindow;
+import 'package:ai_terminal/screens/mission_control/card_decision.dart' show kMcCollapse, kMcSentGrace, kMcUndoWindow;
 import 'package:ai_terminal/services/mc_card_context.dart' show McContextReply;
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
@@ -259,7 +260,7 @@ void main() {
     late List<String> opened;
     late List<(String, String)> answers;
 
-    Future<void> pump(WidgetTester tester, {Size size = const Size(1200, 4200), List<Session>? sessions, bool wentOut = false}) async {
+    Future<void> pump(WidgetTester tester, {Size size = const Size(1200, 4200), List<Session>? sessions, bool wentOut = false, Future<bool>? sendGate}) async {
       await _size(tester, size);
       opened = [];
       answers = [];
@@ -282,7 +283,7 @@ void main() {
             send: (c, t) async {
               answers.add((c.id, t));
               if (wentOut) mc.answerWentOut(c, shown: t);
-              return true;
+              return sendGate == null ? true : await sendGate;
             },
             openSession: (_) {},
           ),
@@ -449,6 +450,24 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('#719 a card the server stops asking inside its Undo window says so in its row; Take it back still works', (tester) async {
+      await pump(tester);
+      const id = 'Office|s-parser|decision:1';
+      await tester.tap(_k('mc-sess-option-$id-0'));
+      await tester.pump();
+      final body = _fixture();
+      (body['waiting'] as List).removeWhere((w) => (w as Map)['id'] == id);
+      server.sessionsBody = body;
+      await feed.refresh();
+      await _settle(tester);
+      expect(_plain(tester, 'mc-sess-status-$id'), contains('(no longer asked)'));
+      await tester.tap(_k('mc-sess-undo-$id'));
+      await tester.pumpAndSettle();
+      await tester.pump(kMcUndoWindow + const Duration(seconds: 1));
+      expect(answers, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('an answer whose re-reads all fail is never "Not taken"; the first read that still lists it is', (tester) async {
       await pump(tester);
       const id = 'Office|s-parser|decision:1';
@@ -539,21 +558,53 @@ void main() {
       const id = 'Office|s-parser|decision:1';
       await tester.tap(_k('mc-sess-option-$id-1'));
       await tester.pump();
-      expect(_plain(tester, 'mc-sess-status-$id'), 'About to answer "Timeout 60 s" - Undo stops it');
+      expect(_plain(tester, 'mc-sess-status-$id'), startsWith('Answering: Timeout 60 s'));
+      expect(_k('mc-sess-option-$id-1'), findsNothing, reason: '#719 the card is folded into its row from the tap');
+      expect(_k('mc-sess-undo-$id'), findsOneWidget);
       await tester.pump(const Duration(seconds: 2));
       expect(answers, isEmpty, reason: 'nothing is sent inside the Undo window');
-      tester.widget<SnackBarAction>(find.byType(SnackBarAction)).onPressed();
+      // Take it back, on the row itself.
+      await tester.tap(_k('mc-sess-undo-$id'));
+      await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 6));
-      expect(answers, isEmpty, reason: 'Undo took it back');
+      expect(answers, isEmpty, reason: 'Take it back stopped it');
       expect(_k('mc-sess-status-$id'), findsNothing);
+      expect(_k('mc-sess-option-$id-1'), findsOneWidget, reason: 'the whole card is back');
 
       await tester.tap(_k('mc-sess-option-$id-0'));
       await tester.pump();
       await tester.pump(kMcUndoWindow + const Duration(milliseconds: 200));
       await tester.pump();
       expect(answers, [(id, 'Retry 3 x 30 s')]);
-      expect(_plain(tester, 'mc-sess-status-$id'), 'Answered: Retry 3 x 30 s');
+      expect(_plain(tester, 'mc-sess-status-$id'), startsWith('Answered: Retry 3 x 30 s'));
       // The home reads again soon after an answer: the card leaves the server's list in seconds.
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#719 the card folds at the tap into "Answering", then "Sending" until the session answers, and opens again if the send fails',
+        (tester) async {
+      final gate = Completer<bool>();
+      await pump(tester, sendGate: gate.future);
+      const id = 'Office|s-parser|decision:1';
+      final top = tester.getTopLeft(_k('mc-sess-card-$id')).dy;
+      final tall = tester.getSize(_k('mc-sess-card-$id')).height;
+      await tester.tap(_k('mc-sess-option-$id-0'));
+      await tester.pump();
+      await tester.pump(kMcCollapse);
+      expect(_plain(tester, 'mc-sess-status-$id'), startsWith('Answering: Retry 3 x 30 s'));
+      expect(tester.getSize(_k('mc-sess-card-$id')).height, lessThan(tall / 2), reason: 'a one-line row, not the whole card');
+      expect(_k('mc-sess-question-$id'), findsNothing);
+      await tester.pump(kMcUndoWindow + const Duration(milliseconds: 200));
+      await tester.pump(kMcCollapse);
+      expect(answers, [(id, 'Retry 3 x 30 s')], reason: 'asked, not answered yet');
+      expect(_plain(tester, 'mc-sess-status-$id'), startsWith('Sending: Retry 3 x 30 s'));
+      expect(_k('mc-sess-option-$id-0'), findsNothing);
+      gate.complete(false);
+      await tester.pumpAndSettle();
+      expect(_k('mc-sess-status-$id'), findsNothing, reason: 'the send did not hold: the card is back');
+      expect(_k('mc-sess-option-$id-0'), findsOneWidget);
+      expect(tester.getTopLeft(_k('mc-sess-card-$id')).dy, top);
+      expect(tester.getSize(_k('mc-sess-card-$id')).height, tall);
       await tester.pumpWidget(const SizedBox());
     });
 
