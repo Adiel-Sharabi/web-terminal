@@ -340,8 +340,11 @@ class (phone or tablet at a shortest side of 600) is recorded for usage only and
 - **Content.** A single column with the same list padding. Both sheets open full screen.
 - **Card face (#662).** A Now card's face shows **the question, the reason line, the recommended option as
   one tap (a tonal button with the gold star, its consequence under it), and Later**. **Show all** opens the
-  full context (never clipped), every option with its consequence and the reply box; **Show less** folds it.
-  The meta line (session · machine) sits on its own line, and Open session moves into the ⋮ menu. A card
+  full context (never clipped), every option with its consequence and the reply box, and so does a tap on the
+  card (the context sheet stays under ⋮ More context); **Show less** folds it. The one-tap button drops the
+  label's "(Recommended)": the star says it. A card folded on the phone opens when the window widens.
+  The meta line (session · machine) sits on its own line, and Open session moves into the ⋮ menu, as does
+  Answer when Show all opens the card's own options and reply box (else Answer stays on the row). A card
   with no recommended option has no one-tap answer, only Show all. An AskUserQuestion's recommended option
   is the server's mark (`recommended: true`, from Claude's "(Recommended)" in the label), never the app's
   reading of the label. `McAnswerCard.phone`, set by Mission Control's `LayoutBuilder`.

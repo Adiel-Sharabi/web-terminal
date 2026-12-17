@@ -783,6 +783,8 @@ class _McAnswerCardState extends State<McAnswerCard> {
     _pending = _readPending();
   }
 
+  static final _recommendedSuffix = RegExp(r'\s*\(recommended\)', caseSensitive: false);
+
   /// #662 - the phone's face of a roomy card ([McAnswerCard.phone]).
   bool get _phoneFace => widget.roomy && widget.phone;
 
@@ -795,6 +797,11 @@ class _McAnswerCardState extends State<McAnswerCard> {
     super.didUpdateWidget(old);
     _listen();
     _openRoomyOnce();
+    // #662 - folded on the phone, then the window widened: the wide roomy card has no Show all, so it opens.
+    if (old.phone && !widget.phone && widget.roomy && !_open && !_gone && _expandable) {
+      _open = true;
+      _pending ??= _readPending();
+    }
   }
 
   /// Follows the lifecycle given ([McAnswerCard.lives]), else the scope's, else one of its own. A card
@@ -1021,11 +1028,17 @@ class _McAnswerCardState extends State<McAnswerCard> {
             PopupMenuItem(key: ValueKey('mc-later-$h'), value: h, child: Text(h == 1 ? 'In an hour' : 'In $h hours')),
         ],
         // #662 - 48 dp tall on the phone face (DESIGN.md "Touch targets").
-        child: Container(
+        // Its own width, never the row's: a Wrap gives it a bounded width an aligned Container would fill.
+        child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: _phoneFace ? 48 : 0),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Text('Later', style: TextStyle(color: gone ? AppColors.onSurfaceVariant : AppColors.primary)),
+          child: Align(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Text('Later', style: TextStyle(color: gone ? AppColors.onSurfaceVariant : AppColors.primary)),
+            ),
+          ),
         ),
       );
 
@@ -1041,7 +1054,8 @@ class _McAnswerCardState extends State<McAnswerCard> {
           style: FilledButton.styleFrom(minimumSize: const Size(48, 48), alignment: Alignment.centerLeft),
           onPressed: onPressed,
           icon: const Icon(Icons.star, size: 18, color: AppColors.favorite),
-          label: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+          // The star says it is recommended: the label's own "(Recommended)" is dropped (display only).
+          label: Text(label.replaceAll(_recommendedSuffix, '').trim(), maxLines: 2, overflow: TextOverflow.ellipsis),
         ),
         if (consequence != null && consequence.isNotEmpty)
           Padding(
@@ -1085,16 +1099,19 @@ class _McAnswerCardState extends State<McAnswerCard> {
   /// #662 - the roomy card's footer: where it runs, Open session, Later, and the rest under More.
   /// Answer ([answer], null: off) is a button of its own on a card whose face answers nowhere, and
   /// in More when it does ([inline]). Each keeps the key it has on other cards.
-  Widget _roomyFooter(BuildContext context, {required String session, required bool inline, VoidCallback? answer}) {
+  Widget _roomyFooter(BuildContext context, {required String session, required bool inline, VoidCallback? answer, bool answersInPlace = false}) {
     final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
     final c = widget.card;
     final gone = _gone;
     final questions = McQuestionScope.maybeOf(context);
     final phone = _phoneFace;
+    // #662 - on the phone face Show all opens the card's own answer (options, reply box): Answer, which
+    // would open the same in a sheet, moves under More, so Show all and Later share a 48 dp row.
+    final answerInMore = inline || (phone && answersInPlace && _expandable);
     final more = <(String, String, VoidCallback?)>[
       // #662 - on the phone face Open session moves here, so the row keeps room for 48 dp targets.
       if (phone && widget.onOpenSession != null) ('mc-card-open', 'Open session', widget.onOpenSession),
-      if (c.answerable && inline) ('mc-card-answer', 'Answer', answer),
+      if (c.answerable && answerInMore) ('mc-card-answer', 'Answer', answer),
       if (widget.onTell != null) ('mc-card-tell', 'Tell it', gone ? null : widget.onTell),
       if (questions != null) ('mc-card-ask', 'Ask about this', gone ? null : () => questions.open(context, c, askFirst: true)),
       if (questions != null) ('mc-card-context', 'More context', gone ? null : () => questions.open(context, c)),
@@ -1112,7 +1129,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
     );
     if (phone) {
       // #662 - the phone face: where it runs on a line of its own, then Show all (the full context and
-      // every option), Answer where the card answers in the sheet, Later and More.
+      // every option), Answer only where the card has no answer of its own to open, Later and More.
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (session.isNotEmpty)
           Text(session, key: const ValueKey('mc-card-session'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
@@ -1126,7 +1143,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
                   icon: Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18),
                   label: Text(_open ? 'Show less' : 'Show all'),
                 ),
-              if (c.answerable && !inline)
+              if (c.answerable && !answerInMore)
                 TextButton.icon(
                   key: const ValueKey('mc-card-answer'),
                   onPressed: answer,
@@ -1235,10 +1252,13 @@ class _McAnswerCardState extends State<McAnswerCard> {
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        // #571: a tap opens the card's full context (the chevron still unfolds it in place).
+        // #571: a tap opens the card's full context (the chevron still unfolds it in place). #662: on the
+        // phone face the full context is ONE expand: a tap unfolds it in place (More context stays under More).
         onTap: gone
             ? null
-            : questions?.contextPort != null
+            : _phoneFace && _expandable
+                ? _toggle
+                : questions?.contextPort != null
                 ? () => McCardContextSheet.open(context, card: c, port: questions!.contextPort!, now: widget.now)
                 : (_expandable ? _toggle : null),
         child: Padding(
@@ -1376,7 +1396,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
             ],
             if (roomy) ...[
               const SizedBox(height: 2),
-              _roomyFooter(context, session: session, answer: answer, inline: inline),
+              _roomyFooter(context, session: session, answer: answer, inline: inline, answersInPlace: reply != null || _pending != null),
             ] else ...[
             if (session.isNotEmpty) ...[
               const SizedBox(height: 2),
