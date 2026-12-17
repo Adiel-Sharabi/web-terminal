@@ -145,7 +145,10 @@ components:
 > **This file is the design SSOT of the companion app** (#704). A Mission Control change cites the section it
 > follows. A change that needs a new rule edits this file in the same PR. The token VALUES are implemented in
 > `lib/theme/app_theme.dart` and `lib/theme/status_colors.dart`. If those files and this one disagree, one of
-> them is a bug: fix whichever is wrong, never both ways. Product truth (who, why, the jobs) lives in
+> them is a bug: fix whichever is wrong, never both ways. Two colour
+> tokens are new and not in the theme yet: `signal-blue` (#6B9CF0, today only a literal in
+> `work_board_screen.dart`) and `signal-green` (#44AA44, today `StatusColor.idle`/`active`/`serverOnline`); #705
+> adds them. Product truth (who, why, the jobs) lives in
 > `PRODUCT.md` and is not repeated here.
 >
 > **"Today:" lines** record where the shipped code still differs from a rule here, naming the issue that
@@ -196,13 +199,14 @@ colours that mean one thing each.
 - **Hairline Blue** (#0F3460): the 1 dp border of every card, plus dividers.
 - **Active Outline** (#24405F): active borders, and the unreached part of a progress track.
 - **Paper Grey** (#E0E0E0): primary text.
-- **Mist Grey** (#8899AA): secondary text, meta lines, captions, and the "waiting" status.
+- **Mist Grey** (#8899AA): secondary text, meta lines, captions, and the `waiting` status. That is one
+  meaning, not two: `waiting` is the no-signal status, and grey says "nothing here asks for a glance".
 - **Ash Grey** (#4A5568): disabled text and icons.
 
 ### Signal colours (status only)
 - **Needs-You Amber** (#FFB020): something waits on the person. Its container is #2A2113 (banners).
 - **Fault Red** (#FF2D4B): something is broken or stuck. Its container is #2B0F16.
-- **Working Blue** (#6B9CF0): something is moving on its own.
+- **Working Blue** (#6B9CF0): something is moving on its own. New token (#705).
 - **Done Green** (#44AA44): finished, delivered or taken.
 - **Favourite Gold** (#F2C14E): a pinned favourite, and the star on a recommended option. It is a marker,
   never a status.
@@ -241,22 +245,35 @@ How today's source states map into the vocabulary (the table #705 implements):
 | Sessions row `mcRowDot` (sessions_parts) | `needs-you` | `stuck` | `moving` | other | - |
 | Session status `StatusColor` (status_colors) | `waiting` | `api_error` | `working` | `idle`, `active`, capped | - |
 | Reason `ReasonChip` (reason_chip) | `you`, `menu` | - | `working` | `self`, `external` | `done` |
-| Attention `AttentionChip` (attention_chip) | `approval` | `apierror` | - | - | `idle` ("Done") |
+| Attention `AttentionChip` (attention_chip) | `approval` | `apierror` | - | `idle` (its "Done" wording is retired: **Idle**) | - |
+| Kid dot `mcKidDot` (sessions_parts) | `asksYou` | - | `working` | other | - |
+| Check-in `CheckInChip` (reason_chip) | - | `stuck`, `lost` | - | other | - |
 | Idle class `mcIdleClassLabel` (running_view) | - | `stranded` | - | `waits-test`, `not-started` | `finished` |
 
 **Today:** the four Mission Control functions disagree. Needs-you is red on the Board and amber on Now. Stuck
 is amber on Running and red on Now. The Sessions dot merges needs-you and stuck into one amber. Working is
 teal in Mission Control and orange (#FF9900) on the classic session cards, and waiting is pink-red (#E94560)
-there. #705 replaces all of them with the table above.
+there. Classic idle and active dots are green (the same as Done Green). ReasonChip and AttentionChip use that
+pink for needs-you, and capped is #7AB3E8. The labels differ too: the Now pill says "Waits on you", and
+`statusLabel` is empty for active and apiError. The McTag default is teal for every tag, the stage bar runs
+from outline to teal, and no Mission Control dot pulses. Other maps (HandoffChip, `briefStateColors`, the
+stage bar, the #7C879E and #A0AEC8 literals in `reason_chip.dart`) move into the vocabulary when #705 reaches
+them. #705 replaces all of them with the table above.
 
-**Server reachability** is a separate axis, shown only on machine and server marks, and uses the same
-colours:
+**Server reachability** is a separate axis, shown only on machine and server marks. Target colours (#705):
 
 | Reachability | Shown as |
 |---|---|
 | Reachable | No mark, or Mist Grey |
 | Needs sign-in | Needs-You Amber, labelled **Sign in** |
 | Unreachable | Fault Red, labelled **Unreachable · 3 min** (with the time) |
+
+**Today:** online #44AA44, offline #AA4444, needs sign-in #DDAA44 (`StatusColor.server*`).
+
+A server that did not answer is shown in two ways, on purpose:
+- **Its machine mark is Fault Red**, because the link is broken.
+- **A card or banner whose data came from it is amber** ("not heard from \<machine\>", the stale banner),
+  because it warns the person that what they read may be old.
 
 A machine's own identity colour (`serverColor`, set by its server) marks *which* machine, never *how* it is.
 
@@ -272,7 +289,8 @@ colour-blind eye.
 
 **The One Amber Rule.** Caution amber (#FFB020) is the only amber. It means needs-you or a warning to the
 person. **Today:** `kWarnAmber` #E0A030 (context and token warnings) and the classic `working` orange #FF9900
-are second and third ambers. Fold them into caution or into Working Blue when their screens are touched.
+are second and third ambers. So are #DDAA44 (`serverNeedsAuth`) and the pink-red #E94560 (`StatusColor.waiting`)
+and #AA4444 (`serverOffline`) besides Fault Red. Fold them into caution or into Working Blue when their screens are touched.
 
 ## Typography
 
@@ -297,27 +315,31 @@ Text follows the system font scale (sp). Never fix a height that would clip a sc
 
 **The Three Weights Rule.** Use 400 for reading, 600 for the thing to look at, and 500 for controls and
 labels. Hierarchy comes from these weights and the role sizes above, never from a size picked for one screen.
+**Today:** Title Small's 600 is set at each call site, not in the theme. The context sheet's question headers
+are teal at weight 600 (`card_context_sheet.dart`).
 
 ## Layout
 
-One breakpoint: `AdaptiveHome.splitBreakpoint` = **900 logical px**, applied to the window width. A device's
+One breakpoint: `AdaptiveHome.splitBreakpoint` = **900 logical px**, applied to the width Mission Control is
+given (its `LayoutBuilder`), not to the device. A device's
 class (phone or tablet at a shortest side of 600) is recorded for usage only and never changes layout.
 
 **Desktop and wide (900 and up):**
-- **Navigation.** A navigation rail on the left with labels (Now, Sessions, Machines). Its trailing buttons
+- **Navigation.** A navigation rail on the left with labels: Now, Missions (only when the authority offers
+  it), Board, Sessions, Machines. Its trailing buttons
   are the Ask panel toggle and the switch back to the sessions home. The Ask panel opens beside the content
   behind a 1 dp divider.
 - **Now column.** Now is one centred column, **at most 900 wide**, with list padding 12 / 8 / 12 / 24
   (left / top / right / bottom).
 - **Cards.** Cards are **roomy**: open on their first build, showing the full question, the context, every
   option with its consequence, and the reply box.
-- **Sheets.** Sheets (card context, the answer sheet) open as a dialog at most **760** wide and 88% of the
-  window height.
+- **Sheets.** The card context sheet opens as a dialog at most **760** wide and 88% of the height. The answer
+  sheet is always a full page, with its body capped at 760 wide.
 - **Density.** Pointer density: compact chips and buttons are allowed.
 
 **Phone (below 900):**
-- **Navigation.** A bottom navigation bar (Now, Ask, Machines).
-- **Content.** A single column with the same list padding. Sheets open full screen.
+- **Navigation.** A bottom navigation bar: Now, Missions (only when offered), Board, Ask, Machines.
+- **Content.** A single column with the same list padding. Both sheets open full screen.
 - **Card face (#662).** A card face shows **the question, the reason line, the recommended option as one
   tap, and Later**. The full context and the other options are one expand away. **Today:** the phone shows
   the same roomy card as the desktop.
@@ -395,7 +417,8 @@ Borders are 1 dp. A tag's border is its colour at 60% alpha. Dots are circles: *
 *Character: a single question that can be read from across the desk and answered without leaving it.*
 
 Every card is one `mcWaitCard`. The same widget is drawn on every Mission Control screen: **roomy** on Now,
-compact elsewhere. It is a Deep Navy surface with an 8 dp radius, a 1 dp Hairline Blue border, zero margin
+compact elsewhere. Tags take teal only when you can act on them; **Today:** McTag defaults to teal for
+every tag, the project tag included. It is a Deep Navy surface with an 8 dp radius, a 1 dp Hairline Blue border, zero margin
 (the list gives the gap), and padding of 10 top, 12 sides and 6 bottom.
 
 **Anatomy of an answer card, top to bottom:**
@@ -420,7 +443,7 @@ compact elsewhere. It is a Deep Navy surface with an 8 dp radius, a 1 dp Hairlin
 
 **Action card** (a step the person must do): a "to do" tag and a "where" chip (place icon, amber), the
 task as the title, numbered steps, "Done unblocks: ..." in amber, then **Done**, **Open session** and **Not
-now**.
+now** (the same Later action under another name).
 
 **States:**
 - **Disabled:** every button except Open session is off when the card is gone.
@@ -435,12 +458,13 @@ own.
 
 | State | Shown as | Moves to |
 |---|---|---|
-| **Open** | The full card (anatomy above). | Answering, on an option or Send. Later, on Later. To-do, on To my to-do. Done-pending, on Done (action). |
+| **Open** | The full card (anatomy above). | Answering, on an option or Send. Later, on Later. To-do, on To my to-do. Done-pending, on Done (action). Changed, Gone or Not heard from, on the server's report. |
+| **Returned** | Open, with the report that brought it back as a reason line at the top (the rule below). | Exactly as Open. The reason line stays until the person acts or the server drops the card. |
 | **Answering** | A folded row: "Answering: X", with **Take it back**. The undo window is 5 s (`kMcUndoWindow`). | Open, on Take it back. Sending, when the window ends. |
 | **Sending** | A folded row: "Sending: X". | Answered, when the server accepts. Open, plus the error snackbar, when it refuses or fails. |
-| **Answered** | A folded row: "Answered: X ✓". It stays (no fade) while the screen is held. | Gone, when the session took it. **Returned (not taken)**, only on a report (below). |
-| **Later** | A folded row: "Later: hidden for 2 hours". | Gone, when the server drops it. **Returned (Later ended)**, when the time is up and the server still lists it. |
-| **To-do** | Leaves Needs you and becomes a row in My to-do. | A Done or Send back on the to-do folds it at once (#711). |
+| **Answered** | A folded row with a check icon: "Answered: X". On a held screen it stays. Elsewhere it shows for 3 s (`kMcAnsweredShow`), fades over 0.5 s (`kMcAnsweredFade`) and leaves. | Gone, when the session took it. **Returned (not taken)**, only on a report (below). |
+| **Later** | A folded row: "Later: hidden for 2 hours". | Open, on Bring back. Gone, when the server drops it. **Returned (Later ended)**, when the time is up and the server still lists it. |
+| **To-do** | Leaves Needs you and becomes a row in My to-do. | Gone, on Done or Send back on the to-do, folded at once (#711). |
 | **Done-pending** (action) | A folded row: "Done - checking" when the server can check the outcome, else "Done: told the session". | Gone, when the check passes or the session takes it. **Returned (check failed)**, when the check fails. |
 | **Changed** | The new words, with the old words struck through beside them and a new widget key, so typed text never lands on another question. | Open. |
 | **Gone** | 50% opacity at the same height, tagged "no longer asked". All buttons are off except Open session. | Removed at the next show-the-latest. |
@@ -449,8 +473,9 @@ own.
 The rules every card follows:
 
 **The Every Fold Opens Rule (#712).** Every folded row (Answering, Answered, Later, Done-pending) opens on a
-tap. It shows the card with the step that folded it and a way to undo it: Take it back, or Bring back for
-Later.
+tap and shows the card with the step that folded it. Only two folds can be undone: Answering (Take it back)
+and Later (Bring back). Answered and Done-pending open read-only, showing what was sent and when, because a
+delivered answer cannot be taken back.
 
 **The Return Needs a Reason Rule.** A folded card comes back only because of a report, and comes back
 showing that report as its reason line:
@@ -462,7 +487,8 @@ showing that report as its reason line:
 A clock may decide the *earliest* moment a report can be judged. A clock alone never returns a card.
 "Not taken" needs a read that proves the session did not take the answer: the delivery was refused, or the
 session reported a turn that ended still asking. That the server still lists the card N seconds later is
-not proof. **Today:** a read after the 20 s grace (`kMcSentGrace`) that still lists the card returns it,
+not proof. If the server does not yet report "the turn ended still asking", #718 adds that report (server
+side) before it uses it. **Today:** a read after the 20 s grace (`kMcSentGrace`) that still lists the card returns it,
 which #718 names as the suspect.
 
 **The Done Must Be True Rule.** Done is offered only where it can be true. When the outcome can be checked
@@ -475,6 +501,10 @@ server's report, and the app never keeps a card alive past its session.
 **The Logged Fold Rule.** Every fold and every return is written to the app's UI event log
 (`ui_events.dart`) with its card id, its from and to states, and its reason. A return that cannot name a
 reason is a defect.
+
+**Today:** there is no single lifecycle model: the fold logic sits in `McAnswerCard`, `McActionCard`,
+`McFeed` and `McHold`. Done-pending and Bring back do not exist, folds and returns are not logged, and #711,
+#712 and #713 are open. #718 brings the code in line with this section.
 
 ### Buttons
 - **Primary (Filled):** a Signal Teal fill with Ink Navy Label Large text. Used for one per surface at most:

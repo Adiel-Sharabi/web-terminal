@@ -121,8 +121,9 @@ and the options they have, and that every card behaves the same way each time (#
 ## Accessibility & Inclusion
 
 - **Right-to-left text.** Hebrew is laid out right-to-left wherever it appears (`directional_text.dart`).
-- **Touch and screen size.** The phone is used one-handed and on the move, so touch targets follow
-  Material's 48 dp minimum, and text follows the system font scale.
+- **Touch and screen size.** The phone is used one-handed and on the move. The target is Material's 48 dp
+  minimum touch target (today some option chips are compact; see DESIGN.md), and text follows the system
+  font scale.
 - **Colour.** Never the only signal: every status colour has a label beside it (DESIGN.md, status
   vocabulary).
 - (inferred) No formal WCAG target has been set. Text contrast aims at WCAG AA (4.5:1) on the dark surfaces.
