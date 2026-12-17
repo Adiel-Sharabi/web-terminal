@@ -200,11 +200,13 @@ void main() {
       expect(r.refused, 'the session is busy');
       await api.mcTodoAction('t 9', 'done');
       await api.mcLater('c1', 4);
+      await api.mcLaterCancel('c1');
       expect(seen.map((r) => '${r.method} ${r.url.path}'),
-          ['POST /api/mc/todo', 'POST /api/mc/todo/t%209', 'POST /api/mc/later']);
+          ['POST /api/mc/todo', 'POST /api/mc/todo/t%209', 'POST /api/mc/later', 'POST /api/mc/later/cancel']);
       expect(jsonDecode(seen[0].body), {'cardId': 'c1', 'text': 'do it at the desk'});
       expect(jsonDecode(seen[1].body), {'action': 'done'});
       expect(jsonDecode(seen[2].body), {'cardId': 'c1', 'hours': 4});
+      expect(jsonDecode(seen[3].body), {'cardId': 'c1'});
     });
 
     test('the park answer: the plain words win over the code; already and uncertain are kept (#506)', () async {
@@ -370,10 +372,8 @@ void main() {
           return _json(nowFixture(), 200);
         })),
       );
-      final first = f.refresh();
-      await f.refresh();
-      await f.refresh();
-      await first;
+      // #702: a call made while an ask is out waits for the ask it queued, so the calls are made together.
+      await Future.wait([f.refresh(), f.refresh(), f.refresh()]);
       expect(calls, 2, reason: 'the asks made meanwhile fold into ONE more');
       f.dispose();
     });

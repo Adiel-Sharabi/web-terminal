@@ -36,7 +36,7 @@ enum McHeldState {
 
 /// #661 - a held card as it is drawn.
 class McHeld {
-  const McHeld(this.card, {required this.key, this.state = McHeldState.live, this.old, this.reads = 0});
+  const McHeld(this.card, {required this.key, this.state = McHeldState.live, this.old});
 
   /// The card to draw: the successor when the latest answer has one.
   final McCard card;
@@ -47,10 +47,6 @@ class McHeld {
 
   /// The card whose words were replaced ([McHeldState.changed]); struck out beside the new ones.
   final McCard? old;
-
-  /// How many answers the hold has taken in so far ([McHold.reads]): [state] is as of the latest. A card
-  /// judges "not taken" only on a read that came in after its grace ([McSentWatch]), never on an old one.
-  final int reads;
 }
 
 class McHold<T extends Object> {
@@ -69,11 +65,6 @@ class McHold<T extends Object> {
   T? _followed;
   int? _epoch;
   int _changes = 0;
-  int _reads = 0;
-
-  /// How many answers were taken in: each new [take] of an answer not seen before (the feed keeps the
-  /// same object through a failed read, so a read that failed or timed out is not counted).
-  int get reads => _reads;
 
   /// The slots, by the id each card had when its answer was taken.
   final Map<String, McHeld> _slots = {};
@@ -85,7 +76,6 @@ class McHold<T extends Object> {
   /// yet, or lost) keeps what is shown.
   T? take(T? latest, int epoch) {
     if (latest == null) return _shown;
-    if (!identical(latest, _followed)) _reads++;
     final shown = _shown;
     if (shown == null || epoch != _epoch || cards(shown).isEmpty) {
       _shown = latest;
@@ -104,7 +94,7 @@ class McHold<T extends Object> {
   /// How [card] of the shown answer is drawn now.
   McHeld held(McCard card) {
     final h = _slots[card.id];
-    return h == null ? McHeld(card, key: card.id, reads: _reads) : McHeld(h.card, key: h.key, state: h.state, old: h.old, reads: _reads);
+    return h == null ? McHeld(card, key: card.id) : McHeld(h.card, key: h.key, state: h.state, old: h.old);
   }
 
   /// How many cards [latest] lists that no slot holds.

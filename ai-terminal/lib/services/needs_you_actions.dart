@@ -87,12 +87,17 @@ class NeedsYouActions extends ChangeNotifier {
     required this.input,
     required this.say,
     this.questionEvery = const Duration(seconds: 4),
+    this.onNotTaken,
   });
 
   final SessionRepository repository;
   final ApiClient Function(ServerConfig server) client;
   final SessionInputRunner input;
   final void Function(String text) say;
+
+  /// #718 - told when the worker reports a reply sent from here was not taken ([checkUnconfirmedReplies]):
+  /// Mission Control returns the cards answered into that session ([McCardLives.notTakenBy]).
+  final void Function(Session session)? onNotTaken;
 
   /// How long a session's live question is trusted before it is asked again.
   final Duration questionEvery;
@@ -438,6 +443,7 @@ class NeedsYouActions extends ChangeNotifier {
       if (reaction.restore) replyBox(s).text = reaction.text!;
       say('"${s.name}" did not take your reply'
           '${reaction.restore ? ' - it is back in the box' : ''}. Open it to see what is on its screen.');
+      onNotTaken?.call(s);
     }
   }
 

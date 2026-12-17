@@ -63,7 +63,7 @@ test.describe('Sidebar UI: favorites', () => {
 
       // The SERVER now holds the pin (this is what makes it show up on the phone).
       await expect.poll(async () => (await favOf(ctx, created)).favorite, { timeout: 5000 }).toBe(true);
-      expect((await favOf(ctx, created)).favoriteRank).toBeGreaterThanOrEqual(0);
+      expect((await favOf(ctx, created)).favoriteRank).toBeLessThan(0);
 
       // This browser keeps no copy of its own.
       expect(await page.evaluate(() => localStorage.getItem('wt.favorites'))).toBeNull();
@@ -262,7 +262,7 @@ test.describe('Sidebar UI: favorites', () => {
       // away, not milliseconds. Widening the wrong side is not a tolerance, it is a
       // one-sided bet on the clock.
       const rank = (await favOf(ctx, created)).favoriteRank;
-      expect(Math.abs(rank - t0),
+      expect(Math.abs(-rank - t0),
         'favoriteRank must be a wall-clock stamp from about now').toBeLessThan(60000);
     } finally {
       try { await ctx.delete(`/api/sessions/${created}`); } catch {}

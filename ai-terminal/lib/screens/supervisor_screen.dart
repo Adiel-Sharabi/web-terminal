@@ -277,7 +277,8 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           _dispatcherCard(context, find, state, open.length, now),
-          if (yours > 0)
+          // #702: hidden with the Questions page.
+          if (yours > 0 && questionsPageShown)
             ListTile(
               key: const ValueKey('supervisor-open-inbox'),
               dense: true,

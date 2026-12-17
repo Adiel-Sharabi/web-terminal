@@ -26,6 +26,7 @@ import '../../api/models.dart';
 import '../../services/app_config.dart';
 import '../../services/mc_board_feed.dart';
 import '../../services/mc_feed.dart';
+import '../../services/mc_focus.dart';
 import '../../services/mc_pick_sender.dart';
 import '../../services/mc_remedy.dart';
 import '../../services/mc_sessions_actions.dart';
@@ -46,6 +47,7 @@ import 'ask_reply_dialog.dart';
 import 'ask_view.dart';
 import 'board_view.dart';
 import 'card_context_sheet.dart' show McCardContextPort;
+import 'card_focus.dart';
 import 'home_view.dart';
 import 'machines_view.dart';
 import 'now_view.dart';
@@ -55,6 +57,12 @@ import 'running_view.dart';
 import 'sessions_home_view.dart';
 import 'start_work_sheet.dart';
 import '../../services/ui_events.dart';
+
+/// #702 - how long a notification tap waits for a fresh Now before it opens the session instead.
+const Duration kMcFocusReadWait = Duration(seconds: 8);
+
+/// #702 - how long the card a tap asked for stays outlined.
+const Duration kMcFocusOutline = Duration(seconds: 4);
 
 /// Every place Mission Control can show. Desktop shows [desktopTabs], a phone [phoneTabs].
 enum McTab {
@@ -90,7 +98,11 @@ class MissionControlHome extends StatefulWidget {
     this.sessionsBoardBuilder,
     this.analyst,
     this.picks,
+    this.focus,
   });
+
+  /// Where a notification tap asks for a session's card (#702); defaults to [McFocus.instance].
+  final McFocus? focus;
 
   /// Test seam: what sends an answer to a card's session.
   @visibleForTesting
@@ -187,8 +199,14 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   // #510 - a question card's final pick goes out through the existing answer paths (the
   // writers the board and the inbox use); the follow-ups and suggestions never come here.
-  late final NeedsYouActions _needs =
-      NeedsYouActions(repository: _repo, client: _client, input: runWithSessionInput, say: _say);
+  late final NeedsYouActions _needs = NeedsYouActions(
+      repository: _repo,
+      client: _client,
+      input: runWithSessionInput,
+      say: _say,
+      // #718 - a reply the worker reports not taken returns its card, saying so. By session id alone:
+      // a card names its server by the server's own name, which this app's configured name need not be.
+      onNotTaken: (s) => _feed.lives.notTakenBy(null, s.id));
   late final McPickSender _picks =
       widget.picks ?? McPickSender(actions: _needs, sessions: () => _repo.current, currentAsk: _currentAsk);
   bool _needsMade = false;
@@ -237,6 +255,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       if (card.sessionId != null) _openSession(card.sessionId!);
     },
     askAbout: (card) => McQuestionScope.openPanel(context, card: card, analyst: _analyst, onSend: _sendPick, askFirst: true),
+    bringBack: (card) => _feed.bringBack(card),
   );
 
   // #571 - a card tapped opens its full context: the session's own last reply, the items it names
@@ -276,6 +295,42 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     _feed.addListener(_syncMissions);
     widget.active?.addListener(_onActive);
     _onActive();
+    _focus.addListener(_onFocus);
+    // A tap that came before Mission Control was built (a cold start, the sessions home) waits here.
+    if (_focus.pending != null) WidgetsBinding.instance.addPostFrameCallback((_) => _onFocus());
+  }
+
+  McFocus get _focus => widget.focus ?? McFocus.instance;
+
+  /// #702 - the card a tap asked for, handed to every card ([McCardFocus]).
+  final ValueNotifier<McCardFocusTarget?> _cardFocus = ValueNotifier<McCardFocusTarget?>(null);
+  int _focusSeq = 0;
+  Timer? _focusFade;
+
+  /// #702 - a notification tap asked for a session's card ([McFocus]): Now is shown and read again,
+  /// then ([planMcFocus]) the card is scrolled into view and outlined for a moment - or, with no card
+  /// or no answer from the servers, the session opens over Mission Control. A newer tap wins.
+  Future<void> _onFocus() async {
+    final req = _focus.take();
+    if (req == null || !mounted) return;
+    final seq = ++_focusSeq;
+    _cardFocus.value = null;
+    if (_tab != McTab.now) setState(() => _tab = McTab.now);
+    final fresh = await _feed.readFresh().timeout(kMcFocusReadWait, onTimeout: () => false);
+    if (!mounted || seq != _focusSeq) return;
+    switch (planMcFocus(req.sessionId, fresh: fresh, card: fresh ? _feed.cardForSession(req.sessionId) : null)) {
+      case McFocusCard(:final card):
+        _cardFocus.value = McCardFocusTarget(card.id, seq);
+        _focusFade?.cancel();
+        _focusFade = Timer(kMcFocusOutline, () {
+          if (mounted && _cardFocus.value?.seq == seq) _cardFocus.value = null;
+        });
+      case McFocusSession(:final sessionId):
+        // The read can take 8 s: do not pull the person out of a session they opened, or over the
+        // sessions home, meanwhile.
+        if (!_isActive || ModalRoute.of(context)?.isCurrent == false) return;
+        _openSession(sessionId);
+    }
   }
 
   @override
@@ -298,6 +353,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     if (widget.feed == null) _feed.dispose();
     _ask.dispose();
     _unconfirmed?.cancel();
+    _focus.removeListener(_onFocus);
+    _focusFade?.cancel();
+    _cardFocus.dispose();
     if (_needsMade) _needs.dispose();
     super.dispose();
   }
@@ -441,7 +499,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             (open) => WorkBoardScreen(
                   embedded: true,
                   onOpenSession: open,
-                  onOpenInbox: () => pushInbox(Navigator.of(context)),
+                  onOpenInbox: questionsPageShown ? () => pushInbox(Navigator.of(context)) : null,
                 ))((s) => _openSession(s.id, initial: s)),
         McTab.missions => McSessionsHomeView(
             feed: _sessions,
@@ -595,7 +653,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         onAnswer: _answer,
         answerPort: _answerPort,
         contextPort: _contextPort,
-        child: _layout());
+        lives: _feed.lives,
+        child: McCardFocus(notifier: _cardFocus, child: _layout()));
   }
 
   Widget _layout() {

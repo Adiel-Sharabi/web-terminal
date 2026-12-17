@@ -22,6 +22,7 @@ The browser app needs nothing installed and remains the primary client. Install 
 
 | Path | Contents |
 |---|---|
+| `PRODUCT.md`, `DESIGN.md` | Who the app is for and its jobs; the design SSOT (tokens, status vocabulary, card lifecycle, density) that UI changes cite (#704) |
 | `lib/api/` | REST + WebSocket client and the typed models the server publishes |
 | `lib/screens/` | Dashboard, session, settings; `home_shell.dart` runs both homes, `mission_control/` is Mission Control |
 | `lib/widgets/` | Chat lens, compose bar, session cards, meta bar, overlays |

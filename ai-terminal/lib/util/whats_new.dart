@@ -16,12 +16,29 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
-  WhatsNewEntry('1.127.6', [
+  WhatsNewEntry('1.129.1', [
     'Dictation through the phone\'s or tablet\'s own microphone no longer stops listening at every pause. The first word after a pause used to lose its beginning, so "weird" could come out as "beard" and "irrelevant" as "relevant".',
-  ]),
-  WhatsNewEntry('1.127.3', [
     'Push: each phone or tablet now registers under its own name (for example "Samsung SM-X306B") instead of every device being listed as "S25".',
     'Push: the app now registers with your servers on every start. It used to try before its server list had loaded, so it registered with none.',
+  ]),
+  WhatsNewEntry('1.129.0', [
+    'Mission Control: every card folds and comes back the same way, on every screen. A card you answered, put off or moved to your to-do comes back only when there is a reason, and the reason is shown on top of it - "Not taken: ... the session still asks", "Asked again", "Later ended", "Back from your to-do" - never just because some seconds went by.',
+    'Done on a card that asks you to merge or land a pull request checks it first. If one is still open, nothing is sent and the card comes back saying "Still open: PR #...". A PR that cannot be read is named, and the session is told all the same.',
+    'Mission Control: Done and Send back on a to-do act at the tap - the row moves under Done, or leaves the list, at once - instead of staying until the next read, and a second tap no longer says "no such to-do". A to-do with no title shows its session and what it asked.',
+    'Tap the "Later: hidden for N hours" row to see the card and bring it back now.',
+  ]),
+  WhatsNewEntry('1.128.3', [
+    'No change in the app: Mission Control\'s design is now written down in one place, so the coming changes make every screen use the same colours, words and card behaviour.',
+  ]),
+  WhatsNewEntry('1.128.2', [
+    'Missions tab: a question card folds the moment you pick an answer, as the cards on Now do. It shrinks to one line ("Answering: ...") with Take it back right there, then "Sending" and "Answered", instead of staying open with a status line. If the send fails, the card opens again.',
+  ]),
+  WhatsNewEntry('1.128.1', [
+    'A session you start or star now goes to the top of your favorites, not the bottom. Dragging a favorite still puts it exactly where you drop it.',
+  ]),
+  WhatsNewEntry('1.128.0', [
+    'Tapping a notification now opens Mission Control on that session\'s card, outlined for a few seconds - for every kind of notification, whichever home you chose. When the session has no card there (it simply finished, say), or the servers do not answer, the session itself opens.',
+    'The Questions page is hidden: Mission Control answers every question in place. The Questions button, the "need you" rows and "Open to the inbox at launch" are gone with it.',
   ]),
   WhatsNewEntry('1.127.2', [
     'Mission Control: a card folds the moment you act on it. Pick Later and it shrinks to one line ("Later: hidden for 2 hours") at once, instead of staying open until the server answers. Pick an option and it shrinks to "Answering: ..." with Take it back right there, then "Answered". If the Later fails, you take the answer back, or the card comes back later, it opens again.',

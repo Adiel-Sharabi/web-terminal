@@ -173,6 +173,12 @@ class _Server {
   Object? homeBody;
   int homeCalls = 0;
 
+  /// The cards the app put off with Later: what the server was asked.
+  final laters = <String>[];
+
+  /// What the server does with a Later (the real one drops the card from the home at once).
+  void Function(String id)? onLater;
+
   McFeed feed() => McFeed(
         servers: () => const [_a],
         client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
@@ -186,7 +192,18 @@ class _Server {
             final e = {'id': 'e-ask', 'name': 'Fix the login loop', 'state': 'needs-you', 'sessions': [_session('s-1', 0)]};
             return http.Response(jsonEncode({'efforts': [e], 'idle': []}), 200);
           }
-          if (req.url.path == '/api/mc/now') return http.Response(jsonEncode(_now()), 200);
+          if (req.url.path == '/api/mc/later') {
+            final id = (jsonDecode(req.body) as Map<String, dynamic>)['cardId'] as String;
+            laters.add(id);
+            onLater?.call(id);
+            return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          if (req.url.path == '/api/mc/now') {
+            // A card put off leaves every list the server sends (#718: one still listed did not hold).
+            final now = _now();
+            (now['answerNow'] as List).removeWhere((c) => laters.contains((c as Map)['id']));
+            return http.Response(jsonEncode(now), 200);
+          }
           return http.Response(jsonEncode({'error': 'Not found'}), 404);
         })),
       );
@@ -566,6 +583,45 @@ void main() {
       await tester.pump();
       expect(_k('mc-home-cardbox-$_pick'), findsNothing);
       expect(_k('mc-home-cardbox-beta|s-9|you:new'), findsOneWidget);
+      expect(_k('mc-home-latest'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#719 a card put off with Later keeps its slot on the held home as its folded row; the pill shows the server\'s list',
+        (tester) async {
+      await pump(tester);
+      final top = _top(tester, 'mc-home-cardbox-$_look');
+      final pickBox = _k('mc-home-cardbox-$_pick');
+      // The server hides the card the moment it takes the Later, and its session asks the next question:
+      // that one has the same session, so without the put-off gate it would take the slot of the row.
+      server.onLater = (id) {
+        final h = _home();
+        ((((project(h, 'web-terminal')['missions'] as List)[0] as Map)['items'] as List)[0] as Map)['cards'] = [
+          {
+            ..._card(0),
+            'id': 'alpha|s-1|you:next',
+            'what': 'And the queue?',
+            'decision': {..._card(0)['decision'] as Map<String, dynamic>, 'question': 'Which queue?'},
+          },
+        ];
+        server.homeBody = h;
+      };
+      await tester.tap(find.descendant(of: pickBox, matching: _k('mc-card-later')));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('mc-later-2'));
+      await tester.pumpAndSettle();
+      expect(server.laters, [_pick]);
+      expect(_k('mc-home-cardbox-$_pick'), findsOneWidget, reason: 'the card put off keeps its slot: nothing below it jumps');
+      expect(find.descendant(of: _k('mc-home-cardbox-$_pick'), matching: _k('mc-card-put-off')), findsOneWidget);
+      expect(find.textContaining('Later: hidden for 2 hours'), findsOneWidget);
+      expect(_k('mc-card-gone'), findsNothing, reason: 'it was put off, not dropped under the person: no "gone" tag');
+      expect(_top(tester, 'mc-home-cardbox-$_look'), lessThan(top), reason: 'the card folded to a row: what is below moves up, once');
+      expect(_top(tester, 'mc-home-cardbox-$_look'), greaterThan(_top(tester, 'mc-home-cardbox-$_pick')));
+      expect(_k('mc-home-cardbox-alpha|s-1|you:next'), findsNothing, reason: 'the next question waits behind the pill');
+      expect(find.text('1 new · 1 done - show the latest'), findsOneWidget);
+      await tester.tap(_k('mc-home-latest'));
+      await tester.pump();
+      expect(_k('mc-home-cardbox-$_pick'), findsNothing);
       expect(_k('mc-home-latest'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });

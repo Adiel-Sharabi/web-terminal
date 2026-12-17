@@ -655,25 +655,18 @@ void main() {
     testWidgets('a failed read keeps the last efforts on screen and says why they are old', (tester) async {
       await pump(tester);
       expect(feed.effortsMessage, isNull);
-      final before = feed.effortsReads;
       server.effortsStatus = 500;
       await feed.refresh();
       await tester.pump();
-      expect(feed.effortsReads, before, reason: '#673: a failed efforts read is not counted');
       expect(feed.efforts, isNotNull, reason: 'older efforts that say they are old beat a blank screen');
       expect(feed.effortsMessage, startsWith('Efforts could not be read'));
       expect(find.byKey(const ValueKey('mc-running-list')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-stale')), findsOneWidget);
-      // #673: the efforts' cards judge "not taken" on the efforts' own reads: a failed one, beside a Now
-      // read that came in, is no new read of them.
-      final reads = feed.effortsReads;
       expect(feed.status, McStatus.ok, reason: 'Now itself was read');
-      expect(reads, greaterThan(0));
       server.effortsStatus = 200;
       await feed.refresh();
       await tester.pump();
       expect(feed.effortsMessage, isNull);
-      expect(feed.effortsReads, reads + 1);
       await tester.pumpWidget(const SizedBox());
     });
 

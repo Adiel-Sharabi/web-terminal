@@ -3,6 +3,7 @@
 // with areas and a stage bar) and its buttons post the contract calls; the home has a
 // side nav on desktop and a bottom bar on a phone; the shell runs both homes, opens the
 // one the setting names, and keeps each one's state across a switch.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -29,6 +30,8 @@ import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ai_terminal/services/mc_focus.dart';
+import 'package:ai_terminal/util/open_inbox.dart' show questionsPageShown;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -57,11 +60,15 @@ class _Server {
   /// The Done answer's `done` (#522).
   Map<String, dynamic> done = const {'delivered': true};
 
+  /// While set, an action is answered only once it completes: the screen is seen before the server answered.
+  Completer<void>? postGate;
+
   McFeed feed() => McFeed(
         servers: () => const [_a],
         client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
           if (req.method == 'POST') {
             posts.add(req);
+            await postGate?.future;
             if (req.url.path == '/api/mc/todo') {
               return http.Response(jsonEncode({'todo': {'id': 't9'}, 'parked': {'delivered': true}}), 200);
             }
@@ -77,6 +84,9 @@ class _Server {
 }
 
 void main() {
+  setUp(() => questionsPageShown = true); // #702: the page is hidden by default
+  tearDown(() => questionsPageShown = false);
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     SessionSelection.instance.reset();
@@ -190,7 +200,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('My to-do: open ones listed, done ones folded; Done and Back post the action', (tester) async {
+    testWidgets('My to-do: open ones listed, done ones folded; Done and Reopen post the action (#711: at the tap)', (tester) async {
       await pump(tester);
       expect(find.text('My to-do (1)'), findsOneWidget);
       expect(find.text('Try it on the tablet'), findsOneWidget);
@@ -198,17 +208,21 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mc-todo-done-toggle')));
       await tester.pump();
       expect(find.text('Flash the board'), findsOneWidget);
+      // #718: seen before the server answers - a read after its answer shows where the to-do stands.
+      server.postGate = Completer();
       await tester.tap(find.byKey(const ValueKey('mc-todo-done-t-1')));
       await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('mc-todo-back-t-1')));
-      await tester.pump();
+      // #711: it moved under Done at the tap: no second Done, a Reopen in its place.
+      expect(find.byKey(const ValueKey('mc-todo-done-t-1')), findsNothing);
+      expect(find.byKey(const ValueKey('mc-todo-reopen-t-1')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mc-todo-reopen-t-2')));
       await tester.pump();
       expect(server.posts.map((r) => '${r.url.path} ${r.body}'), [
         '/api/mc/todo/t-1 {"action":"done"}',
-        '/api/mc/todo/t-1 {"action":"back"}',
         '/api/mc/todo/t-2 {"action":"reopen"}',
       ]);
+      server.postGate!.complete();
+      await tester.pump();
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -500,10 +514,11 @@ void main() {
 
   group('HomeShell', () {
     // [launch] null: no seam, so the stored setting decides.
-    Widget shell(AppHome? launch, {ValueNotifier<bool>? mcActive, List<ServerConfig> agentServers = const []}) => MaterialApp(
+    Widget shell(AppHome? launch, {ValueNotifier<bool>? mcActive, List<ServerConfig> agentServers = const [], McFocus? focus}) => MaterialApp(
           theme: AppTheme.dark,
           home: HomeShell(
             launchHome: launch == null ? null : () async => launch,
+            focus: focus,
             agentServers: () => agentServers,
             sessionsHomeBuilder: ({required bool launchInbox, required bool visible, required VoidCallback onOpenMissionControl}) {
               _launchInboxSeen?.add(launchInbox);
@@ -537,6 +552,32 @@ void main() {
       expect(find.text('sessions 0'), findsOneWidget);
       expect(find.text('mc 0'), findsNothing);
       expect(_launchInboxSeen, [true]);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    // #702 - a notification tap brings Mission Control forward, whatever home the person chose.
+    testWidgets('a tap waiting at launch opens Mission Control even when the chosen home is Sessions (#702)', (tester) async {
+      SharedPreferences.setMockInitialValues({'launch.home': 'sessions'});
+      final focus = McFocus()..request('s-1', kind: 'approval');
+      _launchInboxSeen = [];
+      await tester.pumpWidget(shell(null, focus: focus));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('mc 0'), findsOneWidget);
+      expect(find.text('sessions 0'), findsNothing);
+      expect(_launchInboxSeen, isEmpty, reason: 'the sessions home never ran, so no launch inbox');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a tap while the Sessions home is shown switches to Mission Control (#702)', (tester) async {
+      final focus = McFocus();
+      await tester.pumpWidget(shell(AppHome.sessions, focus: focus));
+      await tester.pump();
+      expect(find.text('sessions 0'), findsOneWidget);
+      focus.request('s-1', kind: 'idle');
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('mc 0'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 

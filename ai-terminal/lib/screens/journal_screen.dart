@@ -232,7 +232,13 @@ class _JournalScreenState extends State<JournalScreen> {
           _Header('Needs you', needs.length, key: const ValueKey('journal-section-needs')),
           // #492: the inbox is the ONE Needs-you list; the journal keeps only the count
           // (the supervisor's needsYou, not the inbox's cards) and the way there.
-          if (needs.isEmpty) const _None('Nothing is waiting on you.') else _openInboxRow(theme, needs.length),
+          // #702: with the Questions page hidden, Mission Control is where they are answered.
+          if (needs.isEmpty)
+            const _None('Nothing is waiting on you.')
+          else if (questionsPageShown)
+            _openInboxRow(theme, needs.length)
+          else
+            const _None('Answer them in Mission Control.'),
           _Header('Live', live.length, key: const ValueKey('journal-section-live')),
           if (live.isEmpty) const _None('No other live session.'),
           for (final n in live) _nodeRow(context, n, now, section: 'live'),

@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ai_terminal/util/open_inbox.dart' show questionsPageShown;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:ai_terminal/api/models.dart';
@@ -28,6 +29,9 @@ Session _s(String id, String name, {required String status}) => Session(
     );
 
 void main() {
+  setUp(() => questionsPageShown = true); // #702: the page is hidden by default
+  tearDown(() => questionsPageShown = false);
+
   testWidgets('nothing waits: the Questions button shows no count', (tester) async {
     SharedPreferences.setMockInitialValues({
       ServerStore.storageKey: jsonEncode([
