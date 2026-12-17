@@ -9,13 +9,14 @@
 // refusal is never an artefact of a broken request.
 const { test, expect } = require('@playwright/test');
 const WebSocket = require('ws');
+const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const rt = require('../lib/scoped-tokens');
 const grants = require('../lib/wt-grants');
 const { mintDirectToken } = require('../lib/cluster-token');
-const { AUTH, authCtx, BASE } = require('./test-helpers');
+const { AUTH, authCtx, BASE, readHookToken, restoreTestConfig } = require('./test-helpers');
 
 const ROOT = path.join(__dirname, '..');
 const PORT = Number(new URL(BASE).port);
@@ -321,6 +322,103 @@ test.describe('#686 the server door, on the real test server', () => {
     // and the hash, which is what a stolen copy of the store file would hold, forges nothing either
     const forgedHash = await openWs(`ws://127.0.0.1:${PORT}/ws/${enc(sid)}?dt=${enc(mintDirectToken(rt.hashOf(readTok), { sid, user: AUTH.user, ttlMs: 30000 }))}`);
     expect(forgedHash.ws).toBeNull();
+  });
+});
+
+// What a granted route ANSWERS matters as much as which routes are granted: the cluster view
+// carries a direct-terminal token for a `directConnect` peer (#20), and that token types.
+test.describe('#686 through the cluster: a peer, as a scoped token sees it', () => {
+  test.describe.configure({ mode: 'serial' });
+  test.setTimeout(90000);
+  const CFG_FILE = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'config.test.json');
+  const TOK_FILE = process.env.WT_CLUSTER_TOKENS_FILE || path.join(__dirname, '..', 'cluster-tokens.test.json');
+  const STORE_FILE = process.env.WT_SCOPED_TOKENS_FILE || '';
+  const PEER_TOKEN = crypto.randomBytes(32).toString('hex');
+  const PEER_SID = 'cccccccc-3333-4333-8333-333333333333';
+  const LIVE_CONFIG_MS = 5600;
+  const seen = [];
+  let peer; let PEER; let cfgBefore; let store; let readTok; let cookie; let full; let fullAuth;
+
+  test.beforeAll(async () => {
+    expect(path.basename(STORE_FILE)).toBe('scoped-tokens.test.json');
+    peer = http.createServer((req, res) => {
+      seen.push(req.url);
+      const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+      if (req.url === '/api/sessions') return send(200, [{ id: PEER_SID, name: 'peer-row', status: 'idle', lastActivity: Date.now() }]);
+      if (req.url === '/api/version') return send(200, { version: '0.0.0', hash: 'fake', capabilities: [] });
+      return send(200, { ok: true });
+    });
+    await new Promise((r) => peer.listen(0, '127.0.0.1', () => r(undefined)));
+    PEER = `http://127.0.0.1:${/** @type {any} */ (peer.address()).port}`;
+    store = rt.createStore(STORE_FILE);
+    const t = store.load(); readTok = rt.mint(t, 'spec-cluster', ['read']); store.save(t);
+    cookie = await authCtx();
+    const r = await cookie.post('/api/auth/token', { data: { user: AUTH.user, password: AUTH.password, label: 'spec-686-cluster' } });
+    full = (await r.json()).token;
+    fullAuth = { Authorization: `Bearer ${full}` };
+    let tokens = {};
+    try { tokens = JSON.parse(fs.readFileSync(TOK_FILE, 'utf8')); } catch { /* first to need it */ }
+    tokens[PEER] = { token: PEER_TOKEN, name: 'directpeer', authenticated: Date.now() };
+    fs.writeFileSync(TOK_FILE, JSON.stringify(tokens, null, 2));
+    cfgBefore = fs.existsSync(CFG_FILE) ? fs.readFileSync(CFG_FILE, 'utf8') : null;
+    fs.writeFileSync(CFG_FILE, JSON.stringify({ ...(cfgBefore ? JSON.parse(cfgBefore) : {}), cluster: [{ name: 'directpeer', url: PEER, directConnect: true }] }, null, 2));
+    await new Promise((res) => setTimeout(res, LIVE_CONFIG_MS));
+  });
+  test.afterAll(async () => {
+    await restoreTestConfig(CFG_FILE, cfgBefore, LIVE_CONFIG_MS);
+    try { const tokens = JSON.parse(fs.readFileSync(TOK_FILE, 'utf8')); delete tokens[PEER]; fs.writeFileSync(TOK_FILE, JSON.stringify(tokens, null, 2)); } catch {}
+    try { const t = store.load(); rt.revoke(t, 'spec-cluster'); store.save(t); } catch {}
+    try { await cookie.delete(`/api/auth/tokens/${full}`); } catch {}
+    try { await cookie.dispose(); } catch {}
+    await new Promise((r) => peer.close(r));
+  });
+
+  const peerRow = async (headers) => {
+    const r = await rawRequest('GET', '/api/cluster/sessions', headers);
+    expect(r.status).toBe(200);
+    return { body: r.body, row: JSON.parse(r.body).sessions.find((s) => s.id === PEER_SID) };
+  };
+
+  test('a scoped token gets the peer rows without the direct-terminal token; a full one still has it', async () => {
+    const before = await peerRow(fullAuth);
+    expect(before.row.directToken).toBeTruthy();   // positive control: this peer does mint
+    const scoped = await peerRow({ Authorization: `Bearer ${readTok}` });
+    expect(scoped.row.name).toBe('peer-row');
+    expect(scoped.row).not.toHaveProperty('directToken');
+    expect(scoped.row).not.toHaveProperty('directUrl');
+    expect(scoped.body).not.toMatch(/directToken|directUrl|[?&]dt=/);
+    // the cached answer is shared: what a scoped caller was not given is still there for a full one
+    expect((await peerRow(fullAuth)).row.directToken).toBeTruthy();
+  });
+
+  test('no granted route answers with a credential', async () => {
+    const enc = encodeURIComponent(PEER);
+    const secrets = [PEER_TOKEN, full, readTok, readHookToken()].filter(Boolean);
+    expect(secrets.length).toBe(4);
+    for (const p of ['/api/cluster/sessions', '/api/usage-freeze', '/api/scoped-token/self', '/api/sessions',
+      `/cluster/${enc}/api/sessions`, `/cluster/${enc}/api/sessions/${PEER_SID}/recap`]) {
+      const r = await rawRequest('GET', p, { Authorization: `Bearer ${readTok}` });
+      expect(r.status, p).toBe(200);
+      for (const s of secrets) expect(r.body.includes(s), p).toBe(false);
+      expect(r.body, p).not.toMatch(/directToken|directUrl|[?&]dt=/);
+    }
+  });
+
+  test('the proxy sends a peer the query it was asked with, never our own token in it', async () => {
+    const base = `/cluster/${encodeURIComponent(PEER)}/api/sessions/${PEER_SID}`;
+    const sent = async (p, headers) => {
+      seen.length = 0;
+      expect((await rawRequest('GET', p, headers)).status, p).toBe(200);
+      return seen.filter((u) => u.startsWith(`/api/sessions/${PEER_SID}`));
+    };
+    const read = { Authorization: `Bearer ${readTok}` };
+    expect(await sent(`${base}/scrollback?offset=5&limit=7`, read)).toEqual([`/api/sessions/${PEER_SID}/scrollback?offset=5&limit=7`]);
+    expect(await sent(`${base}/transcript?limit=3&before=ab%3D1`, read)).toEqual([`/api/sessions/${PEER_SID}/transcript?limit=3&before=ab%3D1`]);
+    // a full token in the query string authenticates HERE and stops here
+    expect(await sent(`${base}/transcript?token=${encodeURIComponent(full)}&limit=3&dt=y`)).toEqual([`/api/sessions/${PEER_SID}/transcript?limit=3`]);
+    // the key is judged DECODED, as the peer would read it
+    expect(await sent(`${base}/transcript?%74oken=${encodeURIComponent(full)}&limit=3`, fullAuth)).toEqual([`/api/sessions/${PEER_SID}/transcript?limit=3`]);
+    expect(await sent(`${base}/transcript?token=${encodeURIComponent(full)}`)).toEqual([`/api/sessions/${PEER_SID}/transcript`]);
   });
 });
 

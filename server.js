@@ -6825,7 +6825,8 @@ function cachedClusterSessions(reqUser) {
 app.get('/api/cluster/sessions', async (req, res) => {
   try {
     const payload = await cachedClusterSessions(clusterReqUser(req));
-    res.json(payload);
+    // #686 - a row can carry a direct-terminal token (#20), which types: never to a scoped caller.
+    res.json(req._wtAuth && req._wtAuth.mode === 'scoped' ? wtGrants.withoutCredentials(payload) : payload);
   } catch (e) {
     console.error('cluster/sessions failed:', e.message);
     res.status(500).json({ error: 'Failed to fetch cluster sessions' });
@@ -6839,7 +6840,9 @@ app.all('/cluster/:serverUrl/api/*', express.raw({ type: '*/*', limit: '10mb' })
   const tokenEntry = clusterTokens[serverUrl];
   if (!tokenEntry) return res.status(401).json({ error: 'Not authenticated to remote server' });
 
-  const remotePath = '/api/' + req.params[0];
+  // The wildcard never holds the query: without it a peer answers its default page (the HEAD
+  // of the scrollback) to a caller that asked for another.
+  const remotePath = '/api/' + req.params[0] + peerTokens.proxiedQuery(req.originalUrl);
   // #415 - never forward the token routes. Through this proxy the HOLDER is this server:
   // a renewal would exchange OUR token for that peer and hand the fresh one to whoever
   // asked, leaving cluster-tokens.json with the superseded one. Judged on the path that is
