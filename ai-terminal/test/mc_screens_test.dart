@@ -84,6 +84,8 @@ class _Server {
 }
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   setUp(() => questionsPageShown = true); // #702: the page is hidden by default
   tearDown(() => questionsPageShown = false);
 

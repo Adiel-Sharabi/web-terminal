@@ -10,6 +10,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -23,6 +24,8 @@ const _c = ServerConfig(name: 'Gamma', baseUrl: 'http://gamma.test:7681', bearer
 http.Response _json(Object body, int status) => http.Response(jsonEncode(body), status);
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   group('McNow.fromJson', () {
     test('reads the fixture: cards in the server order, why, decision, to-dos, moving, projects', () {
       final now = McNow.fromJson(nowFixture());

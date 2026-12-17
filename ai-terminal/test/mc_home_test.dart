@@ -221,6 +221,8 @@ double _top(WidgetTester tester, String key) => tester.getTopLeft(find.byKey(Val
 Finder _k(String key) => find.byKey(ValueKey(key));
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     SessionSelection.instance.reset();
