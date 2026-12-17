@@ -1,16 +1,14 @@
 // #507 - Mission Control, the second home one build runs beside the current one.
 //
-// Desktop (at or above [AdaptiveHome.splitBreakpoint]): a side nav - Now, Lines,
-// Sessions, Machines - and an Ask panel beside any of them, opened from the nav (#511).
-// Phone: a bottom bar - Now, Lines, Ask, Machines. Lines (#523) is the lines of work, each
-// line's page and each subject's (#508, #509; the projects, on a server with no lines), in its own navigator; Sessions is the
-// current sessions board; Machines is the board's machines and leases view. Ask (both
-// layouts) is one conversation, kept across tabs.
+// Desktop (at or above [AdaptiveHome.splitBreakpoint]): a side nav - Now, Missions, Board,
+// Sessions, Machines. Phone: a bottom bar - Now, Missions, Board, Machines. Lines (#523) is the
+// lines of work, each line's page and each subject's (#508, #509; the projects, on a server with
+// no lines), in its own navigator; Sessions is the current sessions board; Machines is the board's
+// machines and leases view.
 //
 // Nothing here touches the current home's split pane: a session opens on the app's one
-// session stack and the inbox is pushed as a route, both over Mission Control, so Back
-// returns here. A card is answered in place (#531): "Answer" opens the answer sheet, a route
-// over Mission Control that sends through the same writers the inbox uses.
+// session stack over Mission Control, so Back returns here. A card is answered in place
+// (#531): "Answer" opens the answer sheet, a route over Mission Control.
 
 import 'dart:async';
 
@@ -37,14 +35,12 @@ import '../../services/session_repository.dart';
 import '../../widgets/new_session_sheet.dart' show NewSessionMission, showNewSessionSheet;
 import '../../widgets/session_action_sheet.dart' show promptAndMoveSession;
 import '../../widgets/timed_snack_bar.dart';
-import '../../util/open_inbox.dart';
 import '../adaptive_home.dart';
 import '../session_screen.dart' show openSessionOnStack;
 import '../settings_screen.dart';
 import '../work_board_screen.dart';
 import 'answer_sheet.dart';
 import 'ask_reply_dialog.dart';
-import 'ask_view.dart';
 import 'board_view.dart';
 import 'card_context_sheet.dart' show McCardContextPort;
 import 'card_focus.dart';
@@ -72,7 +68,6 @@ enum McTab {
   board('Board', Icons.view_kanban_outlined, Icons.view_kanban),
   projects('Lines', Icons.account_tree_outlined, Icons.account_tree),
   sessions('Sessions', Icons.view_list_outlined, Icons.view_list),
-  ask('Ask', Icons.forum_outlined, Icons.forum),
   machines('Machines', Icons.dns_outlined, Icons.dns);
 
   const McTab(this.label, this.icon, this.selectedIcon);
@@ -83,7 +78,7 @@ enum McTab {
   // No Lines tab (owner, 2026-11-26): the home is what runs. [projects] is still a place - a
   // line or project tapped on Now opens there, over Now, and Back returns to Now.
   static const List<McTab> desktopTabs = [now, missions, board, sessions, machines];
-  static const List<McTab> phoneTabs = [now, missions, board, ask, machines];
+  static const List<McTab> phoneTabs = [now, missions, board, machines];
 }
 
 class MissionControlHome extends StatefulWidget {
@@ -195,8 +190,6 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   late final McAnalyst _analyst =
       widget.analyst ?? McAnalyst(servers: _servers, client: _client, preferred: () => _feed.servedBy);
 
-  late final McAskThread _ask = McAskThread(_analyst);
-
   // #510 - a question card's final pick goes out through the existing answer paths (the
   // writers the board and the inbox use); the follow-ups and suggestions never come here.
   late final NeedsYouActions _needs = NeedsYouActions(
@@ -286,7 +279,6 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   }
 
   /// Desktop: whether the Ask panel is open beside the tab.
-  bool _askPanel = false;
 
   @override
   void initState() {
@@ -351,7 +343,6 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     _boardFeed?.dispose();
     _sessionsFeed?.dispose();
     if (widget.feed == null) _feed.dispose();
-    _ask.dispose();
     _unconfirmed?.cancel();
     _focus.removeListener(_onFocus);
     _focusFade?.cancel();
@@ -496,18 +487,13 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             },
           ),
         McTab.sessions => (widget.sessionsBoardBuilder ??
-            (open) => WorkBoardScreen(
-                  embedded: true,
-                  onOpenSession: open,
-                  onOpenInbox: questionsPageShown ? () => pushInbox(Navigator.of(context)) : null,
-                ))((s) => _openSession(s.id, initial: s)),
+            (open) => WorkBoardScreen(embedded: true, onOpenSession: open))((s) => _openSession(s.id, initial: s)),
         McTab.missions => McSessionsHomeView(
             feed: _sessions,
             actions: _sessionsActions,
             onOpenSession: _openSession,
           ),
         McTab.board => McBoardView(feed: _board, onOpenSession: _openSession, onOpenSubject: _openBoardSubject),
-        McTab.ask => KeyedSubtree(key: const ValueKey('mc-ask-tab'), child: _askView()),
         McTab.machines => McMachinesView(
             servers: _servers,
             client: _client,
@@ -515,36 +501,6 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             onOpenSession: (s) => _openSession(s.id, initial: s),
           ),
       };
-
-  /// The one conversation, as the phone's tab or the desktop panel.
-  Widget _askView() => ListenableBuilder(
-        listenable: _feed,
-        builder: (context, _) => McAskView(
-          thread: _ask,
-          projects: _feed.now?.projects ?? const [],
-          onOpenSession: (id) => _openSession(id),
-        ),
-      );
-
-  Widget _askPanelView(BuildContext context) => SizedBox(
-        key: const ValueKey('mc-ask-panel'),
-        width: 440,
-        child: Scaffold(
-          appBar: AppBar(
-            automaticallyImplyLeading: false,
-            title: const Text('Ask'),
-            actions: [
-              IconButton(
-                key: const ValueKey('mc-ask-panel-close'),
-                tooltip: 'Close Ask',
-                icon: const Icon(Icons.close),
-                onPressed: () => setState(() => _askPanel = false),
-              ),
-            ],
-          ),
-          body: _askView(),
-        ),
-      );
 
   /// #512 - the one Start work entry point; [projectId] preselects a project.
   void _startWork({String? projectId, List<String> subjectKeys = const [], McStartMission? mission}) =>
@@ -664,8 +620,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         for (final t in wide ? McTab.desktopTabs : McTab.phoneTabs)
           if (t != McTab.missions || _missionsShown) t,
       ];
-      // A tab the other layout has (Sessions on a phone, Ask on desktop) shows Now: the
-      // choice is kept, so turning back shows it again.
+      // A tab the other layout has (Sessions on a phone) shows Now: the choice is kept,
+      // so turning back shows it again.
       // A line or project opened from Now shows over Now, which stays lit in the bar.
       final shown = _tab == McTab.projects || tabs.contains(_tab) ? _tab : McTab.now;
       final index = tabs.indexOf(shown == McTab.projects ? _exitTo : shown);
@@ -691,22 +647,12 @@ class _MissionControlHomeState extends State<MissionControlHome> {
               selectedIndex: index,
               labelType: NavigationRailLabelType.all,
               // Reachable from every tab, the Sessions board (which has its own bar) too.
-              trailing: Column(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(
-                  key: const ValueKey('mc-ask-panel-toggle'),
-                  tooltip: _askPanel ? 'Close Ask' : 'Ask a question',
-                  isSelected: _askPanel,
-                  icon: const Icon(Icons.forum_outlined),
-                  selectedIcon: const Icon(Icons.forum),
-                  onPressed: () => setState(() => _askPanel = !_askPanel),
-                ),
-                IconButton(
-                  key: const ValueKey('mc-rail-to-sessions-home'),
-                  tooltip: 'Back to the sessions home',
-                  icon: const Icon(Icons.swap_horiz),
-                  onPressed: widget.onShowSessionsHome,
-                ),
-              ]),
+              trailing: IconButton(
+                key: const ValueKey('mc-rail-to-sessions-home'),
+                tooltip: 'Back to the sessions home',
+                icon: const Icon(Icons.swap_horiz),
+                onPressed: widget.onShowSessionsHome,
+              ),
               onDestinationSelected: (i) => setState(() {
                 _exitTo = McTab.now;
                 _tab = tabs[i];
@@ -722,7 +668,6 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             ),
             const VerticalDivider(width: 1),
             Expanded(child: body),
-            if (_askPanel) ...[const VerticalDivider(width: 1), _askPanelView(context)],
           ]),
         );
       }
@@ -747,26 +692,5 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         ),
       );
     });
-  }
-}
-
-/// Says which later issue fills a place that is not built yet.
-class McPlaceholderNote extends StatelessWidget {
-  const McPlaceholderNote(this.text, {super.key});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Icon(Icons.construction_outlined, size: 18),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text, style: Theme.of(context).textTheme.bodySmall)),
-        ]),
-      ),
-    );
   }
 }

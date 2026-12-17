@@ -576,12 +576,6 @@ class ApiClient {
     return McPromptResult(error: 'no answer (${res.statusCode})');
   }
 
-  /// Asks Mission Control's read-only Analyst a question about [scope]
-  /// (`POST /api/mc/ask`, #511). A model answers, so this can take a minute or two; a
-  /// `502`/`503` is thrown with the server's reason in words ([McAnswer.failureText]).
-  Future<McAnswer> mcAsk(String question, McAskScope scope) async =>
-      McAnswer.fromJson(await _mcModel('/api/mc/ask', {'question': question, 'scope': scope.toJson()}));
-
   /// #510 - a question card ([cardId], an Answer-now card's id) at one [level]: `ask`,
   /// `context` or `everything`. Built by the server from what it holds; no model runs.
   Future<McQuestionContext> mcQuestionContext(String cardId, String level) async => McQuestionContext.fromJson(

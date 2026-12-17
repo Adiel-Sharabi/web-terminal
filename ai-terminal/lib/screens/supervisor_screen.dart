@@ -22,8 +22,6 @@ import '../api/supervisor_models.dart';
 import '../services/app_config.dart';
 import '../services/session_repository.dart';
 import '../services/supervisor_lookup.dart';
-import '../util/inbox_queue.dart' show supervisorItemsOf;
-import '../util/open_inbox.dart';
 import '../util/supervisor_authority.dart';
 import '../util/supervisor_session.dart';
 import '../widgets/empty_state.dart';
@@ -106,7 +104,6 @@ class SupervisorScreen extends StatefulWidget {
     this.clientFactory,
     this.repository,
     this.refreshFloor = const Duration(seconds: 30),
-    this.onOpenInbox,
   });
 
   /// Opens a session the way a tap on its row in the session list does.
@@ -126,10 +123,6 @@ class SupervisorScreen extends StatefulWidget {
 
   /// The shortest refresh period; the served `everyMs` sets it when longer.
   final Duration refreshFloor;
-
-  /// Test seam: opens the inbox. Defaults to the app's one [openInbox].
-  @visibleForTesting
-  final VoidCallback? onOpenInbox;
 
   @override
   State<SupervisorScreen> createState() => _SupervisorScreenState();
@@ -222,15 +215,6 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
   void _setMode(String cls, String mode) => unawaited(_send('autonomy:$cls', (api) => api.setSupervisorAutonomy(cls, mode),
       'Not changed'));
 
-  void _openInbox() {
-    final open = widget.onOpenInbox;
-    if (open != null) {
-      open();
-      return;
-    }
-    openInbox(Navigator.of(context), openSession: widget.onOpenSession);
-  }
-
   @override
   Widget build(BuildContext context) => UiScreen(name: 'supervisor', child: _buildUiScreen(context));
 
@@ -265,10 +249,8 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
         ]),
       );
     }
-    final theme = Theme.of(context);
     final now = DateTime.now();
     final open = state.cases.where((c) => c.open).toList(growable: false);
-    final yours = supervisorItemsOf(state, find.server, _repo.current).length;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(
@@ -277,16 +259,6 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           _dispatcherCard(context, find, state, open.length, now),
-          // #702: hidden with the Questions page.
-          if (yours > 0 && questionsPageShown)
-            ListTile(
-              key: const ValueKey('supervisor-open-inbox'),
-              dense: true,
-              leading: Icon(Icons.inbox_outlined, color: theme.colorScheme.primary),
-              title: Text(yours == 1 ? '1 card or question waits on you - open the inbox' : '$yours cards or questions wait on you - open the inbox'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: _openInbox,
-            ),
           _Header('Open cases', open.length, key: const ValueKey('supervisor-section-cases')),
           if (open.isEmpty) const _None('No open case.'),
           for (final c in open) _caseRow(context, state, c, now),

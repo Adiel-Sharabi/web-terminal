@@ -1,34 +1,6 @@
-// #511 - Mission Control Ask: the wire shapes of `POST /api/mc/ask`
-// (`docs/mission-control.md`, "Questions context and Ask"). The server builds the answer and
-// names its sources; the app renders them and decides nothing.
-
-/// What a question is about. [kind] is `all`, `project`, `subject` or `session`.
-class McAskScope {
-  final String kind;
-  final String? id;
-
-  const McAskScope._(this.kind, this.id);
-
-  /// Every session in the cluster.
-  static const McAskScope all = McAskScope._('all', null);
-
-  /// One project's sessions (`Project.id`).
-  const McAskScope.project(String this.id) : kind = 'project';
-
-  /// One work item and the sessions on it (its key: `owner/repo#N`, `ado:N`).
-  const McAskScope.subject(String this.id) : kind = 'subject';
-
-  /// One session.
-  const McAskScope.session(String this.id) : kind = 'session';
-
-  Map<String, Object?> toJson() => {'kind': kind, if (id != null) 'id': id};
-
-  @override
-  bool operator ==(Object other) => other is McAskScope && other.kind == kind && other.id == id;
-
-  @override
-  int get hashCode => Object.hash(kind, id);
-}
+// The wire shapes of the Analyst's answers on a question card (`docs/mission-control.md`,
+// "Questions context and Ask"). The server builds the answer and names its sources; the app
+// renders them and decides nothing.
 
 /// One source an answer relies on: a session, its report or recap, a work item, a PR.
 class McSource {
@@ -125,7 +97,7 @@ class McAnswer {
   /// The words for a `502`/`503` `{status, reason}` answer.
   static String failureText(Object? reason) => switch (reason) {
         'busy' => 'The Analyst is busy with other questions: try again in a moment',
-        'disabled' => 'Ask is turned off on the Mission Control server',
+        'disabled' => 'The Analyst is turned off on the Mission Control server',
         'no-cli' => 'The Mission Control server has no Claude CLI to answer with',
         'timeout' => 'The Analyst took too long: try a narrower scope or question',
         _ => 'The Analyst could not answer: try again',
