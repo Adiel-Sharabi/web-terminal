@@ -15,6 +15,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../api/mc_models.dart';
 import '../../services/mc_board_feed.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/status_vocabulary.dart';
 import '../../widgets/format_utils.dart' show relativeTime;
 import '../adaptive_home.dart' show AdaptiveHome;
 import 'now_view.dart' show McTag, mcAge;
@@ -22,12 +23,8 @@ import 'now_view.dart' show McTag, mcAge;
 /// The heading of the candidates column.
 const String kBoardCandidatesTitle = 'Candidates';
 
-Color mcBadgeColor(String kind) => switch (kind) {
-      'you' => AppColors.error,
-      'suspect' => AppColors.caution,
-      'legit' => AppColors.onSurfaceVariant,
-      _ => AppColors.onSurfaceDisabled,
-    };
+/// #705 - a wait badge's colour is its status's colour (one vocabulary).
+Color mcBadgeColor(String kind) => workStatusOfBadge(kind).color;
 
 class McBoardView extends StatefulWidget {
   const McBoardView({

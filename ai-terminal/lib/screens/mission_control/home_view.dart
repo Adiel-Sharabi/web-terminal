@@ -24,25 +24,21 @@ import '../../api/mc_models.dart';
 import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/status_vocabulary.dart';
 import 'now_view.dart';
 import 'running_view.dart';
 
 /// #662 - what a Now row's pill says ([McNowRow.pill]); a stage is its readable name, a newer word as sent.
 String mcNowPillLabel(String pill) => switch (pill) {
-      'you' => 'Waits on you',
-      'stuck' => 'Stuck',
-      'working' => 'Working',
-      'waiting' => 'Waiting',
+      'you' => WorkStatus.you.label,
+      'stuck' => WorkStatus.stuck.label,
+      'working' => WorkStatus.working.label,
+      'waiting' => WorkStatus.waiting.label,
       _ => kMcStageOrder.contains(pill) ? mcStageLabel(pill) : pill,
     };
 
-/// #662 - a Now row's pill colour: on you amber, stuck red, waiting muted, anything moving the accent.
-Color mcNowPillColor(String pill) => switch (pill) {
-      'you' => AppColors.caution,
-      'stuck' => AppColors.error,
-      'waiting' => AppColors.onSurfaceVariant,
-      _ => AppColors.primary,
-    };
+/// #662, #705 - a Now row's pill colour is its status's colour (one vocabulary).
+Color mcNowPillColor(String pill) => workStatusOfNowPill(pill).color;
 
 class McHomeView extends StatefulWidget {
   const McHomeView({

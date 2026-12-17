@@ -18,25 +18,21 @@ import 'package:flutter/material.dart';
 import '../../api/mc_models.dart';
 import '../../services/mc_feed.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/status_vocabulary.dart';
 import '../../widgets/format_utils.dart';
 import 'effort_sheets.dart';
 import 'now_view.dart';
 import '../../services/ui_events.dart';
 
-/// The colour of an effort's state: red needs you, amber is stuck, green moves, grey waits.
-Color mcEffortColor(String state) => switch (state) {
-      'needs-you' => AppColors.error,
-      'stuck' => AppColors.caution,
-      'moving' => AppColors.primary,
-      _ => AppColors.onSurfaceVariant,
-    };
+/// #705 - the colour of an effort's state is its status's colour (one vocabulary).
+Color mcEffortColor(String state) => workStatusOfMissionState(state).color;
 
 /// The words of an effort's state; a state this app does not know is shown as sent.
 String mcEffortStateLabel(String state) => switch (state) {
-      'needs-you' => 'Needs you',
-      'stuck' => 'Stuck',
-      'moving' => 'Moving',
-      'waiting' => 'Waiting',
+      'needs-you' => WorkStatus.you.label,
+      'stuck' => WorkStatus.stuck.label,
+      'moving' => WorkStatus.working.label,
+      'waiting' => WorkStatus.waiting.label,
       _ => state,
     };
 
@@ -267,11 +263,7 @@ class McEffortCard extends StatelessWidget {
       '$live ${live == 1 ? 'session' : 'sessions'}',
     ].join(' · ');
     final v = e.verdict;
-    final verdictColor = v == null
-        ? null
-        : v.isSuspect
-            ? AppColors.caution
-            : (v.isLegit ? AppColors.onSurfaceVariant : AppColors.onSurfaceDisabled);
+    final verdictColor = v == null ? null : workStatusOfBadge(v.kind).color;
     final shown = e.items.take(_itemChips).toList();
     final more = e.items.length - shown.length;
     return Card(
@@ -733,7 +725,7 @@ class _McEffortScreenState extends State<McEffortScreen> {
               if (v != null)
                 Text(v.line,
                     style: theme.textTheme.bodySmall?.copyWith(
-                        color: v.isSuspect ? AppColors.caution : (v.isLegit ? AppColors.onSurfaceVariant : AppColors.onSurfaceDisabled))),
+                        color: workStatusOfBadge(v.kind).color)),
             ]),
           ),
         ),
@@ -759,7 +751,7 @@ class McProblemStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final v = verdict;
-    final color = v.isSuspect ? AppColors.caution : AppColors.onSurfaceVariant;
+    final color = workStatusOfBadge(v.kind).color;
     McEffortSession? about;
     for (final s in effort.sessions) {
       if (v.sessionId != null && s.id == v.sessionId) about = s;

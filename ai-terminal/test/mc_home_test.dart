@@ -340,7 +340,7 @@ void main() {
       // The search cuts the rows by their words.
       expect(McHome.fromJson(_home()).filtered('tests').now!.rows.map((r) => r.mission!.id), ['e-move']);
       expect(mcNowPillLabel('in-review'), 'In review');
-      expect(mcNowPillLabel('you'), 'Waits on you');
+      expect(mcNowPillLabel('you'), 'Needs you');
       expect(mcNowPillLabel('later-kind'), 'later-kind');
     });
   });
@@ -444,7 +444,7 @@ void main() {
       expect(tester.widget<Text>(_k('mc-home-row-title-$r')).data, '#41  Login loops after a token refresh');
       expect(tester.widget<Text>(_k('mc-home-row-doing-$r')).data, 'Waiting for the fix choice');
       expect(tester.widget<Text>(_k('mc-home-row-where-$r')).data, 'Session s-1 · Alpha');
-      expect(find.descendant(of: _k('mc-home-row-pill-$r'), matching: find.text('Waits on you')), findsOneWidget);
+      expect(find.descendant(of: _k('mc-home-row-pill-$r'), matching: find.text('Needs you')), findsOneWidget);
       // A live mission that holds no live item: its own row, titled by the mission.
       expect(tester.widget<Text>(_k('mc-home-row-title-mission:e-move')).data, 'Write the tests');
       expect(find.descendant(of: _k('mc-home-row-pill-mission:e-move'), matching: find.text('Working')), findsOneWidget);

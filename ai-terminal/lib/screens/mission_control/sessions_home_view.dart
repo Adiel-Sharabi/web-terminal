@@ -22,6 +22,7 @@ import '../../services/mc_sessions_actions.dart';
 import '../../services/mc_hold.dart';
 import '../../services/mc_sessions_feed.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/status_vocabulary.dart';
 import '../adaptive_home.dart' show AdaptiveHome;
 import 'sessions_mission_view.dart';
 import 'sessions_parts.dart';
@@ -370,7 +371,7 @@ class McSessionsHomeViewState extends State<McSessionsHomeView> {
                 const SizedBox(width: 10),
                 Flexible(child: Text(k.label, overflow: TextOverflow.ellipsis, style: McSessText.body)),
                 const SizedBox(width: 10),
-                Text(mcKidMeta(k), style: McSessText.meta.copyWith(color: k.asksYou ? AppColors.caution : AppColors.onSurfaceVariant)),
+                Text(mcKidMeta(k), style: McSessText.meta.copyWith(color: k.asksYou ? WorkStatus.you.color : AppColors.onSurfaceVariant)),
               ]),
             ),
           ),

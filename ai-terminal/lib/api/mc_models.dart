@@ -2196,12 +2196,12 @@ class McBadge {
   bool get isYou => kind == 'you';
   bool get isSuspect => kind == 'suspect';
 
-  /// What the badge says: "on you", "valid wait", "suspect wait", "unknown wait" (a newer kind: as sent).
+  /// What the badge says: "Needs you", "Valid wait", "Suspect wait", "Unknown wait" (a newer kind: as sent).
   String get label => switch (kind) {
-        'you' => 'on you',
-        'legit' => 'valid wait',
-        'suspect' => 'suspect wait',
-        'unknown' => 'unknown wait',
+        'you' => 'Needs you',
+        'legit' => 'Valid wait',
+        'suspect' => 'Suspect wait',
+        'unknown' => 'Unknown wait',
         'none' => '',
         _ => kind,
       };

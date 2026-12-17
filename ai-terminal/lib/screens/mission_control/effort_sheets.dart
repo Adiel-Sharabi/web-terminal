@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 
 import '../../api/mc_models.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/status_vocabulary.dart';
 import '../../widgets/app_bottom_sheet.dart';
 import 'card_context_sheet.dart' show McSheetSection, mcOpenSheet;
 import 'now_view.dart' show McTag, mcAge;
@@ -65,7 +66,7 @@ class McVerdictSheet extends StatelessWidget {
     final v = verdict;
     final at = v.at;
     final since = at == null ? null : mcAge(((now ?? DateTime.now()).difference(at)).abs());
-    final color = v.isSuspect ? AppColors.caution : AppColors.onSurfaceVariant;
+    final color = workStatusOfBadge(v.kind).color;
     final s = session;
     final where = s == null
         ? null
