@@ -401,51 +401,6 @@ class ApiClient {
     return m is String ? m : null;
   }
 
-  /// Answers an escalated supervisor case (#498, `POST /api/supervisor/cases/:id`), on the
-  /// lease authority only. [action] is `write` ([text]: typed into the session through the
-  /// gated prompt; the case closes), `later` ([hours]), `tell` ([note]: to the supervisor,
-  /// whose case it is again) or `resolve` ([how]: "nothing needed"). Refusals are thrown
-  /// like [decideSupervisorCard]'s, with the server's plain-words `reason`.
-  Future<Map<String, dynamic>> decideSupervisorCase(String id,
-      {required String action, String? text, String? note, num? hours, String? how}) async {
-    final res = await _send('POST', '/api/supervisor/cases/${Uri.encodeComponent(id)}',
-        body: {'action': action, 'text': ?text, 'note': ?note, 'hours': ?hours, 'how': ?how}, alsoAccept: const {400, 409},
-        uiCard: 'supervisor-case');
-    final m = _asMap(_decode(res));
-    if (res.statusCode == 409 || res.statusCode == 400) {
-      final why = m['reason'] ?? m['refused'] ?? m['error'];
-      throw ApiException(res.statusCode, why is String && why.isNotEmpty ? why : 'refused');
-    }
-    return m;
-  }
-
-  /// Decides a supervisor recommendation card (#492, #498, `POST /api/supervisor/cards/:id`),
-  /// on the lease authority only. [decision] is `approve`, `dismiss`, `send` (Edit, then
-  /// send: [text] is typed into the session instead), `tell` (Tell the supervisor: [note],
-  /// [dontAsk]) or `later` ([hours]). The server decides what each does and refuses with a
-  /// 409 (the card already decided, the session cannot take it now, the supervisor paused),
-  /// thrown with its plain-words `reason` (an older server: its bare `refused` code). A 400
-  /// (a text the gated prompt refuses) is thrown with the server's error. Returns the answer.
-  Future<Map<String, dynamic>> decideSupervisorCard(String id,
-      {required String decision, String? text, String? note, bool? dontAsk, num? hours}) async {
-    final res = await _send('POST', '/api/supervisor/cards/${Uri.encodeComponent(id)}',
-        body: {
-          'decision': decision,
-          'text': ?text,
-          'note': ?note,
-          'dontAsk': ?dontAsk,
-          'hours': ?hours,
-        },
-        alsoAccept: const {400, 409},
-        uiCard: 'supervisor-card');
-    final m = _asMap(_decode(res));
-    if (res.statusCode == 409 || res.statusCode == 400) {
-      final why = m['reason'] ?? m['refused'] ?? m['error'];
-      throw ApiException(res.statusCode, why is String && why.isNotEmpty ? why : 'refused');
-    }
-    return m;
-  }
-
   // --- Mission Control (#507, `docs/mission-control.md`) -------------------
   //
   // Computed on ONE server per cluster. Any other server answers every `/api/mc/*` call
@@ -582,12 +537,6 @@ class ApiClient {
     if (r.delivered || r.refused != null || r.error != null) return r;
     return McPromptResult(error: 'no answer (${res.statusCode})');
   }
-
-  /// Asks Mission Control's read-only Analyst a question about [scope]
-  /// (`POST /api/mc/ask`, #511). A model answers, so this can take a minute or two; a
-  /// `502`/`503` is thrown with the server's reason in words ([McAnswer.failureText]).
-  Future<McAnswer> mcAsk(String question, McAskScope scope) async =>
-      McAnswer.fromJson(await _mcModel('/api/mc/ask', {'question': question, 'scope': scope.toJson()}));
 
   /// #510 - a question card ([cardId], an Answer-now card's id) at one [level]: `ask`,
   /// `context` or `everything`. Built by the server from what it holds; no model runs.
@@ -777,24 +726,6 @@ class ApiClient {
     return body.map((e) => e.toString()).toList(growable: false);
   }
 
-  /// How long a digest is waited for. The server runs a model to answer, which takes
-  /// seconds when warm and is cut off by the server at about 90 s, plus any time
-  /// queued behind other runs; a shorter deadline here would abandon a run the server
-  /// then caches for nobody.
-  static const Duration digestTimeout = Duration(seconds: 100);
-
-  /// An AI summary of what [sessionId] waits on you for
-  /// (`GET /api/sessions/:id/digest`, #383). Only for a server that advertises
-  /// `inbox-digest`. A `503 unavailable` or `502 failed` is an ANSWER, returned with
-  /// its reason, not thrown. [peek] returns only a summary the server already has
-  /// (`missing` when it has none) and never starts a run. Throws [ApiException] on
-  /// anything else, a timeout or an unreachable server included.
-  Future<InboxDigest> digest(String sessionId, {bool peek = false}) async {
-    final res = await _send('GET', '/api/sessions/$sessionId/digest',
-        query: peek ? const {'peek': '1'} : null, timeout: digestTimeout, alsoAccept: const {502, 503});
-    return InboxDigest.fromJson(_asMap(_decode(res)));
-  }
-
   /// Reads the structured attention record for [sessionId]
   /// (`GET /api/sessions/:id/attention`).
   Future<AttentionInfo> attention(String sessionId) async {
@@ -886,15 +817,12 @@ class ApiClient {
       {List<Map<String, dynamic>>? pinned,
       bool? optOut,
       bool? hidden,
-      bool clearWait = false,
-      Map<String, String>? inboxDismiss}) async {
+      bool clearWait = false}) async {
     final res = await _send('PATCH', '/api/sessions/$sessionId/brief', body: {
       'pinned': ?pinned,
       'optOut': ?optOut,
       'hidden': ?hidden,
       if (clearWait) 'clearWait': true,
-      // #445: {add: sig} or {remove: sig}, a questions-inbox dismissal.
-      'inboxDismiss': ?inboxDismiss,
     });
     return SessionBrief.fromJson(_asMap(_decode(res))['brief']);
   }
@@ -926,23 +854,6 @@ class ApiClient {
             .whereType<ClosedSession>()
             .toList(growable: false)
         : const <ClosedSession>[];
-  }
-
-  /// The background and dispatched agents the agent CLI lists on this machine
-  /// (`GET /api/dashboard/background-agents`, #366), or null when the server says the
-  /// listing is unavailable (no CLI, a failed run). A server too old for the route
-  /// answers 404, which is thrown as an [ApiException] for the caller to remember.
-  Future<List<BackgroundAgentRow>?> backgroundAgents() async {
-    final res = await _send('GET', '/api/dashboard/background-agents');
-    final m = _asMap(_decode(res));
-    if (m['available'] != true) return null;
-    final list = m['agents'];
-    return list is List
-        ? list
-            .map((j) => BackgroundAgentRow.fromJson(server, j))
-            .whereType<BackgroundAgentRow>()
-            .toList(growable: false)
-        : const <BackgroundAgentRow>[];
   }
 
   /// Sets or clears [sessionId]'s pin (`PATCH /api/sessions/:id/favorite`,

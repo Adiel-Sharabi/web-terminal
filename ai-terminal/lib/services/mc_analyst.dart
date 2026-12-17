@@ -1,4 +1,5 @@
-// #511 - Mission Control Ask: the app's side of `POST /api/mc/ask`.
+// The app's side of the Analyst's model calls (#510): a question card's context, follow-ups and
+// suggested answers.
 //
 // [McAnalyst] sends a question to the server that answers Mission Control, by the rule the
 // feed uses (lib/services/mc_feed.dart): the server that answered Mission Control last is
@@ -7,14 +8,8 @@
 // answer is final: a 404 naming what is unknown, a 400, a 502/503 with the reason in words -
 // and a TIMEOUT: that server may still be running the model, and asking another would start a
 // second, separately billed run over the same question.
-// #509's "Ask about this subject" calls [McAnalyst.ask] with its own scope; #510's question
-// panel calls [McAnalyst.questionContext], [McAnalyst.followup] and [McAnalyst.suggest] - one
-// routing rule for all of them ([McAnalyst._route]).
-//
-// [McAskThread] is one conversation: the questions asked from one place and their answers,
-// kept while the screen that shows them comes and goes.
-
-import 'package:flutter/foundation.dart';
+// #510's question panel calls [McAnalyst.questionContext], [McAnalyst.followup] and
+// [McAnalyst.suggest] - one routing rule for all of them ([McAnalyst._route]).
 
 import '../api/api_client.dart';
 import '../api/mc_ask_models.dart';
@@ -34,11 +29,6 @@ class McAnalyst {
 
   /// The server the last answer came from.
   ServerConfig? get answeredBy => _last;
-
-  /// Asks [question] about [scope]. Throws [ApiException] with words to show.
-  Future<McAnswer> ask(String question, McAskScope scope) => _route((c) => c.mcAsk(question, scope),
-      tooLong: 'The Analyst took too long to answer: try a narrower scope or question',
-      tooOld: 'This server has no Ask yet: it arrives with a server update');
 
   static const String _noQuestions = 'This server has no question context yet: it arrives with a server update';
 
@@ -120,60 +110,5 @@ class McAnalyst {
       }
     }
     throw lastError ?? const ApiException(0, 'No server answered for Mission Control');
-  }
-}
-
-/// One question and, once it came, its answer or why there is none.
-class McAskExchange {
-  final String question;
-  final McAskScope scope;
-  final String scopeLabel;
-  final DateTime askedAt;
-  McAnswer? answer;
-  String? error;
-
-  McAskExchange({required this.question, required this.scope, required this.scopeLabel, required this.askedAt});
-
-  bool get pending => answer == null && error == null;
-}
-
-/// A conversation with the Analyst, newest last. One question at a time.
-class McAskThread extends ChangeNotifier {
-  McAskThread(this.analyst);
-
-  final McAnalyst analyst;
-  final List<McAskExchange> _items = [];
-  bool _disposed = false;
-
-  List<McAskExchange> get items => List.unmodifiable(_items);
-  bool get busy => _items.isNotEmpty && _items.last.pending;
-
-  /// Asks [question]; the exchange appears at once and fills in when the answer comes.
-  Future<void> ask(String question, McAskScope scope, {required String scopeLabel}) async {
-    final q = question.trim();
-    if (q.isEmpty || busy) return;
-    final ex = McAskExchange(question: q, scope: scope, scopeLabel: scopeLabel, askedAt: DateTime.now());
-    _items.add(ex);
-    notifyListeners();
-    try {
-      ex.answer = await analyst.ask(q, scope);
-    } on ApiException catch (e) {
-      ex.error = e.message;
-    } catch (e) {
-      ex.error = 'The answer could not be read ($e)';
-    }
-    if (!_disposed) notifyListeners();
-  }
-
-  void clear() {
-    if (busy) return;
-    _items.clear();
-    notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    _disposed = true;
-    super.dispose();
   }
 }

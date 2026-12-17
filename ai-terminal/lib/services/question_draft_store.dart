@@ -2,7 +2,7 @@
 //
 // The words typed into a question card (an Other answer, a note) and the "it did not
 // land" flag belong to the SESSION, not to whichever screen showed the card. The
-// session screen and the questions inbox both answer the same question, so each looks
+// session screen and Mission Control can both answer the same question, so each looks
 // its drafts up here: a flag set when one of them sends is seen by the other, and a
 // blind replay is refused wherever the card is opened next.
 //

@@ -1,5 +1,5 @@
 // What a session owes the person, read from the server's own fields (#337). The sessions
-// board's Needs-you column and the questions inbox (#383) both sort by these rules, so
+// board's Needs-you column and Mission Control's senders both sort by these rules, so
 // they live here, once, and the board re-exports them.
 
 import '../api/models.dart';
@@ -9,6 +9,9 @@ import '../api/models.dart';
 /// answer, so it is "needs you" too.
 bool boardNeedsYou(Session s) =>
     s.status == 'waiting' || s.reason?.kind == 'you' || s.reason?.kind == 'menu';
+
+/// One session, across servers: two servers can each have an `s1`.
+String sessionKey(Session s) => '${s.server.baseUrl}|${s.id}';
 
 /// Hidden from the board (#314).
 bool boardIsHidden(Session s) => s.brief?.hidden == true;

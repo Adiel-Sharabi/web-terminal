@@ -176,15 +176,9 @@ class WorkBoardScreen extends StatefulWidget {
     this.clientFactory,
     this.sessionInput,
     this.pollInterval = const Duration(seconds: 5),
-    this.onOpenInbox,
   });
 
   final void Function(Session session) onOpenSession;
-
-  /// Opens the questions inbox (#383), where every waiting question is answered in one
-  /// place; the caller decides how (the split's detail pane, or a pushed route). Null
-  /// hides the Needs-you column's link to it.
-  final VoidCallback? onOpenInbox;
 
   /// True when shown inline as the detail pane of the wide split view (#337), not
   /// pushed as its own route. Suppresses the AppBar back button, as
@@ -254,8 +248,7 @@ class _WorkBoardScreenState extends State<WorkBoardScreen> with SupervisorListWa
   bool _leasesAsking = false;
 
   /// #337 - the writers behind the Needs-you cards and their state (the live
-  /// questions, the writes in flight, the replies awaiting #179), shared in shape with
-  /// the questions inbox (#383).
+  /// questions, the writes in flight, the replies awaiting #179).
   ///
   /// The runner and the client are read through the CURRENT widget at each call: a
   /// rebuilt board keeps this state, and a runner captured once would outlive it.
@@ -729,14 +722,6 @@ class _WorkBoardScreenState extends State<WorkBoardScreen> with SupervisorListWa
       title: 'Needs you',
       color: pal.you,
       count: needs.length,
-      action: widget.onOpenInbox == null
-          ? null
-          : TextButton(
-              key: const ValueKey('board-open-inbox'),
-              style: _compactText,
-              onPressed: widget.onOpenInbox,
-              child: const Text('Answer in Questions'),
-            ),
       children: needs.isEmpty
           ? [_ColumnEmpty('Nothing is waiting on you.', style: muted)]
           : [for (final r in _tree.flatten(needs)) _indented(r, card(r.session))],
@@ -1006,14 +991,11 @@ class BoardActions {
 /// One of the board's three columns: a coloured header with a count, then its cards.
 class BoardColumnView extends StatelessWidget {
   const BoardColumnView(
-      {super.key, required this.title, required this.color, required this.count, required this.children, this.action});
+      {super.key, required this.title, required this.color, required this.count, required this.children});
   final String title;
   final Color color;
   final int count;
   final List<Widget> children;
-
-  /// A button at the end of the header, or null.
-  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -1028,7 +1010,6 @@ class BoardColumnView extends StatelessWidget {
           const SizedBox(width: 6),
           Text('$count', key: ValueKey('board-count-$title'),
               style: head.copyWith(fontFamily: 'monospace', fontFamilyFallback: const ['Consolas', 'Menlo'])),
-          if (action != null) ...[const Spacer(), action!],
         ]),
       ),
       for (final c in children) Padding(padding: const EdgeInsets.only(bottom: 8), child: c),

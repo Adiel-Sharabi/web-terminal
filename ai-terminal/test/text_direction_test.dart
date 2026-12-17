@@ -1,7 +1,5 @@
-// #383 - two pure text rules the questions inbox reads: which way a paragraph runs
-// (Hebrew and English prose sit side by side), and whether an agent's last reply
-// ends by asking the person something in prose.
-import 'package:ai_terminal/util/inbox_items.dart';
+// Which way a paragraph runs (Hebrew and English prose sit side by side), and where
+// one paragraph ends and the next begins.
 import 'package:ai_terminal/util/text_direction.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -95,30 +93,20 @@ void main() {
     });
   });
 
-  group('askingInProse', () {
-    test('a ? in the last paragraph -> true', () {
-      expect(askingInProse('I fixed the build.\n\nShould I push it?'), isTrue);
+  group('paragraphs and direction (8.11)', () {
+    final hebrew = String.fromCharCodes([0x05E9, 0x05DC, 0x05D5, 0x05DD]);
+
+    test('paragraphsOf cuts at blank lines, never inside a fence', () {
+      expect(paragraphsOf('a\nb\n\n  \nc'), ['a\nb', 'c']);
+      expect(paragraphsOf('x\n\n```\none\n\ntwo\n```\n\ny'), ['x', '```\none\n\ntwo\n```', 'y']);
+      expect(paragraphsOf('\n\n'), isEmpty);
     });
 
-    test('a ? only in an EARLIER paragraph -> false: it went on to report', () {
-      expect(askingInProse('Should I push it?\n\nPushed it anyway; CI is green.'), isFalse);
-    });
-
-    test('a ? only inside code -> false', () {
-      expect(askingInProse('Use `a ? b : c` here.'), isFalse);
-      expect(askingInProse('Done.\n\n```\nfinal x = a ? b : c;\n```'), isFalse);
-      expect(askingInProse('Opened https://example.com/a?b=1 for you.'), isFalse);
-    });
-
-    test('Hebrew with ? -> true; the Arabic question mark -> true', () {
-      expect(askingInProse('$hebrewAsk?'), isTrue);
-      expect(askingInProse('$arabicAsk${u([0x061F])}'), isTrue);
-      expect(askingInProse(arabicAsk), isFalse, reason: 'the Arabic mark is what made it true');
-    });
-
-    test('no question mark -> false', () {
-      expect(askingInProse('All done. The tests pass.'), isFalse);
-      expect(askingInProse(''), isFalse);
+    test('uniformDirectionOf: one direction for agreeing paragraphs, null for mixed', () {
+      expect(uniformDirectionOf('hello\n\nworld'), TextDirection.ltr);
+      expect(uniformDirectionOf('$hebrew\n\n2. $hebrew'), TextDirection.rtl);
+      expect(uniformDirectionOf('$hebrew\n\nEnglish'), isNull);
+      expect(uniformDirectionOf(''), TextDirection.ltr);
     });
   });
 }

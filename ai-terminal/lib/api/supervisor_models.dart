@@ -217,88 +217,6 @@ class SupervisorServer {
   }
 }
 
-/// `GET /api/supervisor/state`. [role] is `authority` (the answer carries the graph),
-/// `peer` (it names the authority in [authorityName]) or `none` (no authority set up).
-/// #492 - a recommendation card (`GET /api/supervisor/state` `cards[]`, lib/supervisor-cases.js):
-/// an action the supervisor would take on a session, held until the owner approves it
-/// (`POST /api/supervisor/cards/:id {decision}`) or dismisses it. The server decides what
-/// approving does (type [text], close, replace); the app only shows it and sends the word.
-class SupervisorCard {
-  final String id;
-
-  /// The action class (`wake`, `coach`, `answer`, `close`, `spawn`, `owner`, ...).
-  final String? cls;
-  final String? sessionId;
-
-  /// The name of the server the session runs on.
-  final String? server;
-  final String? name;
-
-  /// What approving does, in the supervisor's words (the line it would type).
-  final String text;
-
-  /// Why it is a card and not an act.
-  final String? why;
-
-  /// When it was made (authority clock).
-  final int? at;
-
-  /// How it ended (`approve`, `dismiss`, `send`, `tell`, `retire`); null while it waits on the owner.
-  final String? decision;
-
-  /// #498 - what the supervisor proposes, as a short title ("Stand in for its lead").
-  final String? title;
-
-  /// #498 - what Approve does, in plain words, from the server (lib/supervisor-cases.js
-  /// cardDoes). Null from an older server: the card then shows [text] as it always did.
-  final String? does;
-
-  /// #498 - the session as the authority's last scan saw it: its status, its headline and
-  /// its first work items. Null when the scan does not list it.
-  final String? targetStatus;
-  final String? targetHeadline;
-  final List<SupervisorItem> targetItems;
-
-  /// #498 - put off with Later until this time (authority clock); null when not.
-  final int? laterUntil;
-
-  const SupervisorCard({required this.id, this.cls, this.sessionId, this.server, this.name, this.text = '', this.why, this.at, this.decision,
-      this.title, this.does, this.targetStatus, this.targetHeadline, this.targetItems = const [], this.laterUntil});
-
-  bool get pending => decision == null;
-
-  /// A card whose Approve types [text] into the session (not a close or a replacement): its
-  /// "Edit, then send" starts from that text.
-  bool get types => cls != 'close' && cls != 'spawn';
-
-  static SupervisorCard? fromJson(dynamic j) {
-    if (j is! Map) return null;
-    final id = _str(j['id']);
-    if (id == null) return null;
-    final t = j['target'];
-    return SupervisorCard(
-      id: id,
-      cls: _str(j['cls']),
-      sessionId: _str(j['sessionId']),
-      server: _str(j['server']),
-      name: _str(j['name']),
-      text: _str(j['text']) ?? '',
-      why: _str(j['why']),
-      at: _ms(j['at']),
-      decision: _str(j['decision']),
-      title: _str(j['title']),
-      does: _str(j['does']),
-      targetStatus: t is Map ? _str(t['status']) : null,
-      targetHeadline: t is Map ? _str(t['headline']) : null,
-      targetItems: [
-        if (t is Map && t['items'] is List)
-          for (final i in t['items'] as List) ?SupervisorItem.fromJson(i),
-      ],
-      laterUntil: _ms(j['laterUntil']),
-    );
-  }
-}
-
 /// #492 - a supervisor case (`cases[]`, the server's `caseView`): something a rule noticed
 /// about a session. Only an ESCALATED, unresolved one waits on the owner.
 class SupervisorCase {
@@ -507,6 +425,8 @@ class SupervisorAction {
   }
 }
 
+/// `GET /api/supervisor/state`. [role] is `authority` (the answer carries the graph),
+/// `peer` (it names the authority in [authorityName]) or `none` (no authority set up).
 class SupervisorState {
   final String role;
 
@@ -529,8 +449,7 @@ class SupervisorState {
   final List<String> readyToClose;
   final List<JournalEntry> history;
 
-  /// #492 - the recommendation cards and the cases (open first, then recently closed).
-  final List<SupervisorCard> cards;
+  /// #492 - the cases (open first, then recently closed).
   final List<SupervisorCase> cases;
 
   /// This device's clock minus the authority's, from the served `now`; 0 when unsaid.
@@ -555,7 +474,6 @@ class SupervisorState {
     this.live = const [],
     this.readyToClose = const [],
     this.history = const [],
-    this.cards = const [],
     this.cases = const [],
     this.skewMs = 0,
     this.dispatcher,
@@ -602,7 +520,6 @@ class SupervisorState {
       live: _ids(j['live']),
       readyToClose: _ids(j['readyToClose']),
       history: _list(j['history'], JournalEntry.fromJson),
-      cards: _list(j['cards'], SupervisorCard.fromJson),
       cases: _list(j['cases'], SupervisorCase.fromJson),
       skewMs: now == null ? 0 : receivedAt.millisecondsSinceEpoch - now,
       dispatcher: SupervisorDispatcher.fromJson(j['dispatcher']),
