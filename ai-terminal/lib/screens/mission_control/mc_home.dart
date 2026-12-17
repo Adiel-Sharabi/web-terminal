@@ -191,7 +191,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       widget.analyst ?? McAnalyst(servers: _servers, client: _client, preferred: () => _feed.servedBy);
 
   // #510 - a question card's final pick goes out through the existing answer paths (the
-  // writers the board and the inbox use); the follow-ups and suggestions never come here.
+  // writers the board uses); the follow-ups and suggestions never come here.
   late final NeedsYouActions _needs = NeedsYouActions(
       repository: _repo,
       client: _client,
@@ -363,7 +363,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   /// An ask (#526) is no wait - its session is moving on - so it is answered by a reply typed
   /// from its card, as is a possible unreported question. A wait (#531) is answered in place,
-  /// on the answer sheet, never by leaving for the questions inbox.
+  /// on the answer sheet, without leaving.
   void _answer(McCard card) {
     if (card.usesReplyDialog) {
       showDialog<void>(

@@ -1,6 +1,6 @@
 // #466/#492 - the ONE probe of the cluster for its supervisor: ask every configured server
-// `GET /api/supervisor/state` and read the answers with [findSupervisor]. The Journal page
-// and the questions inbox both ask through here, so they can never disagree about which
+// `GET /api/supervisor/state` and read the answers with [findSupervisor]. The Journal page,
+// the Supervisor screen and the dashboard ask through here, so they can never disagree about which
 // server is the supervisor or why none is found.
 
 import 'package:flutter/foundation.dart';
@@ -9,9 +9,8 @@ import '../api/api_client.dart';
 import '../api/models.dart';
 import '../util/supervisor_authority.dart';
 
-/// #498 - the latest supervisor answer, shared: the inbox publishes what it asked, and the
-/// dashboard's badge reads it (asking on its own tick while no inbox is open), so the badge
-/// and the inbox header count the SAME "need you" list (`needYouOf`).
+/// #498 - the latest supervisor answer, shared: the Supervisor screen publishes what it asked,
+/// and the dashboard's Supervisor entry reads it (asking on its own tick).
 class SupervisorFeed extends ChangeNotifier {
   SupervisorFeed._();
   static final SupervisorFeed instance = SupervisorFeed._();

@@ -1,8 +1,7 @@
 // #526 - the reply to an ask: a decision the session holds for the person and works around, or a
 // question its last reply may have put that it never reported.
 //
-// The questions inbox lists only what a session WAITS on, and an ask's session is moving on, so
-// "Answer" on an ask card opens this instead: the question as the server worded it, its context
+// An ask's session is moving on rather than waiting, so "Answer" on an ask card opens this: the question as the server worded it, its context
 // (why it matters, what was found), the options of its decision (a tap fills the box), and a box
 // for the person's own words. Sending goes through [McPickSender]'s `ask` / `possible-ask` case -
 // the existing reply path, which re-reads the session and refuses once it no longer holds it. The

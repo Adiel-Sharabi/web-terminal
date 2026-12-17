@@ -2,7 +2,7 @@
 // hidden. Its dispatcher (the Claude Code session the authority runs for the cases the rules
 // cannot settle) is not a row among the sessions; this page is where the owner reaches it:
 //   * the dispatcher - what it is doing, Pause / Resume, and Talk to it (opens its session);
-//   * what waits on you - the supervisor's cards and escalations, answered in the inbox (#492);
+//   * what waits on you - the supervisor's escalations, listed here;
 //   * open cases     - what the rules handed it, and whether it took them;
 //   * autonomy       - each class of action: act on its own, or ask you first (a card);
 //   * decisions      - what it did, newest first: the case, what it did, how to undo it.

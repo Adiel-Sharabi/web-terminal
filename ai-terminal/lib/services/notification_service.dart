@@ -370,7 +370,7 @@ class NotificationService {
     await android.createNotificationChannel(const AndroidNotificationChannel(
       channelOwnerWait,
       'Waiting on you',
-      description: 'A session waits on you, to be opened in the inbox',
+      description: 'A session waits on you',
       importance: Importance.high,
     ));
     await android.createNotificationChannel(const AndroidNotificationChannel(

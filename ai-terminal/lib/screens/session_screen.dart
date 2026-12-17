@@ -1362,8 +1362,7 @@ class _SessionScreenState extends State<SessionScreen>
   String? _dismissedQuestionKey;
   // Other/note text typed into the overlay, kept per SESSION so a resurfaced overlay
   // (an answer that did not land) finds it again instead of starting empty, and so
-  // the questions inbox answering the same session sees the same words and flag
-  // (#383). Looked up, not owned. A question is only fetched once the server is
+  // another screen answering the same session sees the same words and flag (#383). Looked up, not owned. A question is only fetched once the server is
   // known, so the empty fallback is never the key while a card is shown.
   QuestionDrafts get _questionDrafts => QuestionDraftStore.instance.of(
       _api?.server.baseUrl ?? _session?.server.baseUrl ?? '', widget.sessionId);
@@ -1679,8 +1678,7 @@ class _SessionScreenState extends State<SessionScreen>
     }
   }
 
-  /// Reads the agent's whole current turn ([loadAgentTurn], the one rule the
-  /// questions inbox reads too) and stashes it as the pending question's lead-up
+  /// Reads the agent's whole current turn ([loadAgentTurn]) and stashes it as the pending question's lead-up
   /// (shown above the question in the overlay).
   ///
   /// Kept only while the question it was read for is still the one shown: a read for

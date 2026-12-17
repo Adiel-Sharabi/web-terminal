@@ -1,7 +1,6 @@
 // The agent's own words for the turn the person is looking at (#383): every text block
 // it wrote since the person last typed something, in order. The ONE place the question
-// overlay's lead-up and the questions inbox's replies are read from, so the session
-// screen and the inbox can never show two different "Claude said".
+// overlay's lead-up is read from.
 //
 // Why a whole turn and not one line. Claude Code writes each content block of a message
 // as its own transcript line, so one reply is several `assistant` turns on the wire, with
@@ -64,7 +63,6 @@ class AgentTurn {
     this.reachedPrompt = false,
     this.capped = false,
     this.at,
-    this.pendingTool,
   });
 
   /// Every assistant text block since the last human prompt, oldest first, joined with
@@ -88,12 +86,7 @@ class AgentTurn {
   /// The timestamp of the turn's newest text block, or null.
   final String? at;
 
-  /// The one tool call of the turn still without a result, when exactly one is
-  /// ([pendingToolUse]): what a permission prompt may be asking to run. Show it only
-  /// through [permissionToolCall].
-  final ToolUse? pendingTool;
-
-  /// The text shown above a question or a permission, as markdown: the turn's prose,
+  /// The text shown above a question, as markdown: the turn's prose,
   /// or, when it has none, "You asked" and "Earlier it said", each labelled; led by a
   /// note when the read cap cut the turn ([capped]). Null when there is nothing to show.
   String? get leadUp {
@@ -124,10 +117,10 @@ const String kAgentTurnCappedNote = '_Earlier text not loaded - open the session
 
 /// The current turn of [turns] (newest last): pure, so the paging in [loadAgentTurn]
 /// and every rule here can be tested on a plain list.
-AgentTurn agentTurnOf(List<TranscriptTurn> turns, {ToolUse? pendingTool, bool capped = false}) {
+AgentTurn agentTurnOf(List<TranscriptTurn> turns, {bool capped = false}) {
   final prose = _proseBack(turns, turns.length);
   if (prose.prompt == null) {
-    return AgentTurn(prose: prose.text, at: prose.at, pendingTool: pendingTool, capped: capped);
+    return AgentTurn(prose: prose.text, at: prose.at, capped: capped);
   }
   final youAsked = promptTextOf(turns[prose.prompt!]);
   final earlier = prose.text.isEmpty ? _proseBack(turns, prose.prompt!).text : null;
@@ -138,7 +131,6 @@ AgentTurn agentTurnOf(List<TranscriptTurn> turns, {ToolUse? pendingTool, bool ca
     reachedPrompt: true,
     capped: capped,
     at: prose.at,
-    pendingTool: pendingTool,
   );
 }
 
@@ -167,58 +159,6 @@ bool _needsOlder(List<TranscriptTurn> turns, {required bool earlier}) {
   return _proseBack(turns, cur.prompt!).prompt == null;
 }
 
-/// Tools whose open call means a SUBAGENT is at work: a permission asked while one
-/// is open may be the subagent's own, which the main transcript does not hold.
-const Set<String> _subagentTools = {'Agent', 'Task'};
-
-/// The tool call a permission prompt waits on, read from the newest page [turns], or
-/// null unless that is UNAMBIGUOUS: exactly one call since the person's last prompt
-/// has no result, and it is not a subagent's dispatch. A wrong command on an
-/// approval screen is worse than none, and each of these would show a wrong one:
-///  * parallel calls (`rm -rf dist` and `git push --force`, both waiting): which of
-///    them is asking is not on disk;
-///  * an allow-listed call still running beside the one that asks;
-///  * a subagent asking: the main transcript's open call is the `Agent`/`Task` that
-///    started it, and its input is the subagent's brief.
-/// Read from the newest page only: a result is attached to its call only when both
-/// are on one page, and the newest page holds everything newer than any call on it.
-/// Show it through [permissionToolCall], which also checks it against the server.
-ToolUse? pendingToolUse(List<TranscriptTurn> turns) {
-  ToolUse? open;
-  for (var i = turns.length - 1; i >= 0; i--) {
-    final t = turns[i];
-    if (isHumanPrompt(t)) break;
-    if (!t.isAssistant) continue;
-    for (final u in t.toolUses) {
-      if (u.result != null) continue;
-      if (open != null) return null;
-      open = u;
-    }
-  }
-  return open == null || _subagentTools.contains(open.name) ? null : open;
-}
-
-/// The call a permission prompt waits on, as the approval screen may show it:
-/// [pending] ([pendingToolUse]) when the server's own "now" line [now] agrees, else
-/// null. [now] is `brief.now`, written from the newest PreToolUse
-/// (`lib/session-brief.js` describeTool: `Bash <dot> <what>`, `Subagent: ...` for a
-/// subagent's call and `Subagent <dot> ...` for a dispatch, `<server> <dot> <tool>`
-/// for an MCP tool; the dot is U+00B7). A subagent's line, or one naming another
-/// tool, means the open call in the transcript is not the one asking. No line (an
-/// older server, no hooks) names NO call: the transcript alone cannot tell this wait's
-/// call from the one a previous wait left open (an A-then-B swap read before B's call
-/// is on disk shows A's command), and the "Permission:" line still says what is asked.
-ToolUse? permissionToolCall(ToolUse? pending, String? now) {
-  if (pending == null) return null;
-  final line = now?.trim() ?? '';
-  if (line.isEmpty) return null;
-  if (line.startsWith('Subagent')) return null;
-  final head = line.split(' \u00b7 ').first.trim();
-  final name = pending.name;
-  final want = name.startsWith('mcp__') ? name.split('__')[1] : name;
-  return head == want ? pending : null;
-}
-
 /// One transcript page: older than [before] (null for the newest), at most [limit].
 typedef TranscriptPageReader = Future<TranscriptPage> Function(String? before, int limit);
 
@@ -240,17 +180,5 @@ Future<AgentTurn> loadAgentTurn(TranscriptPageReader read, {bool earlier = true}
   }
   // Stopped by the cap, not by the prompt or the transcript's start.
   final capped = cursor != null && turns.length >= kAgentTurnMaxTurns && _needsOlder(turns, earlier: false);
-  return agentTurnOf(turns, pendingTool: pendingToolUse(first.messages), capped: capped);
-}
-
-/// What a tool call [t] acts on, as the person approving it needs to read it: a
-/// shell command, else the file, path, URL or pattern it names, else the server's
-/// short preview of its input. Null when it carries none of them.
-String? toolCallText(ToolUse t) {
-  for (final k in const ['command', 'file_path', 'notebook_path', 'path', 'url', 'pattern', 'query']) {
-    final v = t.input[k];
-    if (v is String && v.trim().isNotEmpty) return v.trim();
-  }
-  final p = t.inputPreview.trim();
-  return p.isEmpty || p == '{}' ? null : p;
+  return agentTurnOf(turns, capped: capped);
 }

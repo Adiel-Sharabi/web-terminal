@@ -248,8 +248,7 @@ class _WorkBoardScreenState extends State<WorkBoardScreen> with SupervisorListWa
   bool _leasesAsking = false;
 
   /// #337 - the writers behind the Needs-you cards and their state (the live
-  /// questions, the writes in flight, the replies awaiting #179), shared in shape with
-  /// the questions inbox (#383).
+  /// questions, the writes in flight, the replies awaiting #179).
   ///
   /// The runner and the client are read through the CURRENT widget at each call: a
   /// rebuilt board keeps this state, and a runner captured once would outlive it.

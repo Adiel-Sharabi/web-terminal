@@ -590,8 +590,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
               stream: SessionRepository.instance.sessions,
               builder: (context, snapshot) {
                 // #475 - the Supervisor's dispatcher is not one of the listed sessions:
-                // the Supervisor entry below the bar opens it. [all] keeps it for the
-                // inbox badge, which counts what the inbox itself lists.
+                // the Supervisor entry below the bar opens it.
                 final all = snapshot.data;
                 final sessions = all == null ? null : listedSessions(all, find: SupervisorFeed.instance.find);
                 final needsAuth = SessionRepository.instance.serverNeedsAuth;

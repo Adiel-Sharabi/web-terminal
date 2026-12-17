@@ -79,30 +79,16 @@ and a one-click recap answering *"where was I in this one?"*
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
 that filters out the parts nobody wants spoken.
 
-**Inbox digest** — a waiting session's whole turn is often pages long, so the inbox can ask the
-server for a short, model-written briefing of one wait: what the session is about, what exactly
-is being asked, and what you need to know to answer (`GET /api/sessions/:id/digest`, advertised
-as the `inbox-digest` capability). It is context only: the real question and its options stay
-the authority, and nothing it says answers or changes anything. A run happens only when a client
-asks (never on a poll), is cached per wait, and is shared by concurrent askers; at most two run
-at once. It calls your own `claude -p` login with every tool and setting switched off, from a
-scratch folder, and writes in the language of your last prompt. Configure it with an
-`inboxDigest` block in `config.json` — `enabled` (default true), `model` (default `sonnet`) and
-`command` (the CLI, as a path or `[path, ...args]`; default: `claude.exe` on `PATH`, then
-`~/.local/bin`). It is read live and is **not** settable over HTTP, because `command` is
-something the server runs.
-
-**Inbox card menu** — right-click a card in the companion's questions inbox (long-press on a
-phone or tablet) for what fits that card: **Not a question** for a reply misread as asking,
-**Not waiting** for a reported wait, plus **Open session** and **Copy text**. Nothing in it
-answers, rejects or types into the session, and a real question, a permission prompt or a
-background agent cannot be dismissed at all (a background agent leaves the inbox by itself once
-it stops waiting), so the inbox's count stays the board's Needs-you count. A dismissed ask
-moves to a collapsed **Dismissed** list with Restore (and Undo right after), and comes back by
-itself when the session asks something new. Dismissals are kept with the session on its own
-server (`PATCH /api/sessions/:id/brief` with `inboxDismiss`, the brief's `inboxDismissed`,
-advertised as `inbox-dismiss`), so every device hides the same asks and they survive restarts;
-against an older server they hold on that device only, until the app restarts.
+**Inbox digest and dismissals (older companion builds)** — the companion's questions inbox is
+retired (Mission Control's Now is where waits are answered), but the server still serves the two
+routes older builds use: `GET /api/sessions/:id/digest` (a short model-written briefing of one
+wait, advertised as `inbox-digest`; a run happens only when a client asks, is cached per wait,
+and calls your own `claude -p` with every tool and setting switched off) and
+`PATCH /api/sessions/:id/brief` with `inboxDismiss` (advertised as `inbox-dismiss`). The digest
+is configured with an `inboxDigest` block in `config.json` — `enabled` (default true), `model`
+(default `sonnet`) and `command` (the CLI, as a path or `[path, ...args]`; default:
+`claude.exe` on `PATH`, then `~/.local/bin`). It is read live and is **not** settable over
+HTTP, because `command` is something the server runs.
 
 **Mobile & PWA** — installable, with a compose bar built for soft keyboards, a touch
 toolbar, long-press menus, and reconnect the instant you return to the app. When a phone
@@ -382,8 +368,8 @@ takes no action on any session yet.
 - **Decision cards (#492):** a `you` wait can carry `"decision"`: a `question` (up to 200
   characters), an optional `context` (up to 1200, paragraphs kept), 2-4 `options` of `label`
   (up to 80) and optional `consequence` (up to 240), and an optional `recommended` option index.
-  Only a `you` wait takes one, and it clears with that wait. The companion's inbox shows it as a
-  card; a pick is sent to the session as the reply `Decision: <label>`. A card is read alone,
+  Only a `you` wait takes one, and it clears with that wait. The companion shows it as a card in
+  Mission Control; a pick is sent to the session as the reply `Decision: <label>`. A card is read alone,
   often on a phone (#570), so a decision (and each standing `asks` entry) is refused, with the
   reason, when its question, context, labels or consequences point at a lettered option defined
   only in the agent's chat (`option C`, `B only`, `staged from B`, a label that is a letter); the
@@ -515,8 +501,7 @@ across hand-offs. The #351 reaper and the check-in leave it alone. Its row carri
   owner saying why; one escalated because the dispatcher is off, paused or capped reads
   "Stuck: ..." with what to do. `POST /api/supervisor/cases/:id` also takes `write {text}`
   (through the gated deliver; closes the case), `later {hours}` and `tell {note}` (to the
-  dispatcher; the case is its again), only on a case escalated to the owner (else 409). The companion's badge and its inbox header count
-  the same "need you" list.
+  dispatcher; the case is its again), only on a case escalated to the owner (else 409).
 - Routes (authority only, behind auth): `POST /api/supervisor/act`, `GET /api/supervisor/cases[/:id]`,
   `POST /api/supervisor/cases/:id {action: resolve|ask-owner}`, `POST /api/supervisor/cards/:id`,
   `POST /api/supervisor/pause {paused}`, `POST /api/supervisor/autonomy {class, mode}`,
@@ -540,8 +525,8 @@ across hand-offs. The #351 reaper and the check-in leave it alone. Its row carri
   with that dispatcher's id; before the first answer the server's `role` decides): with the supervisor
   switched off, or the authority moved, its row is an ordinary session the owner can open and close.
   `app.html` still lists it (its server fields are unchanged). The dispatcher's own wait on the owner
-  (a question, a blocked prompt) shows in the inbox, as the entry's state ("Waiting on a prompt") and, by
-  #532, as an Answer-now card.
+  (a question, a blocked prompt) shows as the entry's state ("Waiting on a prompt") and, by #532, as an
+  Answer-now card.
 
 **The supervisor, phase 4: close-out, then close or mark ready (#469)** — **R5**: a session that
 reported `done`, is idle, has no viewer at all and nothing live under it is asked to **close out**:
@@ -992,14 +977,14 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   with its steps and the device or place, ranked by what it unblocks. **Done**
   (`POST /api/mc/actions/done`) tells the session once, through the gated prompt (never onto unsent
   text in its prompt box), that you did it and it can carry on, and ends that wait, so it no longer
-  pushes or shows in the inbox. If the message may have landed but no answer came, the card stays
+  pushes. If the message may have landed but no answer came, the card stays
   and says so, with no second Done.
 - **Ask (#511):** `POST /api/mc/ask {question, scope}` - a read-only Analyst answers a question
   about every session, a project, a work item or one session, with the sources it used (sessions,
   their reports and recaps, work items, pull requests) and how old that data is. It is a tools-off
   `claude -p` run over what the server already knows (reports, a few recaps, the cached tracker
-  details), capped in size, and it never types into a session. In the companion: the **Ask** tab
-  on a phone, the **Ask** panel beside any tab on desktop; each source opens its session or link.
+  details), capped in size, and it never types into a session. The current companion has no Ask
+  screen (#722); the route stays for older builds.
   Config `mcAnalyst` (`enabled`, `model`, `command`, `timeoutMs`) in `config.json` only.
 - **Now, a minimal home (#662):** Mission Control opens on "Now": a header (how many cards wait on you,
   how many items are in progress, how many are stuck), then every card that waits on you - flat, in the
