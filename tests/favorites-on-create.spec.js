@@ -33,7 +33,7 @@ test.describe('#595 POST /api/sessions favorite', () => {
     const { status, body } = await create('on', { favorite: true });
     expect(status).toBe(200);
     expect(body.favorite).toBe(true);
-    expect(body.favoriteRank).toBeGreaterThan(0);
+    expect(body.favoriteRank).toBeLessThan(0);
     // The one store: the per-session route and both lists read the same map.
     expect(await favOf(body.id)).toEqual({ id: body.id, favorite: true, favoriteRank: body.favoriteRank });
     const row = (await (await ctx.get('/api/sessions')).json()).find((s) => s.id === body.id);
@@ -58,9 +58,9 @@ test.describe('#595 POST /api/sessions favorite', () => {
     }
   });
 
-  test('pins rank by when they were made (the timestamp rank), so the newest sits last', async () => {
+  test('pins rank by when they were made (the timestamp rank), so the newest sits FIRST (#714)', async () => {
     const a = await create('rank-a', { favorite: true });
     const b = await create('rank-b', { favorite: true });
-    expect(b.body.favoriteRank).toBeGreaterThan(a.body.favoriteRank);
+    expect(b.body.favoriteRank).toBeLessThan(a.body.favoriteRank); // #714: the newer pin is first
   });
 });
