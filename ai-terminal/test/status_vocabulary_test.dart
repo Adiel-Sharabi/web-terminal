@@ -61,6 +61,7 @@ void main() {
       expect(mcRowDot(null), WorkStatus.waiting.color);
       expect(mcBadgeColor('unknown'), WorkStatus.waiting.color);
       expect(workStatusOfKid(asksYou: false, status: 'idle'), WorkStatus.waiting);
+      expect(mcEffortStateLabel('waiting'), WorkStatus.waiting.label);
       expect(workStatusOfKid(asksYou: true, status: 'working'), WorkStatus.you);
       expect(workStatusOfKid(asksYou: false, status: 'working'), WorkStatus.working);
     });
@@ -85,6 +86,19 @@ void main() {
       expect(bad, isEmpty, reason: 'map the state in lib/theme/status_vocabulary.dart instead');
     });
 
+    test('no ternary on a verdict, badge or kid state picks a colour', () {
+      // The form #705 removed: `v.isSuspect ? AppColors.caution : AppColors.onSurfaceVariant`.
+      final tern = RegExp(r'\.(isSuspect|isLegit|isYou|isNeedsYou|asksYou)\b[^;\n]*\?\s*(const\s+)?(AppColors|Colors)\.');
+      final bad = <String>[];
+      for (final f in files) {
+        final lines = f.readAsLinesSync();
+        for (var i = 0; i < lines.length; i++) {
+          if (tern.hasMatch(lines[i])) bad.add('${f.path}:${i + 1}: ${lines[i].trim()}');
+        }
+      }
+      expect(bad, isEmpty, reason: 'use a WorkStatus colour (workStatusOfBadge / workStatusOfMissionState / workStatusOfKid)');
+    });
+
     test('Fault Red and the status blue and green are the vocabulary\'s alone', () {
       final bad = <String>[];
       final token = RegExp(r'AppColors\.(error|signalBlue|signalGreen)\b|StatusColor\.(waiting|apiError|working)\b');
@@ -102,6 +116,7 @@ void main() {
         final s = f.readAsStringSync();
         expect(s.contains("'Waits on you'"), isFalse, reason: f.path);
         expect(s.contains("'Moving'"), isFalse, reason: f.path);
+        expect(s.contains('"Moving"'), isFalse, reason: f.path);
       }
     });
   });

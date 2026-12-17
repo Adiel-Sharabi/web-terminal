@@ -348,7 +348,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('the "Ai next gen" shape reads Moving with a muted note and ONE button: Take over', (tester) async {
+    testWidgets('the "Ai next gen" shape reads Working with a muted note and ONE button: Take over', (tester) async {
       await pump(tester, 'e-gone');
       expect(find.text('Working'), findsOneWidget);
       expect(find.text('Stuck'), findsNothing);
