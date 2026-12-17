@@ -988,6 +988,11 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   details), capped in size, and it never types into a session. The current companion has no Ask
   screen (#722); the route stays for older builds.
   Config `mcAnalyst` (`enabled`, `model`, `command`, `timeoutMs`) in `config.json` only.
+- **A card says why it comes first (#706):** a `wt-report` wait or ask may add `why` (one line, at most 160
+  characters: the cost of waiting) and `blocks` (a count 1-99, or up to 5 refs: what waits on it). Both are
+  additive and refused when wrong, never cut; the card carries them as `why.said` and `why.saidBlocks`, and
+  the companion shows ONE reason line - the agent's (amber when it says what waits on it), else the server's
+  own ("blocks this session ..."). They never change the order, and `app.html` reads neither.
 - **Now, a minimal home (#662):** Mission Control opens on "Now": a header (how many cards wait on you,
   how many items are in progress, how many are stuck), then every card that waits on you - flat, in the
   server's order, its question large, its context, options with their consequences and a reply box showing

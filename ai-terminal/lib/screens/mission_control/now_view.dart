@@ -220,6 +220,17 @@ String mcAge(Duration d) {
   return '${d.inDays} d';
 }
 
+/// #706 - the ONE reason line of a card: the agent's own word (why now, what waits on it) when it gave
+/// one, else the server's (what the card blocks), then the sessions waiting, else null.
+String? mcReasonLine(McCard c) {
+  final blocked = [for (final s in c.why.blockedSessions) ?s.name];
+  final line = [
+    ?(c.why.agentLine ?? c.why.text),
+    if (blocked.isNotEmpty) 'waiting: ${blocked.join(', ')}',
+  ].join(' - ');
+  return line.isEmpty ? null : line;
+}
+
 /// How long a card has waited: the server's `ageMin`, else since `askedAt`, else null.
 String? mcCardAge(McCard c, {DateTime? now}) {
   final m = c.why.ageMin;
@@ -1083,7 +1094,6 @@ class _McAnswerCardState extends State<McAnswerCard> {
     final c = widget.card;
     final age = mcCardAge(c, now: widget.now);
     final why = c.why;
-    final blocked = [for (final s in why.blockedSessions) ?s.name];
     final heading = [?c.ref, ?c.title].join('  ');
     final session = [?c.sessionName, ?c.server].join(' · ');
     final decision = c.decision;
@@ -1237,16 +1247,14 @@ class _McAnswerCardState extends State<McAnswerCard> {
               const SizedBox(height: 4),
               _questionBody(context),
             ],
-            if (why.text != null || blocked.isNotEmpty) ...[
+            if (mcReasonLine(c) != null) ...[
               const SizedBox(height: 4),
               Text(
-                [
-                  ?why.text,
-                  if (blocked.isNotEmpty) 'waiting: ${blocked.join(', ')}',
-                ].join(' - '),
+                mcReasonLine(c)!,
                 key: const ValueKey('mc-card-why'),
                 // An ask holds nobody up: its line says what the session does instead, not a warning.
-                style: small?.copyWith(color: c.blocking ? AppColors.caution : AppColors.onSurfaceVariant),
+                // #706 - what the agent says waits on it is a warning on any card.
+                style: small?.copyWith(color: c.blocking || c.why.saidBlocks != null ? AppColors.caution : AppColors.onSurfaceVariant),
               ),
             ],
             if (roomy) ...[
@@ -1764,7 +1772,8 @@ class McActionCard extends StatelessWidget {
     final maybeTold = done != null && done.maybeSent;
     // Told (a subject's card until its wait leaves the view): never offered again.
     final told = done != null && done.state == 'delivered';
-    final unblocks = c.why.text;
+    // #706 - the agent's own word first; the server's "blocks ..." text drops its verb below.
+    final unblocks = c.why.agentLine ?? c.why.text;
     final ctx = McQuestionScope.maybeOf(context)?.contextPort;
     final gone = state == McHeldState.gone;
     final held = mcHeldTag(state, c);
@@ -1826,7 +1835,7 @@ class McActionCard extends StatelessWidget {
             ],
             if (unblocks != null) ...[
               const SizedBox(height: 4),
-              Text('Done unblocks: ${unblocks.replaceFirst('blocks ', '')}',
+              Text(c.why.agentLine != null ? unblocks : 'Done unblocks: ${unblocks.replaceFirst('blocks ', '')}',
                   key: const ValueKey('mc-action-why'), style: small?.copyWith(color: AppColors.caution)),
             ],
             if (session.isNotEmpty) Text(session, style: muted),
