@@ -10,7 +10,7 @@ const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const { createGateway, MCP_PATH, BODY_MAX, FAIL_MAX } = require('../scripts/wt-gateway');
+const { createGateway, createCounter, MCP_PATH, BODY_MAX, FAIL_MAX, FAIL_GLOBAL_MAX, PROBE_MAX } = require('../scripts/wt-gateway');
 const rt = require('../lib/scoped-tokens');
 const T = require('../lib/wt-mcp-tools');
 const { authCtx, BASE } = require('./test-helpers');
@@ -104,6 +104,7 @@ test.describe('#686 the gateway (stub web-terminal)', () => {
       const r = await send(port, { token, body: callTool('wt_sessions') });
       expect(r.status, String(token)).toBe(401);
       expect(r.headers['www-authenticate']).toBe('Bearer');
+      expect(r.headers.connection).toBe('close');   // the unread body goes with the connection
       expect(r.body).toBe('');
     }
     // only the well-shaped unknown one was worth asking web-terminal about
@@ -153,6 +154,9 @@ test.describe('#686 the gateway (stub web-terminal)', () => {
 
   test('a notification is 202; a batch, bad JSON, another content type, a huge body and a bad version are refused', async () => {
     expect((await send(port, { token: GOOD, body: { jsonrpc: '2.0', method: 'notifications/initialized' } })).status).toBe(202);
+    // a tools/call with no id runs nothing, so the audit does not call it cancelled
+    expect((await send(port, { token: GOOD, body: { jsonrpc: '2.0', method: 'tools/call', params: { name: 'wt_sessions' } } })).status).toBe(202);
+    expect(lines[lines.length - 1]).toContain('\twt_sessions\tignored\t');
     expect((await send(port, { token: GOOD, body: [rpc('ping')] })).status).toBe(400);
     expect((await send(port, { token: GOOD, body: '{nope' })).json.error.code).toBe(-32700);
     expect((await send(port, { token: GOOD, body: 'null' })).status).toBe(400);
@@ -162,18 +166,58 @@ test.describe('#686 the gateway (stub web-terminal)', () => {
     expect((await send(port, { token: GOOD, headers: { 'MCP-Protocol-Version': '2025-06-18' }, body: rpc('ping') })).status).toBe(200);
   });
 
+  const from = (ip) => ({ 'X-Forwarded-For': `6.6.6.6, ${ip}` });
+  /** [n] refused requests with no token, which cost web-terminal nothing. */
+  const fail = async (n, ip) => {
+    for (let i = 0; i < n; i++) expect((await send(port, { headers: from(ip(i)), body: rpc('ping') })).status).toBe(401);
+  };
+  const status = async (ip, token) => (await send(port, { token, headers: from(ip), body: rpc('ping') })).status;
+
   test('repeated failures from one address are 429; an accepted token is never blocked by them; the window passes', async () => {
-    const from = (ip) => ({ 'X-Forwarded-For': `6.6.6.6, ${ip}` });
-    expect((await send(port, { token: GOOD, headers: from('10.0.0.1'), body: rpc('ping') })).status).toBe(200);
-    for (let i = 0; i < FAIL_MAX; i++) expect((await send(port, { token: newToken(), headers: from('10.0.0.1'), body: rpc('ping') })).status).toBe(401);
+    expect(await status('10.0.0.1', GOOD)).toBe(200);
+    for (let i = 0; i < FAIL_MAX; i++) expect(await status('10.0.0.1', newToken())).toBe(401);
     const asked = stub.reqs.length;
-    expect((await send(port, { token: newToken(), headers: from('10.0.0.1'), body: rpc('ping') })).status).toBe(429);
-    expect((await send(port, { headers: from('10.0.0.1'), body: rpc('ping') })).status).toBe(429);
-    expect(stub.reqs.length).toBe(asked);   // a blocked address costs web-terminal nothing
-    expect((await send(port, { token: GOOD, headers: from('10.0.0.1'), body: rpc('ping') })).status).toBe(200);
-    expect((await send(port, { token: newToken(), headers: from('10.0.0.2'), body: rpc('ping') })).status).toBe(401);
+    const r = await send(port, { headers: from('10.0.0.1'), body: rpc('ping') });
+    expect([r.status, r.headers.connection]).toEqual([429, 'close']);
+    expect(await status('10.0.0.1', 'x')).toBe(429);
+    expect(stub.reqs.length).toBe(asked);   // a blocked address costs web-terminal nothing for these
+    expect(await status('10.0.0.1', GOOD)).toBe(200);
+    expect(await status('10.0.0.2', newToken())).toBe(401);
     clock.offset = 61000;
-    expect((await send(port, { token: newToken(), headers: from('10.0.0.1'), body: rpc('ping') })).status).toBe(401);
+    expect(await status('10.0.0.1', 'x')).toBe(401);
+  });
+
+  // claude.ai sends every user from the same few addresses, and a gateway just started (or a new
+  // token) has accepted nothing yet: junk from such an address must not lock the owner out.
+  test('a token not accepted yet is still checked from a blocked address, within one small budget', async () => {
+    await fail(FAIL_MAX, () => '10.0.0.9');
+    expect(await status('10.0.0.9')).toBe(429);
+    expect(await status('10.0.0.9', GOOD)).toBe(200);
+    for (let i = 1; i < PROBE_MAX; i++) expect(await status('10.0.0.9', newToken())).toBe(401);
+    const asked = stub.reqs.length;
+    expect(await status('10.0.0.9', newToken())).toBe(429);
+    expect(stub.reqs.length).toBe(asked);
+    expect(await status('10.0.0.9', GOOD)).toBe(200);   // accepted by now: outside the budget
+  });
+
+  test('many addresses share one budget, past which a new address is held to it too', async () => {
+    await fail(FAIL_GLOBAL_MAX, (i) => `10.1.${i % 250}.${Math.floor(i / 250)}`);
+    expect(await status('10.2.0.1')).toBe(429);
+    expect(await status('10.2.0.1', GOOD)).toBe(200);
+    clock.offset = 61000;
+    expect(await status('10.2.0.1')).toBe(401);
+  });
+
+  test('a block is not lifted by a crowd of other keys, only by its window', () => {
+    let t = 0;
+    const c = createCounter(2, 60000, () => t);
+    c.add('a'); c.add('a');
+    for (let i = 0; i < 5000; i++) c.add(`k${i}`);
+    expect(c.full('a')).toBe(true);
+    t = 61000;
+    expect(c.full('a')).toBe(false);
+    c.add('b'); c.add('b');
+    expect(c.full('b')).toBe(true);   // what expired made room
   });
 
   test('web-terminal failing is 503, not a refusal of the token', async () => {
@@ -208,13 +252,26 @@ test.describe('#686 the gateway (stub web-terminal)', () => {
     await new Promise((r) => slow.close(r));
   });
 
-  test('a caller that hangs up while its token is being checked never has its call run', async () => {
+  test('a caller that hangs up while its token is being checked never has its call run, and its request ends', async () => {
+    let handled = 0;
+    const g = createGateway({ upstream: stub.url, log: (l) => lines.push(l), pollMs: 40, onHandled: () => { handled += 1; } });
+    const p = await listen(g);
     stub.state.selfDelayMs = 300;
-    const req = waitRequest(port);
+    const req = waitRequest(p);
     await expect.poll(() => stub.reqs.length, { intervals: [10] }).toBe(1);
     req.destroy();
-    await sleep(800);
-    expect(stub.reqs.map((q) => q.url)).toEqual(['/api/scoped-token/self']);
+    await expect.poll(() => handled).toBe(1);
+    // and one that leaves with its body half sent
+    const half = http.request({ host: '127.0.0.1', port: p, path: MCP_PATH, method: 'POST', headers: { Authorization: `Bearer ${GOOD}`, 'Content-Type': 'application/json', 'Content-Length': '1000' } });
+    half.on('error', () => {});
+    half.write('{"jsonrpc"');
+    await expect.poll(() => stub.reqs.length, { intervals: [10] }).toBe(2);
+    await sleep(500);
+    half.destroy();
+    await expect.poll(() => handled).toBe(2);
+    expect(stub.reqs.map((q) => q.url)).toEqual(['/api/scoped-token/self', '/api/scoped-token/self']);
+    g.closeAllConnections();
+    await new Promise((r) => g.close(r));
   });
 });
 

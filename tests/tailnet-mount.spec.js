@@ -26,8 +26,8 @@ test.describe('#686 scripts/tailnet-mount.ps1', () => {
   test.afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
   /** Run the script against a stub tailscale. -> { code, out, changed: serve commands that change something } */
-  function run({ serve = {}, config, configText, args = [], state = 'Running' }) {
-    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ state, serve }));
+  function run({ serve = {}, config, configText, args = [], state = 'Running', failChange = false }) {
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ state, serve, failChange }));
     fs.writeFileSync(path.join(dir, 'stub.js'), [
       "const fs = require('fs'); const path = require('path');",
       "const s = JSON.parse(fs.readFileSync(path.join(__dirname, 'state.json'), 'utf8'));",
@@ -35,6 +35,7 @@ test.describe('#686 scripts/tailnet-mount.ps1', () => {
       "fs.appendFileSync(path.join(__dirname, 'calls.log'), a + '\\n');",
       "if (a === 'status --json') console.log(JSON.stringify({ BackendState: s.state }));",
       "else if (a === 'serve status --json') console.log(JSON.stringify(s.serve));",
+      "else if (s.failChange) { console.log('listener already exists'); process.exit(1); }",
       "else console.log('ok');",
     ].join('\n'));
     const stub = path.join(dir, 'tailscale.cmd');
@@ -101,6 +102,29 @@ test.describe('#686 scripts/tailnet-mount.ps1', () => {
   test('-Off removes only mounts that point at web-terminal', () => {
     const r = run({ config: {}, args: ['-Off'], serve: serveOf({ 443: GATEWAY, 8443: WEB }, [443]) });
     expect(r.changed).toEqual(['serve --https=8443 off']);
+  });
+
+  test('a change tailscale refuses is exit 1, mounting or removing', () => {
+    const add = run({ config: {}, failChange: true });
+    expect([add.code, add.changed]).toEqual([1, ['serve --bg --https=443 7681']]);
+    expect(add.out).toContain('listener already exists');
+    const off = run({ config: {}, args: ['-Off'], failChange: true, serve: serveOf({ 8443: WEB }) });
+    expect(off.code).toBe(1);
+    expect(off.out).not.toContain('removed');
+  });
+
+  test('an exposure through a TCP forward or a [::1] proxy is said too', () => {
+    const tcp = run({ config: { publicUrl: 'https://box.example:8443' }, serve: {
+      TCP: { 10000: { TCPForward: '127.0.0.1:7681' }, 8443: { HTTPS: true } },
+      Web: { 'box.example:8443': WEB }, AllowFunnel: { 'box.example:10000': true } } });
+    expect(tcp.out).toMatch(/DANGER.*--tcp=10000 off/);
+    const v6 = run({ config: { publicUrl: 'https://box.example:8443' }, serve: serveOf({ 443: { Handlers: { '/': { Proxy: 'http://[::1]:7681' } } } }, [443]) });
+    expect(v6.out).toContain('DANGER');
+    // a forward Funnel does not open, or one to another port, is not an exposure
+    const quiet = run({ config: { publicUrl: 'https://box.example:8443' }, serve: {
+      TCP: { 10000: { TCPForward: '127.0.0.1:7681' }, 443: { TCPForward: '127.0.0.1:22' }, 8443: { HTTPS: true } },
+      Web: { 'box.example:8443': WEB }, AllowFunnel: { 'box.example:443': true } } });
+    expect(quiet.out).not.toContain('DANGER');
   });
 
   test('no other script mounts or unmounts on the tailnet', () => {

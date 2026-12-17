@@ -213,6 +213,16 @@ function openWs(url) {
   });
 }
 
+// Today's rules are narrow enough to refuse these by themselves, so the path checks are proven
+// against a rule with a wide segment: the one a later grant might add.
+test('#686 lib/wt-grants: a rule with a wide segment still cannot be walked out of', () => {
+  const allowed = grants.makeIsAllowed({ read: [{ method: 'GET', path: /^\/api\/wide\/.+$/, query: /^$/, peer: false }] });
+  expect(allowed(['read'], 'GET', '/api/wide/a%20b')).toBe(true);
+  for (const p of ['/api/wide/..', '/api/wide/%2e%2e', '/api/wide/a%2F..%2Fexec', '/api/wide//x', '/api/wide/a%5Cb', '/api/wide/%ZZ']) {
+    expect(allowed(['read'], 'GET', p), p).toBe(false);
+  }
+});
+
 test.describe('#686 the server door, on the real test server', () => {
   test.describe.configure({ mode: 'serial' });
   const STORE_FILE = process.env.WT_SCOPED_TOKENS_FILE || '';

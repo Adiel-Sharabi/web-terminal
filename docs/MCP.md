@@ -103,11 +103,13 @@ node scripts/wt-scoped-token.js revoke --label claude-ai
 | any method but POST (no SSE stream, no session id) | 405 |
 | a browser `Origin` not on the list | 403 |
 | no, malformed, unknown, expired or revoked token | 401, before the body is read |
-| 20 refusals in a minute from one address | 429 (a token already accepted still passes) |
+| 20 refusals in a minute from one address, or 200 from all | 429. A token already accepted still passes; a well-shaped one not accepted yet is still checked, 30 a minute for the whole gateway |
 | a body over 64 KB | 413 |
 | a tool the token's grants do not cover | a JSON-RPC error, as an unknown tool |
 
 A `wt_wait` is held to 180 s (a client cuts a call at about 240 s). Answers are plain JSON.
+Hanging up cancels a call; `notifications/cancelled` does nothing over HTTP (each POST is
+served on its own).
 Each tool call writes one line - time, token label, tool, outcome, duration - and never
 content.
 

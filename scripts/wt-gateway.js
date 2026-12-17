@@ -28,8 +28,13 @@ const MCP_PATH = '/wt/mcp';
 const WAIT_CAP_SEC = 180;
 const BODY_MAX = 64 * 1024;
 const SELF_TIMEOUT_MS = 10000;
-const FAIL_MAX = 20;
+// The failure limit protects web-terminal from load; a 256-bit token cannot be guessed. So it
+// never closes the door on a well-shaped token outright: see PROBE_MAX.
+const FAIL_MAX = 20;            // refusals per source address
+const FAIL_GLOBAL_MAX = 200;    // and from all of them together: addresses are cheap
+const PROBE_MAX = 30;           // past either, how many tokens not accepted yet are still checked
 const FAIL_WINDOW_MS = 60000;
+const KEYS_MAX = 1000;
 const REFUSAL_LINES_MAX = 100;
 const DEFAULT_ORIGINS = Object.freeze(['https://claude.ai', 'https://claude.com']);
 const DEFAULT_UPSTREAM = 'http://127.0.0.1:7681';
@@ -43,7 +48,14 @@ function createCounter(max, windowMs, now) {
     full: (k) => { const e = live(k); return Boolean(e && e.n >= max); },
     add(k) {
       let e = live(k);
-      if (!e) { if (seen.size > 1000) seen.clear(); e = { n: 0, until: now() + windowMs }; seen.set(k, e); }
+      if (!e) {
+        // Only what expired is dropped: clearing would lift every block. A key there is no
+        // room for goes uncounted here; the global budget still counts it.
+        if (seen.size >= KEYS_MAX) for (const [key, old] of seen) if (now() >= old.until) seen.delete(key);
+        if (seen.size >= KEYS_MAX) return;
+        e = { n: 0, until: now() + windowMs };
+        seen.set(k, e);
+      }
       e.n += 1;
     },
   };
@@ -71,6 +83,9 @@ const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, me
 function readBody(req, max) {
   return new Promise((resolve, reject) => {
     if (Number(req.headers['content-length']) > max) return resolve(null);
+    // A request already torn down emits nothing more: without these the promise never settles.
+    if (req.destroyed) return reject(new Error('aborted'));
+    req.on('close', () => reject(new Error('aborted')));   // after 'end' this changes nothing
     const chunks = [];
     let size = 0;
     req.on('data', (c) => { size += c.length; if (size > max) { req.pause(); resolve(null); } else chunks.push(c); });
@@ -80,7 +95,7 @@ function readBody(req, max) {
   });
 }
 
-function createGateway({ upstream = DEFAULT_UPSTREAM, origins = DEFAULT_ORIGINS, log = () => {}, pollMs, waitCapSec = WAIT_CAP_SEC, now = Date.now } = {}) {
+function createGateway({ upstream = DEFAULT_UPSTREAM, origins = DEFAULT_ORIGINS, log = () => {}, pollMs, waitCapSec = WAIT_CAP_SEC, now = Date.now, onHandled = () => {} } = {}) {
   const base = new URL(upstream);
   if (base.protocol !== 'http:' || !LOOPBACK.has(base.hostname) || base.pathname !== '/' || base.search || base.username || base.password) {
     throw new Error('upstream must be http://127.0.0.1:<port>: the caller\'s token goes nowhere else');
@@ -88,6 +103,8 @@ function createGateway({ upstream = DEFAULT_UPSTREAM, origins = DEFAULT_ORIGINS,
   const url = base.origin;
   const allowedOrigins = new Set(origins);
   const failures = createCounter(FAIL_MAX, FAIL_WINDOW_MS, now);
+  const allFailures = createCounter(FAIL_GLOBAL_MAX, FAIL_WINDOW_MS, now);
+  const probes = createCounter(PROBE_MAX, FAIL_WINDOW_MS, now);
   const refusalLines = createCounter(REFUSAL_LINES_MAX, FAIL_WINDOW_MS, now);
   /** Hashes of tokens the server has accepted: another caller's failures never block them. */
   const known = new Set();
@@ -109,14 +126,21 @@ function createGateway({ upstream = DEFAULT_UPSTREAM, origins = DEFAULT_ORIGINS,
   async function handle(req, res) {
     if (String(req.url || '').split('?')[0] !== MCP_PATH) return end(res, 404);
     const { origin } = req.headers;
-    if (origin !== undefined && !allowedOrigins.has(origin)) { refusal('origin'); return end(res, 403); }
+    // A refusal leaves the body unread, so the connection goes with it.
+    const close = { Connection: 'close' };
+    if (origin !== undefined && !allowedOrigins.has(origin)) { refusal('origin'); return end(res, 403, close); }
     if (req.method !== 'POST') return end(res, 405, { Allow: 'POST' });
 
     const source = sourceOf(req);
     const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization || '');
     const token = bearer && TOKEN_SHAPE.test(bearer[1]) ? bearer[1] : null;
     const hash = token ? crypto.createHash('sha256').update(token).digest('hex') : null;
-    if (failures.full(source) && !known.has(hash)) return end(res, 429, { 'Retry-After': '60' });
+    if ((failures.full(source) || allFailures.full('*')) && !known.has(hash)) {
+      // It may be the owner's first call from an address others have used up (claude.ai sends
+      // every user from the same few), so a well-shaped token is still checked, a few a minute.
+      if (!token || probes.full('*')) return end(res, 429, { 'Retry-After': '60', ...close });
+      probes.add('*');
+    }
     let who = null;
     if (token) {
       try { who = await whoIs(token); } catch { return end(res, 503, { 'Retry-After': '10' }); }
@@ -124,10 +148,12 @@ function createGateway({ upstream = DEFAULT_UPSTREAM, origins = DEFAULT_ORIGINS,
     if (!who) {
       known.delete(hash);
       failures.add(source);
+      allFailures.add('*');
       refusal('token');
-      return end(res, 401, { 'WWW-Authenticate': 'Bearer' });
+      return end(res, 401, { 'WWW-Authenticate': 'Bearer', ...close });
     }
     known.add(hash);
+    if (res.destroyed) return undefined;   // the caller left while the token was being checked
 
     if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return end(res, 415);
     const body = await readBody(req, BODY_MAX);
@@ -140,6 +166,8 @@ function createGateway({ upstream = DEFAULT_UPSTREAM, origins = DEFAULT_ORIGINS,
       return json(res, 400, rpcError(m.id === undefined ? null : m.id, -32600, 'unsupported MCP-Protocol-Version'));
     }
 
+    // One server per POST: a `notifications/cancelled` names a call this one never saw, so over
+    // HTTP it does nothing. Hanging up is what cancels a call (below).
     const mcp = createMcp({
       get: createGet(() => ({ url, token })), tools: T.toolsFor(who.grants, waitCapSec), waitMaxSec: waitCapSec, pollMs,
     });
@@ -151,13 +179,14 @@ function createGateway({ upstream = DEFAULT_UPSTREAM, origins = DEFAULT_ORIGINS,
     if (m.method === 'tools/call') {
       const name = m.params && m.params.name;
       const tool = Object.prototype.hasOwnProperty.call(T.TOOL_GRANTS, name) ? name : 'unknown';
-      const outcome = !reply ? 'cancelled' : reply.error ? 'refused' : reply.result.isError ? 'error' : 'ok';
+      const asked = m.id !== undefined && m.id !== null;   // without an id nothing is run
+      const outcome = !asked ? 'ignored' : !reply ? 'cancelled' : reply.error ? 'refused' : reply.result.isError ? 'error' : 'ok';
       audit(who.label, tool, outcome, `${now() - t0}ms`);
     }
     return reply ? json(res, 200, reply) : end(res, 202);
   }
 
-  const server = http.createServer((req, res) => { handle(req, res).catch(() => end(res, 500)); });
+  const server = http.createServer((req, res) => { handle(req, res).catch(() => end(res, 500)).finally(onHandled); });
   server.requestTimeout = 30000;   // to receive a request; a wait's answer is not limited by it
   server.maxConnections = 100;
   return server;
@@ -176,4 +205,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { createGateway, MCP_PATH, WAIT_CAP_SEC, BODY_MAX, FAIL_MAX };
+module.exports = { createGateway, createCounter, MCP_PATH, WAIT_CAP_SEC, BODY_MAX, FAIL_MAX, FAIL_GLOBAL_MAX, PROBE_MAX };

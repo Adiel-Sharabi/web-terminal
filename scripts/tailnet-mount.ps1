@@ -6,8 +6,8 @@
   - never on a port Funnel opens to the internet, and says so loudly if it is already on one
   - -Off removes only mounts that point at web-terminal
 
-  Output: one line per finding. Exit 0 = the mount is as wanted, 1 = nothing was changed
-  because something needs a person. ASCII only (PowerShell 5.1 reads this file as ANSI).
+  Output: one line per finding. Exit 0 = the mount is as wanted, 1 = it is not, because
+  something needs a person or tailscale refused the change. ASCII only (PowerShell 5.1 reads this file as ANSI).
 #>
 param(
     [string]$ConfigFile = (Join-Path (Split-Path -Parent $PSScriptRoot) 'config.json'),
@@ -29,7 +29,8 @@ if (Test-Path $ConfigFile) {
     if ($null -eq $config) { Say 'config.json could not be read - not touching any mount'; exit 1 }
 }
 if ($Port -le 0) { $Port = 7681; if ($config -and $config.port) { $Port = [int]$config.port } }
-$ours = '^http://(127\.0\.0\.1|localhost):' + $Port + '(/|$)'
+$local = '(127\.0\.0\.1|localhost|\[::1\])'
+$ours = '^http://' + $local + ':' + $Port + '(/|$)'
 
 # At boot tailscaled may not have reached Running yet. Wait, bounded.
 $until = (Get-Date).AddSeconds($WaitSec)
@@ -63,14 +64,26 @@ if ($serve.AllowFunnel) {
 foreach ($m in @($mounts | Where-Object { $funnel -contains $_.Port -and $_.Proxy -match $ours })) {
     Say ('DANGER: web-terminal is open to the INTERNET on :' + $m.Port + ' (Funnel). Turn it off: tailscale serve --https=' + $m.Port + ' off')
 }
+# A TCP forward publishes the port with no Web entry at all.
+if ($serve.TCP) {
+    foreach ($t in $serve.TCP.PSObject.Properties) {
+        if ($funnel -contains [int]$t.Name -and [string]$t.Value.TCPForward -match ('^' + $local + ':' + $Port + '$')) {
+            Say ('DANGER: web-terminal is open to the INTERNET on :' + $t.Name + ' (Funnel). Turn it off: tailscale serve --tcp=' + $t.Name + ' off')
+        }
+    }
+}
 
 if ($Off) {
+    $failed = $false
     foreach ($p in @($mounts | Where-Object { $_.Path -eq '/' -and $_.Proxy -match $ours } | ForEach-Object { $_.Port } | Sort-Object -Unique)) {
         $kind = '--https='
         if ($serve.TCP -and $serve.TCP."$p" -and $serve.TCP."$p".HTTP) { $kind = '--http=' }
-        & $Tailscale serve ($kind + $p) off 2>&1 | Out-Null
-        Say ('removed the mount on :' + $p)
+        $out = & $Tailscale serve ($kind + $p) off 2>&1
+        if ($LASTEXITCODE -eq 0) { Say ('removed the mount on :' + $p); continue }
+        $failed = $true
+        Say ('could not remove the mount on :' + $p + ': ' + (($out | Out-String) -replace '\s+', ' ').Trim())
     }
+    if ($failed) { exit 1 }
     exit 0
 }
 
@@ -95,5 +108,7 @@ if ($taken) {
 
 Say (':' + $https + ' not mounted - restoring')
 $out = & $Tailscale serve --bg ('--https=' + $https) $Port 2>&1
+$code = $LASTEXITCODE
 Say ('tailscale said: ' + (($out | Out-String) -replace '\s+', ' ').Trim())
+if ($code -ne 0) { exit 1 }
 exit 0
