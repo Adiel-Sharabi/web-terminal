@@ -370,10 +370,8 @@ void main() {
           return _json(nowFixture(), 200);
         })),
       );
-      final first = f.refresh();
-      await f.refresh();
-      await f.refresh();
-      await first;
+      // #702: a call made while an ask is out waits for the ask it queued, so the calls are made together.
+      await Future.wait([f.refresh(), f.refresh(), f.refresh()]);
       expect(calls, 2, reason: 'the asks made meanwhile fold into ONE more');
       f.dispose();
     });

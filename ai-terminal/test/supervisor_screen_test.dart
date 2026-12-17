@@ -18,6 +18,7 @@ import 'package:ai_terminal/util/listed_sessions.dart';
 import 'package:ai_terminal/util/supervisor_authority.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ai_terminal/util/open_inbox.dart' show questionsPageShown;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -82,6 +83,9 @@ http.Response _json(Object body, [int status = 200]) => http.Response.bytes(utf8
     headers: {'content-type': 'application/json; charset=utf-8'});
 
 void main() {
+  setUp(() => questionsPageShown = true); // #702: the page is hidden by default
+  tearDown(() => questionsPageShown = false);
+
   late List<String> asked;
   late Map<String, Object> answers;
   late List<Map<String, dynamic>> posted;

@@ -13,6 +13,8 @@
 //   when the pane already shows it ([SessionSelection.asked], not the pane's value).
 //   Until the sessions home is first built there is no split: such a tap then opens a
 //   route over Mission Control.
+// * A notification tap (#702) asks for Mission Control ([McFocus]): it is brought forward,
+//   also at launch when the tap cold-started the app, whichever home the person chose.
 // * A hidden home keeps its state but not its live parts: the sessions home's detail pane
 //   is empty while hidden (no session socket, keyboard hook or 5 s board poll behind
 //   Mission Control; the selection itself is kept and shown again), and Mission Control
@@ -27,13 +29,19 @@ import '../api/agent_catalog.dart';
 import '../api/models.dart' show ServerConfig;
 import '../services/app_config.dart';
 import '../services/launch_settings.dart';
+import '../services/mc_focus.dart';
 import '../services/session_selection.dart';
 import '../theme/app_theme.dart';
 import 'adaptive_home.dart';
 import 'mission_control/mc_home.dart';
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, this.launchHome, this.sessionsHomeBuilder, this.missionControlBuilder, this.agentServers});
+  const HomeShell(
+      {super.key, this.launchHome, this.sessionsHomeBuilder, this.missionControlBuilder, this.agentServers, this.focus});
+
+  /// Where a notification tap asks for Mission Control (#702); defaults to [McFocus.instance].
+  @visibleForTesting
+  final McFocus? focus;
 
   /// Test seam: the home to open on. Defaults to [LaunchSettings.restoreHome].
   @visibleForTesting
@@ -72,13 +80,17 @@ class HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _selection.asked.addListener(_onAsked);
+    _focus.addListener(_onFocus);
     (widget.launchHome ?? LaunchSettings.instance.restoreHome)().then((home) {
       if (!mounted) return;
       setState(() => _launch = home);
-      show(home);
+      // #702 - a tap that cold-started the app (or came while the setting was read) opens on
+      // Mission Control; the sessions home is built later, so its launch inbox runs only if the Questions page is shown.
+      final open = _focus.pending != null ? AppHome.missionControl : home;
+      show(open);
       // #513 - the sessions list loads the agent catalogue when it is built; opening on
       // Mission Control builds no list, and its session screens need the catalogue too.
-      if (home == AppHome.missionControl) {
+      if (open == AppHome.missionControl) {
         unawaited(AgentCatalog.instance.loadFrom(widget.agentServers?.call() ?? AppConfig.servers));
       }
     });
@@ -87,6 +99,7 @@ class HomeShellState extends State<HomeShell> {
   @override
   void dispose() {
     _selection.asked.removeListener(_onAsked);
+    _focus.removeListener(_onFocus);
     _mcActive.dispose();
     super.dispose();
   }
@@ -103,6 +116,14 @@ class HomeShellState extends State<HomeShell> {
 
   void _onAsked() {
     if (_shown == AppHome.missionControl) show(AppHome.sessions);
+  }
+
+  McFocus get _focus => widget.focus ?? McFocus.instance;
+
+  /// #702 - a tap asked for Mission Control. Before the launch choice is read, the launch
+  /// above opens on it.
+  void _onFocus() {
+    if (_shown != null) show(AppHome.missionControl);
   }
 
   @override

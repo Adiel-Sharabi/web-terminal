@@ -298,10 +298,12 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
             Navigator.of(ctx).pop();
             _openSession(s);
           },
-          onOpenInbox: () {
-            Navigator.of(ctx).pop();
-            _openInbox();
-          },
+          onOpenInbox: !questionsPageShown
+              ? null
+              : () {
+                  Navigator.of(ctx).pop();
+                  _openInbox();
+                },
         ),
       ),
     );
@@ -688,6 +690,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                         // one place. #498: the count is the inbox's own "need
                         // you" list (needYouOf): the rows' blocking items not
                         // dismissed, and the supervisor's cards and escalations.
+                        // #702: hidden with the Questions page.
+                        if (questionsPageShown)
                         ListenableBuilder(listenable: SupervisorFeed.instance, builder: (context, _) {
                           final rows = all ?? const <Session>[];
                           final waiting = needYouCount(rows,

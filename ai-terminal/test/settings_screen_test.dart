@@ -7,6 +7,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ai_terminal/util/open_inbox.dart' show questionsPageShown;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:ai_terminal/api/api_client.dart';
@@ -33,6 +34,9 @@ Future<ServerStore> _store([List<ServerConfig> servers = const []]) async {
 Widget _wrap(Widget child) => MaterialApp(theme: AppTheme.dark, home: child);
 
 void main() {
+  setUp(() => questionsPageShown = true); // #702: the page is hidden by default
+  tearDown(() => questionsPageShown = false);
+
   testWidgets('shows an empty state with no servers configured', (
     tester,
   ) async {
