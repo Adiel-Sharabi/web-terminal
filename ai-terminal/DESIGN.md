@@ -444,6 +444,15 @@ every tag, the project tag included. It is a Deep Navy surface with an 8 dp radi
 task as the title, numbered steps, "Done unblocks: ..." in amber, then **Done**, **Open session** and **Not
 now** (the same Later action under another name).
 
+**Supervisor card (#729)** (a recommendation or an escalated case, from `GET /api/supervisor/state`, after the
+server's owed cards): a muted "supervisor" tag, the server's heading ("The supervisor proposes: ...", "The
+supervisor asks" or "Stuck: ..."), what Approve does or the question, "Why you are asked: ...", the work item and
+the raw text folded under Details, the session · machine line, then **Approve** (tonal), **Dismiss**, **Edit, then
+send**, **Open session**, **Later** and ⋮ Tell the supervisor; a case has a reply box instead and **Nothing
+needed**. Approve, Dismiss and Nothing needed fold into "Answering" (Take it back). The server cannot end a Later
+of these, so that row only opens what was done, and a card the server stops listing is Gone, never "not heard
+from".
+
 **States:**
 - **Disabled:** every button except Open session is off when the card is gone.
 - **Focus:** the M3 focus ring in teal.
@@ -453,7 +462,8 @@ now** (the same Later action under another name).
 
 ### Card lifecycle (normative, #718)
 
-Every card kind (question, permission, decision, wait, ask, action, to-do) follows ONE lifecycle. A single
+Every card kind (question, permission, decision, wait, ask, action, to-do, supervisor recommendation,
+supervisor case) follows ONE lifecycle. A single
 Dart model owns it. The screen only draws the state the model gives, and has no fold or return logic of its
 own.
 

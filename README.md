@@ -502,6 +502,11 @@ across hand-offs. The #351 reaper and the check-in leave it alone. Its row carri
   "Stuck: ..." with what to do. `POST /api/supervisor/cases/:id` also takes `write {text}`
   (through the gated deliver; closes the case), `later {hours}` and `tell {note}` (to the
   dispatcher; the case is its again), only on a case escalated to the owner (else 409).
+- **Answered in the companion (#729).** Mission Control's Now shows each pending card and each case
+  escalated to the owner beside the other cards (on the authority, when it serves the home): Approve
+  and Dismiss (both can be taken back for a few seconds), Edit, then send, Tell the supervisor, Later,
+  and for a case a reply typed into its session or "Nothing needed". A refusal shows the server's
+  `reason`.
 - Routes (authority only, behind auth): `POST /api/supervisor/act`, `GET /api/supervisor/cases[/:id]`,
   `POST /api/supervisor/cases/:id {action: resolve|ask-owner}`, `POST /api/supervisor/cards/:id`,
   `POST /api/supervisor/pause {paused}`, `POST /api/supervisor/autonomy {class, mode}`,
