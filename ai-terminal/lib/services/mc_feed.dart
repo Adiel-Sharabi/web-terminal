@@ -29,13 +29,11 @@ import 'package:flutter/foundation.dart';
 import '../api/api_client.dart';
 import '../api/mc_models.dart';
 import '../api/models.dart';
+import 'mc_card_life.dart';
 
 /// How long an authority that answered 404 to the efforts is left alone before it is asked again.
 const Duration kEffortsRetry = Duration(minutes: 5);
 
-/// How long a card put off with Later may still be listed before the Later is taken as not done and the
-/// card opens again ([McFeed.putOffFor]). The server drops it at once, so the next read already should.
-const Duration kPutOffGrace = Duration(seconds: 20);
 
 enum McStatus {
   /// No answer yet.
@@ -87,29 +85,15 @@ String? _place(String? url) {
   return '${u.scheme.toLowerCase()}://${u.host.toLowerCase()}:$port$path';
 }
 
-/// #550 - an answer that went out to a card's session, from wherever in the app it was typed: the
-/// card, the answer sheet, the ask dialog. [seq] tells one answer from the next; [shown] is what
-/// the card's "Answered" row says (the option's label or the person's words; null: keys were typed).
-class McSent {
-  const McSent(this.seq, this.shown);
-  final int seq;
-  final String? shown;
-}
+/// #711 - a to-do action (`done`, `reopen`, `back`) the person took from this app: the row follows it at the
+/// tap, before the server has answered, like a card folded by the lifecycle ([McCardLives]).
+class McTodoActed {
+  McTodoActed(this.action);
+  final String action;
 
-/// A card the person put off with Later from this app: it folds into its one-line row the moment the
-/// person picks the hours, before the server has heard.
-class McPutOff {
-  McPutOff(this.hours, this.at);
-  final int hours;
-
-  /// When the server took the Later (when it was asked, while [pending]).
-  DateTime at;
-
-  /// The Later is on its way: no read judges the card until the server has answered.
-  bool pending = true;
-
-  /// A read since the server took the Later no longer lists the card.
-  bool dropped = false;
+  /// Reads started when the server took the action ([McCardLives.readsStarted]); null while it is on its
+  /// way. Only a read started after it lets the row go (#718: a read, never a clock).
+  int? mark;
 }
 
 class McFeed extends ChangeNotifier {
@@ -120,10 +104,21 @@ class McFeed extends ChangeNotifier {
     this.isForeground,
     this.effortsRetry = kEffortsRetry,
     this.clock = DateTime.now,
-  });
+    McCardLives? lives,
+  }) : lives = lives ?? McCardLives(clock: clock) {
+    // A fold or a return is a change of what every Mission Control screen draws.
+    this.lives.addListener(_livesChanged);
+  }
 
-  /// The time, for the put-off cards' clocks ([putOffFor]); tests pass their own.
+  void _livesChanged() {
+    if (!_disposed) notifyListeners();
+  }
+
+  /// The time, for the card lifecycle's own clock ([McCardLives]); tests pass their own.
   final DateTime Function() clock;
+
+  /// #718 - THE card lifecycle: every card's fold and return, judged by this feed's Now reads.
+  final McCardLives lives;
 
   /// The configured servers, read at every ask.
   final List<ServerConfig> Function() servers;
@@ -188,14 +183,6 @@ class McFeed extends ChangeNotifier {
   /// When [now] was received.
   DateTime? get receivedAt => _at;
 
-  /// How many reads of [efforts] came in; a failed or timed-out one is not counted (it keeps the last
-  /// efforts). The cards drawn from the efforts judge "not taken" by it ([McSentWatch]).
-  int get effortsReads => _effortsReads;
-  int _effortsReads = 0;
-
-  /// How many reads of [now] came in, the same way: the cards drawn from [McNow.answerNow] judge by it.
-  int get nowReads => _nowReads;
-  int _nowReads = 0;
 
   /// #550 - changes whenever the person asks to see what is there NOW: pull-to-refresh, the Refresh
   /// button, the "N new" pill, coming back to Mission Control. Between two changes the Now screen
@@ -203,50 +190,62 @@ class McFeed extends ChangeNotifier {
   /// working on never moves because another one popped up.
   int get seenEpoch => _seenEpoch;
 
-  /// #550 - the answers that went out to cards the server still lists, by card id.
-  final Map<String, McSent> _sent = {};
-  int _sentSeq = 0;
-
-  /// The latest answer that went out for card [id] and that the server still lists; null: none.
-  McSent? sentFor(String id) => _sent[id];
-
   /// #661 - every card an answer went out to from this app, kept after the server dropped it.
   final Set<String> _answeredIds = {};
   bool wasAnswered(String id) => _answeredIds.contains(id);
 
-  /// #550 - an answer to [card] went out. Every card that lists it folds into its "Answered" row at
-  /// once (not only the one the answer was typed on), and Now is read again every couple of seconds
-  /// ([hurry]): the card leaves the server's list long before the next poll.
+  /// #550 - an answer to [card] went out from elsewhere in the app (the answer sheet, the ask dialog):
+  /// every card that lists it folds into its "Answered" row at once ([McCardLives.answeredElsewhere]), and
+  /// Now is read again every couple of seconds ([hurry]): the card leaves the server's list long before the
+  /// next poll. A card answered on the card itself folds through [McCardLives.pick] / [McCardLives.deliver]
+  /// and calls [answered].
   void answerWentOut(McCard card, {String? shown}) {
     if (_disposed) return;
-    _sent[card.id] = McSent(++_sentSeq, shown);
+    lives.answeredElsewhere(card, shown: shown);
+    answered(card);
+  }
+
+  /// An answer to [card] went out (its lifecycle already folded it): remembered ([wasAnswered]) and read
+  /// again soon ([hurry]).
+  void answered(McCard card) {
+    if (_disposed) return;
     _answeredIds.add(card.id);
     notifyListeners();
     hurry();
   }
 
-  /// Cards put off with Later from this app ([later]), by card id.
-  final Map<String, McPutOff> _putOff = {};
+  /// #711 - to-do actions taken from this app, by to-do id.
+  final Map<String, McTodoActed> _todoActed = {};
 
-  /// Whether card [id] was put off with Later from this app and has not come back: it is drawn as its
-  /// folded row, never as the whole card. It comes back (the whole card again) when the Later fails,
-  /// when a read lists it again after one had dropped it (its hours are over), or when reads still
-  /// list it [kPutOffGrace] after the Later (the server did not take it).
-  McPutOff? putOffFor(String id) => _putOff[id];
+  /// The `done` / `reopen` / `back` the person took on to-do [id] from this app that the list has not
+  /// caught up with yet; null once a read shows it, or once a read started after the server took it came in.
+  McTodoActed? todoActedFor(String id) => _todoActed[id];
 
-  /// What a read that listed [listed] says of the cards put off. A Later still on its way is not judged
-  /// (a read that raced it says nothing of it); an entry whose hours are long over is let go.
-  void _followPutOff(Set<String> listed) {
-    final now = clock();
-    _putOff.removeWhere((id, p) {
-      if (p.pending) return false;
-      if (now.difference(p.at) > Duration(hours: p.hours) + kPutOffGrace) return true;
-      if (!listed.contains(id)) {
-        p.dropped = true;
-        return false;
-      }
-      return p.dropped || now.difference(p.at) > kPutOffGrace;
+  /// What read [seq] that listed [todos] says of the actions taken: one it shows has done its work, and a
+  /// read started after the server took an action says where it stands whatever it shows. An action still on
+  /// its way is never judged.
+  void _followTodoActed(int seq, List<McTodo> todos) {
+    _todoActed.removeWhere((id, a) {
+      final mark = a.mark;
+      if (mark == null) return false;
+      final t = todos.where((x) => x.id == id).firstOrNull;
+      final shown = switch (a.action) {
+        'back' => t == null,
+        'done' => t != null && t.done,
+        _ => t != null && !t.done,
+      };
+      return shown || seq > mark;
     });
+  }
+
+  /// #718 - every card id read [now] and [home] list, with the `saidAt` it carries: what the lifecycle
+  /// judges the folded cards by ([McCardLives.observeRead]).
+  static Map<String, DateTime?> listedCards(McNow now, McHome? home) {
+    final out = <String, DateTime?>{};
+    for (final c in [...now.answerNow, ...now.actions, ...?home?.allCards]) {
+      if (!out.containsKey(c.id) || out[c.id] == null) out[c.id] = c.saidAt;
+    }
+    return out;
   }
 
   /// #550 - the person asks to see the latest list: the cards held back are shown. No network.
@@ -371,6 +370,8 @@ class McFeed extends ChangeNotifier {
     final whyNot = <String, String>{};
     McAuthority? named;
     var unsupported = 0;
+    // #718 - this read's number: it judges only the actions the server took before it started.
+    final seq = lives.readStarted();
 
     Future<bool> tryOne(ServerConfig sv) async {
       asked.add(sv.baseUrl);
@@ -383,17 +384,20 @@ class McFeed extends ChangeNotifier {
         _applyEfforts(sv, await efforts);
         final homeRead = await home;
         _applyHome(sv, homeRead);
-        _followPutOff({
-          for (final c in now.answerNow) c.id,
-          for (final c in now.actions) c.id,
-          ...?homeRead.$1?.cardIds,
-        });
+        _followTodoActed(seq, now.todo);
         _now = now;
-        _nowReads++;
         _at = DateTime.now();
-        // An answer for a card the server no longer lists has done its work.
-        _sent.removeWhere((id, _) => !now.answerNow.any((c) => c.id == id));
         _set(McStatus.ok, now, sv, null);
+        // Judged with the home THIS read brought (none from an authority without it). A home read that
+        // failed says nothing of the cards the last home (still drawn) lists: they are left unjudged,
+        // neither listed (no evidence the server lists them now) nor dropped. Now judges the rest.
+        final (homeNow, homeUnsupported, _) = homeRead;
+        final listed = listedCards(now, homeNow);
+        final last = _home;
+        final unknown = homeNow != null || homeUnsupported || last == null
+            ? const <String>{}
+            : {for (final c in last.allCards) if (!listed.containsKey(c.id)) c.id};
+        lives.observeRead(seq, listed, unknown: unknown);
         return true;
       } on McPeerException catch (e) {
         named ??= e.authority;
@@ -464,7 +468,6 @@ class McFeed extends ChangeNotifier {
     if (efforts != null) {
       _noEfforts.remove(sv.baseUrl);
       _efforts = efforts;
-      _effortsReads++;
       _effortsMessage = null;
     } else if (unsupported) {
       _efforts = null;
@@ -532,22 +535,33 @@ class McFeed extends ChangeNotifier {
     return client(sv);
   }
 
-  /// Moves [card] to My to-do. Returns what to tell the person.
+  /// Moves [card] to My to-do: it leaves Needs you at the tap ([McCardLives.todo]). Returns what to tell
+  /// the person.
   Future<String> addTodo(McCard card, {String? text}) async {
-    final r = await _authority().mcAddTodo(card.id, text: text);
+    final r = await lives.todo(card, () => _authority().mcAddTodo(card.id, text: text));
     unawaited(refresh());
     return 'On your to-do list${mcParkWords(r)}';
   }
 
-  /// #522: the person did action [card]: its session is told once. Returns what to tell the person.
+  /// #522: the person did action [card]: its session is told once. #718: the card folds into "Done" at the
+  /// tap; when it names PRs the server checks them first ([McTodoResult.notDone] opens the card again with
+  /// the reason). Returns what to tell the person.
   Future<String> actionDone(McCard card) async {
-    final r = await _authority().mcActionDone(card.id);
+    final r = await lives.done(card, () => _authority().mcActionDone(card.id));
     unawaited(refresh());
+    return actionDoneWords(r);
+  }
+
+  /// What Done's answer [r] tells the person.
+  static String actionDoneWords(McTodoResult r) {
+    final notDone = r.notDone;
+    if (notDone != null) return 'Not done: $notDone';
     final why = r.refused;
     if (why != null) return 'Not told yet: $why. Press Done again when it can be told';
     if (r.already) return 'Its session was already told';
-    if (r.uncertain) return 'Marked done; the message may have reached the session';
-    return 'Done - the session was told to carry on';
+    final unread = r.unchecked.isEmpty ? '' : '; could not check ${r.unchecked.join(', ')}';
+    if (r.uncertain) return 'Marked done; the message may have reached the session$unread';
+    return 'Done - the session was told to carry on$unread';
   }
 
   /// #547: [card]'s session is told the person answered its wait in another session. Returns what
@@ -561,32 +575,44 @@ class McFeed extends ChangeNotifier {
     return 'The session was told it was answered in "${card.answeredIn?.name ?? 'another session'}"';
   }
 
-  /// Hides [card] for [hours]. The card folds at once ([putOffFor]) and opens again if the server
+  /// Hides [card] for [hours]. The card folds at once ([McCardLives.later]) and opens again if the server
   /// refuses (the error is thrown on, for the caller to say).
   Future<String> later(McCard card, int hours) async {
     if (_disposed) return '';
-    final mine = McPutOff(hours, clock());
-    _putOff[card.id] = mine;
-    notifyListeners();
-    try {
-      await _authority().mcLater(card.id, hours);
-    } catch (_) {
-      if (identical(_putOff[card.id], mine)) _putOff.remove(card.id);
-      if (!_disposed) notifyListeners();
-      rethrow;
-    }
-    // The grace runs from when the server took it, not from the tap.
-    mine
-      ..pending = false
-      ..at = clock();
+    await lives.later(card, hours, () => _authority().mcLater(card.id, hours));
     unawaited(refresh());
     return hours == 1 ? 'Hidden for an hour' : 'Hidden for $hours hours';
   }
 
+  /// #712 - ends the Later of [card] now: its whole card is there again at once, and the server lists it
+  /// on the next read. Throws the server's reason when it did not take it (the row stays).
+  Future<String> bringBack(McCard card) async {
+    if (_disposed) return '';
+    await lives.bringBack(card, () => _authority().mcLaterCancel(card.id));
+    unawaited(refresh());
+    return 'Back in Answer now';
+  }
+
   /// `done`, `reopen`, `back` (to Answer now) or `park` (tell its session again after a
-  /// refusal). Returns what to tell the person, or null when there is nothing to say.
+  /// refusal). Returns what to tell the person, or null when there is nothing to say. A `done`,
+  /// `reopen` or `back` shows at the tap ([todoActedFor], #711) and is undone if the server refuses.
   Future<String?> todoAction(McTodo todo, String action) async {
-    final r = await _authority().mcTodoAction(todo.id, action);
+    McTodoActed? mine;
+    if (action != 'park') {
+      mine = McTodoActed(action);
+      _todoActed[todo.id] = mine;
+      if (!_disposed) notifyListeners();
+    }
+    final McTodoResult r;
+    try {
+      r = await _authority().mcTodoAction(todo.id, action);
+    } catch (_) {
+      if (mine != null && identical(_todoActed[todo.id], mine)) _todoActed.remove(todo.id);
+      if (!_disposed) notifyListeners();
+      rethrow;
+    }
+    // Judged by the reads that start after the server took it, not by the tap.
+    mine?.mark = lives.readsStarted;
     unawaited(refresh());
     return action == 'park' ? 'Asked again${mcParkWords(r)}' : null;
   }
@@ -692,6 +718,9 @@ class McFeed extends ChangeNotifier {
     _disposed = true;
     _timer?.cancel();
     _stopHurry();
+    lives
+      ..removeListener(_livesChanged)
+      ..dispose();
     super.dispose();
   }
 }

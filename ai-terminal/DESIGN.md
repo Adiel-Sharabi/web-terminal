@@ -152,7 +152,7 @@ components:
 > `PRODUCT.md` and is not repeated here.
 >
 > **"Today:" lines** record where the shipped code still differs from a rule here, naming the issue that
-> brings it in line: #705 (status vocabulary), #718 (card lifecycle), #706 (the reason line) and #662
+> brings it in line: #705 (status vocabulary), #706 (the reason line) and #662
 > (phone card face). Delete a "Today:" line when that issue lands.
 
 ## Overview
@@ -467,7 +467,7 @@ own.
 | **Answered** | A folded row with a check icon: "Answered: X". On a held screen it stays. Elsewhere it shows for 3 s (`kMcAnsweredShow`), fades over 0.5 s (`kMcAnsweredFade`) and leaves. | Gone, when the session took it. **Returned (not taken)**, only on a report (below). |
 | **Later** | A folded row: "Later: hidden for 2 hours". | Open, on Bring back. Gone, when the server drops it. **Returned (Later ended)**, when the time is up and the server still lists it. |
 | **To-do** | Leaves Needs you and becomes a row in My to-do. | Gone, on Done or Send back on the to-do, folded at once (#711). |
-| **Done-pending** (action) | A folded row: "Done - checking" when the server can check the outcome, else "Done: told the session". | Gone, when the check passes or the session takes it. **Returned (check failed)**, when the check fails. |
+| **Done-pending** (action) | A folded row: "Done - checking" when the server can check the outcome, else "Done: told the session". | Gone, when the check passes or the session takes it. **Returned (check failed)**, when the check fails. **Returned (not told for sure)**, when a read started after Done still lists the card. Open, plus the error snackbar, when Done is refused. |
 | **Changed** | The new words, with the old words struck through beside them and a new widget key, so typed text never lands on another question. | Open. |
 | **Gone** | 50% opacity at the same height, tagged "no longer asked". All buttons are off except Open session. | Removed at the next show-the-latest. |
 | **Not heard from** | As it was, tagged "not heard from \<machine\>". Never shown as gone. | Back to its state when the server answers. |
@@ -481,17 +481,26 @@ delivered answer cannot be taken back.
 
 **The Return Needs a Reason Rule.** A folded card comes back only because of a report, and comes back
 showing that report as its reason line:
-- **Not taken: "X" was sent, but the session still asks.**
-- **Later ended.**
-- **New question.**
-- **Still open: PR #703.**
+- **Not taken: "X" was sent, but the session still asks** (a read lists the card with a newer `saidAt`).
+- **Not taken: the session did not take "X"** (the worker's `submitUnconfirmed`, #179, for an answer sent in
+  the last 2 minutes, `kMcNotTakenWindow`, that no read has dropped yet).
+- **Asked again: the session asks this again** (a read dropped the card, a later one lists it again with a
+  newer `saidAt`).
+- **Later ended: it still waits on you** / **Still listed: the Later did not hold.**
+- **Back from your to-do.**
+- **Still open: PR #703** (Done's check) / **Not told for sure: Done may not have reached the session.**
 
-A clock may decide the *earliest* moment a report can be judged. A clock alone never returns a card.
-"Not taken" needs a read that proves the session did not take the answer: the delivery was refused, or the
-session reported a turn that ended still asking. That the server still lists the card N seconds later is
-not proof. If the server does not yet report "the turn ended still asking", #718 adds that report (server
-side) before it uses it. **Today:** a read after the 20 s grace (`kMcSentGrace`) that still lists the card returns it,
-which #718 names as the suspect.
+No clock ever returns a card. A read is judged only if it STARTED after the server took the action (the
+model counts reads started; an action records the count when the server answers), so a read that raced the
+action says nothing of it. "Not taken" needs proof the session did not take the answer: the worker's
+`submitUnconfirmed`, or a read listing the card with a newer `saidAt` (the session ended a turn still
+asking). That the server still lists the card some seconds later, with the same `saidAt`, is not proof: the
+card stays folded. Nor is a drop: a card keeps its id across re-reports, and a peer that misses one read
+leaves its cards out of it, so a card dropped and listed again with the same `saidAt` stays folded (an
+answered card) or says only "Not told for sure" (a Done). A read whose home could not be read says
+nothing of the cards the last home lists (that home, still on screen, is no evidence of what the server
+lists now); Now judges the rest. The baseline `saidAt`
+is the newest the app has seen for the card, never older than the card the tap held.
 
 **The Done Must Be True Rule.** Done is offered only where it can be true. When the outcome can be checked
 (a PR merged, an issue closed, CI green), the server checks it and the card waits in Done-pending. When it
@@ -501,12 +510,15 @@ cannot be checked, Done tells the session, and the session is the judge.
 server's report, and the app never keeps a card alive past its session.
 
 **The Logged Fold Rule.** Every fold and every return is written to the app's UI event log
-(`ui_events.dart`) with its card id, its from and to states, and its reason. A return that cannot name a
-reason is a defect.
+(`ui_events.dart`, the server's `card` UI event) with the card's session id and kind, its from and to states,
+and a reason slug. Never the card id: it holds a session's name. A return that cannot name a reason is a
+defect.
 
-**Today:** there is no single lifecycle model: the fold logic sits in `McAnswerCard`, `McActionCard`,
-`McFeed` and `McHold`. Done-pending and Bring back do not exist, folds and returns are not logged, and #711,
-#712 and #713 are open. #718 brings the code in line with this section.
+**The model.** `lib/services/mc_card_life.dart` owns it: `McLife` (the states), the pure table `mcCardStep`
+(tested row by row in `test/mc_card_life_test.dart`, and replayed over /api/mc/now sequences in
+`test/mc_card_replay_test.dart`), and `McCardLives`, held by `McFeed` (whose Now reads are the reports) and
+reached by every card through `McQuestionScope`. It keeps the state by card id, so a card rebuilt, scrolled
+away or drawn under another parent keeps it. #713 (cards follow their session) is still open.
 
 ### Buttons
 - **Primary (Filled):** a Signal Teal fill with Ink Navy Label Large text. Used for one per surface at most:

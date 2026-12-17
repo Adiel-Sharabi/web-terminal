@@ -199,8 +199,14 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   // #510 - a question card's final pick goes out through the existing answer paths (the
   // writers the board and the inbox use); the follow-ups and suggestions never come here.
-  late final NeedsYouActions _needs =
-      NeedsYouActions(repository: _repo, client: _client, input: runWithSessionInput, say: _say);
+  late final NeedsYouActions _needs = NeedsYouActions(
+      repository: _repo,
+      client: _client,
+      input: runWithSessionInput,
+      say: _say,
+      // #718 - a reply the worker reports not taken returns its card, saying so. By session id alone:
+      // a card names its server by the server's own name, which this app's configured name need not be.
+      onNotTaken: (s) => _feed.lives.notTakenBy(null, s.id));
   late final McPickSender _picks =
       widget.picks ?? McPickSender(actions: _needs, sessions: () => _repo.current, currentAsk: _currentAsk);
   bool _needsMade = false;
@@ -249,6 +255,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       if (card.sessionId != null) _openSession(card.sessionId!);
     },
     askAbout: (card) => McQuestionScope.openPanel(context, card: card, analyst: _analyst, onSend: _sendPick, askFirst: true),
+    bringBack: (card) => _feed.bringBack(card),
   );
 
   // #571 - a card tapped opens its full context: the session's own last reply, the items it names
@@ -646,6 +653,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         onAnswer: _answer,
         answerPort: _answerPort,
         contextPort: _contextPort,
+        lives: _feed.lives,
         child: McCardFocus(notifier: _cardFocus, child: _layout()));
   }
 

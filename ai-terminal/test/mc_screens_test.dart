@@ -3,6 +3,7 @@
 // with areas and a stage bar) and its buttons post the contract calls; the home has a
 // side nav on desktop and a bottom bar on a phone; the shell runs both homes, opens the
 // one the setting names, and keeps each one's state across a switch.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -59,11 +60,15 @@ class _Server {
   /// The Done answer's `done` (#522).
   Map<String, dynamic> done = const {'delivered': true};
 
+  /// While set, an action is answered only once it completes: the screen is seen before the server answered.
+  Completer<void>? postGate;
+
   McFeed feed() => McFeed(
         servers: () => const [_a],
         client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
           if (req.method == 'POST') {
             posts.add(req);
+            await postGate?.future;
             if (req.url.path == '/api/mc/todo') {
               return http.Response(jsonEncode({'todo': {'id': 't9'}, 'parked': {'delivered': true}}), 200);
             }
@@ -195,7 +200,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('My to-do: open ones listed, done ones folded; Done and Back post the action', (tester) async {
+    testWidgets('My to-do: open ones listed, done ones folded; Done and Reopen post the action (#711: at the tap)', (tester) async {
       await pump(tester);
       expect(find.text('My to-do (1)'), findsOneWidget);
       expect(find.text('Try it on the tablet'), findsOneWidget);
@@ -203,17 +208,21 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mc-todo-done-toggle')));
       await tester.pump();
       expect(find.text('Flash the board'), findsOneWidget);
+      // #718: seen before the server answers - a read after its answer shows where the to-do stands.
+      server.postGate = Completer();
       await tester.tap(find.byKey(const ValueKey('mc-todo-done-t-1')));
       await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('mc-todo-back-t-1')));
-      await tester.pump();
+      // #711: it moved under Done at the tap: no second Done, a Reopen in its place.
+      expect(find.byKey(const ValueKey('mc-todo-done-t-1')), findsNothing);
+      expect(find.byKey(const ValueKey('mc-todo-reopen-t-1')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mc-todo-reopen-t-2')));
       await tester.pump();
       expect(server.posts.map((r) => '${r.url.path} ${r.body}'), [
         '/api/mc/todo/t-1 {"action":"done"}',
-        '/api/mc/todo/t-1 {"action":"back"}',
         '/api/mc/todo/t-2 {"action":"reopen"}',
       ]);
+      server.postGate!.complete();
+      await tester.pump();
       await tester.pumpWidget(const SizedBox());
     });
 

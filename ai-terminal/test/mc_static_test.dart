@@ -19,6 +19,7 @@ import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/now_view.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
 import 'package:ai_terminal/services/mc_analyst.dart';
+import 'package:ai_terminal/services/mc_card_life.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/mc_pick_sender.dart';
 import 'package:ai_terminal/services/server_store.dart';
@@ -46,7 +47,12 @@ const _decision = {
 
 String _id(String n) => 'Home|s$n|ask:$n.abcd1234';
 
-Map<String, dynamic> _ask(String n) => {
+/// When a card's session said it (`saidAt`, ms); [_saidAgain]: it said it again after an answer (#718: a
+/// turn that ended still asking), so the answer was not taken.
+const int _saidAt = 1765900000000;
+const int _saidAgain = _saidAt + 60000;
+
+Map<String, dynamic> _ask(String n, {int saidAt = _saidAt}) => {
       'id': _id(n),
       'kind': 'ask',
       'blocking': false,
@@ -66,6 +72,7 @@ Map<String, dynamic> _ask(String n) => {
       },
       'rank': 2,
       'askedAt': 1000,
+      'saidAt': saidAt,
       'askId': 'abcd1234',
       'replyPrefix': 'Answer to "Which database for $n?" [ask:abcd1234]: ',
       'maybeAnswered': false,
@@ -79,13 +86,16 @@ class _Server {
   List<Map<String, dynamic>> extra = [];
   int nowCalls = 0;
 
+  /// The cards (by [cards]' names) whose session said them again since they were answered.
+  Set<String> saidAgain = {};
+
   McFeed feed({Duration pollInterval = const Duration(seconds: 10)}) => McFeed(
         servers: () => const [_a],
         pollInterval: pollInterval,
         client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
           nowCalls++;
           final fixture = jsonDecode(File('test/fixtures/mc_now.json').readAsStringSync()) as Map<String, dynamic>;
-          return http.Response(jsonEncode({...fixture, 'answerNow': [for (final n in cards) _ask(n), ...extra]}), 200);
+          return http.Response(jsonEncode({...fixture, 'answerNow': [for (final n in cards) _ask(n, saidAt: saidAgain.contains(n) ? _saidAgain : _saidAt), ...extra]}), 200);
         })),
       );
 }
@@ -142,14 +152,12 @@ void main() {
   group('one card answered', () {
     late List<String> sent;
     late List<McCardUse> uses;
+    late McCardLives lives;
 
-    /// [reads]: how many reads of the list the card is drawn from have come in; a later pump with more is
-    /// a poll that still lists it.
-    Future<void> pumpCard(WidgetTester tester, {int reads = 0}) async {
-      if (reads == 0) {
-        sent = [];
-        uses = [];
-      }
+    Future<void> pumpCard(WidgetTester tester) async {
+      sent = [];
+      uses = [];
+      lives = McCardLives();
       tester.view.physicalSize = const Size(900, 1800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -160,7 +168,7 @@ void main() {
           body: SingleChildScrollView(
             child: McAnswerCard(
               card: McCard.fromJson(_ask('1'))!,
-              reads: reads,
+              lives: lives,
               onAnswer: () {},
               onLater: (_) {},
               onTodo: () {},
@@ -215,7 +223,7 @@ void main() {
       expect(uses, [McCardUse.inUse, McCardUse.answered, McCardUse.gone]);
     });
 
-    testWidgets('a card the server still lists after the grace comes back as "not taken" and answers again', (tester) async {
+    testWidgets('a card a read says was not taken comes back saying so, and answers again', (tester) async {
       await pumpCard(tester);
       await tester.tap(key('mc-card-option-0'));
       await tester.pump();
@@ -223,12 +231,13 @@ void main() {
       await tester.pump(kMcAnsweredShow + kMcAnsweredFade + const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(key('mc-card-heading'), findsNothing, reason: 'folded, faded and out of the way meanwhile');
-      await tester.pump(kMcSentGrace);
+      await tester.pump(const Duration(minutes: 1));
       await tester.pumpAndSettle();
       expect(key('mc-card-heading'), findsNothing, reason: 'the clock alone proves nothing: no read since');
-      await pumpCard(tester, reads: 1);
+      // A read after the send: the session ended its turn still asking (it said the card again).
+      lives.observeRead(lives.readStarted(), {_id('1'): DateTime.fromMillisecondsSinceEpoch(_saidAgain)});
       await tester.pumpAndSettle();
-      expect(key('mc-card-heading'), findsOneWidget, reason: 'a read after the grace still lists it: it is back');
+      expect(key('mc-card-heading'), findsOneWidget, reason: 'the read says it was not taken: it is back');
       expect(find.textContaining('Not taken'), findsOneWidget);
       expect(key('mc-card-answered'), findsNothing);
       expect(tester.widget<ActionChip>(key('mc-card-option-1')).onPressed, isNotNull, reason: 'it answers again');
@@ -523,7 +532,7 @@ void main() {
       expect((top(tester, '8') - before).abs(), lessThan(1), reason: 'the card opened last held the scroll; the topmost open card (6) did not');
     });
 
-    testWidgets('an answer that went out from elsewhere folds the card, a merge keeps it a row, and still listed it comes back', (tester) async {
+    testWidgets('an answer that went out from elsewhere folds the card, a merge keeps it a row, and a not-taken report brings it back', (tester) async {
       await pump(tester, ['1', '2', '3']);
       feed.answerWentOut(feed.now!.answerNow.firstWhere((c) => c.id == _id('2')), shown: 'sqlite'); // the answer sheet's route
       await tester.pump();
@@ -541,11 +550,13 @@ void main() {
 
       await tester.pump(kMcAnsweredShow + kMcAnsweredFade + const Duration(seconds: 1));
       await tester.pumpAndSettle();
-      await tester.pump(kMcSentGrace);
+      await poll(tester, ['9', '1', '2', '3']); // still listed, as it was said before the answer: no verdict
       await tester.pumpAndSettle();
-      await poll(tester, ['9', '1', '2', '3']); // a read after the grace
+      expect(inCard('2', 'mc-card-heading'), findsNothing, reason: '#718: still listed is no proof; no clock returns it');
+      server.saidAgain = {'2'};
+      await poll(tester, ['9', '1', '2', '3']); // the session said it again: not taken
       await tester.pumpAndSettle();
-      expect(inCard('2', 'mc-card-heading'), findsOneWidget, reason: 'the server still lists it: not taken');
+      expect(inCard('2', 'mc-card-heading'), findsOneWidget, reason: 'the session still asks: not taken');
       expect(find.textContaining('Not taken'), findsOneWidget);
       expect(find.text('Answer now (4)'), findsOneWidget);
     });
@@ -716,7 +727,7 @@ void main() {
       feed.active = false; // its poll timer must not outlive the test
     });
 
-    testWidgets('answerWentOut records the answer per card, re-reads Now quickly, and forgets a card the server dropped', (tester) async {
+    testWidgets('answerWentOut folds the card in the lifecycle, re-reads Now quickly, and judges it by later reads', (tester) async {
       final server = _Server()..cards = ['1', '2'];
       final feed = server.feed(pollInterval: const Duration(hours: 1));
       addTearDown(() {
@@ -725,26 +736,26 @@ void main() {
       });
       await feed.refresh();
       final c1 = feed.now!.answerNow.first;
-      expect(feed.sentFor(c1.id), isNull);
+      expect(feed.lives.of(c1.id), isNull);
       feed.active = true;
       await tester.pump();
       final base = server.nowCalls;
       var told = 0;
       feed.addListener(() => told++);
       feed.answerWentOut(c1, shown: 'sqlite');
-      expect(told, 1, reason: 'the cards are told at once');
-      final first = feed.sentFor(c1.id)!;
-      expect(first.shown, 'sqlite');
+      expect(told, greaterThanOrEqualTo(1), reason: 'the cards are told at once');
+      expect(feed.lives.of(c1.id)?.state, McLife.answered);
+      expect(feed.lives.of(c1.id)?.shown, 'sqlite');
+      expect(feed.wasAnswered(c1.id), isTrue);
       await tester.pump(const Duration(seconds: 5));
       expect(server.nowCalls - base, greaterThanOrEqualTo(2), reason: 'Now is read again within seconds, not at the next poll');
-      feed.answerWentOut(c1);
-      expect(feed.sentFor(c1.id)!.seq, greaterThan(first.seq), reason: 'a second answer is told from the first');
-      expect(feed.sentFor(c1.id)!.shown, isNull);
+      expect(feed.lives.of(c1.id)?.state, McLife.answered, reason: 'still listed as it was said: no verdict');
       feed.active = false; // its timers must not outlive the test (and no re-read is in flight below)
       await tester.pump();
-      server.cards = ['2']; // the server dropped it
+      server.cards = ['2']; // the server dropped it: taken
       await feed.refresh();
-      expect(feed.sentFor(c1.id), isNull);
+      expect(feed.lives.of(c1.id)?.dropped, isTrue);
+      expect(feed.lives.of(c1.id)?.returned, isNot(true));
     });
 
     testWidgets('a feed that is not active does not hurry', (tester) async {

@@ -1,7 +1,8 @@
 // A card folds the moment the person acts on it - Later, or an option picked (inside its Undo) - not
 // when the server's next answer drops it: on the held home (#649) a dropped card used to stay whole and
 // dimmed, and a picked option kept the whole card open for the Undo window and the send. It opens again
-// when that does not hold (the Later refused, its hours over, the pick taken back). A tall card scrolled
+// when that does not hold (the Later refused, the pick taken back), or on a report, saying why (#718: the
+// Later ended, the server still lists it). A tall card scrolled
 // down to its options keeps its folded row in view as it folds. From SYNTHETIC rows.
 import 'dart:async';
 import 'dart:convert';
@@ -11,6 +12,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/card_decision.dart';
 import 'package:ai_terminal/screens/mission_control/now_view.dart';
+import 'package:ai_terminal/services/mc_card_life.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -88,7 +90,7 @@ void main() {
             listenable: feed,
             builder: (context, _) => ListView(children: [
               for (final c in feed.now?.answerNow ?? const <McCard>[])
-                mcWaitCard(context, feed, c, onAnswer: (_) {}, onOpenSession: (_) {}, reads: feed.nowReads),
+                mcWaitCard(context, feed, c, onAnswer: (_) {}, onOpenSession: (_) {}),
             ]),
           ),
         ),
@@ -128,65 +130,59 @@ void main() {
       expect(find.textContaining('Could not do it'), findsOneWidget);
     });
 
-    testWidgets('stays folded while the server drops it, and opens again when it is listed again', (tester) async {
+    testWidgets('stays folded while the server drops it, and opens again saying so when it is listed again', (tester) async {
+      server.laterGate = Completer();
       await pump(tester);
       await later(tester, 1);
-      await tester.pumpAndSettle();
       expect(find.textContaining('Later: hidden for an hour'), findsOneWidget);
-      // The server hides it: the list the screen draws from may still hold it (a held screen), folded.
+      // The server takes the Later and hides the card.
       server.listed = {};
+      server.laterGate!.complete(http.Response(jsonEncode({'ok': true}), 200));
+      await tester.pumpAndSettle();
       await feed.refresh();
-      expect(feed.putOffFor('c1')?.dropped, isTrue);
+      expect(feed.lives.of('c1')?.state, McLife.later);
+      expect(feed.lives.of('c1')?.dropped, isTrue);
       // Its hours are over and the session still asks: the server lists it again.
       server.listed = {'c1'};
       await feed.refresh();
       await tester.pumpAndSettle();
-      expect(feed.putOffFor('c1'), isNull);
+      expect(feed.lives.of('c1')?.returned, isTrue);
       expect(_key('mc-card-put-off'), findsNothing);
       expect(_key('mc-card-heading'), findsOneWidget);
+      expect(find.text('Later ended: it still waits on you.'), findsOneWidget, reason: '#718: a returned card says why');
     });
 
-    testWidgets('a read that still lists it inside the grace keeps it folded (the server drops it on its next read)',
+    testWidgets('a read after the server took the Later that still lists it: the Later did not hold, and the card says so',
         (tester) async {
       await pump(tester);
       await later(tester, 2);
-      await feed.refresh();
+      // The Later's own follow-up read started after the server took it, and the server still lists it.
       await tester.pumpAndSettle();
-      expect(feed.putOffFor('c1'), isNotNull);
-      expect(_key('mc-card-put-off'), findsOneWidget);
-    });
-
-    testWidgets('still listed after the grace: the server did not take the Later, so the card opens again',
-        (tester) async {
-      await pump(tester);
-      await later(tester, 2);
-      await tester.pumpAndSettle();
-      server.time = server.time.add(kPutOffGrace + const Duration(seconds: 1));
-      await feed.refresh();
-      await tester.pumpAndSettle();
-      expect(feed.putOffFor('c1'), isNull);
+      expect(feed.lives.of('c1')?.returned, isTrue);
+      expect(_key('mc-card-put-off'), findsNothing);
       expect(_key('mc-card-heading'), findsOneWidget);
+      expect(find.text('Still listed: the Later did not hold.'), findsOneWidget);
     });
 
-    testWidgets('a read that races the Later on its way judges nothing: not dropped, no grace', (tester) async {
+    testWidgets('a read that races the Later on its way judges nothing, however late it is', (tester) async {
       server.laterGate = Completer();
       await pump(tester);
       await later(tester, 2);
-      // A read in flight missed the card (a peer that missed it), and the clock ran past the grace.
+      // A read in flight missed the card (a peer that missed it), and the clock ran on: no clock judges.
       server.listed = {};
-      server.time = server.time.add(kPutOffGrace * 2);
+      server.time = server.time.add(const Duration(minutes: 5));
       await feed.refresh();
-      expect(feed.putOffFor('c1')?.dropped, isFalse, reason: 'a Later still on its way is not judged');
+      expect(feed.lives.of('c1')?.dropped, isFalse, reason: 'a Later still on its way is not judged');
       server.listed = {'c1'};
       await feed.refresh();
-      expect(feed.putOffFor('c1'), isNotNull, reason: 'listed again is not "back" while the Later is on its way');
+      expect(feed.lives.of('c1')?.state, McLife.later, reason: 'listed again is not "back" while the Later is on its way');
+      // The server takes it and drops the card: the reads after it find it gone, and it stays folded.
+      server.listed = {};
       server.laterGate!.complete(http.Response(jsonEncode({'ok': true}), 200));
       await tester.pumpAndSettle();
-      // The grace runs from the server's answer: a read right after it still keeps the card folded.
       await feed.refresh();
       await tester.pumpAndSettle();
-      expect(feed.putOffFor('c1'), isNotNull);
-      expect(_key('mc-card-put-off'), findsOneWidget);
+      expect(feed.lives.of('c1')?.state, McLife.later);
     });
   });
 
@@ -205,13 +201,14 @@ void main() {
       'rank': 1,
       'hasQuestion': false,
     })!;
-    Widget at(McPutOff? p) => MaterialApp(
-          theme: AppTheme.dark,
-          home: Scaffold(body: ListView(children: [McActionCard(card: card, onDone: () {}, onLater: (_) {}, putOff: p)])),
-        );
-    await tester.pumpWidget(at(null));
+    final lives = McCardLives();
+    addTearDown(lives.dispose);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark,
+      home: Scaffold(body: ListView(children: [McActionCard(card: card, onDone: () {}, onLater: (_) {}, lives: lives)])),
+    ));
     expect(_key('mc-action-done'), findsOneWidget);
-    await tester.pumpWidget(at(McPutOff(2, DateTime(2026))));
+    unawaited(lives.later(card, 2, () async => true));
     await tester.pumpAndSettle();
     expect(find.textContaining('Later: hidden for 2 hours'), findsOneWidget);
     expect(_key('mc-action-done'), findsNothing);
@@ -261,7 +258,6 @@ void main() {
       expect(_key('mc-card-answered'), findsOneWidget);
       expect(_key('mc-card-heading'), findsNothing);
       await tester.pumpWidget(const SizedBox());
-      await tester.pump(kMcSentGrace);
     });
   });
 

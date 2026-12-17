@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import '../../api/mc_ask_models.dart';
 import '../../api/mc_models.dart';
 import '../../services/mc_analyst.dart';
+import '../../services/mc_card_life.dart';
 import '../../services/mc_question_desk.dart';
 import '../../theme/app_theme.dart';
 import 'answer_sheet.dart' show McAnswerPort;
@@ -29,6 +30,7 @@ class McQuestionScope extends InheritedWidget {
       required this.onAnswer,
       this.answerPort,
       this.contextPort,
+      this.lives,
       required super.child});
 
   final McAnalyst analyst;
@@ -42,6 +44,10 @@ class McQuestionScope extends InheritedWidget {
   /// #571 - what a card's full-context sheet reads and may do; tapping a card opens that sheet.
   /// Null: a tap keeps what it did before the sheet (a card that expands folds, others do nothing).
   final McCardContextPort? contextPort;
+
+  /// #718 - THE card lifecycle ([McFeed.lives]): every card below draws its fold and return from it.
+  /// Null: each card keeps one of its own (a test, a screen with no feed).
+  final McCardLives? lives;
 
   /// Sends the person's final pick as the card's answer ([shown]: the ask the panel showed, which
   /// must still be the one asked); true when it went out.
@@ -75,7 +81,7 @@ class McQuestionScope extends InheritedWidget {
   }
 
   @override
-  bool updateShouldNotify(McQuestionScope old) => old.analyst != analyst || old.onSend != onSend || old.onAnswer != onAnswer || old.answerPort != answerPort || old.contextPort != contextPort;
+  bool updateShouldNotify(McQuestionScope old) => old.analyst != analyst || old.onSend != onSend || old.onAnswer != onAnswer || old.answerPort != answerPort || old.contextPort != contextPort || old.lives != lives;
 }
 
 class McQuestionPanel extends StatefulWidget {

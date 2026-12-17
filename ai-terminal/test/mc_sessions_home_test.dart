@@ -13,7 +13,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/answer_sheet.dart';
 import 'package:ai_terminal/screens/mission_control/card_context_sheet.dart';
-import 'package:ai_terminal/screens/mission_control/card_decision.dart' show kMcCollapse, kMcSentGrace, kMcUndoWindow;
+import 'package:ai_terminal/screens/mission_control/card_decision.dart' show kMcCollapse, kMcUndoWindow;
 import 'package:ai_terminal/services/mc_card_context.dart' show McContextReply;
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
@@ -294,6 +294,8 @@ void main() {
             answer: (_) {},
             openSession: (_) {},
           ),
+          // #718 - the app's one card lifecycle, as Mission Control's home places it.
+          lives: mc.lives,
           child: Scaffold(
             body: McSessionsHomeView(
               feed: feed,
@@ -443,7 +445,7 @@ void main() {
       await tester.pump(kMcUndoWindow + const Duration(milliseconds: 300));
       await _settle(tester);
       expect(answers.map((a) => a.$1), [id]);
-      await tester.pump(kMcSentGrace + const Duration(seconds: 1));
+      await feed.refresh();
       await _settle(tester);
       expect(_k('mc-sess-card-$id'), findsOneWidget, reason: 'held');
       expect(find.textContaining('Not taken'), findsNothing);
@@ -468,7 +470,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('an answer whose re-reads all fail is never "Not taken"; the first read that still lists it is', (tester) async {
+    testWidgets('#718 no re-read of the list, failed or not, says "Not taken"; the worker\'s report does, on the card', (tester) async {
       await pump(tester);
       const id = 'Office|s-parser|decision:1';
       await tester.tap(_k('mc-sess-option-$id-0'));
@@ -477,14 +479,18 @@ void main() {
       await tester.pump(kMcUndoWindow + const Duration(milliseconds: 300));
       await _settle(tester);
       expect(answers.map((a) => a.$1), [id]);
-      await tester.pump(kMcSentGrace + const Duration(seconds: 1));
       await feed.refresh();
       await _settle(tester);
       expect(find.textContaining('Not taken'), findsNothing, reason: 'the list on screen is from before the answer');
       server.sessionsStatus = 200;
       await feed.refresh();
       await _settle(tester);
-      expect(find.textContaining('Not taken'), findsOneWidget);
+      expect(find.textContaining('Not taken'), findsNothing, reason: 'still listed is no proof: no report yet');
+      // The worker reports the session did not take what was typed (submitUnconfirmed, #179).
+      mc.lives.notTakenBy(null, 's-parser');
+      await _settle(tester);
+      expect(_plain(tester, 'mc-sess-status-$id'), startsWith('Not taken'));
+      expect(_k('mc-sess-option-$id-0'), findsOneWidget, reason: 'the whole card is back, answering again');
       await tester.pumpWidget(const SizedBox());
     });
 
