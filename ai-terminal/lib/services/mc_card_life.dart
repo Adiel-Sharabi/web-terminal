@@ -456,6 +456,8 @@ class McCardLives extends ChangeNotifier {
       final c = _cards[id];
       final l = _lives[id];
       if (c == null || l == null || c.sessionId != sessionId || (server != null && c.server != null && c.server != server)) continue;
+      // #729 - the report is about words this app typed; a supervisor card's answer goes to the supervisor.
+      if (c.isSupervisor) continue;
       final at = l.at;
       if (l.state != McLife.answered || l.dropped || at == null || now.difference(at) > kMcNotTakenWindow) continue;
       apply(c, const McNotTaken());

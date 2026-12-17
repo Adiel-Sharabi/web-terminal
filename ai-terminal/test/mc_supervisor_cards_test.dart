@@ -320,6 +320,23 @@ void main() {
     });
   });
 
+  test('the session\'s "not taken" report, about words this app typed, leaves an answered supervisor card alone', () async {
+    final server = _Server()..keepDecided = true;
+    final lives = McCardLives(log: (_, _, _, _) {});
+    final feed = server.feed(lives: lives);
+    addTearDown(feed.dispose);
+    await feed.refresh();
+    final card = feed.home!.allCards.single;
+    await lives.deliver(card, 'Dismissed', () async {
+      await feed.decideSupervisorCard(card, decision: 'dismiss');
+      return true;
+    });
+    expect(lives.of(card.id)!.state, McLife.answered);
+    lives.notTakenBy(null, 's-1');
+    expect(lives.of(card.id)!.state, McLife.answered);
+    expect(lives.of(card.id)!.reason, isNull);
+  });
+
   test('a round that did not read the supervisor says nothing of its cards: a returned one keeps its reason', () async {
     final server = _Server()..keepDecided = true;
     final lives = McCardLives(log: (_, _, _, _) {});
