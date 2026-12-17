@@ -878,6 +878,8 @@ themselves** before they expire, each peer shows its token's days left (flagged 
 and `node scripts/cluster-relink.js --apply` re-links any broken link from one machine
 without typing a password — see [docs/CLUSTER.md](docs/CLUSTER.md#peer-tokens-renewal-and-relinking-415).
 
+**A machine that is off never holds the view up (#715)**: a peer that was unreachable on its last read is answered from that record at once while one background read re-checks it, and the companion paints Mission Control's last answer (with its age) from a cache on a cold start.
+
 **Headroom, not percentages** — the memory readout leads with the room actually left
 (*"12.7G free of 31.7G"*), keeping the percentage as context, and colours on the
 absolute figure. A percentage saturates exactly where the choice matters: 92% and 98%

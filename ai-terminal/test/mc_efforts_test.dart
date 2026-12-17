@@ -183,6 +183,8 @@ Future<void> _size(WidgetTester tester, Size s) async {
 double _top(WidgetTester tester, String key) => tester.getTopLeft(find.byKey(ValueKey(key))).dy;
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     SessionSelection.instance.reset();
