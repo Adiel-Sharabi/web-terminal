@@ -18,8 +18,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/timed_snack_bar.dart';
 import 'card_context_sheet.dart' show McCardContextSheet;
 import 'card_decision.dart' show McSentWatch, kMcSentGrace, kMcUndoWindow;
-import 'now_view.dart' show kMcGoneTag, mcOldWords;
-import 'now_view.dart' show mcCardAge;
+import 'now_view.dart' show McFold, kMcGoneTag, mcCardAge, mcFoldedRow, mcOldWords;
 import 'question_panel.dart' show McQuestionScope;
 
 /// The four text sizes of the sessions home.
@@ -309,13 +308,39 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
     return port == null || _card.sessionId == null ? null : () => port.openSession(_card);
   }
 
-  String? get _status => switch (_phase) {
-        _Phase.undo => 'About to answer "$_choice" - Undo stops it',
-        _Phase.sending => 'Sending "$_choice"...',
-        _Phase.sent => 'Answered: $_choice',
-        _Phase.stale => 'Not taken: "$_choice" was sent, but the session still asks. Answer again if you need to.',
-        _ => null,
-      };
+  /// The face's status line: only an answer that was not taken (while an answer is picked, on its way
+  /// or sent, the card is folded into its row and shows no face).
+  String? get _status => _phase == _Phase.stale
+      ? 'Not taken: "$_choice" was sent, but the session still asks. Answer again if you need to.'
+      : null;
+
+  /// The row the card folds into the moment the person acts on it (as `McAnswerCard`, #693): being
+  /// answered (inside its Undo window, with the Take it back, or on its way) or sent. Null: the whole
+  /// card shows - and it opens again when the answer does not hold.
+  Widget? _foldedRow(BuildContext context) {
+    final c = _card;
+    final w = _choice ?? '';
+    final key = ValueKey('mc-sess-status-${c.id}');
+    switch (_phase) {
+      case _Phase.undo:
+        return mcFoldedRow(context, c,
+            icon: Icons.schedule_send_outlined,
+            label: 'Answering: $w',
+            labelKey: key,
+            trailing: TextButton(
+              key: ValueKey('mc-sess-undo-${c.id}'),
+              onPressed: () => _undo(_seq),
+              child: const Text('Take it back'),
+            ));
+      case _Phase.sending:
+        return mcFoldedRow(context, c, icon: Icons.schedule_send_outlined, label: 'Sending: $w', labelKey: key);
+      case _Phase.sent:
+        return mcFoldedRow(context, c, icon: Icons.check_circle_outline, label: 'Answered: $w', labelKey: key);
+      case _Phase.idle:
+      case _Phase.stale:
+        return null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -330,6 +355,7 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
     final item = e.item;
     final under = item == null ? null : mcUnderLine(item);
     final status = _status;
+    final row = _foldedRow(context);
     final maybe = !e.owed || c.maybeAnswered;
     final chain = mcChainText(e, age: age);
     final body = Padding(
@@ -416,8 +442,14 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
       // One Opacity always (a changed tree would rebuild the card); #649 dims a held card the server dropped.
       // #661 - what became of it is said in the top padding, over the card: it never adds a line.
       child: Stack(children: [
-        Opacity(key: ValueKey('mc-sess-dim-${c.id}'), opacity: gone && !_busy ? 0.4 : (maybe ? 0.6 : 1), child: body),
-        if (gone)
+        McFold(
+          folded: row != null,
+          row: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: row ?? const SizedBox.shrink()),
+          face: Opacity(key: ValueKey('mc-sess-dim-${c.id}'), opacity: gone && !_busy ? 0.4 : (maybe ? 0.6 : 1), child: body),
+        ),
+        if (row != null)
+          const SizedBox.shrink()
+        else if (gone)
           Positioned(top: 2, right: 0, child: Text(kMcGoneTag, key: ValueKey('mc-sess-gone-${c.id}'), style: McSessText.meta))
         else if (widget.state == McHeldState.unread)
           Positioned(

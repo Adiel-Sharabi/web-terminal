@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.128.2', [
+    'Missions tab: a question card folds the moment you pick an answer, as the cards on Now do. It shrinks to one line ("Answering: ...") with Take it back right there, then "Sending" and "Answered", instead of staying open with a status line. If the send fails, the card opens again.',
+  ]),
   WhatsNewEntry('1.128.1', [
     'A session you start or star now goes to the top of your favorites, not the bottom. Dragging a favorite still puts it exactly where you drop it.',
   ]),
