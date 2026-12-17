@@ -70,21 +70,6 @@ void main() {
     expect(h.held(_card('c1')).state, McHeldState.live, reason: 'nothing is known to have changed');
   });
 
-  test('reads counts the answers taken in; one the feed kept through a failed read is not counted', () {
-    final h = _hold();
-    final a = _a([_card('c1')]);
-    h.take(a, 0);
-    expect(h.reads, 1);
-    expect(h.held(_card('c1')).reads, 1);
-    h.take(a, 0);
-    h.take(null, 0);
-    expect(h.reads, 1, reason: 'the same answer again is no new read');
-    h.take(_a([_card('c1')]), 0);
-    expect(h.reads, 2);
-    expect(h.held(_card('c1')).reads, 2, reason: 'every held card carries the count its state is as of');
-    expect(h.held(_card('c1')).state, McHeldState.live);
-  });
-
   test('the pill says what changed, or nothing', () {
     expect(mcHoldPillLabel(0, 0), isNull);
     expect(mcHoldPillLabel(2, 0), '2 new');

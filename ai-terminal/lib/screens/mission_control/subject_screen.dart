@@ -70,9 +70,6 @@ class McSubjectScreen extends StatefulWidget {
 class _McSubjectScreenState extends State<McSubjectScreen> {
   McSubject? _subject;
 
-  /// How many subjects came in: the card on it judges "not taken" by them ([McSentWatch]); a failed
-  /// load keeps the last subject and is not counted.
-  int _loads = 0;
   List<McRun> _runs = const [];
   String? _error;
   bool _gone = false;
@@ -134,7 +131,6 @@ class _McSubjectScreenState extends State<McSubjectScreen> {
       setState(() {
         if (d.subject != null) {
           _subject = d.subject;
-          _loads++;
         }
         _runs = d.runs;
         _error = d.subject == null ? 'The server sent no subject' : null;
@@ -305,7 +301,7 @@ class _McSubjectScreenState extends State<McSubjectScreen> {
                   if (s.needsYou != null) ...[
                     mcSectionTitle(context, s.needsYou!.isAction ? 'To do' : 'Open question'),
                     mcWaitCard(context, widget.feed, s.needsYou!,
-                        onAnswer: widget.onAnswer, onOpenSession: widget.onOpenSession, reads: _loads, now: widget.now),
+                        onAnswer: widget.onAnswer, onOpenSession: widget.onOpenSession, now: widget.now),
                     const SizedBox(height: 16),
                   ],
                   mcSectionTitle(context, 'Progress'),

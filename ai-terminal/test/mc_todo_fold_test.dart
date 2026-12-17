@@ -113,19 +113,22 @@ void main() {
       expect(find.textContaining('Could not do it'), findsOneWidget);
     });
 
-    testWidgets('Send back takes it off the list at once and stays off while a late read still lists it', (tester) async {
+    testWidgets('Send back takes it off the list at once and stays off while a read that raced it still lists it', (tester) async {
       server.todos = [_todo('t1', ref: 'acme/web#7', title: 'Fix login')];
+      server.gate = Completer();
       await pumpTodos(tester);
       await tester.tap(_key('mc-todo-back-t1'));
       await tester.pump();
       expect(server.posts, ['/api/mc/todo/t1']);
       expect(_key('mc-todo-t1'), findsNothing);
-      // A read that raced the action still lists it: the row does not come back.
+      // A read that raced the action (the server has not answered it) still lists it: the row does not come back.
       await feed.refresh();
       await tester.pump();
       expect(_key('mc-todo-t1'), findsNothing);
-      // The server dropped it: nothing more to say, and the row stays gone.
+      // The server took it and dropped it: nothing more to say, and the row stays gone.
       server.todos = [];
+      server.gate!.complete(http.Response(jsonEncode({'todo': null}), 200));
+      await tester.pumpAndSettle();
       await feed.refresh();
       await tester.pump();
       expect(_key('mc-todo-t1'), findsNothing);
@@ -144,14 +147,16 @@ void main() {
   group('#712 the folded Later row opens its card', () {
     testWidgets('a tap opens the card; Bring it back now ends the Later and the card is whole again', (tester) async {
       server.cards = {'c1'};
+      // A held screen: the cards of the first read stay drawn while the server drops one.
+      List<McCard>? shown;
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
         home: Scaffold(
           body: ListenableBuilder(
             listenable: feed,
             builder: (context, _) => ListView(children: [
-              for (final c in feed.now?.answerNow ?? const <McCard>[])
-                mcWaitCard(context, feed, c, onAnswer: (_) {}, onOpenSession: (_) {}, reads: feed.nowReads),
+              for (final c in (shown ??= feed.now?.answerNow) ?? const <McCard>[])
+                mcWaitCard(context, feed, c, onAnswer: (_) {}, onOpenSession: (_) {}),
             ]),
           ),
         ),
@@ -161,6 +166,8 @@ void main() {
       await tester.tap(_key('mc-card-later'));
       await tester.pumpAndSettle();
       await tester.tap(_key('mc-later-4'));
+      // The server takes the Later and drops the card (#718: one it still listed would come back).
+      server.cards = {};
       await tester.pump();
       await tester.pump(kMcCollapse);
       await tester.pumpAndSettle();

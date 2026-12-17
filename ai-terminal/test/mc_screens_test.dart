@@ -3,6 +3,7 @@
 // with areas and a stage bar) and its buttons post the contract calls; the home has a
 // side nav on desktop and a bottom bar on a phone; the shell runs both homes, opens the
 // one the setting names, and keeps each one's state across a switch.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -59,11 +60,15 @@ class _Server {
   /// The Done answer's `done` (#522).
   Map<String, dynamic> done = const {'delivered': true};
 
+  /// While set, an action is answered only once it completes: the screen is seen before the server answered.
+  Completer<void>? postGate;
+
   McFeed feed() => McFeed(
         servers: () => const [_a],
         client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
           if (req.method == 'POST') {
             posts.add(req);
+            await postGate?.future;
             if (req.url.path == '/api/mc/todo') {
               return http.Response(jsonEncode({'todo': {'id': 't9'}, 'parked': {'delivered': true}}), 200);
             }
@@ -203,6 +208,8 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mc-todo-done-toggle')));
       await tester.pump();
       expect(find.text('Flash the board'), findsOneWidget);
+      // #718: seen before the server answers - a read after its answer shows where the to-do stands.
+      server.postGate = Completer();
       await tester.tap(find.byKey(const ValueKey('mc-todo-done-t-1')));
       await tester.pump();
       // #711: it moved under Done at the tap: no second Done, a Reopen in its place.
@@ -214,6 +221,8 @@ void main() {
         '/api/mc/todo/t-1 {"action":"done"}',
         '/api/mc/todo/t-2 {"action":"reopen"}',
       ]);
+      server.postGate!.complete();
+      await tester.pump();
       await tester.pumpWidget(const SizedBox());
     });
 

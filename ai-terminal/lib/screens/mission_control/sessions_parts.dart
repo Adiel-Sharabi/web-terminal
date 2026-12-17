@@ -6,19 +6,16 @@
 // hairlines, four text sizes - 28 page, 20 question, 15 body, 13 meta - in the app's own font (Inter is not
 // bundled, and no font asset is added for this), the palette of `app_theme.dart`.
 
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
-import '../../api/api_client.dart' show ApiException;
 import '../../api/mc_models.dart';
 import '../../api/models.dart' show BriefDecision;
+import '../../services/mc_card_life.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/timed_snack_bar.dart';
 import 'card_context_sheet.dart' show McCardContextSheet;
-import 'card_decision.dart' show McSentWatch, kMcSentGrace, kMcUndoWindow;
-import 'now_view.dart' show McFold, kMcGoneTag, mcCardAge, mcFoldedRow, mcOldWords;
+import 'now_view.dart' show McFold, kMcGoneTag, mcCardAge, mcFoldedRow, mcLifeRow, mcOldWords;
 import 'question_panel.dart' show McQuestionScope;
 
 /// The four text sizes of the sessions home.
@@ -153,7 +150,6 @@ McSessionsWaitCard mcHeldSessionsCard(McSessionsCard entry, McHeld held,
       onSent: onSent,
       state: held.state,
       old: held.old,
-      reads: held.reads,
     );
 
 /// One thing that waits for the person: where it comes from, the item it is about, the question as the
@@ -169,20 +165,15 @@ class McSessionsWaitCard extends StatefulWidget {
       required this.onSent,
       this.now,
       this.state = McHeldState.live,
-      this.old,
-      this.reads});
+      this.old});
 
   final McSessionsCard entry;
 
   /// #649/#661 - what the latest answer says of this card. The tab holds what it shows ([McHold]): a gone
   /// card stays, dimmed at the same height, says why and takes no answer; a changed one shows [old]'s words
-  /// struck out; an answer sent from a card no longer listed is never read as "not taken".
+  /// struck out.
   final McHeldState state;
   final McCard? old;
-
-  /// How many answers the held list has taken in ([McHeld.reads]): "not taken" is judged only on one that
-  /// came in after the grace ([McSentWatch]). Null: never "not taken".
-  final int? reads;
 
   /// The breadcrumb opens the mission the card comes from.
   final void Function(String leadId) onOpenMission;
@@ -195,36 +186,39 @@ class McSessionsWaitCard extends StatefulWidget {
   State<McSessionsWaitCard> createState() => _McSessionsWaitCardState();
 }
 
-enum _Phase { idle, undo, sending, sent, stale }
-
 class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
-  _Phase _phase = _Phase.idle;
-  String? _choice;
-  int _seq = 0;
-  Timer? _undoTimer;
-  Timer? _staleTimer;
-  final McSentWatch _watch = McSentWatch();
+  /// #718 - the lifecycle this card draws from (the scope's, [McQuestionScope.lives]), and the one it made
+  /// for itself when there is none.
+  McCardLives? _lives;
+  McCardLives? _own;
 
   McCard get _card => widget.entry.card;
 
-  bool get _notTaken => _phase == _Phase.sent && _watch.notTaken(reads: widget.reads, listed: widget.state.listed);
+  /// The card's place in the lifecycle; null: open, never acted on.
+  McCardLife? get _life => _lives?.of(_card.id);
 
   @override
-  void didUpdateWidget(McSessionsWaitCard old) {
-    super.didUpdateWidget(old);
-    // A new read came in: still listed after the grace, the session did not take it and the card
-    // answers again. Set before this build, which follows.
-    if (_notTaken) _phase = _Phase.stale;
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final lives = McQuestionScope.maybeOf(context)?.lives ?? (_own ??= McCardLives());
+    if (identical(lives, _lives)) return;
+    _lives?.removeListener(_onLives);
+    _lives = lives..addListener(_onLives);
+  }
+
+  void _onLives() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    _undoTimer?.cancel();
-    _staleTimer?.cancel();
+    _lives?.removeListener(_onLives);
+    _own?.dispose();
     super.dispose();
   }
 
-  bool get _busy => _phase != _Phase.idle && _phase != _Phase.stale;
+  /// Being answered: inside its Undo window, or on its way.
+  bool get _busy => _life?.state == McLife.answering || _life?.state == McLife.sending;
 
   /// #661 - no longer asked: nothing on it answers.
   bool get _gone => widget.state == McHeldState.gone;
@@ -239,57 +233,24 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
     return c.decision;
   }
 
+  /// An option tapped: the lifecycle's Undo window, then the answer port ([McCardLives.pick]); the home
+  /// reads again soon once it went ([McSessionsWaitCard.onSent]).
   void _pick(String label) {
-    if (_busy) return;
-    final seq = ++_seq;
-    final toast = showTimedSnackBar(context, 'Answering "$label" - Undo stops it',
-        duration: kMcUndoWindow, action: SnackBarAction(label: 'Undo', onPressed: () => _undo(seq)));
-    if (toast == null) {
-      unawaited(_deliver(label));
-      return;
-    }
-    setState(() {
-      _phase = _Phase.undo;
-      _choice = label;
-    });
-    _undoTimer = Timer(kMcUndoWindow, () {
-      _undoTimer = null;
-      unawaited(_deliver(label));
-    });
-  }
-
-  void _undo(int seq) {
-    final t = _undoTimer;
-    if (t == null || seq != _seq) return;
-    t.cancel();
-    _undoTimer = null;
-    if (mounted) setState(() => _phase = _Phase.idle);
-  }
-
-  Future<void> _deliver(String label) async {
+    final lives = _lives;
     final port = McQuestionScope.maybeOf(context)?.answerPort;
-    if (port == null) {
-      if (mounted) setState(() => _phase = _Phase.idle);
-      return;
-    }
-    if (mounted) setState(() => _phase = _Phase.sending);
-    var ok = false;
-    try {
-      ok = await port.send(_card, label);
-    } catch (e) {
-      if (mounted) showTimedSnackBar(context, 'Could not send: ${e is ApiException ? e.message : '$e'}');
-    }
-    if (!mounted) return;
-    setState(() => _phase = ok ? _Phase.sent : _Phase.idle);
-    if (ok) {
-      widget.onSent();
-      // Still listed by a read after the grace: the session did not take it ([didUpdateWidget]).
-      _staleTimer?.cancel();
-      _watch.sent();
-      _staleTimer = Timer(kMcSentGrace, () {
-        if (mounted) _watch.graceOver(widget.reads);
-      });
-    }
+    if (_busy || lives == null || port == null) return;
+    final card = _card;
+    final onSent = widget.onSent;
+    late final int seq;
+    final toast = showTimedSnackBar(context, 'Answering "$label" - Undo stops it',
+        duration: kMcUndoWindow, action: SnackBarAction(label: 'Undo', onPressed: () => lives.undo(card, seq)));
+    seq = lives.pick(card, label, () async {
+      final ok = await port.send(card, label);
+      if (ok) onSent();
+      return ok;
+    }, say: (text) {
+      if (mounted) showTimedSnackBar(context, text);
+    }, undoable: toast != null);
   }
 
   void _open() {
@@ -308,40 +269,48 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
     return port == null || _card.sessionId == null ? null : () => port.openSession(_card);
   }
 
-  /// The face's status line: only an answer that was not taken (while an answer is picked, on its way
-  /// or sent, the card is folded into its row and shows no face).
-  String? get _status => _phase == _Phase.stale
-      ? 'Not taken: "$_choice" was sent, but the session still asks. Answer again if you need to.'
-      : null;
+  /// #718 - the face's status line: the report that brought the card back (while an answer is picked, on
+  /// its way or sent, the card is folded into its row and shows no face).
+  String? get _status => _life?.returned == true ? _life!.reason : null;
 
   /// The row the card folds into the moment the person acts on it (as `McAnswerCard`, #693): being
   /// answered (inside its Undo window, with the Take it back, or on its way) or sent. Null: the whole
-  /// card shows - and it opens again when the answer does not hold.
+  /// card shows - and it opens again only on a report that the answer did not hold (#718).
   Widget? _foldedRow(BuildContext context) {
     final c = _card;
-    final w = _choice ?? '';
+    final life = _life;
+    if (life == null) return null;
+    final w = life.shown ?? '';
     final key = ValueKey('mc-sess-status-${c.id}');
     // A card the server stopped asking while its answer is still on its way says so in the row: the
     // answer is sent all the same, and Take it back is the person's chance.
-    final tag = _gone && (_phase == _Phase.undo || _phase == _Phase.sending) ? ' ($kMcGoneTag)' : '';
-    switch (_phase) {
-      case _Phase.undo:
+    final tag = _gone && _busy ? ' ($kMcGoneTag)' : '';
+    switch (life.state) {
+      case McLife.answering:
         return mcFoldedRow(context, c,
             icon: Icons.schedule_send_outlined,
             label: 'Answering: $w$tag',
             labelKey: key,
             trailing: TextButton(
               key: ValueKey('mc-sess-undo-${c.id}'),
-              onPressed: () => _undo(_seq),
+              onPressed: () => _lives?.undo(c, life.pick),
               child: const Text('Take it back'),
             ));
-      case _Phase.sending:
+      case McLife.sending:
         return mcFoldedRow(context, c, icon: Icons.schedule_send_outlined, label: 'Sending: $w$tag', labelKey: key);
-      case _Phase.sent:
-        return mcFoldedRow(context, c, icon: Icons.check_circle_outline, label: 'Answered: $w', labelKey: key);
-      case _Phase.idle:
-      case _Phase.stale:
-        return null;
+      case McLife.answered:
+        // The Every Fold Opens Rule: the row opens the card's context, read-only.
+        final port = McQuestionScope.maybeOf(context)?.contextPort;
+        return mcFoldedRow(context, c,
+            icon: Icons.check_circle_outline,
+            label: 'Answered: $w',
+            labelKey: key,
+            onTap: port == null ? null : () => McCardContextSheet.open(context, card: c, port: port, now: widget.now));
+      case McLife.open:
+      case McLife.later:
+      case McLife.todo:
+      case McLife.donePending:
+        return mcLifeRow(context, c, life);
     }
   }
 
@@ -364,6 +333,11 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
     final body = Padding(
       padding: const EdgeInsets.symmetric(vertical: 22),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // #718 - a card that came back says why, at its top (the Return Needs a Reason Rule).
+        if (status != null) ...[
+          Text(status, key: ValueKey('mc-sess-status-${c.id}'), style: McSessText.meta.copyWith(color: AppColors.primary)),
+          const SizedBox(height: 8),
+        ],
         InkWell(
           key: ValueKey('mc-sess-chain-${c.id}'),
           onTap: () => widget.onOpenMission(e.mission.id),
@@ -401,10 +375,6 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
             key: ValueKey('mc-sess-maybe-${c.id}'),
             style: McSessText.meta,
           ),
-        ],
-        if (status != null) ...[
-          const SizedBox(height: 8),
-          Text(status, key: ValueKey('mc-sess-status-${c.id}'), style: McSessText.meta.copyWith(color: AppColors.primary)),
         ],
         const SizedBox(height: 12),
         Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [

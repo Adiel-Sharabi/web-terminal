@@ -343,6 +343,12 @@ class McCardLives extends ChangeNotifier {
   /// A Now read is starting: its number. Only reads started after an action was taken judge it.
   int readStarted() => ++_reads;
 
+  /// How many reads have started: an action the server takes now is judged by reads numbered above it.
+  int get readsStarted => _reads;
+
+  /// The lifecycle's own time: an Answered row fades this long after [McCardLife.at].
+  DateTime get now => _clock();
+
   /// Applies [ev] to [card]; logs and tells the screens when it moved.
   void apply(McCard card, McCardEvent ev) {
     if (_disposed) return;

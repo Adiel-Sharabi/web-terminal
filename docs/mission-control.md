@@ -256,7 +256,8 @@ Card = { id,                     // '<server>|<sessionId>|<kind>:<at>' - names t
   what,                          // the reason's text / wait.what
   why: { blocks, blockedSessions: [{server, id, name}], subjects: [key], severity, ageMin, text },
                                  // text e.g. "blocks 3 sessions and 2 work items"
-  rank, askedAt, decision: {...}|null, hasQuestion: bool,
+  rank, askedAt, saidAt, decision: {...}|null, hasQuestion: bool,
+  checks: [{kind: 'pr', provider, repo, number, label}],   // #718, kind 'action' only (below)
   questions: [{header: string|null, text: string}]|null,  // #531, kind 'question' only: the card face
   action: {steps: [string], where: string|null}|null,   // #522, kind 'action' only
   done: {state, refused, reason, at}|null }             // #522, an action card only (My to-do and a subject's
@@ -285,6 +286,10 @@ authority, so a restart opens new ones and a parked card comes back once; two pr
 computed between them read as one). `askedAt` = when this wait was FIRST reported (`wait.since`, #661: a re-report of the same
 wait - on, kind, what, decision question - keeps the card's id and age; `wait.at` is the latest report and is all an older
 server sends), or the prompt's episode start.
+`saidAt` (#718) = when the session LAST said it waits on this card: the wait's latest report (`wait.at`), the prompt's
+`promptSince`, an ask's `at`. A card the companion answered that a later read lists with a NEWER `saidAt` was not taken
+(the session ended a turn still asking); the same `saidAt` proves nothing, so the card stays folded (the companion's
+card lifecycle, `ai-terminal/DESIGN.md` "Card lifecycle").
 **The item a card is about (#541)** - `subjectKey`, `ref`, `title` are the subject of the item the card is ABOUT, never the
 session's first item (a session works on several; a question about one showed the title of another). ONE rule,
 `lib/mc-needs.js` `subjectFor`, for the wait card, every ask and a possible ask: (1) the item the report NAMED - an optional
@@ -443,7 +448,7 @@ the shape). The per-prompt hook note says when to use it in one line.
 Its card has kind `action` (`needsYouCard`; a prompt on screen still outranks it) and is NEVER in
 `answerNow`: it is in `actions`, the top of My to-do, ranked by the same order (1-based within
 `actions`). Later hides it like any card; `POST /api/mc/todo` refuses it (409: it is on My to-do).
-`POST /api/mc/actions/done {cardId}` -> `{cardId, done: {delivered, refused?, reason?, uncertain?, already?}, generatedAt}`
+`POST /api/mc/actions/done {cardId}` -> `{cardId, done: {delivered, refused?, reason?, uncertain?, already?, unchecked?}, generatedAt}`
 records the Done ON DISK (`mc-state.json` `actionsDone`, `sending`; 500 and nothing sent when the
 write fails), then sends ONE fixed line through the gated prompt of the session's own server (as the
 park does: supervisor tag, never onto an unsent draft, #479; `expectWaitAt` = the card's `askedAt`):
@@ -457,6 +462,13 @@ the session still blocks, its `done` saying so, with no Done (never sent twice: 
 why, and Done may be pressed again. A new wait of the session is a new card. 404 when the card no
 longer waits, 409 for a card that is not an action. Records are kept 7 days (pruned on every read
 and every Done). Capability `mc-actions`.
+**Done checks first (#718, the Done Must Be True Rule):** an action card carries `checks`, at most 5 PRs it names - its
+wait's `target` of kind `pr`, and "PR #N", "PRs #N and #M" or "owner/repo#N" in its `what`, `steps` or `where` (a bare
+`#N` in the session's own GitHub repo); `lib/mc-subjects.js` `actionChecksOf`. Done looks each one up (the supervisor's
+PR lookup) BEFORE anything is recorded: a PR still open or closed without merging answers 200
+`{done: {delivered: false, checked: false, reason: "Still open: PR #703"}}`, nothing recorded or sent, and the card
+comes back with that reason. A PR that could not be read is not a verdict: Done goes ahead and the answer's
+`unchecked: ["PR #703"]` names it (`lib/mc-needs.js` `doneCheckVerdict`).
 
 ## Questions context (#510) and Ask (#511) - `lib/mc-analyst.js`, `lib/mc-questions.js`
 `GET /api/mc/questions/:cardId/context?level=ask|context|everything` -> `{level, text, sections: [{title, body}], sources: [Source], ask: Ask, cardId, generatedAt}` (built on demand, never on a poll)

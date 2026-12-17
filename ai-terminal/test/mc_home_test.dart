@@ -198,7 +198,12 @@ class _Server {
             onLater?.call(id);
             return http.Response(jsonEncode({'ok': true}), 200);
           }
-          if (req.url.path == '/api/mc/now') return http.Response(jsonEncode(_now()), 200);
+          if (req.url.path == '/api/mc/now') {
+            // A card put off leaves every list the server sends (#718: one still listed did not hold).
+            final now = _now();
+            (now['answerNow'] as List).removeWhere((c) => laters.contains((c as Map)['id']));
+            return http.Response(jsonEncode(now), 200);
+          }
           return http.Response(jsonEncode({'error': 'Not found'}), 404);
         })),
       );

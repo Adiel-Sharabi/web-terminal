@@ -1071,6 +1071,13 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   chevron still unfolds a card in place; "More context" still asks a model. A reply the session has
   not written, or a read that failed, is a line saying so. Server: `GET /api/sessions/:id/recap?full=1`
   adds `reply.full` (the default recap is unchanged).
+- **Every card follows one lifecycle (#718, companion + server):** answer, Later, To my to-do and Done fold a
+  Mission Control card the same way on every screen, and a folded card comes back ONLY with the report that
+  brought it back shown on it ("Not taken: ... the session still asks", "Later ended", "Still open: PR #703") -
+  never because a timer ran out. Done on an action card that names PRs checks them first: one still open stops
+  it and the card says so; one that cannot be read is named and Done goes ahead. A to-do's Done or Send back,
+  and a Later's Bring back, act at the tap (#711, #712). Every fold and return is logged (`card` UI event).
+  Contract: `docs/mission-control.md` (`saidAt`, `checks`); rules: `ai-terminal/DESIGN.md` "Card lifecycle".
 - **One home by project (#589, server):** `GET /api/mc/home` (capability `mc-home`) arranges what runs as
   project > mission > item and places every card that waits on you exactly once: on the item it is about, else on its
   mission, else on its project; `order` lists them in screen order for a "Waiting on you" bar. A card about no work
