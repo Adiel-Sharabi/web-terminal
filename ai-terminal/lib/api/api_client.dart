@@ -146,6 +146,11 @@ class ApiClient {
   final http.Client _http;
   static const Duration _timeout = Duration(seconds: 10);
 
+  /// #729 - an answer to the supervisor waits on the server, which waits on the session's own machine
+  /// (20 s a prompt, asked twice for a stale wait; 30 s a replacement): giving up sooner would call a
+  /// decision that lands "not sent".
+  static const Duration _supervisorActTimeout = Duration(seconds: 45);
+
   /// The [ApiException.message] of a call that got no answer in time (status 0, like an
   /// unreachable server - but the server may still be working on it).
   static const String timedOutMessage = 'Request timed out';
@@ -410,7 +415,8 @@ class ApiClient {
       {required String action, String? text, String? note, num? hours, String? how}) async {
     final res = await _send('POST', '/api/supervisor/cases/${Uri.encodeComponent(id)}',
         body: {'action': action, 'text': ?text, 'note': ?note, 'hours': ?hours, 'how': ?how}, alsoAccept: const {400, 409},
-        uiCard: 'supervisor-case');
+        uiCard: 'supervisor-case',
+        timeout: _supervisorActTimeout);
     final m = _asMap(_decode(res));
     if (res.statusCode == 409 || res.statusCode == 400) {
       final why = m['reason'] ?? m['refused'] ?? m['error'];
@@ -437,7 +443,8 @@ class ApiClient {
           'hours': ?hours,
         },
         alsoAccept: const {400, 409},
-        uiCard: 'supervisor-card');
+        uiCard: 'supervisor-card',
+        timeout: _supervisorActTimeout);
     final m = _asMap(_decode(res));
     if (res.statusCode == 409 || res.statusCode == 400) {
       final why = m['reason'] ?? m['refused'] ?? m['error'];

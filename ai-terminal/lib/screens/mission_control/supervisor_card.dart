@@ -96,6 +96,9 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   Future<bool> _send(String failed, Future<void> Function() ask) async {
     try {
       await ask();
+      if (widget.feed.supervisorUnconfirmed.contains(widget.card.id)) {
+        _say('Not confirmed: no answer came back, so it may not have arrived. Check the session.');
+      }
       return true;
     } on ApiException catch (e) {
       _say('$failed: ${e.message}');
@@ -123,48 +126,61 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
     }
   }
 
-  Future<({String text, bool checked})?> _ask(McTextDialog dialog) =>
-      showDialog<({String text, bool checked})>(context: context, builder: (_) => dialog);
+  /// Asks for the person's words with [dialog] and sends them with [send]. They are kept until the server
+  /// takes them: a refusal (a busy session, too long) offers the same words again.
+  Future<void> _typed(String what, McTextDialog Function(({String text, bool checked})? kept) dialog,
+      Future<bool> Function(({String text, bool checked}) words) send) async {
+    final drafts = widget.feed.supervisorDrafts;
+    final key = '$what:${widget.card.id}';
+    final words = await showDialog<({String text, bool checked})>(context: context, builder: (_) => dialog(drafts[key]));
+    if (words == null) return;
+    drafts[key] = words;
+    if (!mounted) return;
+    if (await send(words)) drafts.remove(key);
+  }
 
   /// Edit, then send: the person's own words typed into the card's session instead of the supervisor's.
-  Future<void> _editAndSend(SupervisorCard c) async {
-    final r = await _ask(McTextDialog(
-      title: c.types ? 'Edit, then send' : 'Write to $_name',
-      explain: 'Typed into "$_name" as you write it here, instead of what the supervisor proposed, once the session is idle with nothing in its box.',
-      action: 'Send to $_name',
-      initial: c.types ? c.text : '',
-      hint: 'Your message to $_name',
-    ));
-    if (r == null || !mounted) return;
-    await _deliver('Sent to $_name', 'Not sent', () => widget.feed.decideSupervisorCard(widget.card, decision: 'send', text: r.text));
-  }
+  Future<void> _editAndSend(SupervisorCard c) => _typed(
+        'edit',
+        (kept) => McTextDialog(
+          title: c.types ? 'Edit, then send' : 'Write to $_name',
+          explain: 'Typed into "$_name" as you write it here, instead of what the supervisor proposed. It is refused if the session is busy or has unsent text in its box.',
+          action: 'Send to $_name',
+          initial: kept?.text ?? (c.types ? c.text : ''),
+          hint: 'Your message to $_name',
+        ),
+        (words) => _deliver('Sent to $_name', 'Not sent', () => widget.feed.decideSupervisorCard(widget.card, decision: 'send', text: words.text)),
+      );
 
   /// A note that redirects the supervisor, or "do not ask me about cards like this again".
-  Future<void> _tellAboutCard() async {
-    final r = await _ask(const McTextDialog(
-      title: 'Tell the supervisor',
-      explain: 'Your note goes to the supervisor, which acts on this case again with it. Nothing is typed into the session itself.',
-      action: 'Tell the supervisor',
-      hint: 'For example: that merge is mine, leave it',
-      checkLabel: "Don't ask me about cards like this again",
-      allowEmptyWhenChecked: true,
-    ));
-    if (r == null || !mounted) return;
-    await _deliver('Told the supervisor', 'Not told',
-        () => widget.feed.decideSupervisorCard(widget.card, decision: 'tell', note: r.text.isEmpty ? null : r.text, dontAsk: r.checked));
-  }
+  Future<void> _tellAboutCard() => _typed(
+        'tell',
+        (kept) => McTextDialog(
+          title: 'Tell the supervisor',
+          explain: 'Your note goes to the supervisor, which acts on this case again with it. Nothing is typed into the session itself.',
+          action: 'Tell the supervisor',
+          hint: 'For example: that merge is mine, leave it',
+          initial: kept?.text ?? '',
+          checkLabel: "Don't ask me about cards like this again",
+          initialChecked: kept?.checked ?? false,
+          allowEmptyWhenChecked: true,
+        ),
+        (words) => _deliver('Told the supervisor', 'Not told',
+            () => widget.feed.decideSupervisorCard(widget.card, decision: 'tell', note: words.text.isEmpty ? null : words.text, dontAsk: words.checked)),
+      );
 
   /// A note about a case: it is the supervisor's again.
-  Future<void> _tellAboutCase() async {
-    final r = await _ask(const McTextDialog(
-      title: 'Tell the supervisor',
-      explain: 'Your note goes to the supervisor, and the case is its to act on again. Nothing is typed into the session itself.',
-      action: 'Tell the supervisor',
-      hint: 'For example: CI is green now, let it carry on',
-    ));
-    if (r == null || !mounted) return;
-    await _deliver('Told the supervisor', 'Not told', () => widget.feed.decideSupervisorCase(widget.card, action: 'tell', note: r.text));
-  }
+  Future<void> _tellAboutCase() => _typed(
+        'tell',
+        (kept) => McTextDialog(
+          title: 'Tell the supervisor',
+          explain: 'Your note goes to the supervisor, and the case is its to act on again. Nothing is typed into the session itself.',
+          action: 'Tell the supervisor',
+          hint: 'For example: CI is green now, let it carry on',
+          initial: kept?.text ?? '',
+        ),
+        (words) => _deliver('Told the supervisor', 'Not told', () => widget.feed.decideSupervisorCase(widget.card, action: 'tell', note: words.text)),
+      );
 
   Future<void> _writeToCase() async {
     final words = _reply.text.trim();
@@ -201,7 +217,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
       case McLife.answered:
         return mcFoldedRow(context, c,
             icon: Icons.check_circle_outline,
-            label: w.isEmpty ? 'Answered' : 'Answered: $w',
+            label: '${w.isEmpty ? 'Answered' : 'Answered: $w'}${widget.feed.supervisorUnconfirmed.contains(c.id) ? ' (not confirmed)' : ''}',
             labelKey: const ValueKey('mc-card-answered'),
             onTap: () => _openRecord('You answered: $w'));
       case McLife.answering:
@@ -336,11 +352,10 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
               key: const ValueKey('sup-reply'),
               controller: _reply,
               enabled: !_gone,
-              maxLength: 400,
               textInputAction: TextInputAction.send,
               onSubmitted: (_) => unawaited(_writeToCase()),
               decoration: InputDecoration(
-                  isDense: true, counterText: '', border: const OutlineInputBorder(), hintText: 'Write to $_name (closes the case)'),
+                  isDense: true, border: const OutlineInputBorder(), hintText: 'Write to $_name (closes the case)'),
             ),
           ),
           IconButton(
@@ -445,6 +460,7 @@ class McTextDialog extends StatefulWidget {
     this.initial = '',
     this.hint,
     this.checkLabel,
+    this.initialChecked = false,
     this.allowEmptyWhenChecked = false,
   });
   final String title;
@@ -457,6 +473,7 @@ class McTextDialog extends StatefulWidget {
 
   /// A checkbox under the field, when set.
   final String? checkLabel;
+  final bool initialChecked;
 
   /// Sending with an empty field is allowed once the box is ticked.
   final bool allowEmptyWhenChecked;
@@ -467,7 +484,7 @@ class McTextDialog extends StatefulWidget {
 
 class _McTextDialogState extends State<McTextDialog> {
   late final TextEditingController _c = TextEditingController(text: widget.initial);
-  bool _checked = false;
+  late bool _checked = widget.initialChecked;
 
   @override
   void dispose() {
@@ -502,7 +519,6 @@ class _McTextDialogState extends State<McTextDialog> {
               autofocus: true,
               minLines: 2,
               maxLines: 6,
-              maxLength: 400,
               keyboardType: TextInputType.text,
               textInputAction: TextInputAction.send,
               onChanged: (_) => setState(() {}),

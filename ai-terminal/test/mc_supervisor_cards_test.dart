@@ -84,6 +84,9 @@ class _Server {
   /// Null: every answer is taken. Else the refusal returned with a 409.
   String? refuse;
 
+  /// The answer to a decision that went out but was not confirmed.
+  bool uncertain = false;
+
   /// A decision or action other than `later` takes the card away, as the real server does.
   bool keepDecided = false;
 
@@ -116,7 +119,7 @@ class _Server {
                 cases = [for (final c in cases) c['id'] == id ? {...c, 'laterUntil': _now + 3600000} : c];
               }
             }
-            return http.Response(jsonEncode({'ok': true}), 200);
+            return http.Response(jsonEncode(uncertain ? {'delivered': false, 'uncertain': true} : {'ok': true}), 200);
           }
           return http.Response(jsonEncode({'error': 'Not found'}), 404);
         })),
@@ -335,6 +338,70 @@ void main() {
     lives.notTakenBy(null, 's-1');
     expect(lives.of(card.id)!.state, McLife.answered);
     expect(lives.of(card.id)!.reason, isNull);
+  });
+
+  testWidgets('a refused "Edit, then send" offers the same words again', (tester) async {
+    final server = _Server()..refuse = 'That session is busy.';
+    final feed = server.feed();
+    addTearDown(feed.dispose);
+    await _pump(tester, feed);
+    await tester.tap(_k('sup-edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_k('sup-dialog-text'), 'use main, not the branch');
+    await tester.pump();
+    await tester.tap(_k('sup-dialog-send'));
+    await tester.pumpAndSettle();
+    expect(find.text('Not sent: That session is busy.'), findsOneWidget);
+    server.refuse = null;
+    await tester.tap(_k('sup-edit'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(_k('sup-dialog-text')).controller!.text, 'use main, not the branch');
+    await tester.tap(_k('sup-dialog-send'));
+    await tester.pumpAndSettle();
+    expect(server.posts.last.$2, {'decision': 'send', 'text': 'use main, not the branch'});
+    expect(feed.supervisorDrafts, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an answer that was not confirmed says so, on its row too', (tester) async {
+    final server = _Server()..uncertain = true;
+    final feed = server.feed();
+    addTearDown(feed.dispose);
+    await _pump(tester, feed);
+    await tester.tap(_k('sup-approve'));
+    await _afterUndo(tester);
+    expect(find.textContaining('Not confirmed: no answer came back'), findsOneWidget);
+    expect(find.textContaining('Answered: Approved (not confirmed)'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('a new authority never shows the old one\'s cards, even when its first home read failed', () async {
+    const b = ServerConfig(name: 'Beta', baseUrl: 'http://beta.test:7681', bearerToken: 'tb');
+    var moved = false, homeFails = false;
+    final feed = McFeed(
+      servers: () => const [_a, b],
+      client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
+        final alpha = sv.baseUrl == _a.baseUrl;
+        if (alpha == moved) throw http.ClientException('down');
+        final path = req.url.path;
+        if (path == '/api/mc/now') return http.Response(jsonEncode({'answerNow': const [], 'actions': const [], 'todo': const []}), 200);
+        if (path == '/api/mc/home') {
+          if (homeFails) return http.Response('{}', 500);
+          return http.Response(jsonEncode({'order': const [], 'projects': const []}), 200);
+        }
+        if (path == '/api/supervisor/state') return http.Response(jsonEncode(_state(cards: [_proposal(id: alpha ? 'k1' : 'k9')])), 200);
+        return http.Response(jsonEncode({'error': 'Not found'}), 404);
+      })),
+    );
+    addTearDown(feed.dispose);
+    await feed.refresh();
+    expect(feed.home!.allCards.map((c) => c.id), ['sup-card:k1']);
+    moved = true;
+    homeFails = true;
+    await feed.refresh();
+    homeFails = false;
+    await feed.refresh();
+    expect(feed.home!.allCards.map((c) => c.id), ['sup-card:k9']);
   });
 
   test('a round that did not read the supervisor says nothing of its cards: a returned one keeps its reason', () async {

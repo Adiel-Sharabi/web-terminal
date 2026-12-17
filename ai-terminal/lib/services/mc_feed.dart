@@ -164,6 +164,13 @@ class McFeed extends ChangeNotifier {
   DateTime? _supervisorAt;
   int _supervisorGen = 0;
   McHome? _shownHome;
+
+  /// #729 - what was typed into a supervisor card's dialog and not taken by the server yet, by
+  /// `dialog:card id`: a refused send is offered again with the same words.
+  final Map<String, ({String text, bool checked})> supervisorDrafts = {};
+
+  /// #729 - the cards whose answer went out but got no confirmation (the server's `uncertain`).
+  final Set<String> supervisorUnconfirmed = {};
   ServerConfig? _servedBy;
   String? _message;
   DateTime? _at;
@@ -419,8 +426,10 @@ class McFeed extends ChangeNotifier {
         final homeRead = _parsed(homeJson, McHome.fromJson);
         // #729 - the supervisor runs on the same server and its cards are drawn only in the home, so it is
         // asked once a home was read; its state is heavy, so less often than Now.
+        // Another server's supervisor cards are never kept under this one's home, read this round or not.
+        if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _forgetSupervisor();
         final supGen = _supervisorGen;
-        final supRead = homeRead.$1 != null && _supervisorDue(sv) ? await _readOptional(sv, _noSupervisor, c.supervisorState) : null;
+        final supRead = homeRead.$1 != null && _supervisorDue() ? await _readOptional(sv, _noSupervisor, c.supervisorState) : null;
         _applyEfforts(sv, effortsRead);
         _applyHome(sv, homeRead);
         if (supRead != null) _applySupervisor(sv, supRead, supGen);
@@ -632,9 +641,9 @@ class McFeed extends ChangeNotifier {
     }
   }
 
-  bool _supervisorDue(ServerConfig sv) {
+  bool _supervisorDue() {
     final at = _supervisorAt;
-    return at == null || _servedBy?.baseUrl != sv.baseUrl || clock().difference(at) >= supervisorEvery;
+    return at == null || clock().difference(at) >= supervisorEvery;
   }
 
   /// #729 - by the same rules as [_applyHome]. [gen]: an answer asked for before the person acted on a card
@@ -642,7 +651,6 @@ class McFeed extends ChangeNotifier {
   void _applySupervisor(ServerConfig sv, (SupervisorState?, bool, String?) r, int gen) {
     final (state, unsupported, why) = r;
     if (gen == _supervisorGen) _supervisorAt = clock();
-    if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _supervisor = null;
     if (state != null) {
       _noSupervisor.remove(sv.baseUrl);
       _supervisor = state;
@@ -653,6 +661,12 @@ class McFeed extends ChangeNotifier {
     } else {
       _supervisorMessage = 'Supervisor cards could not be read: ${why ?? 'no answer'}';
     }
+  }
+
+  void _forgetSupervisor() {
+    _supervisor = null;
+    _supervisorMessage = null;
+    _supervisorAt = null;
   }
 
   /// #729 - [_home] with the supervisor's cards in it.
@@ -681,9 +695,7 @@ class McFeed extends ChangeNotifier {
       _effortsMessage = null;
       _home = null;
       _homeMessage = null;
-      _supervisor = null;
-      _supervisorMessage = null;
-      _supervisorAt = null;
+      _forgetSupervisor();
       _shownHome = null;
     }
   }
@@ -712,8 +724,10 @@ class McFeed extends ChangeNotifier {
   /// its reason is thrown ([ApiClient.decideSupervisorCard]).
   Future<void> decideSupervisorCard(McCard card,
       {required String decision, String? text, String? note, bool? dontAsk, int? hours}) async {
+    supervisorUnconfirmed.remove(card.id);
     try {
-      await _authority().decideSupervisorCard(card.proposal!.id, decision: decision, text: text, note: note, dontAsk: dontAsk, hours: hours);
+      final r = await _authority().decideSupervisorCard(card.proposal!.id, decision: decision, text: text, note: note, dontAsk: dontAsk, hours: hours);
+      if (r['uncertain'] == true) supervisorUnconfirmed.add(card.id);
       if (decision != 'later') answered(card);
     } finally {
       _supervisorActed();
@@ -723,8 +737,10 @@ class McFeed extends ChangeNotifier {
   /// #729 - answers the escalated case [card] ([McCard.supCase]): `write` ([text]), `later` ([hours]),
   /// `tell` ([note]) or `resolve` ([how]). Refusals as [decideSupervisorCard].
   Future<void> decideSupervisorCase(McCard card, {required String action, String? text, String? note, int? hours, String? how}) async {
+    supervisorUnconfirmed.remove(card.id);
     try {
-      await _authority().decideSupervisorCase(card.supCase!.id, action: action, text: text, note: note, hours: hours, how: how);
+      final r = await _authority().decideSupervisorCase(card.supCase!.id, action: action, text: text, note: note, hours: hours, how: how);
+      if (r['uncertain'] == true) supervisorUnconfirmed.add(card.id);
       if (action != 'later') answered(card);
     } finally {
       _supervisorActed();
