@@ -31,10 +31,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api/api_client.dart';
 import '../api/mc_models.dart';
 import '../api/models.dart';
+import '../api/supervisor_models.dart';
+import '../util/supervisor_cards.dart';
 import 'mc_card_life.dart';
 
 /// How long an authority that answered 404 to the efforts is left alone before it is asked again.
 const Duration kEffortsRetry = Duration(minutes: 5);
+
+/// #729 - how often the supervisor's state (its whole answer, cards included) is read: less often than Now,
+/// and at once after the person answers one of its cards or asks to see the latest.
+const Duration kSupervisorEvery = Duration(seconds: 30);
 
 
 /// #715 - where the last Mission Control answer is kept for the next cold launch.
@@ -108,6 +114,7 @@ class McFeed extends ChangeNotifier {
     this.pollInterval = const Duration(seconds: 10),
     this.isForeground,
     this.effortsRetry = kEffortsRetry,
+    this.supervisorEvery = kSupervisorEvery,
     this.clock = DateTime.now,
     McCardLives? lives,
   }) : lives = lives ?? McCardLives(clock: clock) {
@@ -135,6 +142,9 @@ class McFeed extends ChangeNotifier {
   /// #561 - how long a server that answered 404 to the efforts is left alone ([kEffortsRetry]).
   final Duration effortsRetry;
 
+  /// #729 - how often the supervisor's state is read ([kSupervisorEvery]).
+  final Duration supervisorEvery;
+
   /// Whether the app is in the foreground; a background app does not poll. Null: always.
   final bool Function()? isForeground;
 
@@ -146,6 +156,14 @@ class McFeed extends ChangeNotifier {
   McHome? _home;
   String? _homeMessage;
   final Map<String, DateTime> _noHome = {};
+
+  /// #729 - the authority's supervisor answer and its cards merged into [_home] ([home] serves that).
+  SupervisorState? _supervisor;
+  String? _supervisorMessage;
+  final Map<String, DateTime> _noSupervisor = {};
+  DateTime? _supervisorAt;
+  int _supervisorGen = 0;
+  McHome? _shownHome;
   ServerConfig? _servedBy;
   String? _message;
   DateTime? _at;
@@ -174,7 +192,10 @@ class McFeed extends ChangeNotifier {
 
   /// #589 - the last home the authority sent, kept through a failed read; null when it has none (an
   /// older server, or not read yet): the Running view (or the Now screen) shows then.
-  McHome? get home => _home;
+  McHome? get home => _shownHome;
+
+  /// #729 - why the supervisor's cards are old or missing (their last read failed), or null.
+  String? get supervisorMessage => _supervisorMessage;
 
   /// Why [home] is old (its last read failed), or null.
   String? get homeMessage => _homeMessage;
@@ -287,7 +308,10 @@ class McFeed extends ChangeNotifier {
   /// call made while an ask is out waits for the ask it queued, not only for the one already out.
   Future<void> refresh({bool show = false}) async {
     if (_disposed) return;
-    if (show) _showWanted = true;
+    if (show) {
+      _showWanted = true;
+      _supervisorAt = null;
+    }
     if (_asking) {
       _again = true;
       return _round?.future;
@@ -325,7 +349,7 @@ class McFeed extends ChangeNotifier {
   /// #702 - the first card Now shows for [sessionId], in screen order; null: none. The home's cards
   /// when the authority sends the home, else Now's (Answer now, then My to-do).
   McCard? cardForSession(String sessionId) {
-    final home = _home;
+    final home = this.home;
     final cards = home != null ? home.cardsInOrder : [...?_now?.answerNow, ...?_now?.actions];
     for (final c in cards) {
       if (c.sessionId == sessionId) return c;
@@ -393,12 +417,18 @@ class McFeed extends ChangeNotifier {
         final homeJson = await home;
         final effortsRead = _parsed(effortsJson, McEfforts.fromJson);
         final homeRead = _parsed(homeJson, McHome.fromJson);
+        // #729 - the supervisor runs on the same server and its cards are drawn only in the home, so it is
+        // asked once a home was read; its state is heavy, so less often than Now.
+        final supGen = _supervisorGen;
+        final supRead = homeRead.$1 != null && _supervisorDue(sv) ? await _readOptional(sv, _noSupervisor, c.supervisorState) : null;
         _applyEfforts(sv, effortsRead);
         _applyHome(sv, homeRead);
+        if (supRead != null) _applySupervisor(sv, supRead, supGen);
         _followTodoActed(seq, now.todo);
         _now = now;
         _at = DateTime.now();
         _set(McStatus.ok, now, sv, null);
+        _mergeHome();
         // Judged with the home THIS read brought (none from an authority without it). A home read that
         // failed says nothing of the cards the last home (still drawn) lists: they are left unjudged,
         // neither listed (no evidence the server lists them now) nor dropped. Now judges the rest.
@@ -406,8 +436,18 @@ class McFeed extends ChangeNotifier {
         final listed = listedCards(now, homeNow);
         final last = _home;
         final unknown = homeNow != null || homeUnsupported || last == null
-            ? const <String>{}
+            ? <String>{}
             : {for (final c in last.allCards) if (!listed.containsKey(c.id)) c.id};
+        // #729 - the supervisor's cards are judged only by a read that brought them: one not read this round
+        // (it is read less often) or that failed says nothing of them.
+        final fresh = supRead?.$1;
+        if (fresh != null) {
+          for (final card in supervisorCardsOf(fresh, home: homeNow?.allCards ?? const [], now: clock())) {
+            listed[card.id] = card.saidAt;
+          }
+        } else {
+          unknown.addAll(lives.ids.where(isSupervisorCardId));
+        }
         lives.observeRead(seq, listed, unknown: unknown);
         // #715: what is cached is what is on screen: a view whose read merely failed keeps its last good
         // raw answer; only a server that said it has none (404) clears it.
@@ -517,6 +557,7 @@ class McFeed extends ChangeNotifier {
       _now = now;
       _efforts = efforts;
       _home = home;
+      _mergeHome();
       _at = at;
       _status = McStatus.ok;
       _message = 'Last known (not yet re-read), from ${sv.name}';
@@ -591,6 +632,35 @@ class McFeed extends ChangeNotifier {
     }
   }
 
+  bool _supervisorDue(ServerConfig sv) {
+    final at = _supervisorAt;
+    return at == null || _servedBy?.baseUrl != sv.baseUrl || clock().difference(at) >= supervisorEvery;
+  }
+
+  /// #729 - by the same rules as [_applyHome]. [gen]: an answer asked for before the person acted on a card
+  /// is kept, but does not count as read, so the next round reads again.
+  void _applySupervisor(ServerConfig sv, (SupervisorState?, bool, String?) r, int gen) {
+    final (state, unsupported, why) = r;
+    if (gen == _supervisorGen) _supervisorAt = clock();
+    if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _supervisor = null;
+    if (state != null) {
+      _noSupervisor.remove(sv.baseUrl);
+      _supervisor = state;
+      _supervisorMessage = null;
+    } else if (unsupported) {
+      _supervisor = null;
+      _supervisorMessage = null;
+    } else {
+      _supervisorMessage = 'Supervisor cards could not be read: ${why ?? 'no answer'}';
+    }
+  }
+
+  /// #729 - [_home] with the supervisor's cards in it.
+  void _mergeHome() {
+    final home = _home;
+    _shownHome = home?.withSupervisor(supervisorCardsOf(_supervisor, home: home.allCards, now: clock()));
+  }
+
   /// A failure keeps the last answer (if any) on screen, with the reason as [message].
   void _fail(McStatus status, String message) {
     if (_now != null && status == McStatus.unreachable) {
@@ -611,6 +681,10 @@ class McFeed extends ChangeNotifier {
       _effortsMessage = null;
       _home = null;
       _homeMessage = null;
+      _supervisor = null;
+      _supervisorMessage = null;
+      _supervisorAt = null;
+      _shownHome = null;
     }
   }
 
@@ -631,6 +705,36 @@ class McFeed extends ChangeNotifier {
     final sv = _servedBy;
     if (sv == null) throw const ApiException(0, 'Mission Control is not reachable right now');
     return client(sv);
+  }
+
+  /// #729 - decides the supervisor's card [card] ([McCard.proposal]) on the authority: `approve`,
+  /// `dismiss`, `send` ([text]), `tell` ([note], [dontAsk]) or `later` ([hours]). The server can refuse;
+  /// its reason is thrown ([ApiClient.decideSupervisorCard]).
+  Future<void> decideSupervisorCard(McCard card,
+      {required String decision, String? text, String? note, bool? dontAsk, int? hours}) async {
+    try {
+      await _authority().decideSupervisorCard(card.proposal!.id, decision: decision, text: text, note: note, dontAsk: dontAsk, hours: hours);
+      if (decision != 'later') answered(card);
+    } finally {
+      _supervisorActed();
+    }
+  }
+
+  /// #729 - answers the escalated case [card] ([McCard.supCase]): `write` ([text]), `later` ([hours]),
+  /// `tell` ([note]) or `resolve` ([how]). Refusals as [decideSupervisorCard].
+  Future<void> decideSupervisorCase(McCard card, {required String action, String? text, String? note, int? hours, String? how}) async {
+    try {
+      await _authority().decideSupervisorCase(card.supCase!.id, action: action, text: text, note: note, hours: hours, how: how);
+      if (action != 'later') answered(card);
+    } finally {
+      _supervisorActed();
+    }
+  }
+
+  void _supervisorActed() {
+    _supervisorGen++;
+    _supervisorAt = null;
+    unawaited(refresh());
   }
 
   /// Moves [card] to My to-do: it leaves Needs you at the tap ([McCardLives.todo]). Returns what to tell

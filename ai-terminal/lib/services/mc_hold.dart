@@ -121,9 +121,10 @@ class McHold<T extends Object> {
       if (c != null) same[e.key] = c;
     }
     for (final e in _slots.entries) {
-      if (same.containsKey(e.key) || spent.contains(e.key)) continue;
+      // #729 - a supervisor card keeps its id for good: it has no successor under another one.
+      if (same.containsKey(e.key) || spent.contains(e.key) || e.value.card.isSupervisor) continue;
       for (final c in open.values) {
-        if (_sameSession(c, e.value.card) && _sameQuestion(c, e.value.card)) {
+        if (!c.isSupervisor && _sameSession(c, e.value.card) && _sameQuestion(c, e.value.card)) {
           same[e.key] = c;
           open.remove(c.id);
           break;
@@ -131,10 +132,13 @@ class McHold<T extends Object> {
       }
     }
     // Then a session's question that changed: only when one vanished and one appeared, so no guess.
-    final left = [for (final e in _slots.entries) if (!same.containsKey(e.key) && !spent.contains(e.key)) e];
+    final left = [
+      for (final e in _slots.entries)
+        if (!same.containsKey(e.key) && !spent.contains(e.key) && !e.value.card.isSupervisor) e
+    ];
     final other = <String, McCard>{};
     for (final e in left) {
-      bool alike(McCard c) => _sameSession(c, e.value.card) && _family(c) == _family(e.value.card);
+      bool alike(McCard c) => !c.isSupervisor && _sameSession(c, e.value.card) && _family(c) == _family(e.value.card);
       final gone = left.where((o) => alike(o.value.card));
       final came = open.values.where(alike);
       if (gone.length == 1 && came.length == 1) other[e.key] = came.single;
@@ -149,7 +153,8 @@ class McHold<T extends Object> {
       } else if (next != null) {
         _slots[id] = McHeld(next, key: '$id~${++_changes}', old: was.card, state: McHeldState.changed);
       } else {
-        final unread = was.card.server != null && quiet.contains(was.card.server!.toLowerCase());
+        // #729 - a supervisor card is the authority's own word: its session's machine not answering is no reason.
+        final unread = !was.card.isSupervisor && was.card.server != null && quiet.contains(was.card.server!.toLowerCase());
         _slots[id] = McHeld(was.card, key: was.key, old: was.old, state: unread ? McHeldState.unread : McHeldState.gone);
       }
     }

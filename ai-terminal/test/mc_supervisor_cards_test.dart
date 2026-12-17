@@ -1,0 +1,340 @@
+// #729 - the supervisor's recommendation cards and escalated cases on Now: which of them wait on the
+// person, the wire of every answer, a refusal's plain words, and the one card lifecycle (#718).
+import 'dart:convert';
+
+import 'package:ai_terminal/api/api_client.dart';
+import 'package:ai_terminal/api/mc_models.dart';
+import 'package:ai_terminal/api/models.dart';
+import 'package:ai_terminal/api/supervisor_models.dart';
+import 'package:ai_terminal/screens/mission_control/home_view.dart';
+import 'package:ai_terminal/services/mc_card_life.dart';
+import 'package:ai_terminal/services/mc_feed.dart';
+import 'package:ai_terminal/services/mc_hold.dart';
+import 'package:ai_terminal/theme/app_theme.dart';
+import 'package:ai_terminal/util/supervisor_cards.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _a = ServerConfig(name: 'Alpha', baseUrl: 'http://alpha.test:7681', bearerToken: 'ta');
+
+int get _now => DateTime.now().millisecondsSinceEpoch;
+
+Map<String, dynamic> _proposal({String id = 'k1', String cls = 'wake', Object? decision, int? laterUntil}) => {
+      'id': id,
+      'cls': cls,
+      'sessionId': 's-1',
+      'server': 'Alpha',
+      'name': 'Build',
+      'text': 'CI is green now',
+      'why': 'Waking is set to ask first.',
+      'at': _now - 60000,
+      'decision': decision,
+      'laterUntil': laterUntil,
+      'title': 'Wake it with a fact',
+      'does': 'Approve types the supervisor\'s message into "Build" on Alpha.',
+      'target': {
+        'headline': 'Waiting on CI',
+        'items': [
+          {'ref': '#9', 'title': 'Fix CI', 'state': 'in-progress'},
+        ],
+      },
+    };
+
+Map<String, dynamic> _case({String id = 'c1', String rule = 'R2', bool auto = false, bool checking = false, int? laterUntil, String kind = 'question'}) => {
+      'id': id,
+      'rule': rule,
+      'sessionId': 's-2',
+      'server': 'Alpha',
+      'name': 'Docs',
+      'line': 'idle for two hours on an external wait',
+      'openedAt': _now - 7200000,
+      'escalated': {'question': 'Which branch should it use?', 'at': _now - 120000, 'auto': auto},
+      'resolvedAt': null,
+      'laterUntil': laterUntil,
+      'owner': {
+        'kind': kind,
+        'title': kind == 'question' ? 'The supervisor asks' : 'The session is stuck',
+        'ask': kind == 'question' ? 'Which branch should it use?' : 'Open the session and decide.',
+        'whyYou': 'The supervisor could not settle this within your rules, so it asks you.',
+        'checking': checking,
+      },
+    };
+
+Map<String, dynamic> _state({List<Map<String, dynamic>> cards = const [], List<Map<String, dynamic>> cases = const [], String role = 'authority', bool enabled = true}) => {
+      'role': role,
+      'enabled': enabled,
+      'now': _now,
+      'cards': cards,
+      'cases': cases,
+    };
+
+SupervisorState _parsed(Map<String, dynamic> j) => SupervisorState.fromJson(j, receivedAt: DateTime.now())!;
+
+class _Server {
+  List<Map<String, dynamic>> cards = [_proposal()];
+  List<Map<String, dynamic>> cases = [];
+  int stateReads = 0;
+
+  /// What the server was asked, `path body`.
+  final posts = <(String, Map<String, dynamic>)>[];
+
+  /// Null: every answer is taken. Else the refusal returned with a 409.
+  String? refuse;
+
+  /// A decision or action other than `later` takes the card away, as the real server does.
+  bool keepDecided = false;
+
+  McFeed feed({McCardLives? lives}) => McFeed(
+        servers: () => const [_a],
+        lives: lives,
+        client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
+          final path = req.url.path;
+          if (path == '/api/mc/now') {
+            return http.Response(jsonEncode({'answerNow': const [], 'actions': const [], 'todo': const []}), 200);
+          }
+          if (path == '/api/mc/home') {
+            return http.Response(jsonEncode({'order': const [], 'projects': const [], 'now': {'rows': const [], 'counts': {'owed': 0}}}), 200);
+          }
+          if (path == '/api/supervisor/state') {
+            stateReads++;
+            return http.Response(jsonEncode(_state(cards: cards, cases: cases)), 200);
+          }
+          if (path.startsWith('/api/supervisor/cards/') || path.startsWith('/api/supervisor/cases/')) {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            posts.add((path, body));
+            if (refuse != null) return http.Response(jsonEncode({'refused': 'draft', 'reason': refuse}), 409);
+            final id = path.split('/').last;
+            final later = body['decision'] == 'later' || body['action'] == 'later';
+            if (!keepDecided) {
+              cards = [for (final c in cards) if (later || c['id'] != id) c];
+              cases = [for (final c in cases) if (later || c['id'] != id) c];
+              if (later) {
+                cards = [for (final c in cards) c['id'] == id ? {...c, 'laterUntil': _now + 3600000} : c];
+                cases = [for (final c in cases) c['id'] == id ? {...c, 'laterUntil': _now + 3600000} : c];
+              }
+            }
+            return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          return http.Response(jsonEncode({'error': 'Not found'}), 404);
+        })),
+      );
+}
+
+Finder _k(String key) => find.byKey(ValueKey(key));
+
+Future<void> _pump(WidgetTester tester, McFeed feed) async {
+  tester.view.physicalSize = const Size(1000, 4000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(MaterialApp(
+    theme: AppTheme.dark,
+    home: Scaffold(
+      body: McHomeView(
+        feed: feed,
+        onAnswer: (_) {},
+        onOpenSession: (_) {},
+        onOpenEffort: (_) {},
+        onOpenSubject: (_) {},
+        onOpenLine: (_) {},
+        onStartWork: (_, _) {},
+      ),
+    ),
+  ));
+  await feed.refresh();
+  await tester.pump();
+}
+
+/// Past the Undo window and its send, then what the send's own re-read brought.
+Future<void> _afterUndo(WidgetTester tester) async {
+  await tester.pump(kMcUndoWindow + const Duration(milliseconds: 100));
+  for (var i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  group('which of them wait on the person', () {
+    test('pending cards and escalated cases, oldest first', () {
+      final cards = supervisorCardsOf(_parsed(_state(cards: [_proposal()], cases: [_case()])));
+      expect(cards.map((c) => c.id), ['sup-case:c1', 'sup-card:k1'], reason: 'the case was escalated first');
+      expect(cards.map((c) => c.kind), ['supervisor-case', 'supervisor-card']);
+      expect(cards.every((c) => c.isSupervisor && isSupervisorCardId(c.id)), isTrue);
+    });
+
+    test('a decided, a put off, a still-checked and a not-escalated one are not', () {
+      final state = _state(cards: [
+        _proposal(id: 'decided', decision: 'approve'),
+        _proposal(id: 'later', laterUntil: _now + 3600000),
+        _proposal(id: 'back', laterUntil: _now - 1000),
+      ], cases: [
+        _case(id: 'checking', checking: true),
+        _case(id: 'later', laterUntil: _now + 3600000),
+        {..._case(id: 'open'), 'escalated': null, 'owner': null},
+        {..._case(id: 'closed'), 'resolvedAt': _now},
+      ]);
+      expect(supervisorCardsOf(_parsed(state)).map((c) => c.id), ['sup-card:back']);
+    });
+
+    test('a case the rules raised about a session Now already waits on is that wait itself', () {
+      final state = _parsed(_state(cases: [_case(rule: 'R4', auto: true)]));
+      expect(supervisorCardsOf(state, home: [const McCard(id: 'x', sessionId: 's-2')]), isEmpty);
+      expect(supervisorCardsOf(state, home: const []), hasLength(1));
+      expect(supervisorCardsOf(_parsed(_state(cases: [_case()])), home: [const McCard(id: 'x', sessionId: 's-2')]), hasLength(1),
+          reason: 'the supervisor\'s own question is another wait');
+    });
+
+    test('a server that is not the authority, or has it switched off, has none', () {
+      expect(supervisorCardsOf(null), isEmpty);
+      expect(supervisorCardsOf(_parsed(_state(cards: [_proposal()], role: 'peer'))), isEmpty);
+      expect(supervisorCardsOf(_parsed(_state(cards: [_proposal()], enabled: false))), isEmpty);
+    });
+  });
+
+  test('a card gone from the answer is gone, never "not heard from", even when its machine is silent', () {
+    final card = supervisorCardsOf(_parsed(_state(cards: [_proposal()]))).single;
+    McHome home(List<McCard> cards, {bool silent = false}) => McHome(
+        servers: [McServerState('Alpha', !silent)], supervisor: cards);
+    final hold = McHold<McHome>(cards: (h) => h.allCards, silent: (h) => h.silent, answered: (_) => false);
+    hold.take(home([card]), 0);
+    hold.take(home(const [], silent: true), 0);
+    expect(hold.held(card).state, McHeldState.gone);
+  });
+
+  group('on Now', () {
+    testWidgets('a card says what it proposes, what Approve does and why; the counts include it', (tester) async {
+      final server = _Server();
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      expect(find.text('The supervisor proposes: Wake it with a fact'), findsOneWidget);
+      expect(find.text('Approve types the supervisor\'s message into "Build" on Alpha.'), findsOneWidget);
+      expect(find.text('Why you are asked: Waking is set to ask first.'), findsOneWidget);
+      expect(find.text('1 waiting on you'), findsOneWidget);
+    });
+
+    testWidgets('Approve can be taken back; after the window it is sent, and the card is Answered', (tester) async {
+      final server = _Server();
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      await tester.tap(_k('sup-approve'));
+      await tester.pump();
+      expect(find.textContaining('Answering: Approved'), findsOneWidget);
+      await tester.tap(_k('mc-card-undo'));
+      await tester.pump(kMcUndoWindow * 2);
+      expect(server.posts, isEmpty);
+      expect(_k('sup-approve'), findsOneWidget);
+
+      await tester.tap(_k('sup-approve'));
+      await _afterUndo(tester);
+      expect(server.posts.single.$1, '/api/supervisor/cards/k1');
+      expect(server.posts.single.$2, {'decision': 'approve'});
+      expect(find.textContaining('Answered: Approved'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a refusal says the server\'s plain words and opens the card again', (tester) async {
+      final server = _Server()..refuse = 'That session has unsent text in its box.';
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      await tester.tap(_k('sup-approve'));
+      await _afterUndo(tester);
+      expect(find.text('Not approved: That session has unsent text in its box.'), findsOneWidget);
+      expect(_k('sup-approve'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Dismiss, Later, Edit then send and Tell the supervisor each send their decision', (tester) async {
+      final server = _Server();
+      server.cards = [_proposal(), _proposal(id: 'k2'), _proposal(id: 'k3'), _proposal(id: 'k4')];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      Finder on(String id, String key) => find.descendant(of: _k('sup-card-sup-card:$id'), matching: _k(key));
+
+      await tester.tap(on('k1', 'sup-dismiss'));
+      await _afterUndo(tester);
+
+      await tester.tap(on('k2', 'sup-later'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('sup-later-2'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Later: hidden for 2 hours'), findsOneWidget);
+
+      await tester.tap(on('k3', 'sup-edit'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_k('sup-dialog-text'), 'use main');
+      await tester.pump();
+      await tester.tap(_k('sup-dialog-send'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(on('k4', 'sup-more'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('sup-tell'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('sup-dialog-check'));
+      await tester.pump();
+      await tester.tap(_k('sup-dialog-send'));
+      await tester.pumpAndSettle();
+
+      expect({for (final p in server.posts) p.$1.split('/').last: p.$2}, {
+        'k1': {'decision': 'dismiss'},
+        'k2': {'decision': 'later', 'hours': 2},
+        'k3': {'decision': 'send', 'text': 'use main'},
+        'k4': {'decision': 'tell', 'dontAsk': true},
+      });
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a case shows its question and is answered there, or closed as nothing needed', (tester) async {
+      final server = _Server()
+        ..cards = []
+        ..cases = [_case(), _case(id: 'c2', kind: 'stuck')];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      expect(find.text('Which branch should it use?'), findsWidgets);
+      expect(find.text('Stuck: The session is stuck'), findsOneWidget);
+      expect(find.text('What it saw: idle for two hours on an external wait'), findsOneWidget);
+      Finder on(String id, String key) => find.descendant(of: _k('sup-card-sup-case:$id'), matching: _k(key));
+
+      await tester.enterText(on('c1', 'sup-reply'), 'use main');
+      await tester.tap(on('c1', 'sup-reply-send'));
+      await tester.pumpAndSettle();
+      await tester.tap(on('c2', 'sup-resolve'));
+      await _afterUndo(tester);
+
+      expect(server.posts.map((p) => [p.$1, p.$2]).toList(), [
+        ['/api/supervisor/cases/c1', {'action': 'write', 'text': 'use main'}],
+        ['/api/supervisor/cases/c2', {'action': 'resolve', 'how': 'the owner: nothing needed'}],
+      ]);
+      expect(find.textContaining('Answered: Sent to Docs'), findsOneWidget);
+      expect(find.textContaining('Answered: Nothing needed'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  test('a round that did not read the supervisor says nothing of its cards: a returned one keeps its reason', () async {
+    final server = _Server()..keepDecided = true;
+    final lives = McCardLives(log: (_, _, _, _) {});
+    final feed = server.feed(lives: lives);
+    addTearDown(feed.dispose);
+    await feed.refresh();
+    final card = feed.home!.allCards.single;
+    await lives.later(card, 1, () => feed.decideSupervisorCard(card, decision: 'later', hours: 1));
+    await feed.refresh();
+    expect(lives.of(card.id)!.reason, 'Still listed: the Later did not hold.');
+    final reads = server.stateReads;
+    await feed.refresh();
+    expect(server.stateReads, reads, reason: 'the state is read less often than Now');
+    expect(lives.of(card.id)!.reason, 'Still listed: the Later did not hold.');
+    await feed.refresh(show: true);
+    expect(server.stateReads, reads + 1, reason: 'asking to see the latest reads it');
+  });
+}

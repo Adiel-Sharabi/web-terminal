@@ -355,6 +355,9 @@ class McCardLives extends ChangeNotifier {
   /// Card [id]'s life; null: open, never acted on (or let go).
   McCardLife? of(String id) => _lives[id];
 
+  /// Every card id with a life (folded, or returned with its reason).
+  Iterable<String> get ids => _lives.keys;
+
   /// Every card id that is folded now (answering, sending, answered, later, to-do, Done-pending).
   Iterable<String> get folded => _lives.entries.where((e) => e.value.state != McLife.open).map((e) => e.key);
 
