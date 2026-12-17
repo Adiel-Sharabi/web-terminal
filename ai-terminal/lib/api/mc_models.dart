@@ -299,6 +299,15 @@ class McCard {
   final McWhy why;
   final int? rank;
   final DateTime? askedAt;
+
+  /// #718 - the latest time the session said it waits on this card (a reported wait's latest report, a
+  /// prompt's start); null from an older server. An answered card a later read lists with a NEWER
+  /// saidAt was not taken ([McCardLives]).
+  final DateTime? saidAt;
+
+  /// #718 - what Done on an action card checks first, as the card names them ("PR #703"); empty when
+  /// Done cannot check anything (the session is then the judge).
+  final List<String> checks;
   final BriefDecision? decision;
   final bool hasQuestion;
 
@@ -334,6 +343,8 @@ class McCard {
     this.why = const McWhy(),
     this.rank,
     this.askedAt,
+    this.saidAt,
+    this.checks = const [],
     this.decision,
     this.hasQuestion = false,
     this.questions = const [],
@@ -367,6 +378,8 @@ class McCard {
       why: McWhy.fromJson(m['why']),
       rank: _int(m['rank']),
       askedAt: _at(m['askedAt']),
+      saidAt: _at(m['saidAt']),
+      checks: _list(m['checks'], (dynamic c) => _str(_map(c)['label'])),
       decision: BriefDecision.fromJson(m['decision']),
       hasQuestion: _bool(m['hasQuestion']),
       questions: _list(m['questions'], McCardQuestion.fromJson),
@@ -558,7 +571,14 @@ class McTodoResult {
   final String? refused;
   final bool uncertain;
   final bool already;
-  const McTodoResult({this.todo, this.delivered = false, this.refused, this.uncertain = false, this.already = false});
+
+  /// #718 - Done's check of the card's PRs failed ("Still open: PR #703"): nothing was sent.
+  final String? notDone;
+
+  /// #718 - the PRs Done could not read; it told the session all the same.
+  final List<String> unchecked;
+  const McTodoResult({this.todo, this.delivered = false, this.refused, this.uncertain = false, this.already = false,
+      this.notDone, this.unchecked = const []});
 
   static McTodoResult fromJson(dynamic json) {
     final m = _map(json);
@@ -576,9 +596,11 @@ class McTodoResult {
     return McTodoResult(
       todo: todo,
       delivered: _bool(parked['delivered']),
-      refused: _str(parked['reason']) ?? (refused is String ? _str(refused) : (refused == true ? 'refused' : null)),
+      refused: parked['checked'] == false ? null : _str(parked['reason']) ?? (refused is String ? _str(refused) : (refused == true ? 'refused' : null)),
       uncertain: _bool(parked['uncertain']),
       already: _bool(parked['already']),
+      notDone: parked['checked'] == false ? (_str(parked['reason']) ?? 'the outcome is not there yet') : null,
+      unchecked: _strings(parked['unchecked']),
     );
   }
 }

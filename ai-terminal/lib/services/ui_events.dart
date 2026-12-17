@@ -202,6 +202,13 @@ class UiEvents {
     _enqueue({'type': 'push-open', 'kind': ?kind, 'via': via, 'at': _clock().millisecondsSinceEpoch});
   }
 
+  /// #718 - a Mission Control card folded or came back ([McCardLives]): its session id, its kind, the
+  /// lifecycle states it moved [from] and [to] and the [reason] slug. Never the card id: it holds names.
+  void cardStep({String? session, required String kind, required String from, required String to, String? reason}) {
+    _enqueue({'type': 'card', 'session': ?session, 'kind': kind, 'from': from, 'to': to, 'reason': ?reason,
+        'at': _clock().millisecondsSinceEpoch});
+  }
+
   void _recompute() {
     final next = _foreground ? current : null;
     if (next == _visitScreen) return;
