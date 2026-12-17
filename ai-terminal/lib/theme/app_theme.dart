@@ -34,6 +34,12 @@ abstract final class AppColors {
   /// the two don't drift into two different ambers the way [favorite] almost did.
   static const caution = Color(0xFFFFB020);
   static const cautionContainer = Color(0xFF2A2113);
+
+  /// #705 - the Working status: something is moving on its own (DESIGN.md `signal-blue`).
+  static const signalBlue = Color(0xFF6B9CF0);
+
+  /// #705 - the Done status: finished, delivered or taken (DESIGN.md `signal-green`).
+  static const signalGreen = Color(0xFF44AA44);
 }
 
 /// A server-declared `#rrggbb` as a [Color], or null (#315). The value was already

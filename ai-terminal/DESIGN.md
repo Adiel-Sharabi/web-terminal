@@ -250,15 +250,15 @@ How today's source states map into the vocabulary (the table #705 implements):
 | Check-in `CheckInChip` (reason_chip) | - | `stuck`, `lost` | - | other | - |
 | Idle class `mcIdleClassLabel` (running_view) | - | `stranded` | - | `waits-test`, `not-started` | `finished` |
 
-**Today:** the four Mission Control functions disagree. Needs-you is red on the Board and amber on Now. Stuck
-is amber on Running and red on Now. The Sessions dot merges needs-you and stuck into one amber. Working is
-teal in Mission Control and orange (#FF9900) on the classic session cards, and waiting is pink-red (#E94560)
-there. Classic idle and active dots are green (the same as Done Green). ReasonChip and AttentionChip use that
-pink for needs-you, and capped is #7AB3E8. The labels differ too: the Now pill says "Waits on you", and
-`statusLabel` is empty for active and apiError. The McTag default is teal for every tag, the stage bar runs
+**Done (#705):** the Mission Control functions (`mcNowPillColor`, `mcEffortColor`, `mcBadgeColor`,
+`mcRowDot`, and `mcKidDot`) now read `WorkStatus` in `lib/theme/status_vocabulary.dart`, the one place that maps a
+source state to a status, a colour and a label; `test/status_vocabulary_test.dart` fails when a Mission Control
+file maps a state to a colour itself. **Still today:** no Mission Control dot pulses yet, and the classic
+session cards still show working in orange (#FF9900) and waiting in pink-red (#E94560). Classic idle and active dots are green (the same as Done Green). ReasonChip and AttentionChip use that
+pink for needs-you, and capped is #7AB3E8. `statusLabel` is empty for active and apiError. The McTag default is teal for every tag, the stage bar runs
 from outline to teal, and no Mission Control dot pulses. Other maps (HandoffChip, `briefStateColors`, the
 stage bar, the #7C879E and #A0AEC8 literals in `reason_chip.dart`) move into the vocabulary when #705 reaches
-them. #705 replaces all of them with the table above.
+them; the Mission Control rows of the table above are done, the others follow.
 
 **Server reachability** is a separate axis, shown only on machine and server marks. Target colours (#705):
 

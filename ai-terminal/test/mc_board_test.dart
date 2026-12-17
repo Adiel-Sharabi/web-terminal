@@ -82,7 +82,7 @@ void main() {
       expect(c.since, DateTime.fromMillisecondsSinceEpoch(1767050280000));
       expect(c.live, isTrue);
       expect(c.badge.kind, 'you');
-      expect(c.badge.label, 'on you');
+      expect(c.badge.label, 'Needs you');
       expect(c.badge.text, 'waiting on you: Which fix should ship?');
       expect(c.sessions.single.id, 's-9201');
       expect(c.line!.id, 'l-dec');
@@ -360,7 +360,7 @@ void main() {
       expect(find.descendant(of: find.byKey(const ValueKey('mc-board-project-ado:9201')), matching: find.text('Widgets')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const ValueKey('mc-board-state-ado:9201')), matching: find.text('In Progress')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const ValueKey('mc-board-age-ado:9201')), matching: find.text('2 d in column')), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const ValueKey('mc-board-badge-ado:9201')), matching: find.text('on you')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('mc-board-badge-ado:9201')), matching: find.text('Needs you')), findsOneWidget);
       expect(_textOf(tester, 'mc-board-badge-text-ado:9201'), 'waiting on you: Which fix should ship?');
       expect(_textOf(tester, 'mc-board-sessions-ado:9201'), 'Fix decoder');
       // A GitHub item: its repo, the stage; two sessions are counted.
@@ -381,11 +381,11 @@ void main() {
     testWidgets('the wait badge: on you, suspect, valid wait - each its own words and colour; none shows no badge (the supervisor\'s verdict, never worked out here)', (tester) async {
       await pump(tester);
       Text label(String key) => tester.widget<Text>(find.descendant(of: find.byKey(ValueKey('mc-board-badge-$key')), matching: find.byType(Text)));
-      expect(label('ado:9201').data, 'on you');
-      expect(label('ado:9201').style?.color, AppColors.error);
-      expect(label('acme/widgets#42').data, 'suspect wait');
-      expect(label('acme/widgets#42').style?.color, AppColors.caution);
-      expect(label('acme/widgets#50').data, 'valid wait');
+      expect(label('ado:9201').data, 'Needs you');
+      expect(label('ado:9201').style?.color, AppColors.caution);
+      expect(label('acme/widgets#42').data, 'Suspect wait');
+      expect(label('acme/widgets#42').style?.color, AppColors.error);
+      expect(label('acme/widgets#50').data, 'Valid wait');
       expect(label('acme/widgets#50').style?.color, AppColors.onSurfaceVariant);
       expect(_textOf(tester, 'mc-board-badge-text-acme/widgets#42'), 'its wait was answered; nobody told it');
       expect(find.byKey(const ValueKey('mc-board-badge-text-acme/widgets#50')), findsNothing, reason: 'a valid wait needs no attention: its words are the tooltip');

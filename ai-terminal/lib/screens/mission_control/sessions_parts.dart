@@ -13,6 +13,7 @@ import '../../api/models.dart' show BriefDecision;
 import '../../services/mc_card_life.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/status_vocabulary.dart';
 import '../../widgets/timed_snack_bar.dart';
 import 'card_context_sheet.dart' show McCardContextSheet;
 import 'now_view.dart' show McFold, kMcGoneTag, mcCardAge, mcFoldedRow, mcLifeRow, mcOldWords;
@@ -115,16 +116,10 @@ String mcKidMeta(McSessionKid k) {
   return '${mcGeneration(k.depth)} · $what';
 }
 
-/// The dot of a row or a session: amber when it asks the person, teal when it is moving, grey otherwise.
-Color mcRowDot(String? state) => switch (state) {
-      'needs-you' || 'stuck' => AppColors.caution,
-      'moving' => AppColors.primary,
-      _ => AppColors.onSurfaceVariant,
-    };
+/// #705 - the dot of a row or a session is its status's colour (one vocabulary).
+Color mcRowDot(String? state) => workStatusOfMissionState(state).color;
 
-Color mcKidDot(McSessionKid k) => k.asksYou
-    ? AppColors.caution
-    : (k.status == 'working' ? AppColors.primary : AppColors.onSurfaceVariant);
+Color mcKidDot(McSessionKid k) => workStatusOfKid(asksYou: k.asksYou, status: k.status).color;
 
 class McDot extends StatelessWidget {
   const McDot(this.color, {super.key, this.size = 9});
