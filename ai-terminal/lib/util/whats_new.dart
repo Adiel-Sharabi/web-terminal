@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.133.0', [
+    'Mission Control: a card now says why it comes first. When a session gives a reason ("the release waits") and what waits on it ("blocks #703"), that is the one reason line on the card, in amber when something is held up. Without one, the card shows the server\'s own line as before.',
+  ]),
   WhatsNewEntry('1.131.0', [
     'Mission Control: the same state now has the same colour and the same words on every screen. Needs you is amber, Stuck is red, Working is blue, Waiting is grey - on Now, Missions, Sessions and the Board. The Now pill "Waits on you" is "Needs you", a mission that was "Moving" is "Working", and a suspect wait is red everywhere instead of amber on one screen and red on another. Teal now means only "you can act here".',
   ]),
