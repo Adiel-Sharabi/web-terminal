@@ -1,7 +1,7 @@
 // #531 - an Answer-now card answered where it is, inside Mission Control.
 //
-// "Answer" used to leave for the questions inbox. This sheet answers the same waits without
-// leaving: an AskUserQuestion with the answer panel the inbox and the session screen use
+// This sheet answers a wait without leaving Mission Control: an AskUserQuestion with the answer
+// panel the session screen uses
 // ([QuestionAnswerPanel], which builds the keys with buildAnswerFrames - the one copy of the
 // rules), a decision by its options or the person's own words, a reported wait by a reply. The
 // sheet decides nothing about HOW anything is written: every effect goes through

@@ -36,7 +36,6 @@ import '../services/speech_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_bottom_sheet.dart';
 import '../services/ui_events.dart';
-import '../util/open_inbox.dart' show questionsPageShown;
 
 /// The SharedPreferences key holding the global terminal font size, shared
 /// with `session_screen.dart`'s font-size dialog.
@@ -67,7 +66,6 @@ class SettingsScreen extends StatelessWidget {
         children: [
           const _FontSizeSection(),
           if (SpeechService.supported) const _SpeechRateSection(),
-          if (questionsPageShown) const _LaunchSection(),
           const _PinStartedSection(),
           const _HomeSection(),
           const Divider(height: 1),
@@ -776,42 +774,6 @@ class _PinStartedSectionState extends State<_PinStartedSection> {
   }
 }
 
-/// "Open to the inbox at launch" (#492): [LaunchSettings] holds the choice.
-class _LaunchSection extends StatefulWidget {
-  const _LaunchSection();
-
-  @override
-  State<_LaunchSection> createState() => _LaunchSectionState();
-}
-
-class _LaunchSectionState extends State<_LaunchSection> {
-  bool? _on;
-
-  @override
-  void initState() {
-    super.initState();
-    LaunchSettings.instance.restore().then((v) {
-      if (mounted) setState(() => _on = v);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SwitchListTile(
-      key: const ValueKey('settings-open-inbox'),
-      title: const Text('Open to the inbox at launch'),
-      subtitle: const Text('Start on what needs you instead of the session list'),
-      value: _on ?? LaunchSettings.instance.platformDefault,
-      onChanged: _on == null
-          ? null
-          : (v) {
-              setState(() => _on = v);
-              LaunchSettings.instance.setEnabled(v);
-            },
-    );
-  }
-}
-
 /// "Home on launch" (#507): the sessions home or Mission Control. [LaunchSettings] holds
 /// the choice; it takes effect at the next launch (switching now is a tap in either home).
 class _HomeSection extends StatefulWidget {
@@ -839,8 +801,7 @@ class _HomeSectionState extends State<_HomeSection> {
     return ListTile(
       title: const Text('Home on launch'),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Which home the app opens on. Either one switches to the other in a tap.'
-            '${questionsPageShown ? ' Opening to the inbox at launch applies to the Sessions home.' : ''}'),
+        const Text('Which home the app opens on. Either one switches to the other in a tap.'),
         const SizedBox(height: 8),
         SegmentedButton<AppHome>(
         key: const ValueKey('settings-launch-home'),

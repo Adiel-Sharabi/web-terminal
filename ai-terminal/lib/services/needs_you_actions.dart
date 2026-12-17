@@ -1,7 +1,7 @@
 // The writers behind a "needs you" card (#337, extracted for #383): answer a question,
-// reply to a session that said it is waiting, send a lone Esc. The sessions board owns
-// one of these, and the questions inbox will own another, so the two can never come to
-// write different bytes for the same card.
+// reply to a session that said it is waiting, send a lone Esc. The sessions board and
+// Mission Control each own one, so the two can never come to write different bytes for the
+// same card.
 //
 // None of it decides WHAT to write. A question's keys come from [buildAnswerFrames]
 // (the caller builds them), a reply is [buildComposeSubmission], Esc is a lone `0x1b`;
@@ -26,7 +26,7 @@ import '../screens/session_screen.dart'
         resolveSubmitUnconfirmedReaction,
         shouldClearQuestionDrafts,
         verifyAnswerLanded;
-import '../util/inbox_items.dart' show sessionKey;
+import '../util/needs_you.dart' show sessionKey;
 import '../widgets/question_answer_panel.dart' show quickAnswerable;
 import '../widgets/question_overlay.dart' show AnswerFrame, answerIsVerifiable, answerNeedsConfirm, buildAnswerFrames, deliverAnswer;
 import 'question_draft_store.dart';
@@ -78,7 +78,7 @@ enum AnswerSettled {
   chatSent,
 }
 
-/// The board's (and the inbox's) writers and their state. [say] reports a refusal or a
+/// The board's writers and their state. [say] reports a refusal or a
 /// failure to the person; the owner gives it a snackbar.
 class NeedsYouActions extends ChangeNotifier {
   NeedsYouActions({
@@ -151,7 +151,7 @@ class NeedsYouActions extends ChangeNotifier {
   bool isAnswering(Session s, PendingQuestion q) => _answered[keyOf(s)] == questionSignature(q);
 
   /// What a card says in place of its controls while [isAnswering] (null otherwise):
-  /// the one wording for the board and the inbox. A "Chat about this" has no landing
+  /// the one wording for every card. A "Chat about this" has no landing
   /// to wait for (#423).
   String? answeringNote(Session s, PendingQuestion q) {
     if (!isAnswering(s, q)) return null;
@@ -208,8 +208,7 @@ class NeedsYouActions extends ChangeNotifier {
     // only thing that cleared them. So a not-landed flag is dropped here too, on the
     // same rule: a POSITIVE gone-or-different observation. Only a flagged draft: its
     // words were sent and are shown nowhere, while unsent words stay keyed to the
-    // question they were typed for (no other question restores them), and the inbox
-    // shows them under its "no longer waiting" banner.
+    // question they were typed for (no other question restores them).
     final d = QuestionDraftStore.instance.peek(s.server.baseUrl, s.id);
     if (d != null && d.notLanded && shouldClearQuestionDrafts(draftKey: d.key, observed: true, current: fresh)) {
       d.clear();
@@ -343,7 +342,7 @@ class NeedsYouActions extends ChangeNotifier {
       // Sent and not checked. `_answered[k]` stays down, so no card offers a second
       // answer, until the session leaves the waiting list: the server clears the
       // question once the rejected tool_result is in the transcript, about a second.
-      // Settled as a Chat, so the inbox moves on from it rather than leave it live.
+      // Settled as a Chat, so a caller moves on from it rather than leave it live.
       _chatSent.add(k);
       say('Sent "Chat about this" to "${s.name}" - open it to reply');
       onSettled?.call(AnswerSettled.chatSent);
@@ -473,8 +472,7 @@ class NeedsYouActions extends ChangeNotifier {
   }
 
   /// A whole answer given without opening the question ([selections]: one set of option
-  /// indices per question, as [buildAnswerFrames] takes them - a board button, the
-  /// inbox's "take the recommendation"). Refused, with nothing written, while
+  /// indices per question, as [buildAnswerFrames] takes them - a board button). Refused, with nothing written, while
   /// [quickAnswerBlocked] or when [selections] do not fit [q]; otherwise [answer] with
   /// the overlay's frames. The ONE place these guards live.
   Future<PreWriteVerdict> quickAnswerSelections(Session s, PendingQuestion q, List<Set<int>> selections,

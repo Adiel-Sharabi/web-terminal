@@ -457,7 +457,7 @@ String _unbracketOtherText(String keys) {
 /// ([verifyAnswerLanded] and its resurfacing), or send them and let go (#423).
 ///
 /// False for "Chat about this", and this one owner is read by the session screen
-/// and by the sessions board and inbox alike. Chat REJECTS the question: Claude fires
+/// and by the sessions board and Mission Control alike. Chat REJECTS the question: Claude fires
 /// no hook for it, and the server clears the question only once it sees the rejected
 /// tool_result in the transcript (about a second; before that server fix, not until
 /// Claude's Stop after the whole reply). A rejection has no landing to confirm and

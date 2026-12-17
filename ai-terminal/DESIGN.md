@@ -326,9 +326,8 @@ class (phone or tablet at a shortest side of 600) is recorded for usage only and
 
 **Desktop and wide (900 and up):**
 - **Navigation.** A navigation rail on the left with labels: Now, Missions (only when the authority offers
-  it), Board, Sessions, Machines. Its trailing buttons
-  are the Ask panel toggle and the switch back to the sessions home. The Ask panel opens beside the content
-  behind a 1 dp divider.
+  it), Board, Sessions, Machines. Its trailing button
+  is the switch back to the sessions home.
 - **Now column.** Now is one centred column, **at most 900 wide**, with list padding 12 / 8 / 12 / 24
   (left / top / right / bottom).
 - **Cards.** Cards are **roomy**: open on their first build, showing the full question, the context, every
@@ -338,7 +337,7 @@ class (phone or tablet at a shortest side of 600) is recorded for usage only and
 - **Density.** Pointer density: compact chips and buttons are allowed.
 
 **Phone (below 900):**
-- **Navigation.** A bottom navigation bar: Now, Missions (only when offered), Board, Ask, Machines.
+- **Navigation.** A bottom navigation bar: Now, Missions (only when offered), Board, Machines.
 - **Content.** A single column with the same list padding. Both sheets open full screen.
 - **Card face (#662).** A card face shows **the question, the reason line, the recommended option as one
   tap, and Later**. The full context and the other options are one expand away. **Today:** the phone shows

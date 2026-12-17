@@ -35,7 +35,6 @@ import '../services/session_repository.dart';
 import '../theme/app_theme.dart';
 import '../theme/status_colors.dart';
 import '../services/supervisor_lookup.dart' show SupervisorFeed;
-import '../util/inbox_queue.dart' show needYouCount;
 import '../util/listed_sessions.dart';
 import '../util/open_supervisor.dart';
 import '../util/session_tree.dart';
@@ -56,7 +55,6 @@ import 'journal_screen.dart';
 import 'supervisor_screen.dart' show supervisorStateLine;
 import 'session_screen.dart';
 import 'settings_screen.dart';
-import '../util/open_inbox.dart';
 import 'work_board_screen.dart';
 import '../services/ui_events.dart';
 
@@ -102,7 +100,6 @@ class DashboardScreen extends StatefulWidget {
     this.selectedId,
     this.onSelectSession,
     this.onShowBoard,
-    this.onShowInbox,
     this.onShowJournal,
     this.onOpenMissionControl,
     this.onShowSupervisor,
@@ -128,10 +125,6 @@ class DashboardScreen extends StatefulWidget {
   /// full-screen route over everything.
   final VoidCallback? onShowBoard;
 
-  /// When set (split view), the questions button shows the questions inbox in the
-  /// detail pane (#383) instead of pushing it as a full-screen route.
-  final VoidCallback? onShowInbox;
-
   /// When set (split view), the journal button shows the supervisor's journal in the
   /// detail pane (#466) instead of pushing it as a full-screen route.
   final VoidCallback? onShowJournal;
@@ -153,8 +146,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
   /// (and persisted to) [SharedPreferences].
   Map<String, bool> _collapsed = const <String, bool>{};
 
-  /// #498 - asks the supervisor for its owner items, so the badge counts the inbox's own
-  /// "need you" list (`needYouCount`); the inbox publishes its answers to the same feed.
+  /// Asks the supervisor for its state: the Supervisor entry and the lists it hides read
+  /// [SupervisorFeed].
   Timer? _supFirst;
   Timer? _supTick;
 
@@ -298,25 +291,15 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
             Navigator.of(ctx).pop();
             _openSession(s);
           },
-          onOpenInbox: !questionsPageShown
-              ? null
-              : () {
-                  Navigator.of(ctx).pop();
-                  _openInbox();
-                },
         ),
       ),
     );
   }
 
-  /// The questions inbox (#383): split view shows it in the detail pane, a phone
-  /// pushes it. Opening a session from it works as a tap on its row here does.
-  void _openInbox() => openInbox(Navigator.of(context), showInPane: widget.onShowInbox, openSession: _openSession);
-
   /// The Supervisor (#475), placed and opened as the journal is.
   void _openSupervisor() => openSupervisor(Navigator.of(context), showInPane: widget.onShowSupervisor, openSession: _openSession);
 
-  /// The supervisor's journal (#466), placed and opened as the questions inbox is.
+  /// The supervisor's journal (#466): the detail pane in a split, a pushed route on a phone.
   void _openJournal() {
     final onShow = widget.onShowJournal;
     if (onShow != null) {
@@ -607,8 +590,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
               stream: SessionRepository.instance.sessions,
               builder: (context, snapshot) {
                 // #475 - the Supervisor's dispatcher is not one of the listed sessions:
-                // the Supervisor entry below the bar opens it. [all] keeps it for the
-                // inbox badge, which counts what the inbox itself lists.
+                // the Supervisor entry below the bar opens it.
                 final all = snapshot.data;
                 final sessions = all == null ? null : listedSessions(all, find: SupervisorFeed.instance.find);
                 final needsAuth = SessionRepository.instance.serverNeedsAuth;
@@ -686,32 +668,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                             );
                           },
                         ),
-                        // #383 - every question waiting on you, answered in
-                        // one place. #498: the count is the inbox's own "need
-                        // you" list (needYouOf): the rows' blocking items not
-                        // dismissed, and the supervisor's cards and escalations.
-                        // #702: hidden with the Questions page.
-                        if (questionsPageShown)
-                        ListenableBuilder(listenable: SupervisorFeed.instance, builder: (context, _) {
-                          final rows = all ?? const <Session>[];
-                          final waiting = needYouCount(rows,
-                              sup: SupervisorFeed.instance.find,
-                              isDismissed: (it, sig) =>
-                                  it.session != null && SessionRepository.instance.isInboxDismissed(it.server, it.session!, sig));
-                          return IconButton(
-                            key: const ValueKey('open-questions-inbox'),
-                            icon: Badge(
-                              key: const ValueKey('questions-inbox-badge'),
-                              isLabelVisible: waiting > 0,
-                              label: Text('$waiting'),
-                              child: const Icon(Icons.question_answer_outlined),
-                            ),
-                            tooltip: waiting > 0
-                                ? 'Questions: $waiting waiting for you'
-                                : 'Questions: nothing waiting for you',
-                            onPressed: _openInbox,
-                          );
-                        }),
                         // #466 - the supervisor's journal: who needs you, what is
                         // live, what is ready to close, and what ended.
                         if (!foldActions)

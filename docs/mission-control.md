@@ -373,8 +373,7 @@ that wait's card, not a second one. Asks rank after every wait on the person (th
 blocks at least its own session) and a `maybeAnswered` one after the open ones, then by the ordinary
 rule, oldest first. A session that only has asks still counts in `moving`. A to-do on an ask records it
 and tells the session nothing (park `none`, refused `not-blocking`: there is no wait to park); a "later"
-works as for any card. The companion answers through the reply dialog (the questions inbox lists only
-what a session waits on) and the existing reply path (`McPickSender`), which re-reads the session first
+works as for any card. The companion answers through the reply dialog and the existing reply path (`McPickSender`), which re-reads the session first
 and refuses once it no longer holds that decision.
 
 **Possible unreported question (#526)** - the backstop for a session that wrote a question in its reply

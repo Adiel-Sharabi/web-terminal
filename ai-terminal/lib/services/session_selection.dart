@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 /// What the detail pane of the wide split shows: one session, the sessions board
-/// (#337), the questions inbox (#383), or the supervisor's journal (#466).
+/// (#337), the supervisor's journal (#466) or the Supervisor (#475).
 ///
 /// The board IS what the pane shows when nothing else is picked: it is the default on
 /// launch and where closing a session lands, so there is no "nothing picked" state
@@ -9,17 +9,10 @@ import 'package:flutter/foundation.dart';
 /// asked to show a session AND a board at once.
 @immutable
 class DetailPane {
-  const DetailPane._(this.sessionId, {this.isInbox = false, this.isJournal = false, this.isSupervisor = false, this.focusSessionId});
+  const DetailPane._(this.sessionId, {this.isJournal = false, this.isSupervisor = false});
 
   /// The sessions board, beside the list (#337). Also the start state.
   static const DetailPane board = DetailPane._(null);
-
-  /// The questions inbox, beside the list (#383).
-  static const DetailPane inbox = DetailPane._(null, isInbox: true);
-
-  /// The questions inbox with [sessionId]'s item focused (#492: an owner-wait push).
-  /// A different value from [inbox], so asking again for another session notifies.
-  const DetailPane.inboxFocus(String sessionId) : this._(null, isInbox: true, focusSessionId: sessionId);
 
   /// The supervisor's journal, beside the list (#466).
   static const DetailPane journal = DetailPane._(null, isJournal: true);
@@ -30,14 +23,8 @@ class DetailPane {
   /// One session, by id.
   const DetailPane.session(String id) : this._(id);
 
-  /// The session shown, or null when the pane shows the board, the inbox or the journal.
+  /// The session shown, or null when the pane shows the board, the journal or the Supervisor.
   final String? sessionId;
-
-  /// The pane shows the questions inbox.
-  final bool isInbox;
-
-  /// With [isInbox]: the session whose item the inbox should focus, or null.
-  final String? focusSessionId;
 
   /// The pane shows the supervisor's journal.
   final bool isJournal;
@@ -45,20 +32,18 @@ class DetailPane {
   /// The pane shows the Supervisor (#475).
   final bool isSupervisor;
 
-  bool get isBoard => sessionId == null && !isInbox && !isJournal && !isSupervisor;
+  bool get isBoard => sessionId == null && !isJournal && !isSupervisor;
 
   @override
   bool operator ==(Object other) =>
-      other is DetailPane && other.sessionId == sessionId && other.isInbox == isInbox && other.isJournal == isJournal &&
-      other.isSupervisor == isSupervisor && other.focusSessionId == focusSessionId;
+      other is DetailPane && other.sessionId == sessionId && other.isJournal == isJournal &&
+      other.isSupervisor == isSupervisor;
 
   @override
-  int get hashCode => Object.hash(sessionId, isInbox, isJournal, isSupervisor, focusSessionId);
+  int get hashCode => Object.hash(sessionId, isJournal, isSupervisor);
 
   @override
-  String toString() => isInbox
-      ? 'DetailPane.inbox'
-      : isJournal
+  String toString() => isJournal
           ? 'DetailPane.journal'
           : isSupervisor
           ? 'DetailPane.supervisor'
@@ -96,12 +81,12 @@ class SessionSelection {
   /// What the split view's detail pane shows.
   final ValueNotifier<DetailPane> pane = ValueNotifier<DetailPane>(DetailPane.board);
 
-  /// #507 - ticks on EVERY ask to show a session or the inbox, even one for what the
+  /// #507 - ticks on EVERY ask to show a session, even one for what the
   /// pane already shows ([pane] notifies only a change). The home shell reads it: an ask
   /// while Mission Control is on screen must bring the sessions home forward.
   final ValueNotifier<int> asked = ValueNotifier<int>(0);
 
-  /// The session the split view shows, or null when the board, the inbox or the journal is showing.
+  /// The session the split view shows, or null when the board, the journal or the Supervisor is showing.
   String? get selectedId => pane.value.sessionId;
 
   /// Whether the split view's detail pane shows the board (#337).
@@ -116,15 +101,6 @@ class SessionSelection {
   /// Shows the board in the pane. Already showing it: a no-op, exactly as
   /// selecting the session that is already showing is.
   void showBoard() => pane.value = DetailPane.board;
-
-  /// Shows the questions inbox in the pane (#383), with [focusSessionId]'s item focused (#492).
-  void showInbox({String? focusSessionId}) {
-    pane.value = focusSessionId == null ? DetailPane.inbox : DetailPane.inboxFocus(focusSessionId);
-    asked.value++;
-  }
-
-  /// Whether the split view's detail pane shows the questions inbox.
-  bool get inboxShown => pane.value.isInbox;
 
   /// Shows the supervisor's journal in the pane (#466).
   void showJournal() => pane.value = DetailPane.journal;

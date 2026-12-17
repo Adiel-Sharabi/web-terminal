@@ -5,10 +5,8 @@
 //   device that never chose opens on Mission Control ([AppHome.unchosen], #513).
 // * Switching keeps state: each home is built the first time it is shown and then kept
 //   (an IndexedStack), so its scroll, filters and folds survive a switch either way.
-// * "Open to the inbox at launch" (#492) belongs to the sessions home: it runs only when
-//   that is the home the app opened on. Mission Control's Now is its own needs-you view.
 // * The split's detail pane is the sessions home's: something from OUTSIDE that asks it
-//   to show a session or the inbox (a notification tap on a wide window) while Mission
+//   to show a session (a notification tap on a wide window) while Mission
 //   Control is on screen brings the sessions home forward, so the answer is seen - also
 //   when the pane already shows it ([SessionSelection.asked], not the pane's value).
 //   Until the sessions home is first built there is no split: such a tap then opens a
@@ -51,11 +49,10 @@ class HomeShell extends StatefulWidget {
   @visibleForTesting
   final List<ServerConfig> Function()? agentServers;
 
-  /// Test seam: builds the sessions home, given whether it runs the launch inbox and how
-  /// it switches to Mission Control.
+  /// Test seam: builds the sessions home, given whether it is on screen and how it
+  /// switches to Mission Control.
   @visibleForTesting
-  final Widget Function(
-      {required bool launchInbox, required bool visible, required VoidCallback onOpenMissionControl})? sessionsHomeBuilder;
+  final Widget Function({required bool visible, required VoidCallback onOpenMissionControl})? sessionsHomeBuilder;
 
   /// Test seam: builds Mission Control, given how it switches back and whether it is on screen.
   @visibleForTesting
@@ -67,7 +64,6 @@ class HomeShell extends StatefulWidget {
 }
 
 class HomeShellState extends State<HomeShell> {
-  AppHome? _launch;
   AppHome? _shown;
   final Set<AppHome> _built = {};
   final ValueNotifier<bool> _mcActive = ValueNotifier<bool>(false);
@@ -83,9 +79,8 @@ class HomeShellState extends State<HomeShell> {
     _focus.addListener(_onFocus);
     (widget.launchHome ?? LaunchSettings.instance.restoreHome)().then((home) {
       if (!mounted) return;
-      setState(() => _launch = home);
       // #702 - a tap that cold-started the app (or came while the setting was read) opens on
-      // Mission Control; the sessions home is built later, so its launch inbox runs only if the Questions page is shown.
+      // Mission Control; the sessions home is built later, when it is first shown.
       final open = _focus.pending != null ? AppHome.missionControl : home;
       show(open);
       // #513 - the sessions list loads the agent catalogue when it is built; opening on
@@ -132,7 +127,6 @@ class HomeShellState extends State<HomeShell> {
     // A frame or two while the setting is read: the app's background, nothing else, so
     // neither home starts (and runs its launch steps) before it is known which opens.
     if (shown == null) return const ColoredBox(color: AppColors.background, child: SizedBox.expand());
-    final launchInbox = _launch == AppHome.sessions;
     void toMc() => show(AppHome.missionControl);
     void toSessions() => show(AppHome.sessions);
     // The hidden home keeps its state but takes no keys and runs no animations.
@@ -152,9 +146,9 @@ class HomeShellState extends State<HomeShell> {
           () => KeyedSubtree(
             key: const ValueKey('home-sessions'),
             child: (widget.sessionsHomeBuilder ??
-                ({required bool launchInbox, required bool visible, required VoidCallback onOpenMissionControl}) =>
-                    AdaptiveHome(launchInbox: launchInbox, showPane: visible, onOpenMissionControl: onOpenMissionControl))(
-                launchInbox: launchInbox, visible: shown == AppHome.sessions, onOpenMissionControl: toMc),
+                ({required bool visible, required VoidCallback onOpenMissionControl}) =>
+                    AdaptiveHome(showPane: visible, onOpenMissionControl: onOpenMissionControl))(
+                visible: shown == AppHome.sessions, onOpenMissionControl: toMc),
           ),
         ),
         slot(

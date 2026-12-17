@@ -3,6 +3,10 @@
 Status: **draft, revision 3** (2026-11-15). Folds in the owner's answers to two reviews.
 No code yet.
 
+> **Since 2026-12 (#702, #722):** the companion's questions inbox this design names as the one
+> "Needs you" surface is retired. Waits are answered on Mission Control's Now; supervisor
+> recommendation cards and escalations have no answering surface in the companion.
+
 **The one principle: bother the owner last.** Every decision goes down this ladder, by day
 and by night:
 

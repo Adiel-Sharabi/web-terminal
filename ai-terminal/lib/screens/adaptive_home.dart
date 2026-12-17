@@ -2,14 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/models.dart';
-import '../services/app_config.dart';
-import '../services/launch_settings.dart';
-import '../services/notification_service.dart';
 import '../services/session_selection.dart';
-import '../util/open_inbox.dart';
 import 'dashboard_screen.dart';
 import 'journal_screen.dart';
-import 'questions_inbox_screen.dart';
 import 'session_screen.dart';
 import 'supervisor_screen.dart';
 import 'work_board_screen.dart';
@@ -29,13 +24,8 @@ class AdaptiveHome extends StatefulWidget {
   const AdaptiveHome({
     super.key,
     this.boardBuilder,
-    this.inboxBuilder,
     this.journalBuilder,
     this.supervisorBuilder,
-    this.openInboxAtLaunch,
-    this.launchTap,
-    this.hasServers,
-    this.launchInbox = true,
     this.showPane = true,
     this.onOpenMissionControl,
   });
@@ -45,36 +35,14 @@ class AdaptiveHome extends StatefulWidget {
   /// selection is kept, so it shows again when this home comes back.
   final bool showPane;
 
-  /// #507: whether this home runs "open to the inbox at launch" (#492). The shell turns it
-  /// off when the app opened on Mission Control, whose Now is its own needs-you view.
-  final bool launchInbox;
-
   /// #507: switches the app to Mission Control; the session list offers it. Null: no entry.
   final VoidCallback? onOpenMissionControl;
-
-  /// Test seam: whether a server is configured. Defaults to [AppConfig.servers].
-  @visibleForTesting
-  final bool Function()? hasServers;
-
-  /// Test seam: whether to open the inbox at launch (#492). Defaults to the stored
-  /// setting ([LaunchSettings]).
-  @visibleForTesting
-  final Future<bool> Function()? openInboxAtLaunch;
-
-  /// Test seam: the notification that cold-started the app. Defaults to the plugin's
-  /// launch details.
-  @visibleForTesting
-  final Future<NotificationTap?> Function()? launchTap;
 
   /// Test seam: builds the dashboard the pane shows, given the callback that
   /// opens a session. Defaults to a [WorkBoardScreen] on the shared repository;
   /// a test hands one a faked server, which the singletons cannot have.
   @visibleForTesting
   final WorkBoardScreen Function(void Function(Session session) onOpenSession)? boardBuilder;
-
-  /// Test seam: builds the questions inbox the pane shows (#383), as [boardBuilder].
-  @visibleForTesting
-  final QuestionsInboxScreen Function(void Function(Session session) onOpenSession)? inboxBuilder;
 
   /// Test seam: builds the supervisor's journal the pane shows (#466), as [boardBuilder].
   @visibleForTesting
@@ -134,28 +102,6 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
     super.initState();
     _loadRailWidth();
     _selection.pane.addListener(_onSelectionChanged);
-    // After the first frame, so the layout (split or not) is known.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _launchInbox());
-  }
-
-  /// #492: open to the inbox, once, when the setting is on and nothing else was asked
-  /// for - not when a notification tap cold-started the app (that tap opens its own
-  /// target). Wide: the pane shows the inbox, unless a session is already selected.
-  /// Narrow: the inbox is pushed over the dashboard, so Back returns to it.
-  Future<void> _launchInbox() async {
-    if (!widget.launchInbox || !questionsPageShown) return; // #702: hidden with the Questions page
-    final on = await (widget.openInboxAtLaunch ?? LaunchSettings.instance.restore)();
-    if (!on || !mounted) return;
-    final tap = await (widget.launchTap ?? NotificationService.initialTap)();
-    // Mission Control opened meanwhile: the person chose where to look.
-    if (tap != null || !mounted || !widget.showPane) return;
-    // No server yet: the dashboard's own "add a server" is what to show, not an empty inbox.
-    if (!(widget.hasServers ?? () => AppConfig.servers.isNotEmpty)()) return;
-    if (_selection.splitMounted) {
-      if (_selection.boardShown) _selection.showInbox();
-      return;
-    }
-    openInbox(Navigator.of(context));
   }
 
   @override
@@ -199,17 +145,14 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
     _selection.select(s.id);
   }
 
-  static WorkBoardScreen _defaultBoard(void Function(Session) onOpenSession) => WorkBoardScreen(
-      embedded: true, onOpenSession: onOpenSession, onOpenInbox: questionsPageShown ? SessionSelection.instance.showInbox : null); // #702
-
-  QuestionsInboxScreen _defaultInbox(void Function(Session) onOpenSession) => QuestionsInboxScreen(
-      embedded: true, onOpenSession: onOpenSession, focusSessionId: _selection.pane.value.focusSessionId);
+  static WorkBoardScreen _defaultBoard(void Function(Session) onOpenSession) =>
+      WorkBoardScreen(embedded: true, onOpenSession: onOpenSession);
 
   static JournalScreen _defaultJournal(void Function(Session) onOpenSession) =>
       JournalScreen(embedded: true, onOpenSession: onOpenSession);
 
   static SupervisorScreen _defaultSupervisor(void Function(Session) onOpenSession) =>
-      SupervisorScreen(embedded: true, onOpenSession: onOpenSession, onOpenInbox: SessionSelection.instance.showInbox);
+      SupervisorScreen(embedded: true, onOpenSession: onOpenSession);
 
   @override
   Widget build(BuildContext context) {
@@ -235,7 +178,6 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
                 selectedId: selectedId,
                 onSelectSession: _select,
                 onShowBoard: _selection.showBoard,
-                onShowInbox: _selection.showInbox,
                 onShowJournal: _selection.showJournal,
                 onShowSupervisor: _selection.showSupervisor,
                 onOpenMissionControl: widget.onOpenMissionControl,
@@ -249,9 +191,6 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
             Expanded(
               child: !widget.showPane
                   ? const SizedBox.shrink()
-                  : _selection.inboxShown
-                  // The questions inbox (#383), opened from the rail or the board.
-                  ? (widget.inboxBuilder ?? _defaultInbox)(_select)
                   : _selection.journalShown
                   // The supervisor's journal (#466), opened from the rail.
                   ? (widget.journalBuilder ?? _defaultJournal)(_select)

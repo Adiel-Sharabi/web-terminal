@@ -1,5 +1,4 @@
-// Which way a paragraph reads (#383): the questions inbox shows prose in Hebrew and
-// English side by side, and Flutter lays a widget out in the APP's direction unless it
+// Which way a paragraph reads (#383): prose in Hebrew and English sits side by side, and Flutter lays a widget out in the APP's direction unless it
 // is told otherwise, so a Hebrew paragraph would start at the wrong edge.
 
 import 'package:flutter/painting.dart';

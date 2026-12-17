@@ -17,7 +17,6 @@ import 'package:ai_terminal/screens/mission_control/machines_view.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/now_view.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
-import 'package:ai_terminal/screens/questions_inbox_screen.dart' show QuestionsInboxScreen;
 import 'package:ai_terminal/screens/settings_screen.dart';
 import 'package:ai_terminal/screens/work_board_screen.dart';
 import 'package:ai_terminal/services/launch_settings.dart';
@@ -31,7 +30,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ai_terminal/services/mc_focus.dart';
-import 'package:ai_terminal/util/open_inbox.dart' show questionsPageShown;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -86,8 +84,6 @@ class _Server {
 void main() {
   // #715: McFeed reads its cold-launch cache from the store before its first ask.
   setUp(() => SharedPreferences.setMockInitialValues({}));
-  setUp(() => questionsPageShown = true); // #702: the page is hidden by default
-  tearDown(() => questionsPageShown = false);
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -154,7 +150,7 @@ void main() {
           of: find.byKey(const ValueKey('mc-card-beta|s-9|you:look')), matching: find.byKey(const ValueKey('mc-card-answer'))));
       await tester.tap(find.descendant(
           of: find.byKey(const ValueKey('mc-card-beta|s-9|you:look')), matching: find.byKey(const ValueKey('mc-card-open'))));
-      expect(answered, ['alpha|s-1|you:pick', 'beta|s-9|you:look'], reason: 'a reported wait is answered in the inbox too');
+      expect(answered, ['alpha|s-1|you:pick', 'beta|s-9|you:look'], reason: 'a reported wait can be answered from its card too');
       expect(opened, ['s-9']);
       await tester.pumpWidget(const SizedBox());
     });
@@ -432,29 +428,27 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('#531 Answer opens the answer sheet inside Mission Control, never the questions inbox', (tester) async {
+    testWidgets('#531 Answer opens the answer sheet inside Mission Control', (tester) async {
       await pump(tester, const Size(1400, 1000));
       await tester.tap(find.byKey(const ValueKey('mc-card-answer')).first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(const ValueKey('mc-answer-sheet')), findsOneWidget);
-      expect(find.byType(QuestionsInboxScreen), findsNothing);
       // The decision card's own options, to answer from here.
       expect(find.byKey(const ValueKey('mc-answer-option-1')), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('phone: a bottom bar of Now, Ask, Machines - no Lines tab; Ask is the Ask view (#511)', (tester) async {
+    testWidgets('phone: a bottom bar of Now, Board, Machines - no Lines or Ask tab', (tester) async {
       await pump(tester, const Size(400, 860));
       expect(find.byKey(const ValueKey('mc-bottom-bar')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-rail')), findsNothing);
-      for (final l in ['Now', 'Ask', 'Machines']) {
+      for (final l in ['Now', 'Board', 'Machines']) {
         expect(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text(l)), findsOneWidget);
       }
-      expect(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text('Lines')), findsNothing);
-      await tester.tap(find.text('Ask'));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('mc-ask-view')), findsOneWidget);
+      for (final l in ['Lines', 'Ask']) {
+        expect(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text(l)), findsNothing);
+      }
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -522,8 +516,7 @@ void main() {
             launchHome: launch == null ? null : () async => launch,
             focus: focus,
             agentServers: () => agentServers,
-            sessionsHomeBuilder: ({required bool launchInbox, required bool visible, required VoidCallback onOpenMissionControl}) {
-              _launchInboxSeen?.add(launchInbox);
+            sessionsHomeBuilder: ({required bool visible, required VoidCallback onOpenMissionControl}) {
               _visibleSeen.add(visible);
               return _CounterHome(label: 'sessions', onSwitch: onOpenMissionControl);
             },
@@ -535,25 +528,21 @@ void main() {
         );
 
     testWidgets('a device that never chose opens on Mission Control (#513)', (tester) async {
-      _launchInboxSeen = [];
       await tester.pumpWidget(shell(null));
       await tester.pump();
       await tester.pump();
       expect(find.text('mc 0'), findsOneWidget);
       expect(find.text('sessions 0'), findsNothing, reason: 'not built until shown');
-      expect(_launchInboxSeen, isEmpty);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a device that chose the sessions home still opens on it, with its launch inbox', (tester) async {
+    testWidgets('a device that chose the sessions home still opens on it', (tester) async {
       SharedPreferences.setMockInitialValues({'launch.home': 'sessions'});
-      _launchInboxSeen = [];
       await tester.pumpWidget(shell(null));
       await tester.pump();
       await tester.pump();
       expect(find.text('sessions 0'), findsOneWidget);
       expect(find.text('mc 0'), findsNothing);
-      expect(_launchInboxSeen, [true]);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -561,13 +550,11 @@ void main() {
     testWidgets('a tap waiting at launch opens Mission Control even when the chosen home is Sessions (#702)', (tester) async {
       SharedPreferences.setMockInitialValues({'launch.home': 'sessions'});
       final focus = McFocus()..request('s-1', kind: 'approval');
-      _launchInboxSeen = [];
       await tester.pumpWidget(shell(null, focus: focus));
       await tester.pump();
       await tester.pump();
       expect(find.text('mc 0'), findsOneWidget);
       expect(find.text('sessions 0'), findsNothing);
-      expect(_launchInboxSeen, isEmpty, reason: 'the sessions home never ran, so no launch inbox');
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -603,30 +590,25 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('opens the home the setting names; the sessions home runs the launch inbox', (tester) async {
-      _launchInboxSeen = [];
+    testWidgets('opens the home the setting names', (tester) async {
       await tester.pumpWidget(shell(AppHome.sessions));
       await tester.pump();
       expect(find.text('sessions 0'), findsOneWidget);
       expect(find.text('mc 0'), findsNothing, reason: 'not built until shown');
-      expect(_launchInboxSeen, [true], reason: 'the inbox-at-launch runs when the sessions home opened the app');
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('launching on Mission Control: the sessions home, built later, runs no launch inbox', (tester) async {
-      _launchInboxSeen = [];
+    testWidgets('launching on Mission Control: the sessions home is built when first shown', (tester) async {
       await tester.pumpWidget(shell(AppHome.missionControl));
       await tester.pump();
       expect(find.text('mc 0'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('switch-mc')));
       await tester.pump();
       expect(find.text('sessions 0'), findsOneWidget);
-      expect(_launchInboxSeen, [false]);
       await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('switching keeps each home\'s state', (tester) async {
-      _launchInboxSeen = null;
       await tester.pumpWidget(shell(AppHome.sessions));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('bump-sessions')));
@@ -662,7 +644,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a session or the inbox asked for from outside brings the sessions home forward', (tester) async {
+    testWidgets('a session asked for from outside brings the sessions home forward', (tester) async {
       await tester.pumpWidget(shell(AppHome.missionControl));
       await tester.pump();
       SessionSelection.instance.showBoard();
@@ -679,18 +661,17 @@ void main() {
       await tester.pumpWidget(shell(AppHome.sessions));
       await tester.pump();
       SessionSelection.instance.select('s-1');
-      SessionSelection.instance.showInbox(focusSessionId: 's-2');
       await tester.tap(find.byKey(const ValueKey('switch-sessions')));
       await tester.pump();
       final shell0 = tester.state<HomeShellState>(find.byType(HomeShell));
       expect(shell0.shown, AppHome.missionControl);
       // A notification tap for the session the pane already holds: the same value again.
-      SessionSelection.instance.showInbox(focusSessionId: 's-2');
+      SessionSelection.instance.select('s-1');
       await tester.pump();
       expect(shell0.shown, AppHome.sessions);
       await tester.tap(find.byKey(const ValueKey('switch-sessions')));
       await tester.pump();
-      SessionSelection.instance.showInbox(focusSessionId: 's-2');
+      SessionSelection.instance.select('s-1');
       await tester.pump();
       expect(shell0.shown, AppHome.sessions);
       await tester.pumpWidget(const SizedBox());
@@ -782,15 +763,11 @@ void main() {
       expect(await LaunchSettings.instance.restoreHome(), AppHome.missionControl);
     });
 
-    test('never chosen is Mission Control on a phone and on a desktop; a chosen Sessions home stays (#513)', () async {
-      addTearDown(LaunchSettings.instance.reset);
-      for (final phone in [true, false]) {
-        LaunchSettings.instance.phoneOverride = phone;
-        SharedPreferences.setMockInitialValues({});
-        expect(await LaunchSettings.instance.restoreHome(), AppHome.missionControl, reason: 'phone=$phone');
-        SharedPreferences.setMockInitialValues({'launch.home': 'sessions'});
-        expect(await LaunchSettings.instance.restoreHome(), AppHome.sessions, reason: 'phone=$phone');
-      }
+    test('never chosen is Mission Control; a chosen Sessions home stays (#513)', () async {
+      SharedPreferences.setMockInitialValues({});
+      expect(await LaunchSettings.instance.restoreHome(), AppHome.missionControl);
+      SharedPreferences.setMockInitialValues({'launch.home': 'sessions'});
+      expect(await LaunchSettings.instance.restoreHome(), AppHome.sessions);
     });
 
     testWidgets('the settings choice shows the default and persists a change, and fits a phone', (tester) async {
@@ -813,9 +790,6 @@ void main() {
     });
   });
 }
-
-/// What the shell handed each sessions home it built: whether it runs the launch inbox.
-List<bool>? _launchInboxSeen;
 
 /// Whether the sessions home was told it is on screen, at each build.
 final List<bool> _visibleSeen = [];

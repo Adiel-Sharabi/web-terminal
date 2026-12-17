@@ -423,19 +423,19 @@ class McCard {
   /// #522: a thing to DO, never phrased or answered as a question.
   bool get isAction => kind == 'action';
 
-  /// Answered in the questions inbox, which takes every kind of wait on the person (a
-  /// question, a permission, a decision, a reported wait: #383) - so any card with a session.
+  /// A card with a session can be answered: a question, a permission, a decision or a
+  /// reported wait.
   bool get answerable => sessionId != null;
 
-  /// An ask is no wait: the inbox lists none (its session is moving on), so it is answered by a
-  /// reply typed from the card itself (#526).
+  /// An ask is no wait (its session is moving on), so it is answered by a reply typed from
+  /// the card itself (#526).
   bool get isAsk => kind == 'ask';
 
   /// A question a session's last reply may have put that it never reported (#526): a guess the
   /// server quotes, answered in the person's own words.
   bool get isPossibleAsk => kind == 'possible-ask';
 
-  /// Answered by the reply dialog rather than the questions inbox.
+  /// Answered by the reply dialog rather than the answer sheet.
   bool get usesReplyDialog => isAsk || isPossibleAsk;
 
   /// #661 - the words the card puts to the person; a card whose words changed shows the old ones struck out.
