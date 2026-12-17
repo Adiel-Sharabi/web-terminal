@@ -321,11 +321,14 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
     final c = _card;
     final w = _choice ?? '';
     final key = ValueKey('mc-sess-status-${c.id}');
+    // A card the server stopped asking while its answer is still on its way says so in the row: the
+    // answer is sent all the same, and Take it back is the person's chance.
+    final tag = _gone && (_phase == _Phase.undo || _phase == _Phase.sending) ? ' ($kMcGoneTag)' : '';
     switch (_phase) {
       case _Phase.undo:
         return mcFoldedRow(context, c,
             icon: Icons.schedule_send_outlined,
-            label: 'Answering: $w',
+            label: 'Answering: $w$tag',
             labelKey: key,
             trailing: TextButton(
               key: ValueKey('mc-sess-undo-${c.id}'),
@@ -333,7 +336,7 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
               child: const Text('Take it back'),
             ));
       case _Phase.sending:
-        return mcFoldedRow(context, c, icon: Icons.schedule_send_outlined, label: 'Sending: $w', labelKey: key);
+        return mcFoldedRow(context, c, icon: Icons.schedule_send_outlined, label: 'Sending: $w$tag', labelKey: key);
       case _Phase.sent:
         return mcFoldedRow(context, c, icon: Icons.check_circle_outline, label: 'Answered: $w', labelKey: key);
       case _Phase.idle:
@@ -439,19 +442,17 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
     return Container(
       key: ValueKey('mc-sess-card-${c.id}'),
       decoration: const BoxDecoration(border: Border(bottom: kMcHairline)),
-      // One Opacity always (a changed tree would rebuild the card); #649 dims a held card the server dropped.
+      // #649 dims a held card the server dropped.
       // #661 - what became of it is said in the top padding, over the card: it never adds a line.
       child: Stack(children: [
         McFold(
           folded: row != null,
           row: Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: row ?? const SizedBox.shrink()),
-          face: Opacity(key: ValueKey('mc-sess-dim-${c.id}'), opacity: gone && !_busy ? 0.4 : (maybe ? 0.6 : 1), child: body),
+          face: Opacity(key: ValueKey('mc-sess-dim-${c.id}'), opacity: gone ? 0.4 : (maybe ? 0.6 : 1), child: body),
         ),
-        if (row != null)
-          const SizedBox.shrink()
-        else if (gone)
+        if (row == null && gone)
           Positioned(top: 2, right: 0, child: Text(kMcGoneTag, key: ValueKey('mc-sess-gone-${c.id}'), style: McSessText.meta))
-        else if (widget.state == McHeldState.unread)
+        else if (row == null && widget.state == McHeldState.unread)
           Positioned(
               top: 2,
               right: 0,

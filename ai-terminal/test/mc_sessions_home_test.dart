@@ -450,6 +450,24 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('#719 a card the server stops asking inside its Undo window says so in its row; Take it back still works', (tester) async {
+      await pump(tester);
+      const id = 'Office|s-parser|decision:1';
+      await tester.tap(_k('mc-sess-option-$id-0'));
+      await tester.pump();
+      final body = _fixture();
+      (body['waiting'] as List).removeWhere((w) => (w as Map)['id'] == id);
+      server.sessionsBody = body;
+      await feed.refresh();
+      await _settle(tester);
+      expect(_plain(tester, 'mc-sess-status-$id'), contains('(no longer asked)'));
+      await tester.tap(_k('mc-sess-undo-$id'));
+      await tester.pumpAndSettle();
+      await tester.pump(kMcUndoWindow + const Duration(seconds: 1));
+      expect(answers, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('an answer whose re-reads all fail is never "Not taken"; the first read that still lists it is', (tester) async {
       await pump(tester);
       const id = 'Office|s-parser|decision:1';
