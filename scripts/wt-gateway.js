@@ -28,8 +28,9 @@ const MCP_PATH = '/wt/mcp';
 const WAIT_CAP_SEC = 180;
 const BODY_MAX = 64 * 1024;
 const SELF_TIMEOUT_MS = 10000;
-// The failure limit protects web-terminal from load; a 256-bit token cannot be guessed. So it
-// never closes the door on a well-shaped token outright: see PROBE_MAX.
+// The failure limit protects web-terminal from load; a 256-bit token cannot be guessed. Past a
+// limit a well-shaped token is still checked, within PROBE_MAX: someone who spends that budget
+// every minute can still keep a token not accepted yet out (429). Bounded load costs that.
 const FAIL_MAX = 20;            // refusals per source address
 const FAIL_GLOBAL_MAX = 200;    // and from all of them together: addresses are cheap
 const PROBE_MAX = 30;           // past either, how many tokens not accepted yet are still checked

@@ -6842,7 +6842,7 @@ app.all('/cluster/:serverUrl/api/*', express.raw({ type: '*/*', limit: '10mb' })
 
   // The wildcard never holds the query: without it a peer answers its default page (the HEAD
   // of the scrollback) to a caller that asked for another.
-  const remotePath = '/api/' + req.params[0] + peerTokens.proxiedQuery(req.originalUrl);
+  const remotePath = '/api/' + req.params[0] + peerTokens.proxiedQuery(req.originalUrl, app.get('query parser fn'));
   // #415 - never forward the token routes. Through this proxy the HOLDER is this server:
   // a renewal would exchange OUR token for that peer and hand the fresh one to whoever
   // asked, leaving cluster-tokens.json with the superseded one. Judged on the path that is

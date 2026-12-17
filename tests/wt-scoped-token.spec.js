@@ -429,6 +429,11 @@ test.describe('#686 through the cluster: a peer, as a scoped token sees it', () 
     // the key is judged DECODED, as the peer would read it
     expect(await sent(`${base}/transcript?%74oken=${encodeURIComponent(full)}&limit=3`, fullAuth)).toEqual([`/api/sessions/${PEER_SID}/transcript?limit=3`]);
     expect(await sent(`${base}/transcript?token=${encodeURIComponent(full)}`)).toEqual([`/api/sessions/${PEER_SID}/transcript`]);
+    // every spelling the server's own parser reads as `token` or `dt`, not only the plain one
+    expect(await sent(`${base}/transcript?[token]=${encodeURIComponent(full)}&limit=3`)).toEqual([`/api/sessions/${PEER_SID}/transcript?limit=3`]);
+    for (const key of ['%5Btoken%5D', 'token[]', 'token[0]', '[dt]']) {
+      expect(await sent(`${base}/transcript?${key}=x&limit=3`, fullAuth), key).toEqual([`/api/sessions/${PEER_SID}/transcript?limit=3`]);
+    }
   });
 });
 
