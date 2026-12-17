@@ -197,7 +197,36 @@ class McWhy {
   final int? severity;
   final int? ageMin;
   final String? text;
-  const McWhy({this.blocks = 0, this.blockedSessions = const [], this.severity, this.ageMin, this.text});
+
+  /// #706 - what the agent said on its own ask or wait: why now (one line) and what waits on it, as a
+  /// count or as refs. Null / 0 / empty when it said nothing (the server then gives its own [text]).
+  final String? said;
+  final int saidBlocksCount;
+  final List<String> saidBlocksRefs;
+  const McWhy({
+    this.blocks = 0,
+    this.blockedSessions = const [],
+    this.severity,
+    this.ageMin,
+    this.text,
+    this.said,
+    this.saidBlocksCount = 0,
+    this.saidBlocksRefs = const [],
+  });
+
+  /// #706 - "blocks 3" or "blocks #12, #13": what the agent says waits on this, null when it said none.
+  String? get saidBlocks => saidBlocksRefs.isNotEmpty
+      ? 'blocks ${saidBlocksRefs.join(', ')}'
+      : saidBlocksCount > 0
+          ? 'blocks $saidBlocksCount'
+          : null;
+
+  /// #706 - the agent's own reason line ("the release waits; blocks #703"), null when it said nothing.
+  /// It stands in place of the server's [text]: one reason line on a card, the agent's word first.
+  String? get agentLine {
+    final parts = [?said, ?saidBlocks];
+    return parts.isEmpty ? null : parts.join('; ');
+  }
 
   static McWhy fromJson(dynamic json) {
     final m = _map(json);
@@ -207,6 +236,9 @@ class McWhy {
       severity: _int(m['severity']),
       ageMin: _int(m['ageMin']),
       text: _str(m['text']),
+      said: _str(m['said']),
+      saidBlocksCount: m['saidBlocks'] is num ? _count(m['saidBlocks']) : 0,
+      saidBlocksRefs: m['saidBlocks'] is List ? List<String>.unmodifiable((m['saidBlocks'] as List).map(_str).whereType<String>()) : const [],
     );
   }
 }

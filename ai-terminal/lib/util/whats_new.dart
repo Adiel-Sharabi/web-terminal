@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.133.0', [
+    'Mission Control: a card now says why it comes first. When a session gives a reason ("the release waits") and what waits on it ("blocks #703"), that is the one reason line on the card, in amber when something is held up. Without one, the card shows the server\'s own line as before.',
+  ]),
   WhatsNewEntry('1.132.0', [
     'Removed two screens that were no longer used: the Questions page (Mission Control answers on Now) and Ask (the Ask tab on the phone, the Ask panel on the desktop). "Ask about this" on a card still works.',
   ]),
