@@ -167,7 +167,7 @@ test.describe('#60 favorites: server-side store', () => {
     try {
       expect((await ctx.patch(`/api/sessions/${id}/favorite`, { data: {} })).status()).toBe(400);
       expect((await ctx.patch(`/api/sessions/${id}/favorite`, { data: { favorite: 'yes' } })).status()).toBe(400);
-      expect((await ctx.patch(`/api/sessions/${id}/favorite`, { data: { favorite: true, rank: -1 } })).status()).toBe(400);
+      expect((await ctx.patch(`/api/sessions/${id}/favorite`, { data: { favorite: true, rank: null } })).status()).toBe(400);
       expect((await ctx.patch(`/api/sessions/${id}/favorite`, { data: { favorite: true, rank: 'top' } })).status()).toBe(400);
 
       // Session ids are UUIDs — anything else can never land in the store.
@@ -182,7 +182,7 @@ test.describe('#60 favorites: server-side store', () => {
     }
   });
 
-  test('a favorite with no rank appends after the existing ones', async () => {
+  test('a favorite with no rank goes ABOVE the existing ones (#714)', async () => {
     const ctx = await authCtx();
     const ids = await createSessions(ctx, ['App A', 'App B']);
     const [a, b] = ids;
@@ -191,7 +191,26 @@ test.describe('#60 favorites: server-side store', () => {
       const res = await ctx.patch(`/api/sessions/${b}/favorite`, { data: { favorite: true } });
       const body = await res.json();
       expect(body.favorite).toBe(true);
-      expect(body.favoriteRank).toBeGreaterThan(5);   // appended, never colliding with A
+      expect(body.favoriteRank).toBeLessThan(5);   // a new pin goes to the TOP (#714), never colliding with A
+    } finally {
+      await ctx.dispose();
+      await killSessions(ids);
+    }
+  });
+
+  // #714 - EVERY new pin is the first in the group; a drag-reorder rank (explicit, any sign) is kept as sent.
+  test('#714 a new pin sorts ABOVE older pins, legacy positive stamps and explicit ranks alike', async () => {
+    const ctx = await authCtx();
+    const ids = await createSessions(ctx, ['Top A', 'Top B', 'Top C']);
+    const [a, b, c] = ids;
+    const pin = async (id, data) => (await (await ctx.patch(`/api/sessions/${id}/favorite`, { data: { favorite: true, ...data } })).json()).favoriteRank;
+    try {
+      const legacy = await pin(a, { rank: Date.now() });   // what an older build wrote
+      const first = await pin(b, {});
+      const second = await pin(c, {});
+      expect(first).toBeLessThan(legacy);
+      expect(second).toBeLessThan(first);
+      expect(await pin(a, { rank: -7 })).toBe(-7);          // an explicit rank is never rewritten
     } finally {
       await ctx.dispose();
       await killSessions(ids);
@@ -220,10 +239,10 @@ test.describe('#60 favorites: server-side store', () => {
       // `t0` is read here and `favoriteRank` is stamped in the server process; a one-sided
       // `>= t0` would assert cross-process wall-clock monotonicity, which is what failed in
       // CI by 2ms in `usage-rollup.spec.js`. Same width as the bound that was already here.
-      expect(Math.abs(rankA - t0),
+      expect(Math.abs(-rankA - t0),
         'favoriteRank must be a wall-clock stamp from about now').toBeLessThan(60000);
-      // Strictly increasing even inside the same millisecond, so an append is an append.
-      expect(rankB).toBeGreaterThan(rankA);
+      // Strictly increasing even inside the same millisecond, so each new pin is above the last.
+      expect(rankB).toBeLessThan(rankA);
     } finally {
       await ctx.dispose();
       await killSessions(ids);

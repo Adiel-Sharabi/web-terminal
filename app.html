@@ -4864,7 +4864,7 @@
       s.favorite = on;
       // Placeholder only — same shape as what the server will answer (a wall clock), so
       // the row lands where it will land. The server's value replaces it below.
-      s.favoriteRank = on ? Date.now() : null;
+      s.favoriteRank = on ? -Date.now() : null;
       if (_sidebarData) renderSidebar(_sidebarData);
       try {
         const saved = await patchFavorite(s, on);

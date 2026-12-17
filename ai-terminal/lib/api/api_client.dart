@@ -940,7 +940,7 @@ class ApiClient {
   ///
   /// [rank] is only ever sent for an explicit reorder (this client has none —
   /// it's a web-only affordance today). Omit it to pin: the OWNING server then
-  /// assigns a monotonic wall-clock rank itself (`nextFavoriteRank` there), so
+  /// assigns a monotonic (negated) wall-clock rank itself (`nextFavoriteRank` there), so
   /// no client ever has to guess a position from the partial set of peers it
   /// can currently see. The `rank` key is omitted from the request entirely
   /// when null — sending it as JSON `null` fails the server's validation
@@ -1069,7 +1069,7 @@ class ApiClient {
       agentReady: j['agentReady'] != false,
       // #595 - what the server recorded, so the group shows it before the next poll.
       favorite: pinned,
-      favoriteRank: pinned ? (rank is int ? rank : DateTime.now().millisecondsSinceEpoch) : null,
+      favoriteRank: pinned ? (rank is int ? rank : -DateTime.now().millisecondsSinceEpoch) : null,
     );
     return (session: session, firstPromptHeld: params.containsKey('firstPrompt') && j['firstPrompt'] == 'queued');
   }
