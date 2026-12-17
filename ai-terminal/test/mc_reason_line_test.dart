@@ -36,6 +36,9 @@ void main() {
       expect(mcReasonLine(McCard.fromJson(_card({'said': 'the release waits', 'saidBlocks': ['#703', 'ado:7']}))!), 'the release waits; blocks #703, ado:7');
       expect(mcReasonLine(McCard.fromJson(_card({'saidBlocks': ['#703']}))!), 'blocks #703');
       expect(mcReasonLine(McCard.fromJson(_card({'said': 'one line only'}))!), 'one line only');
+      // The sessions that wait are the server's word: the agent's line never drops them.
+      final c = McCard.fromJson(_card({'said': 'the release waits', 'saidBlocks': 3, 'blockedSessions': [{'server': 'alpha', 'id': 's-0', 'name': 'lead'}]}))!;
+      expect(mcReasonLine(c), 'the release waits; blocks 3 - waiting: lead');
     });
 
     test('nothing said: the server\'s own reason, with the sessions that wait', () {

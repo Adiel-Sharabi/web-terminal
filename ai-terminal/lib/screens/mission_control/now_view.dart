@@ -221,13 +221,11 @@ String mcAge(Duration d) {
 }
 
 /// #706 - the ONE reason line of a card: the agent's own word (why now, what waits on it) when it gave
-/// one, else the server's (what the card blocks, and the sessions waiting), else null.
+/// one, else the server's (what the card blocks), then the sessions waiting, else null.
 String? mcReasonLine(McCard c) {
-  final said = c.why.agentLine;
-  if (said != null) return said;
   final blocked = [for (final s in c.why.blockedSessions) ?s.name];
   final line = [
-    ?c.why.text,
+    ?(c.why.agentLine ?? c.why.text),
     if (blocked.isNotEmpty) 'waiting: ${blocked.join(', ')}',
   ].join(' - ');
   return line.isEmpty ? null : line;
