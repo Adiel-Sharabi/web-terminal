@@ -999,7 +999,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   without a tap - then ONE row per live work item (what it does now, its session, a pill: waits on you,
   stuck, its stage, working, waiting), and everything else (finished, waiting for test, not started,
   stranded, closed sessions) folded into one line. Server: `now` in `GET /api/mc/home`
-  (`docs/mission-control.md` "Now (#662)").
+  (`docs/mission-control.md` "Now (#662)"). On a phone (Mission Control narrower than 900) a card's face
+  is the question, its reason line, the recommended option as ONE tap (Undo still applies) and Later;
+  Show all opens the full context, every option and the reply box, and every target is at least 48 dp.
+  An AskUserQuestion option whose label says "(Recommended)" arrives marked `recommended: true`.
 - **The homes hold still while you answer (#649, companion):** the Mission Control home and the Missions
   tab keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
   its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a

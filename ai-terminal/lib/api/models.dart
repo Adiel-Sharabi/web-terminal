@@ -2332,16 +2332,23 @@ class QuestionOption {
   /// MEANS.
   final String preview;
 
+  /// #662 - the option the agent recommends, as the server marked it (`recommended: true`, from Claude's
+  /// "(Recommended)" in the label: `lib/transcript.js` owns that rule). False from an older server, which
+  /// never sends it: the phone's card then offers no one-tap answer, only the options one expand away.
+  final bool recommended;
+
   const QuestionOption({
     required this.label,
     this.description = '',
     this.preview = '',
+    this.recommended = false,
   });
 
   factory QuestionOption.fromJson(Map<String, dynamic> json) => QuestionOption(
     label: (json['label'] ?? '').toString(),
     description: (json['description'] ?? '').toString(),
     preview: (json['preview'] ?? '').toString(),
+    recommended: json['recommended'] == true,
   );
 }
 

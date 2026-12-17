@@ -152,8 +152,7 @@ components:
 > `PRODUCT.md` and is not repeated here.
 >
 > **"Today:" lines** record where the shipped code still differs from a rule here, naming the issue that
-> brings it in line: #705 (status vocabulary), #706 (the reason line) and #662
-> (phone card face). Delete a "Today:" line when that issue lands.
+> brings it in line: #705 (status vocabulary) and #706 (the reason line). Delete a "Today:" line when that issue lands.
 
 ## Overview
 
@@ -339,11 +338,16 @@ class (phone or tablet at a shortest side of 600) is recorded for usage only and
 **Phone (below 900):**
 - **Navigation.** A bottom navigation bar: Now, Missions (only when offered), Board, Machines.
 - **Content.** A single column with the same list padding. Both sheets open full screen.
-- **Card face (#662).** A card face shows **the question, the reason line, the recommended option as one
-  tap, and Later**. The full context and the other options are one expand away. **Today:** the phone shows
-  the same roomy card as the desktop.
+- **Card face (#662).** A Now card's face shows **the question, the reason line, the recommended option as
+  one tap (a tonal button with the gold star, its consequence under it), and Later**. **Show all** opens the
+  full context (never clipped), every option with its consequence and the reply box; **Show less** folds it.
+  The meta line (session · machine) sits on its own line, and Open session moves into the ⋮ menu. A card
+  with no recommended option has no one-tap answer, only Show all. An AskUserQuestion's recommended option
+  is the server's mark (`recommended: true`, from Claude's "(Recommended)" in the label), never the app's
+  reading of the label. `McAnswerCard.phone`, set by Mission Control's `LayoutBuilder`.
 - **Touch targets.** At least **48 × 48 dp**, with 8 dp between them. Compact visual density is not used
-  for anything tapped on a phone. **Today:** option chips use `VisualDensity.compact` on every platform.
+  for anything tapped on a phone. **Today:** the option chips of a compact card (off Now) still use
+  `VisualDensity.compact` on every platform.
 
 **Spacing rhythm.** All spacing sits on a 4 dp grid.
 

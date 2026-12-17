@@ -782,6 +782,16 @@ test.describe('shapeQuestions (live PreToolUse hook input)', () => {
     expect(shapeQuestions({ questions: 'nope' })).toEqual([]);
   });
 
+  // #662 - the phone's Now card offers the recommended option as one tap; the mark is the server's.
+  test('marks the option whose label says it is recommended, and only that one', () => {
+    const shaped = shapeQuestions({
+      questions: [{ header: 'H', question: 'Q', options: [{ label: 'Merge it (Recommended)' }, { label: 'Wait' }, { label: 'recommended later' }] }],
+    });
+    expect(shaped[0].options.map((o) => o.recommended === true)).toEqual([true, false, false]);
+    // Absent, never false: an option without the mark reads exactly as before.
+    expect('recommended' in shaped[0].options[1]).toBe(false);
+  });
+
   // The layout a question renders in decides what its keys MEAN, and only the
   // raw tool_input knows it. Dropping `preview` on the way to the client left
   // the app unable to tell the two apart, which is how a previewed question got

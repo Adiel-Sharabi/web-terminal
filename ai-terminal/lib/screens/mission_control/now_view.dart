@@ -262,6 +262,7 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
         McCard? old,
         bool held = false,
         bool roomy = false,
+        bool phone = false,
         String? slotKey}) =>
     // #702 - any card may be the one a notification tap asked for. Keyed like the card, so a list
     // of cards still matches each one by its key.
@@ -276,6 +277,7 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
           old: old,
           held: held,
           roomy: roomy,
+          phone: phone,
           slotKey: slotKey),
     );
 
@@ -287,6 +289,7 @@ Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
     McCard? old,
     bool held = false,
     bool roomy = false,
+    bool phone = false,
     String? slotKey}) {
   final sessionId = card.sessionId;
   final open = sessionId == null ? null : () => onOpenSession(sessionId);
@@ -320,6 +323,7 @@ Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
     // #649 - a held screen (the home): the Answered row stays, and a card the server dropped says so.
     holdAnswered: held,
     roomy: roomy,
+    phone: phone,
   );
 }
 
@@ -671,6 +675,7 @@ class McAnswerCard extends StatefulWidget {
     this.old,
     this.holdAnswered = false,
     this.roomy = false,
+    this.phone = false,
   });
 
   final McCard card;
@@ -686,6 +691,12 @@ class McAnswerCard extends StatefulWidget {
   /// consequences and the reply box shown without a tap, and a quiet footer (session, Open session,
   /// Later, the rest under a More menu). Off everywhere else: those cards are as they were.
   final bool roomy;
+
+  /// #662 - the PHONE face of a roomy card (Mission Control narrower than `AdaptiveHome.splitBreakpoint`,
+  /// DESIGN.md "Card face"): the question, the reason line, the recommended option as one tap, and Later.
+  /// The full context, every option and the reply box are one expand away (Show all); every target is
+  /// 48 dp. Off: a roomy card opens on its first build, as on the desktop.
+  final bool phone;
 
   /// #649/#661 - what the server's latest answer says of this card ([McHold.held]). A gone card is
   /// dimmed (never a line more: nothing below may move), says why and takes no answer; one whose server
@@ -767,10 +778,17 @@ class _McAnswerCardState extends State<McAnswerCard> {
   void _openRoomyOnce() {
     if (!widget.roomy || _roomyOpened || _gone || !_expandable) return;
     _roomyOpened = true;
-    _open = true;
-    final port = _port;
-    _pending = port?.pendingQuestion(widget.card).then<(PendingQuestion?, Object?)>((q) => (q, null), onError: (Object e) => (null, e));
+    // #662 - the phone face starts folded; it still reads a question's options, for its one-tap answer.
+    _open = !_phoneFace;
+    _pending = _readPending();
   }
+
+  /// #662 - the phone's face of a roomy card ([McAnswerCard.phone]).
+  bool get _phoneFace => widget.roomy && widget.phone;
+
+  /// Reads the AskUserQuestion on the card's session's screen; null when the card is not one.
+  Future<(PendingQuestion?, Object?)>? _readPending() =>
+      _port?.pendingQuestion(widget.card).then<(PendingQuestion?, Object?)>((q) => (q, null), onError: (Object e) => (null, e));
 
   @override
   void didUpdateWidget(McAnswerCard old) {
@@ -850,11 +868,9 @@ class _McAnswerCardState extends State<McAnswerCard> {
 
   void _toggle() => _set(() {
         _open = !_open;
-        // A gone card never reads the screen: what is there now is another question.
-        final port = _gone ? null : _port;
-        _pending = _open && port != null
-            ? port.pendingQuestion(widget.card).then<(PendingQuestion?, Object?)>((q) => (q, null), onError: (Object e) => (null, e))
-            : null;
+        // A gone card never reads the screen: what is there now is another question. Opened, it reads
+        // the question afresh; folded, the phone face keeps the read its one-tap answer was drawn from.
+        _pending = _gone ? null : (_open ? _readPending() : (_phoneFace ? _pending : null));
       });
 
   /// A decision or ask option tapped: its text is the reply.
@@ -1004,11 +1020,67 @@ class _McAnswerCardState extends State<McAnswerCard> {
           for (final h in kMcLaterHours)
             PopupMenuItem(key: ValueKey('mc-later-$h'), value: h, child: Text(h == 1 ? 'In an hour' : 'In $h hours')),
         ],
-        child: Padding(
+        // #662 - 48 dp tall on the phone face (DESIGN.md "Touch targets").
+        child: Container(
+          constraints: BoxConstraints(minHeight: _phoneFace ? 48 : 0),
+          alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Text('Later', style: TextStyle(color: gone ? AppColors.onSurfaceVariant : AppColors.primary)),
         ),
       );
+
+  /// #662 - the phone face's one-tap answer: the recommended option, starred, and what it leads to. A
+  /// tap answers like the option's own row (the same Undo window); off while a pick is on its way.
+  Widget _oneTap(BuildContext context, {required String label, String? consequence, required VoidCallback? onPressed}) {
+    final muted = Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        FilledButton.tonalIcon(
+          key: const ValueKey('mc-card-recommended'),
+          style: FilledButton.styleFrom(minimumSize: const Size(48, 48), alignment: Alignment.centerLeft),
+          onPressed: onPressed,
+          icon: const Icon(Icons.star, size: 18, color: AppColors.favorite),
+          label: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+        ),
+        if (consequence != null && consequence.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2, left: 4),
+            child: Text(consequence, key: const ValueKey('mc-card-recommended-consequence'), maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
+          ),
+      ]),
+    );
+  }
+
+  /// #662 - the folded phone face's answer: the decision's recommended option, or the recommended option
+  /// of a simple question on the session's screen (the server marks it, `lib/transcript.js`). Nothing
+  /// when none is recommended or the card cannot answer from here: the options are one expand away.
+  Widget? _phoneAnswer(BuildContext context, {required void Function(String label)? onPick}) {
+    final c = widget.card;
+    final enabled = !_busy && !_gone;
+    final d = c.decision;
+    if (d != null) {
+      final i = d.recommended;
+      if (i == null || onPick == null) return null;
+      final o = d.options[i];
+      return _oneTap(context, label: o.label, consequence: o.consequence, onPressed: enabled ? () => onPick(o.label) : null);
+    }
+    if (_pending == null) return null;
+    return FutureBuilder<(PendingQuestion?, Object?)>(
+      future: _pending,
+      builder: (context, snap) {
+        final q = snap.data?.$1;
+        if (q == null || !mcSimpleQuestion(q)) return const SizedBox.shrink();
+        final opts = q.questions.single.options;
+        final i = opts.indexWhere((o) => o.recommended);
+        if (i < 0) return const SizedBox.shrink();
+        return _oneTap(context,
+            label: opts[i].label,
+            consequence: opts[i].description,
+            onPressed: enabled ? () => _pickQuestionOption(q, i) : null);
+      },
+    );
+  }
 
   /// #662 - the roomy card's footer: where it runs, Open session, Later, and the rest under More.
   /// Answer ([answer], null: off) is a button of its own on a card whose face answers nowhere, and
@@ -1018,13 +1090,56 @@ class _McAnswerCardState extends State<McAnswerCard> {
     final c = widget.card;
     final gone = _gone;
     final questions = McQuestionScope.maybeOf(context);
+    final phone = _phoneFace;
     final more = <(String, String, VoidCallback?)>[
+      // #662 - on the phone face Open session moves here, so the row keeps room for 48 dp targets.
+      if (phone && widget.onOpenSession != null) ('mc-card-open', 'Open session', widget.onOpenSession),
       if (c.answerable && inline) ('mc-card-answer', 'Answer', answer),
       if (widget.onTell != null) ('mc-card-tell', 'Tell it', gone ? null : widget.onTell),
       if (questions != null) ('mc-card-ask', 'Ask about this', gone ? null : () => questions.open(context, c, askFirst: true)),
       if (questions != null) ('mc-card-context', 'More context', gone ? null : () => questions.open(context, c)),
       ('mc-card-todo', 'To my to-do', gone ? null : widget.onTodo),
     ];
+    final moreButton = PopupMenuButton<int>(
+      key: const ValueKey('mc-card-more'),
+      tooltip: 'More',
+      icon: const Icon(Icons.more_vert),
+      onSelected: (i) => more[i].$3?.call(),
+      itemBuilder: (_) => [
+        for (var i = 0; i < more.length; i++)
+          PopupMenuItem(key: ValueKey(more[i].$1), value: i, enabled: more[i].$3 != null, child: Text(more[i].$2)),
+      ],
+    );
+    if (phone) {
+      // #662 - the phone face: where it runs on a line of its own, then Show all (the full context and
+      // every option), Answer where the card answers in the sheet, Later and More.
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (session.isNotEmpty)
+          Text(session, key: const ValueKey('mc-card-session'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+        Row(children: [
+          Expanded(
+            child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+              if (_expandable)
+                TextButton.icon(
+                  key: const ValueKey('mc-card-expand'),
+                  onPressed: _toggle,
+                  icon: Icon(_open ? Icons.expand_less : Icons.expand_more, size: 18),
+                  label: Text(_open ? 'Show less' : 'Show all'),
+                ),
+              if (c.answerable && !inline)
+                TextButton.icon(
+                  key: const ValueKey('mc-card-answer'),
+                  onPressed: answer,
+                  icon: const Icon(Icons.reply, size: 18),
+                  label: const Text('Answer'),
+                ),
+              _later(gone),
+            ]),
+          ),
+          moreButton,
+        ]),
+      ]);
+    }
     return Row(children: [
       Expanded(
         child: Text(session, key: const ValueKey('mc-card-session'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
@@ -1044,16 +1159,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
           label: const Text('Open session'),
         ),
       _later(gone),
-      PopupMenuButton<int>(
-        key: const ValueKey('mc-card-more'),
-        tooltip: 'More',
-        icon: const Icon(Icons.more_vert),
-        onSelected: (i) => more[i].$3?.call(),
-        itemBuilder: (_) => [
-          for (var i = 0; i < more.length; i++)
-            PopupMenuItem(key: ValueKey(more[i].$1), value: i, enabled: more[i].$3 != null, child: Text(more[i].$2)),
-        ],
-      ),
+      moreButton,
     ]);
   }
 
@@ -1081,7 +1187,11 @@ class _McAnswerCardState extends State<McAnswerCard> {
           return Text('This question has several parts or a layout of its own: Answer opens it.',
               key: const ValueKey('mc-card-q-sheet'), style: muted);
         }
-        return McQuestionOptions(item: q.questions.single, enabled: !_busy && !_gone, onPick: (i) => _pickQuestionOption(q, i));
+        return McQuestionOptions(
+            item: q.questions.single,
+            enabled: !_busy && !_gone,
+            minRowHeight: _phoneFace ? 48 : 0,
+            onPick: (i) => _pickQuestionOption(q, i));
       },
     );
   }
@@ -1107,6 +1217,10 @@ class _McAnswerCardState extends State<McAnswerCard> {
     final held = mcHeldTag(widget.state, c);
     final oldWords = widget.old?.askedWords;
     final roomy = widget.roomy;
+    // #662 - the phone face, folded: the question, the reason line, the recommended option and Later.
+    final folded = _phoneFace && !_open;
+    // The question in full: on an opened card, and on a roomy one but the folded phone face.
+    final whole = _open || (roomy && !folded);
     // #662 - the roomy card's large line: the question itself, else what the session waits for, else
     // the heading of the card as everywhere else.
     final title = heading.isNotEmpty ? heading : ((c.kind == 'question' ? null : c.what) ?? c.sessionName ?? 'A session');
@@ -1195,8 +1309,8 @@ class _McAnswerCardState extends State<McAnswerCard> {
             Text(asked,
                 key: const ValueKey('mc-card-heading'),
                 // A question for a heading can run to 240 characters: folded, a few lines of it.
-                maxLines: _open || roomy ? null : 4,
-                overflow: _open || roomy ? TextOverflow.visible : TextOverflow.ellipsis,
+                maxLines: whole ? null : 4,
+                overflow: whole ? TextOverflow.visible : TextOverflow.ellipsis,
                 style: roomy
                     ? theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)
                     : theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
@@ -1205,7 +1319,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
             if (c.kind == 'question') ...[
               const SizedBox(height: 4),
               McCardQuestions(questions: c.questions),
-            ] else if (roomy ? roomyWhat : (c.what != null && heading.isNotEmpty)) ...[
+            ] else if (roomy ? roomyWhat && !folded : (c.what != null && heading.isNotEmpty)) ...[
               const SizedBox(height: 4),
               Text(c.what!,
                   key: const ValueKey('mc-card-what'),
@@ -1219,12 +1333,13 @@ class _McAnswerCardState extends State<McAnswerCard> {
               Text(decisionQuestion, key: const ValueKey('mc-card-decision-question'), style: small),
             ],
             // #548: the decision's context, its first line, on the face; the opened card shows it whole.
-            if (!_open && mcContextLine(decision?.context) != null) ...[
+            // #662 - the folded phone face leaves the context to Show all.
+            if (!_open && !folded && mcContextLine(decision?.context) != null) ...[
               const SizedBox(height: 4),
               Text(mcContextLine(decision?.context)!,
                   key: const ValueKey('mc-card-context-line'), maxLines: 2, overflow: TextOverflow.ellipsis, style: muted),
             ],
-            if (decision != null) ...[
+            if (decision != null && !folded) ...[
               const SizedBox(height: 4),
               if (_open)
                 McCardDetail(
@@ -1233,8 +1348,9 @@ class _McAnswerCardState extends State<McAnswerCard> {
                   enabled: !_busy && !gone,
                   onPick: onPick,
                   onSend: reply == null ? null : _sendTyped,
-                  // The whole context is a tap away, on the context sheet.
-                  contextMaxLines: roomy ? 3 : null,
+                  // The whole context is a tap away, on the context sheet; on the phone it is this expand.
+                  contextMaxLines: roomy && !_phoneFace ? 3 : null,
+                  minRowHeight: _phoneFace ? 48 : 0,
                 )
               else
                 McCardOptionChips(decision: decision, onPick: onPick, enabled: !_busy && !gone),
@@ -1242,6 +1358,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
               const SizedBox(height: 4),
               McCardDetail(decision: null, controller: _text, enabled: !_busy && !gone, onPick: null, onSend: _sendTyped),
             ],
+            if (folded) ?_phoneAnswer(context, onPick: onPick),
             // #541: a pending AskUserQuestion, read when the card was opened.
             if (_open && _pending != null) ...[
               const SizedBox(height: 4),

@@ -104,6 +104,7 @@ class McCardDetail extends StatelessWidget {
     required this.onSend,
     this.enabled = true,
     this.contextMaxLines,
+    this.minRowHeight = 0,
   }) : assert(onSend == null || controller != null, 'a reply row needs its controller');
 
   /// Null for a possible unreported question (no options; the card's own line is the sentence).
@@ -122,6 +123,9 @@ class McCardDetail extends StatelessWidget {
 
   /// #662 - how many lines of the context to show (the rest ends in an ellipsis); null: all of it.
   final int? contextMaxLines;
+
+  /// #662 - the least height of an option row: 48 on the phone (DESIGN.md "Touch targets"), else 0.
+  final double minRowHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -145,7 +149,9 @@ class McCardDetail extends StatelessWidget {
             key: ValueKey('mc-card-opt-$i'),
             borderRadius: BorderRadius.circular(6),
             onTap: onPick != null && enabled ? () => onPick!(d.options[i].label) : null,
-            child: Padding(
+            child: Container(
+              constraints: BoxConstraints(minHeight: minRowHeight),
+              alignment: minRowHeight > 0 ? Alignment.centerLeft : null,
               padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 SizedBox(
@@ -213,11 +219,14 @@ bool mcSimpleQuestion(PendingQuestion q) {
 /// INDEX - the answer's keys are built from the index ([buildAnswerFrames]), never from the label,
 /// so two options that read alike can never swap. The question itself is on the card's face above.
 class McQuestionOptions extends StatelessWidget {
-  const McQuestionOptions({super.key, required this.item, required this.onPick, this.enabled = true});
+  const McQuestionOptions({super.key, required this.item, required this.onPick, this.enabled = true, this.minRowHeight = 0});
 
   final PendingQuestionItem item;
   final void Function(int index) onPick;
   final bool enabled;
+
+  /// #662 - the least height of an option row: 48 on the phone (DESIGN.md "Touch targets"), else 0.
+  final double minRowHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -229,7 +238,9 @@ class McQuestionOptions extends StatelessWidget {
           key: ValueKey('mc-card-qopt-$i'),
           borderRadius: BorderRadius.circular(6),
           onTap: enabled ? () => onPick(i) : null,
-          child: Padding(
+          child: Container(
+            constraints: BoxConstraints(minHeight: minRowHeight),
+            alignment: minRowHeight > 0 ? Alignment.centerLeft : null,
             padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(item.options[i].label, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
