@@ -10,8 +10,9 @@ import 'dart:convert';
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/api/supervisor_models.dart';
-import 'package:ai_terminal/screens/session_screen.dart' show buildComposeSubmission;
+import 'package:ai_terminal/screens/session_screen.dart' show buildComposeSubmission, questionSignature;
 import 'package:ai_terminal/screens/work_board_screen.dart';
+import 'package:ai_terminal/services/question_draft_store.dart';
 import 'package:ai_terminal/services/server_store.dart';
 import 'package:ai_terminal/services/session_repository.dart';
 import 'package:ai_terminal/services/supervisor_lookup.dart';
@@ -1031,6 +1032,109 @@ void main() {
       await settle(tester);
       expect(sent, [('m', '\x1b')]);
       await tester.pumpWidget(const SizedBox());
+    });
+
+    // #722: these re-checks were also pinned by the retired inbox's tests; they stay pinned
+    // on the board ([replyStillWanted] / [escStillCloses] / [quickAnswerBlocked]).
+    group('#383: a reply, Esc or one-press answer is refused when the screen moved on', () {
+      final reported = {'kind': 'you', 'text': 'say which', 'source': 'reported'};
+
+      Future<void> reply(WidgetTester tester) async {
+        await tester.enterText(find.byKey(const ValueKey('board-reply-field')), 'positions 6 and 8');
+        await tester.tap(find.byKey(const ValueKey('board-reply-send')));
+        await tester.pump();
+        await settle(tester);
+        await settle(tester);
+      }
+
+      Future<void> done(WidgetTester tester) async {
+        ScaffoldMessenger.of(tester.element(find.byType(ListView))).clearSnackBars();
+        await tester.pumpWidget(const SizedBox());
+      }
+
+      // The server says `kind: you` for a waiting row too, so the kind alone passes.
+      for (final moved in <String, Map<String, dynamic>>{
+        'is now a permission selector': _row('r', 'OSDP SC', status: 'waiting', waitingFor: 'permission',
+            brief: _briefJson(), reason: {'kind': 'you', 'text': 'approve a tool', 'source': 'status'}),
+        'is now a question selector': _row('r', 'OSDP SC', status: 'waiting', waitingFor: 'question',
+            brief: _briefJson(), reason: {'kind': 'you', 'text': 'answer a question', 'source': 'status'}),
+        // Only replyStillWanted's own status check refuses this one: no selector kind names it.
+        'is now waiting on something unnamed': _row('r', 'OSDP SC', status: 'waiting',
+            brief: _briefJson(), reason: reported),
+        'no longer waits': _row('r', 'OSDP SC', brief: _briefJson()),
+      }.entries) {
+        testWidgets('a reply to a reported wait that ${moved.key} writes ZERO keys', (tester) async {
+          rows = [_row('r', 'OSDP SC', brief: _briefJson(), reason: reported)];
+          final r = await repo();
+          await pump(tester, r: r);
+          rows = [moved.value]; // server side only: the card on screen is a poll old
+          await reply(tester);
+          expect(sent, isEmpty, reason: "a reply's text and CR in a selector would answer it");
+          expect(find.text('"OSDP SC" is no longer waiting on you - nothing was sent'), findsOneWidget);
+          await done(tester);
+        });
+      }
+
+      testWidgets('a "you" the server keeps while a helper runs (status working) still takes the reply',
+          (tester) async {
+        rows = [_row('r', 'OSDP SC', brief: _briefJson(), reason: reported)];
+        final r = await repo();
+        await pump(tester, r: r);
+        rows = [_row('r', 'OSDP SC', status: 'working', brief: _briefJson(), reason: reported)];
+        await reply(tester);
+        expect(sent, [('r', buildComposeSubmission('positions 6 and 8'))], reason: 'typed mid-turn is queued (#249)');
+        await done(tester);
+      });
+
+      testWidgets('Esc to a menu that has closed writes ZERO keys', (tester) async {
+        final menu = {'kind': 'menu', 'text': '', 'source': 'screen'};
+        rows = [_row('m', 'Menu one', brief: _briefJson(), reason: menu)];
+        final r = await repo();
+        await pump(tester, r: r);
+        rows = [_row('m', 'Menu one', brief: _briefJson())];
+        await tester.tap(find.byKey(ValueKey('board-esc-${_server.baseUrl}-m')));
+        await tester.pump();
+        await settle(tester);
+        await settle(tester);
+        expect(sent, isEmpty);
+        expect(find.text('"Menu one" no longer shows a menu - Esc was not sent'), findsOneWidget);
+        await done(tester);
+      });
+
+      testWidgets('an answer that did not land refuses a one-press answer, with ZERO keys', (tester) async {
+        QuestionDraftStore.instance.resetForTest();
+        addTearDown(QuestionDraftStore.instance.resetForTest);
+        final question = {
+          'toolUseId': 't1',
+          'questions': [
+            {
+              'header': 'H',
+              'question': 'Pick one',
+              'multiSelect': false,
+              'options': [
+                {'label': 'A'},
+                {'label': 'B'},
+              ],
+            },
+          ],
+        };
+        questions = {'q': question};
+        rows = [_row('q', 'Asker', status: 'waiting', waitingFor: 'question', brief: _briefJson())];
+        final r = await repo();
+        await pump(tester, r: r);
+        await settle(tester);
+        final btn = find.byKey(ValueKey('board-answer-${_server.baseUrl}-q-0'));
+        expect(btn, findsOneWidget);
+        final q = PendingQuestion.fromJson({'pending': true, 'question': question})!;
+        final drafts = QuestionDraftStore.instance.of(_server.baseUrl, 'q')..key = questionSignature(q);
+        drafts.markSent(questionSignature(q), buildAnswerFrames(q.questions, [<int>{}], otherText: ['half typed']));
+        await tester.tap(btn); // pressed before the card has redrawn: the shared gate refuses it
+        await advance(tester, const Duration(seconds: 3));
+        expect(sent, isEmpty);
+        expect(btn, findsNothing, reason: 'redrawn without its buttons');
+        expect(find.byKey(ValueKey('board-answer-blocked-${_server.baseUrl}-q')), findsOneWidget);
+        await done(tester);
+      });
     });
 
     testWidgets('"Not waiting" clears a reported wait; a mechanical one offers no such button (#320)', (tester) async {

@@ -263,7 +263,7 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
           if (open.isEmpty) const _None('No open case.'),
           for (final c in open) _caseRow(context, state, c, now),
           _Header('Autonomy', null, key: const ValueKey('supervisor-section-autonomy')),
-          const _None('Act: it does it on its own. Ask: it makes a card for you to approve.'),
+          const _None('Act: it does it on its own. Ask: it makes a card to approve, which this app has no screen for.'),
           if (state.autonomy.isEmpty) const _None('This server does not say.'),
           for (final a in state.autonomy) _autonomyRow(context, a),
           _Header('Recent decisions', state.actions.length, key: const ValueKey('supervisor-section-decisions')),
