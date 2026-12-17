@@ -409,23 +409,30 @@ class ApiClient {
   // thrown like any failure (`status == 404`).
 
   /// What needs the person now (`GET /api/mc/now`).
-  Future<McNow> mcNow() async => McNow.fromJson(await _mcGet('/api/mc/now'));
+  Future<McNow> mcNow() async => McNow.fromJson(await mcNowJson());
+
+  /// #715 - the raw answers, for the cold-launch cache (the feed stores what the server said, never a re-serialised model).
+  Future<Map<String, dynamic>> mcNowJson() => _mcGet('/api/mc/now');
 
   /// #561 - the efforts (one per lead session tree) and the work nobody runs (`GET /api/mc/efforts`).
   /// A server without it answers 404; an answer with no `efforts` list is no efforts answer (status 0).
-  Future<McEfforts> mcEfforts() async {
+  Future<McEfforts> mcEfforts() async => McEfforts.fromJson(await mcEffortsJson());
+
+  Future<Map<String, dynamic>> mcEffortsJson() async {
     final m = await _mcGet('/api/mc/efforts');
     if (m['efforts'] is! List) throw const ApiException(0, 'the answer has no efforts');
-    return McEfforts.fromJson(m);
+    return m;
   }
 
   /// #589 - the one home: project > mission > item, each waiting card placed once (`GET /api/mc/home`).
   /// A server without it answers 404; an answer without its `projects` and `order` lists is no home
   /// (status 0): Now has a `projects` list too.
-  Future<McHome> mcHome() async {
+  Future<McHome> mcHome() async => McHome.fromJson(await mcHomeJson());
+
+  Future<Map<String, dynamic>> mcHomeJson() async {
     final m = await _mcGet('/api/mc/home');
     if (m['projects'] is! List || m['order'] is! List) throw const ApiException(0, 'the answer has no home');
-    return McHome.fromJson(m);
+    return m;
   }
 
   /// #567 - the work board: current work in columns and the next candidates per source

@@ -23,8 +23,10 @@
 // the same rules ([home], [homeMessage]): a 404 leaves [home] null and the Running view shows.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api_client.dart';
 import '../api/mc_models.dart';
@@ -34,6 +36,9 @@ import 'mc_card_life.dart';
 /// How long an authority that answered 404 to the efforts is left alone before it is asked again.
 const Duration kEffortsRetry = Duration(minutes: 5);
 
+
+/// #715 - where the last Mission Control answer is kept for the next cold launch.
+const String kMcCacheKey = 'wt.mcLast';
 
 enum McStatus {
   /// No answer yet.
@@ -292,6 +297,8 @@ class McFeed extends ChangeNotifier {
     try {
       do {
         _again = false;
+        // #715: the cached answer is painted first; a refresh asked meanwhile still runs once more.
+        await _prime();
         final showThis = _showWanted;
         _showWanted = false;
         await _ask();
@@ -378,11 +385,15 @@ class McFeed extends ChangeNotifier {
       try {
         final c = client(sv);
         // Read beside Now: it never throws, so a failed Now leaves nothing unawaited.
-        final efforts = _readOptional(sv, _noEfforts, c.mcEfforts);
-        final home = _readOptional(sv, _noHome, c.mcHome);
-        final now = await c.mcNow();
-        _applyEfforts(sv, await efforts);
-        final homeRead = await home;
+        final efforts = _readOptional(sv, _noEfforts, c.mcEffortsJson);
+        final home = _readOptional(sv, _noHome, c.mcHomeJson);
+        final nowJson = await c.mcNowJson();
+        final now = McNow.fromJson(nowJson);
+        final effortsJson = await efforts;
+        final homeJson = await home;
+        final effortsRead = _parsed(effortsJson, McEfforts.fromJson);
+        final homeRead = _parsed(homeJson, McHome.fromJson);
+        _applyEfforts(sv, effortsRead);
         _applyHome(sv, homeRead);
         _followTodoActed(seq, now.todo);
         _now = now;
@@ -398,6 +409,16 @@ class McFeed extends ChangeNotifier {
             ? const <String>{}
             : {for (final c in last.allCards) if (!listed.containsKey(c.id)) c.id};
         lives.observeRead(seq, listed, unknown: unknown);
+        // #715: what is cached is what is on screen: a view whose read merely failed keeps its last good
+        // raw answer; only a server that said it has none (404) clears it.
+        if (_rawServer != sv.baseUrl) {
+          _rawEfforts = null;
+          _rawHome = null;
+          _rawServer = sv.baseUrl;
+        }
+        if (effortsJson.$1 != null || effortsJson.$2) _rawEfforts = effortsJson.$1;
+        if (homeJson.$1 != null || homeJson.$2) _rawHome = homeJson.$1;
+        unawaited(_writeCache(sv, nowJson, _rawEfforts, _rawHome));
         return true;
       } on McPeerException catch (e) {
         named ??= e.authority;
@@ -439,6 +460,83 @@ class McFeed extends ChangeNotifier {
     }
     _fail(McStatus.unreachable,
         failures.isEmpty ? 'No server answered for Mission Control' : 'No server answered: ${failures.join('; ')}');
+  }
+
+  /// A raw optional answer as its model; a malformed one reads as "unreadable", like any failed read.
+  (T?, bool, String?) _parsed<T>((Map<String, dynamic>?, bool, String?) r, T Function(Map<String, dynamic>) from) {
+    final m = r.$1;
+    if (m == null) return (null, r.$2, r.$3);
+    try {
+      return (from(m), false, null);
+    } catch (_) {
+      return (null, false, 'unreadable answer');
+    }
+  }
+
+  // --- #715: the last answer, kept for the next cold launch ------------------
+
+  bool _primed = false;
+  String? _rawServer;
+  Map<String, dynamic>? _rawEfforts;
+  Map<String, dynamic>? _rawHome;
+
+  /// Paints MC's last answer (with its age, the banner's) before the first network read, so a cold
+  /// start does not wait for the authority - and does not wait on a down machine. Only when the server
+  /// that gave it is still configured; that server is then asked first. A live answer replaces it; a
+  /// failed read keeps it with the reason ([_fail]). Best-effort, never throws.
+  Future<void> _prime() async {
+    if (_primed) return;
+    _primed = true;
+    if (_now != null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(kMcCacheKey);
+      if (raw == null) return;
+      final m = jsonDecode(raw);
+      if (m is! Map<String, dynamic>) return;
+      final sv = serverForUrl(servers(), m['server'] as String?);
+      final at = DateTime.tryParse('${m['at']}');
+      final nowJson = m['now'];
+      if (sv == null || at == null || nowJson is! Map<String, dynamic> || _now != null || _disposed) return;
+      final now = McNow.fromJson(nowJson);
+      McEfforts? efforts;
+      McHome? home;
+      try {
+        final e = m['efforts'];
+        if (e is Map<String, dynamic>) efforts = McEfforts.fromJson(e);
+        final h = m['home'];
+        if (h is Map<String, dynamic>) home = McHome.fromJson(h);
+      } catch (_) {
+        efforts = null;
+        home = null;
+      }
+      _servedBy = sv;
+      _rawServer = sv.baseUrl;
+      _rawEfforts = efforts == null ? null : m['efforts'] as Map<String, dynamic>;
+      _rawHome = home == null ? null : m['home'] as Map<String, dynamic>;
+      _now = now;
+      _efforts = efforts;
+      _home = home;
+      _at = at;
+      _status = McStatus.ok;
+      _message = 'Last known (not yet re-read), from ${sv.name}';
+      if (!_disposed) notifyListeners();
+    } catch (_) {/* best-effort: a bad cache is no cache */}
+  }
+
+  Future<void> _writeCache(ServerConfig sv, Map<String, dynamic> now, Map<String, dynamic>? efforts, Map<String, dynamic>? home) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+          kMcCacheKey,
+          jsonEncode({
+            'server': sv.baseUrl,
+            'at': (_at ?? DateTime.now()).toIso8601String(),
+            'now': now,
+            'efforts': efforts,
+            'home': home,
+          }));
+    } catch (_) {/* best-effort */}
   }
 
   /// #561 - an optional view of [sv] (the efforts, #589 the home), as (answer, unsupported, why not).

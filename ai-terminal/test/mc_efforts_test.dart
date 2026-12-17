@@ -183,6 +183,8 @@ Future<void> _size(WidgetTester tester, Size s) async {
 double _top(WidgetTester tester, String key) => tester.getTopLeft(find.byKey(ValueKey(key))).dy;
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     SessionSelection.instance.reset();
@@ -309,7 +311,7 @@ void main() {
       expect(find.byKey(const ValueKey('mc-effort-state-e-ask')), findsOneWidget);
       expect(of('e-ask', find.text('Needs you')), findsOneWidget);
       expect(of('e-stuck', find.text('Stuck')), findsOneWidget);
-      expect(of('e-move', find.text('Moving')), findsOneWidget);
+      expect(of('e-move', find.text('Working')), findsOneWidget);
       expect(of('e-wait', find.text('Waiting')), findsOneWidget);
       expect(of('e-ask', find.text('Alpha · Beta · 2 sessions')), findsOneWidget, reason: 'live sessions: the closed one is not counted');
       expect(of('e-ask', find.text('Waiting for the fix choice')), findsOneWidget);
@@ -323,8 +325,8 @@ void main() {
       expect(verdict('e-ask').data, 'legit: waiting on you: Which fix should ship?');
       expect(verdict('e-stuck').data, 'suspect: its wait was answered; nobody told it');
       expect(verdict('e-wait').data, 'unknown');
-      expect(verdict('e-stuck').style?.color, AppColors.caution, reason: 'a suspect wait stands out');
-      expect(verdict('e-wait').style?.color, AppColors.onSurfaceDisabled, reason: 'unknown is greyed');
+      expect(verdict('e-stuck').style?.color, AppColors.error, reason: 'a suspect wait stands out');
+      expect(verdict('e-wait').style?.color, AppColors.onSurfaceVariant, reason: 'unknown is a waiting status; its words say unknown');
       expect(find.byKey(const ValueKey('mc-effort-verdict-e-move')), findsNothing);
       expect(find.byKey(const ValueKey('mc-effort-verdict-e-part')), findsNothing);
       await tester.pumpWidget(const SizedBox());

@@ -19,6 +19,12 @@ const List<WhatsNewEntry> kWhatsNew = [
   WhatsNewEntry('1.132.0', [
     'Removed two screens that were no longer used: the Questions page (Mission Control answers on Now) and Ask (the Ask tab on the phone, the Ask panel on the desktop). "Ask about this" on a card still works.',
   ]),
+  WhatsNewEntry('1.131.0', [
+    'Mission Control: the same state now has the same colour and the same words on every screen. Needs you is amber, Stuck is red, Working is blue, Waiting is grey - on Now, Missions, Sessions and the Board. The Now pill "Waits on you" is "Needs you", a mission that was "Moving" is "Working", and a suspect wait is red everywhere instead of amber on one screen and red on another. Teal now means only "you can act here".',
+  ]),
+  WhatsNewEntry('1.129.2', [
+    'Mission Control opens at once on a fresh start: it shows its last answer, with how old it is, while it reads again, and asks the server that answered last first. A machine that is switched off no longer holds the first screen back.',
+  ]),
   WhatsNewEntry('1.129.1', [
     'Dictation through the phone\'s or tablet\'s own microphone no longer stops listening at every pause. The first word after a pause used to lose its beginning, so "weird" could come out as "beard" and "irrelevant" as "relevant".',
     'Push: each phone or tablet now registers under its own name (for example "Samsung SM-X306B") instead of every device being listed as "S25".',
