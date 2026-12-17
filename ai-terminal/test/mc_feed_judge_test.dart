@@ -9,6 +9,7 @@ import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/services/mc_card_life.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -25,6 +26,8 @@ Map<String, dynamic> _home(List<Map<String, dynamic>> cards) => {
     };
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   late int homeStatus;
   late List<Map<String, dynamic>> homeCards;
 

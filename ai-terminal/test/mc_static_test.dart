@@ -144,6 +144,8 @@ Future<void> _pastUndo(WidgetTester tester) async {
 }
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   Finder key(String k) => find.byKey(ValueKey(k));
   Finder card(String n) => key('mc-card-${_id(n)}');
   Finder inCard(String n, String k) => find.descendant(of: card(n), matching: key(k));

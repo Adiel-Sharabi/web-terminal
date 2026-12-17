@@ -60,6 +60,8 @@ double _left(WidgetTester tester, String key) => tester.getTopLeft(find.byKey(Va
 String _textOf(WidgetTester tester, String key) => tester.widget<Text>(find.byKey(ValueKey(key))).data!;
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     SessionSelection.instance.reset();

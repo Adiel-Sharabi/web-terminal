@@ -88,6 +88,8 @@ Widget _host(McFeed feed, List<String> opened, {String? projectId}) => MaterialA
     );
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   group('wire', () {
     test('machines and the start answer parse, junk tolerated', () {
       final m = McMachines.fromJson(_machines);
