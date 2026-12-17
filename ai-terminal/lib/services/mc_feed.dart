@@ -388,9 +388,16 @@ class McFeed extends ChangeNotifier {
         _now = now;
         _at = DateTime.now();
         _set(McStatus.ok, now, sv, null);
-        // The home this read brought (a failed home read keeps the last one; none from an authority
-        // without it): judged with Now.
-        lives.observeRead(seq, listedCards(now, _home));
+        // Judged with the home THIS read brought (none from an authority without it). A home read that
+        // failed says nothing of the cards the last home (still drawn) lists: they are left unjudged,
+        // neither listed (no evidence the server lists them now) nor dropped. Now judges the rest.
+        final (homeNow, homeUnsupported, _) = homeRead;
+        final listed = listedCards(now, homeNow);
+        final last = _home;
+        final unknown = homeNow != null || homeUnsupported || last == null
+            ? const <String>{}
+            : {for (final c in last.allCards) if (!listed.containsKey(c.id)) c.id};
+        lives.observeRead(seq, listed, unknown: unknown);
         return true;
       } on McPeerException catch (e) {
         named ??= e.authority;

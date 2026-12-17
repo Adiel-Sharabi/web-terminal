@@ -464,8 +464,10 @@ longer waits, 409 for a card that is not an action. Records are kept 7 days (pru
 and every Done). Capability `mc-actions`.
 **Done checks first (#718, the Done Must Be True Rule):** an action card carries `checks`, at most 5 PRs it names - its
 wait's `target` of kind `pr`, and "PR #N", "PRs #N and #M" or "owner/repo#N" in its `what`, `steps` or `where` (a bare
-`#N` in the session's own GitHub repo); `lib/mc-subjects.js` `actionChecksOf`. Done looks each one up (the supervisor's
-PR lookup) BEFORE anything is recorded: a PR still open or closed without merging answers 200
+`#N` in the session's own GitHub repo) inside a clause that says merge, land or squash ("merge PR #703"; "try the build
+of PR #703" names no outcome Done promises and is not checked); `lib/mc-subjects.js` `actionChecksOf`. Done looks each
+one up (the supervisor's PR lookup, at most 6 s each, a slower one counts as not read) BEFORE anything is recorded: a PR
+still open or closed without merging answers 200
 `{done: {delivered: false, checked: false, reason: "Still open: PR #703"}}`, nothing recorded or sent, and the card
 comes back with that reason. A PR that could not be read is not a verdict: Done goes ahead and the answer's
 `unchecked: ["PR #703"]` names it (`lib/mc-needs.js` `doneCheckVerdict`).

@@ -18,7 +18,7 @@ class WhatsNewEntry {
 const List<WhatsNewEntry> kWhatsNew = [
   WhatsNewEntry('1.129.0', [
     'Mission Control: every card folds and comes back the same way, on every screen. A card you answered, put off or moved to your to-do comes back only when there is a reason, and the reason is shown on top of it - "Not taken: ... the session still asks", "Asked again", "Later ended", "Back from your to-do" - never just because some seconds went by.',
-    'Done on a card that names pull requests checks them first. If one is still open, nothing is sent and the card comes back saying "Still open: PR #...". A PR that cannot be read is named, and the session is told all the same.',
+    'Done on a card that asks you to merge or land a pull request checks it first. If one is still open, nothing is sent and the card comes back saying "Still open: PR #...". A PR that cannot be read is named, and the session is told all the same.',
     'Mission Control: Done and Send back on a to-do act at the tap - the row moves under Done, or leaves the list, at once - instead of staying until the next read, and a second tap no longer says "no such to-do". A to-do with no title shows its session and what it asked.',
     'Tap the "Later: hidden for N hours" row to see the card and bring it back now.',
   ]),

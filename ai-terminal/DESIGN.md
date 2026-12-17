@@ -482,8 +482,10 @@ delivered answer cannot be taken back.
 **The Return Needs a Reason Rule.** A folded card comes back only because of a report, and comes back
 showing that report as its reason line:
 - **Not taken: "X" was sent, but the session still asks** (a read lists the card with a newer `saidAt`).
-- **Not taken: the session did not take "X"** (the worker's `submitUnconfirmed`, #179).
-- **Asked again: the session asks this again** (a read dropped the card, a later one lists it again).
+- **Not taken: the session did not take "X"** (the worker's `submitUnconfirmed`, #179, for an answer sent in
+  the last 2 minutes, `kMcNotTakenWindow`, that no read has dropped yet).
+- **Asked again: the session asks this again** (a read dropped the card, a later one lists it again with a
+  newer `saidAt`).
 - **Later ended: it still waits on you** / **Still listed: the Later did not hold.**
 - **Back from your to-do.**
 - **Still open: PR #703** (Done's check) / **Not told for sure: Done may not have reached the session.**
@@ -493,7 +495,12 @@ model counts reads started; an action records the count when the server answers)
 action says nothing of it. "Not taken" needs proof the session did not take the answer: the worker's
 `submitUnconfirmed`, or a read listing the card with a newer `saidAt` (the session ended a turn still
 asking). That the server still lists the card some seconds later, with the same `saidAt`, is not proof: the
-card stays folded.
+card stays folded. Nor is a drop: a card keeps its id across re-reports, and a peer that misses one read
+leaves its cards out of it, so a card dropped and listed again with the same `saidAt` stays folded (an
+answered card) or says only "Not told for sure" (a Done). A read whose home could not be read says
+nothing of the cards the last home lists (that home, still on screen, is no evidence of what the server
+lists now); Now judges the rest. The baseline `saidAt`
+is the newest the app has seen for the card, never older than the card the tap held.
 
 **The Done Must Be True Rule.** Done is offered only where it can be true. When the outcome can be checked
 (a PR merged, an issue closed, CI green), the server checks it and the card waits in Done-pending. When it

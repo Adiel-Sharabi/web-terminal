@@ -33,7 +33,7 @@ test.describe('#718 saidAt: the latest time the session said it waits', () => {
 test.describe('#718 checks: the PRs Done on an action card can check', () => {
   const action = (w, over) => M.needsYouCard(node({ wait: { on: 'you', kind: 'action', at: NOW, ...w }, ...over }), null, null, null);
   test('the wait target and "PR #N" / "PRs #N and #M" in the words, bare numbers in the session repo, each once', () => {
-    const c = action({ what: 'review and merge PRs #703 and #717', steps: ['then PR other/lib#5', 'PR #703 again'],
+    const c = action({ what: 'review and merge PRs #703 and #717', steps: ['then land PR other/lib#5', 'merge PR #703 again'],
       target: { kind: 'pr', provider: 'github', repo: 'acme/app', number: 703 } });
     expect(c.kind).toBe('action');
     expect(c.checks).toEqual([
@@ -41,6 +41,17 @@ test.describe('#718 checks: the PRs Done on an action card can check', () => {
       { kind: 'pr', provider: 'github', repo: 'acme/app', number: 717, label: 'PR #717' },
       { kind: 'pr', provider: 'github', repo: 'other/lib', number: 5, label: 'PR other/lib#5' },
     ]);
+  });
+  test('only a PR the words say to merge or land is checked: "try the build of PR #703" promises no merge', () => {
+    expect(action({ what: 'try the build of PR #703 on the tablet' }).checks).toEqual([]);
+    expect(action({ what: 'test PR #703 on the tablet', steps: ['open the app', 'check the Now tab'] }).checks).toEqual([]);
+    expect(action({ what: 'test PR #703 on the tablet. Then merge PR #717' }).checks.map((x) => x.number)).toEqual([717]);
+    expect(action({ what: 'squash-merge PR #9', where: 'GitHub' }).checks.map((x) => x.number)).toEqual([9]);
+    expect(action({ what: 'PR #11 lands once you approve it' }).checks.map((x) => x.number)).toEqual([11]);
+    // A dot inside owner/repo.name#N is not the end of a clause.
+    expect(action({ what: 'merge PR acme/app.js#4' }).checks.map((x) => x.repo)).toEqual(['acme/app.js']);
+    // "Emerge" or "landscape" are not the verbs.
+    expect(action({ what: 'the landscape view of PR #8 should emerge' }).checks).toEqual([]);
   });
   test('a bare #N with no GitHub origin names nothing checkable; an issue is not a PR; at most five', () => {
     expect(action({ what: 'merge PR #12' }, { origin: null }).checks).toEqual([]);

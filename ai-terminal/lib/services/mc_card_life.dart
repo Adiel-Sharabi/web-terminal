@@ -30,6 +30,10 @@ const Duration kMcUndoWindow = Duration(seconds: 5);
 /// still say why it is back. Memory only: letting go of an entry never returns a card.
 const Duration kMcLifeKeep = Duration(hours: 26);
 
+/// How long after an answer went out the worker's "not taken" report (#179) may still be about it: the
+/// report comes within seconds of the CR, so an answer older than this was taken (or is judged by reads).
+const Duration kMcNotTakenWindow = Duration(minutes: 2);
+
 /// Where a card stands. A card with no entry is [open] with no reason; a RETURNED card is [open] with a
 /// reason ([McCardLife.reason]).
 enum McLife {
@@ -195,8 +199,12 @@ class McTodoFailed extends McCardEvent {
 
 /// Done on an action card; [checking]: the server checks the card's PRs first.
 class McDoneAsked extends McCardEvent {
-  const McDoneAsked({this.checking = false});
+  const McDoneAsked({this.checking = false, this.saidAt});
   final bool checking;
+
+  /// When the session last said it waits on the card, as the app saw it: a NEWER one listed after a drop
+  /// says the session asks again.
+  final DateTime? saidAt;
 }
 
 class McDoneTaken extends McCardEvent {
@@ -251,8 +259,9 @@ McCardStep? mcCardStep(McCardLife? e, McCardEvent ev) {
     case McSendFailed():
       return state == McLife.sending ? _to(null, 'send-failed') : null;
     case McAnsweredElsewhere(:final shown, :final mark, :final saidAt, :final at):
-      // An answer typed on the card is already on its way; one from the sheet folds an open card.
-      return open || state == McLife.answered
+      // An answer typed on the card is already on its way; one from the sheet folds an open card, and one
+      // inside a pick's Undo window takes its place (the pick never goes: McCardLives cancels its timer).
+      return open || state == McLife.answering || state == McLife.answered
           ? _to(McCardLife(McLife.answered, shown: shown, saidAt: saidAt, mark: mark, at: at), 'answered-elsewhere')
           : null;
     case McLaterAsked(:final hours, :final at):
@@ -269,8 +278,8 @@ McCardStep? mcCardStep(McCardLife? e, McCardEvent ev) {
       return state == McLife.todo && e!.pending ? _to(e._with(mark: mark), 'todo-taken') : null;
     case McTodoFailed():
       return state == McLife.todo ? _to(null, 'todo-failed') : null;
-    case McDoneAsked(:final checking):
-      return open ? _to(McCardLife(McLife.donePending, checking: checking), 'done') : null;
+    case McDoneAsked(:final checking, :final saidAt):
+      return open ? _to(McCardLife(McLife.donePending, checking: checking, saidAt: saidAt), 'done') : null;
     case McDoneTaken(:final mark):
       return state == McLife.donePending && e!.pending ? _to(e._with(mark: mark), 'done-taken') : null;
     case McDoneRefused(:final reason):
@@ -289,12 +298,15 @@ McCardStep? _judge(McCardLife? e, {required int seq, required bool listed, DateT
   if (!listed) return e.dropped ? null : _to(e._with(dropped: true), 'dropped');
   switch (e.state) {
     case McLife.answered:
-      if (e.dropped) return _to(_back('Asked again: the session asks this again.'), 'asked-again');
-      final was = e.saidAt;
-      if (was != null && saidAt != null && saidAt.isAfter(was)) {
-        return _to(_back('Not taken: ${_quoted(e.shown)} was sent, but the session still asks.'), 'not-taken');
+      // A card listed again proves nothing by itself: a read a peer did not answer leaves its cards out, and a
+      // card keeps its id across re-reports. Only a NEWER saidAt says the session asks (again).
+      if (_newer(saidAt, e.saidAt)) {
+        return e.dropped
+            ? _to(_back('Asked again: the session asks this again.'), 'asked-again')
+            : _to(_back('Not taken: ${_quoted(e.shown)} was sent, but the session still asks.'), 'not-taken');
       }
-      return null;
+      // Listed again with nothing newer: the drop was a read that missed it, not the session taking it.
+      return e.dropped ? _to(e._with(dropped: false), 'relisted') : null;
     case McLife.later:
       return e.dropped
           ? _to(_back('Later ended: it still waits on you.'), 'later-ended')
@@ -302,7 +314,7 @@ McCardStep? _judge(McCardLife? e, {required int seq, required bool listed, DateT
     case McLife.todo:
       return _to(_back('Back from your to-do.'), 'todo-back');
     case McLife.donePending:
-      return e.dropped
+      return e.dropped && _newer(saidAt, e.saidAt)
           ? _to(_back('Asked again: the session asks this again.'), 'asked-again')
           : _to(_back('Not told for sure: Done may not have reached the session.'), 'done-unsure');
     case McLife.open:
@@ -311,6 +323,8 @@ McCardStep? _judge(McCardLife? e, {required int seq, required bool listed, DateT
       return null;
   }
 }
+
+bool _newer(DateTime? listed, DateTime? was) => was != null && listed != null && listed.isAfter(was);
 
 /// The app's card lives, by card id. Owned by [McFeed] (its Now reads are the reports it judges) and
 /// reached by every card through [McQuestionScope]. A card widget keeps nothing of its own.
@@ -330,6 +344,10 @@ class McCardLives extends ChangeNotifier {
   final Map<String, McCardLife> _lives = {};
   final Map<String, McCard> _cards = {};
   final Map<String, Timer> _undo = {};
+
+  /// The newest saidAt the last judged read listed, by card id: an action's baseline is the newest the app
+  /// saw, never older than the card object the tap held.
+  final Map<String, DateTime> _seenSaidAt = {};
   int _reads = 0;
   int _picks = 0;
   bool _disposed = false;
@@ -411,20 +429,32 @@ class McCardLives extends ChangeNotifier {
     } catch (e) {
       say?.call('Could not send: ${_message(e)}');
     }
-    apply(card, ok ? McSentOk(mark: _reads, saidAt: card.saidAt, at: _clock()) : const McSendFailed());
+    apply(card, ok ? McSentOk(mark: _reads, saidAt: _saidAt(card), at: _clock()) : const McSendFailed());
     return ok;
   }
 
   /// An answer to [card] went out from elsewhere in the app (the answer sheet, the ask dialog).
-  void answeredElsewhere(McCard card, {String? shown}) =>
-      apply(card, McAnsweredElsewhere(shown: shown, mark: _reads, saidAt: card.saidAt, at: _clock()));
+  void answeredElsewhere(McCard card, {String? shown}) {
+    if (_lives[card.id]?.state == McLife.answering) _undo.remove(card.id)?.cancel();
+    apply(card, McAnsweredElsewhere(shown: shown, mark: _reads, saidAt: _saidAt(card), at: _clock()));
+  }
 
-  /// The worker said the session did not take what was typed into session [sessionId] (#179): every card
-  /// of it answered from here comes back saying so.
+  DateTime? _saidAt(McCard card) {
+    final a = card.saidAt;
+    final b = _seenSaidAt[card.id];
+    return a == null ? b : (b != null && b.isAfter(a) ? b : a);
+  }
+
+  /// The worker said the session did not take what was typed into session [sessionId] (#179): a card of
+  /// it answered from here within [kMcNotTakenWindow], and not yet dropped by a read, comes back saying so.
   void notTakenBy(String? server, String sessionId) {
+    final now = _clock();
     for (final id in _lives.keys.toList()) {
       final c = _cards[id];
-      if (c == null || c.sessionId != sessionId || (server != null && c.server != null && c.server != server)) continue;
+      final l = _lives[id];
+      if (c == null || l == null || c.sessionId != sessionId || (server != null && c.server != null && c.server != server)) continue;
+      final at = l.at;
+      if (l.state != McLife.answered || l.dropped || at == null || now.difference(at) > kMcNotTakenWindow) continue;
       apply(c, const McNotTaken());
     }
   }
@@ -467,7 +497,7 @@ class McCardLives extends ChangeNotifier {
 
   /// Done on action [card]: Done-pending at once ("Done - checking" when the server checks its PRs).
   Future<McTodoResult> done(McCard card, Future<McTodoResult> Function() ask) async {
-    apply(card, McDoneAsked(checking: card.checks.isNotEmpty));
+    apply(card, McDoneAsked(checking: card.checks.isNotEmpty, saidAt: _saidAt(card)));
     final McTodoResult r;
     try {
       r = await ask();
@@ -488,13 +518,14 @@ class McCardLives extends ChangeNotifier {
   // --- reads ---------------------------------------------------------------------------------------
 
   /// What Now read [seq] (from [readStarted]) says: [listed] is every card id it lists, with its saidAt.
-  void observeRead(int seq, Map<String, DateTime?> listed) {
+  /// [unknown]: ids this read cannot speak of (a home that could not be read): left as they are.
+  void observeRead(int seq, Map<String, DateTime?> listed, {Set<String> unknown = const {}}) {
     if (_disposed) return;
     final now = _clock();
     for (final id in _lives.keys.toList()) {
       final c = _cards[id];
       final l = _lives[id];
-      if (c == null || l == null) continue;
+      if (c == null || l == null || unknown.contains(id)) continue;
       apply(c, McRead(seq, listed: listed.containsKey(id), saidAt: listed[id]));
       // Let go of a returned card the server dropped (its reason line has nothing left to say) and of an
       // entry whose card is long gone (memory only: nothing comes back for it).
@@ -504,6 +535,9 @@ class McCardLives extends ChangeNotifier {
         _cards.remove(id);
       }
     }
+    _seenSaidAt
+      ..clear()
+      ..addAll({for (final e in listed.entries) if (e.value != null) e.key: e.value!});
   }
 
   static String _message(Object e) => e is ApiException ? e.message : '$e';

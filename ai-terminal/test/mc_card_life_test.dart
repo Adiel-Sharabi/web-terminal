@@ -51,8 +51,14 @@ void main() {
           null),
       ('answered and dropped: marked, still answered', _l(McLife.answered, mark: 1), const McRead(2, listed: false), McLife.answered,
           'dropped', null),
-      ('answered, dropped, listed again: asked again', _l(McLife.answered, mark: 1, dropped: true), const McRead(3, listed: true),
-          McLife.open, 'asked-again', 'Asked again'),
+      ('answered, dropped, listed again with a NEWER saidAt: asked again', _l(McLife.answered, mark: 1, dropped: true, saidAt: _t0),
+          McRead(3, listed: true, saidAt: _t1), McLife.open, 'asked-again', 'Asked again'),
+      ('answered, dropped, listed again with the same saidAt: a read missed it, still answered',
+          _l(McLife.answered, mark: 1, dropped: true, saidAt: _t0), McRead(3, listed: true, saidAt: _t0), McLife.answered, 'relisted', null),
+      ('answered, dropped, listed again with no saidAt (older server): still answered', _l(McLife.answered, mark: 1, dropped: true),
+          const McRead(3, listed: true), McLife.answered, 'relisted', null),
+      ('an answer from the sheet inside the Undo window takes the pick\'s place', _l(McLife.answering, shown: 'pg', pick: 2),
+          McAnsweredElsewhere(shown: 'mine', mark: 1, at: _t0), McLife.answered, 'answered-elsewhere', null),
       ('Later dropped, then listed: Later ended', _l(McLife.later, mark: 1, dropped: true), const McRead(3, listed: true), McLife.open,
           'later-ended', 'Later ended'),
       ('Later never dropped and listed: it did not hold', _l(McLife.later, mark: 1), const McRead(2, listed: true), McLife.open,
@@ -63,6 +69,10 @@ void main() {
           'done-unsure', 'Done may not have reached'),
       ('Done taken and dropped: stays (gone)', _l(McLife.donePending, mark: 1), const McRead(2, listed: false), McLife.donePending,
           'dropped', null),
+      ('Done dropped, listed again with a NEWER saidAt: asked again', _l(McLife.donePending, mark: 1, dropped: true, saidAt: _t0),
+          McRead(3, listed: true, saidAt: _t1), McLife.open, 'asked-again', 'Asked again'),
+      ('Done dropped, listed again with the same saidAt: only not told for sure', _l(McLife.donePending, mark: 1, dropped: true, saidAt: _t0),
+          McRead(3, listed: true, saidAt: _t0), McLife.open, 'done-unsure', 'Done may not have reached'),
       ('a read says nothing of an open card', null, const McRead(9, listed: true), null, null, null),
     ];
     for (final (name, from, ev, to, slug, words) in rows) {
@@ -175,6 +185,45 @@ void main() {
       expect(lives.of(card.id)!.state, McLife.answered);
       lives.notTakenBy(null, card.sessionId!);
       expect(lives.of(card.id)!.reason, contains('did not take "pg"'));
+    });
+
+    test('the worker report never returns an answer older than its window, or one a read already dropped', () async {
+      var clock = _t0;
+      final lives = McCardLives(clock: () => clock, log: (_, _, _, _) {});
+      const other = McCard(id: 'beta|s1|wait', kind: 'wait', sessionId: '11111111-2222-4333-8444-555555555555');
+      await lives.deliver(card, 'old', () async => true);
+      clock = _t0.add(kMcNotTakenWindow + const Duration(seconds: 1));
+      await lives.deliver(other, 'new', () async => true);
+      lives.observeRead(lives.readStarted(), const {'beta|s1|wait': null});
+      expect(lives.of(card.id)!.dropped, isTrue);
+      lives.notTakenBy(null, card.sessionId!);
+      expect(lives.of(card.id)!.state, McLife.answered, reason: 'an hours-old answer is not what the worker means');
+      expect(lives.of(other.id)!.reason, contains('did not take "new"'));
+    });
+
+    test('the baseline saidAt is the newest a read showed, never older than the card the tap held', () async {
+      final lives = McCardLives(log: (_, _, _, _) {});
+      lives.observeRead(lives.readStarted(), {card.id: _t1});
+      await lives.deliver(said(_t0), 'pg', () async => true);
+      expect(lives.of(card.id)!.saidAt, _t1);
+      // The next read lists it with that same saidAt: no verdict (it was not re-asked after the answer).
+      lives.observeRead(lives.readStarted(), {card.id: _t1});
+      expect(lives.of(card.id)!.state, McLife.answered);
+    });
+
+    testWidgets('an answer from elsewhere inside the Undo window cancels the pick: one answer reaches the session',
+        (tester) async {
+      final lives = McCardLives(log: (_, _, _, _) {});
+      var sent = 0;
+      lives.pick(card, 'pg', () async {
+        sent++;
+        return true;
+      });
+      lives.answeredElsewhere(card, shown: 'typed');
+      await tester.pump(kMcUndoWindow + const Duration(seconds: 1));
+      expect(sent, 0);
+      expect(lives.of(card.id)!.state, McLife.answered);
+      expect(lives.of(card.id)!.shown, 'typed');
     });
   });
 }

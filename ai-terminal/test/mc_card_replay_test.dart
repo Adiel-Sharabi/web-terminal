@@ -105,6 +105,11 @@ Future<(List<_Step>, McCardLives)> _replay(List<(Map<String, dynamic>, Map<Strin
         expect(a.saidAt != null && now != null && now.isAfter(a.saidAt!), isTrue,
             reason: '${s.id}: "not taken" with no newer saidAt (was ${a.saidAt}, read says $now)');
       case 'asked-again':
+        expect(droppedBefore, isTrue, reason: '${s.id}: asked again with no judged read that dropped it first');
+        final now = ev.listed[s.read];
+        final was = acted[s.id]!.saidAt;
+        expect(was != null && now != null && now.isAfter(was), isTrue,
+            reason: '${s.id}: "asked again" with no newer saidAt (was $was, read says $now): a drop alone is a missed read');
       case 'later-ended':
         expect(droppedBefore, isTrue, reason: '${s.id}: ${s.reason} with no judged read that dropped it first');
       case 'later-not-held':
@@ -154,12 +159,19 @@ void main() {
     expect(lives.of('a')?.reason, contains('Not taken'));
   });
 
-  test('a card dropped then listed again comes back as asked again; never on the drop alone', () async {
+  test('a card dropped then listed again with a newer saidAt comes back as asked again; never on the drop alone', () async {
     final a = _card('a', saidAt: 1797500000000);
-    final (steps, lives) = await _replay(_seq([_now([a]), _now([]), _now([]), _now([a])]));
+    final (steps, lives) = await _replay(_seq([_now([a]), _now([]), _now([]), _now([_card('a', saidAt: 1797500090000)])]));
     expect(_returns(steps), 1);
     expect(_returns(steps, 'asked-again'), 1);
     expect(lives.of('a')?.reason, contains('Asked again'));
+  });
+
+  test('a card a read missed (a peer that did not answer) and listed again unchanged stays answered', () async {
+    final a = _card('a', saidAt: 1797500000000);
+    final (steps, lives) = await _replay(_seq([_now([a]), _now([a]), _now([]), _now([a]), _now([]), _now([a])]));
+    expect(_returns(steps), 0);
+    expect(lives.of('a')?.state, McLife.answered);
   });
 
   test('a card without saidAt (an older server) is never judged not taken', () async {

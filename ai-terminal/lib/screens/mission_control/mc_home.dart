@@ -255,6 +255,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       if (card.sessionId != null) _openSession(card.sessionId!);
     },
     askAbout: (card) => McQuestionScope.openPanel(context, card: card, analyst: _analyst, onSend: _sendPick, askFirst: true),
+    bringBack: (card) => _feed.bringBack(card),
   );
 
   // #571 - a card tapped opens its full context: the session's own last reply, the items it names
