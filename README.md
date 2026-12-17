@@ -84,6 +84,11 @@ list, read and wait on the sessions of every cluster machine, built to cost almo
 deferred static tools, results capped at 6000 characters, and a wait that blocks in the MCP
 process instead of re-checking in context ([docs/MCP.md](docs/MCP.md)).
 
+**Connector gateway** — `scripts/wt-gateway.js` serves the same four read tools as a remote MCP
+server for clients that cannot run a local process (a claude.ai custom connector). It listens on
+loopback only, holds no credential, and accepts only narrow **scoped tokens**
+(`scripts/wt-scoped-token.js`, grant `read`) that the server itself checks on every request.
+
 **Inbox digest** — a waiting session's whole turn is often pages long, so the inbox can ask the
 server for a short, model-written briefing of one wait: what the session is about, what exactly
 is being asked, and what you need to know to answer (`GET /api/sessions/:id/digest`, advertised

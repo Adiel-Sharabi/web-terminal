@@ -337,7 +337,7 @@ test.describe('#686 one reader: nothing but the auth gate opens the scoped-token
     const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
     expect(server.split('scopedTokenStore.load(').length - 1).toBe(1);
     expect(server.split('scopedTokensLib.verify(').length - 1).toBe(1);
-    const allowed = new Set(['server.js', 'lib/scoped-tokens.js', 'scripts/wt-scoped-token.js', 'scripts/reset-test-run-files.js', 'playwright.config.js', 'tests/wt-scoped-token.spec.js']);
+    const allowed = new Set(['server.js', 'lib/scoped-tokens.js', 'scripts/wt-scoped-token.js', 'scripts/reset-test-run-files.js', 'playwright.config.js', 'tests/wt-scoped-token.spec.js', 'tests/wt-gateway.spec.js']);
     const hits = walk(ROOT).map((f) => path.relative(ROOT, f).replace(/\\/g, '/')).filter((rel) => {
       if (allowed.has(rel)) return false;
       // code only: a comment may NAME lib/scoped-tokens.js; nothing else may require it or read the store

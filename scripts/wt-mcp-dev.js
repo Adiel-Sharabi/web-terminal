@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// The wt-mcp dev loop: edit scripts/wt-mcp.js or lib/wt-mcp-tools.js, run ONE command, and the
+// The wt-mcp dev loop: edit scripts/wt-mcp.js, lib/wt-mcp-server.js or lib/wt-mcp-tools.js, run ONE command, and the
 // Duet bridge (the session an MCP client drives over Remote Control) runs the new code.
 //
 //   node scripts/wt-mcp-dev.js --bridge <the bridge folder>   specs, smoke, then restart the bridge

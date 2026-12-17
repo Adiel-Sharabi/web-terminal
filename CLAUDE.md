@@ -109,6 +109,7 @@ Each line has already cost a bug; the bracketed findings file holds its full tex
 
 ## Auth & Security
 - Cookie session auth (browsers); Bearer tokens (cluster). `api-tokens.json` and `cluster-tokens.json` are gitignored; each server has its own credentials.
+- **Scoped tokens (#686) are a separate, narrow credential:** `lib/wt-grants.js` is the ONE table of what a grant reaches (default deny; never auth, config, cluster tokens, exec or restart), `scoped-tokens.json` has ONE reader (the auth gate) and is never merged into `api-tokens.json` (every key there is a full bearer and a signing key), and only `scripts/wt-scoped-token.js` mints. `scripts/wt-gateway.js` holds no credential: it forwards the caller's (`docs/MCP.md`).
 - Mask passwords as `***`; API tokens expire in 90 days; rate-limit logins. **Every new API route sits behind auth middleware**; WS auth takes cookie or query token. The cluster proxy validates a stored token exists before forwarding. Never pass unsanitised input to `term.write()`, `execFile()` or HTML.
 - **A route that WRITES config must first prove it could READ it** (#257/#264): `readConfigResult()` separates ABSENT (write) from UNREADABLE (refuse, file untouched, response names no path). A corrupt `config.json` otherwise leaves `PASS`/`_USER` on `'admin'`, opening `/api/setup`, and read-mutate-write over `{}` replaces the file. `tests/issue264-config-write-paths.spec.js` fails on any unguarded route `writeConfig()`. **Still open:** a corrupt config still drops the password to the default at the next start.
 

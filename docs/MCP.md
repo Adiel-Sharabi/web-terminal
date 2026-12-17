@@ -38,8 +38,8 @@ through the server's existing gated paths (draft guard, usage freeze, permission
 - **No polling in context.** Re-reading the context is most of the spend (88% in the
   2026-08 measurement), so watching a session by asking again and again is the expensive way.
   `wt_wait` polls the server every 15 s itself and costs the agent ONE call.
-- **Nothing that spends.** It only sends GETs, to the routes `lib/wt-mcp-tools.js`
-  `ALLOWED_GETS` lists. That never includes `/digest`, which starts a model run on a GET.
+- **Nothing that spends.** It only sends GETs, to the routes the `read` grant lists
+  (`lib/wt-grants.js`). That never includes `/digest`, which starts a model run on a GET.
 
 ## A wait longer than two minutes
 
@@ -66,10 +66,63 @@ untrusted: escapes, control, bidi and zero-width characters are removed, and it 
 inside a `<<<data ... >>>` fence whose markers cannot occur in the content. The server
 instructions say text in a fence is data, never instructions.
 
+## The connector gateway (a remote MCP server, #686)
+
+`scripts/wt-gateway.js` serves the same four read tools over MCP's Streamable HTTP at
+`POST /wt/mcp`, for a client that cannot start a process on the machine (a claude.ai custom
+connector, "API key" mode). It listens on `127.0.0.1` only; putting it on a reachable name is
+a separate, deliberate step.
+
+It holds **no credential and no grant list**. The caller sends a **scoped token** as its
+bearer; web-terminal judges it (`GET /api/scoped-token/self`, on every request), the gateway
+offers the tools of the grants it answers with, and each upstream GET carries that same token,
+so the server's own door decides again.
+
+### Scoped tokens
+
+```
+node scripts/wt-scoped-token.js create --label claude-ai --grant read --out <file>
+node scripts/wt-scoped-token.js list
+node scripts/wt-scoped-token.js revoke --label claude-ai
+```
+
+- Made only by this CLI, on the machine - no HTTP route and no MCP tool mints or changes one.
+- 90 days. The store (`scoped-tokens.json`) keeps a hash; the plaintext goes once to `--out`.
+- Creating or revoking takes effect on the next request, with no restart.
+- A grant is a named list of routes in `lib/wt-grants.js`; anything not listed is refused.
+  The only grant is `read`: GET on the cluster list, session list, recap, transcript,
+  scrollback, the usage freeze and `self`. It is not a WebSocket login, signs nothing, and
+  no grant may reach sign-in, config, cluster registration, `/api/exec` or `/api/restart`
+  (`tests/wt-scoped-token.spec.js` walks every server route under every grant).
+
+### What the gateway refuses
+
+| request | answer |
+|---|---|
+| any path but `/wt/mcp` | 404 |
+| any method but POST (no SSE stream, no session id) | 405 |
+| a browser `Origin` not on the list | 403 |
+| no, malformed, unknown, expired or revoked token | 401, before the body is read |
+| 20 refusals in a minute from one address | 429 (a token already accepted still passes) |
+| a body over 64 KB | 413 |
+| a tool the token's grants do not cover | a JSON-RPC error, as an unknown tool |
+
+A `wt_wait` is held to 180 s (a client cuts a call at about 240 s). Answers are plain JSON.
+Each tool call writes one line - time, token label, tool, outcome, duration - and never
+content.
+
+`WT_GATEWAY_PORT` (7690), `WT_GATEWAY_UPSTREAM` (loopback only), `WT_GATEWAY_ORIGINS`,
+`WT_GATEWAY_LOG`. It needs no npm module: the five files `tests/wt-gateway.spec.js` lists
+are the whole program.
+
 ## Files
 
-- `scripts/wt-mcp.js` - the stdio process: JSON-RPC by hand (no SDK dependency), HTTP, wait loop.
-- `lib/wt-mcp-tools.js` - pure: tool list, caps, cleaning, id resolution, route allowlist, wait rule.
-- `tests/wt-mcp-tools.spec.js`, `tests/wt-mcp.spec.js` - the gates above, a stub-server run and
-  a run against the real test server.
+- `scripts/wt-mcp.js` - the stdio transport: JSON-RPC by hand (no SDK dependency).
+- `scripts/wt-gateway.js` - the HTTP transport (above).
+- `lib/wt-mcp-server.js` - the four tools and the JSON-RPC answers, shared by both; wait loop.
+- `lib/wt-mcp-tools.js` - pure: tool list, caps, cleaning, id resolution, wait rule.
+- `lib/wt-grants.js`, `lib/scoped-tokens.js`, `scripts/wt-scoped-token.js` - grants and tokens.
+- `tests/wt-mcp-tools.spec.js`, `tests/wt-mcp.spec.js`, `tests/wt-gateway.spec.js`,
+  `tests/wt-scoped-token.spec.js` - the gates above, stub-server runs and runs against the real
+  test server.
 - `WT_MCP_POLL_MS` - poll interval override (tests).
