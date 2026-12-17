@@ -8326,7 +8326,9 @@ app.post('/api/mc/later/cancel', express.json({ limit: '8kb' }), (req, res) => {
 
 // --- API: #522 Mission Control: Done on an action (the person did what a session waits for) ---
 // POST /api/mc/actions/done {cardId} -> {cardId, done: {delivered, refused?, reason?, uncertain?,
-// already?}, generatedAt}. The rules are lib/mc-needs.js (actionDonePlan, the fixed text); the
+// already?, unchecked?} | {delivered: false, checked: false, reason}, generatedAt}. #718: an action card's
+// `checks` (the PRs it names) are looked up first (supervisorLookup); one still open or closed unmerged is
+// refused with its reason (lib/mc-needs.js doneCheckVerdict) and nothing is recorded or sent. The rules are lib/mc-needs.js (actionDonePlan, the fixed text); the
 // message goes through the gated prompt of the session's own server (deliverGatedPrompt, as the
 // park does), so it never lands on an unsent draft (#479). It is recorded ON DISK before it goes
 // out and is never sent twice; a refusal is answered and kept, and Done may be pressed again.
@@ -8338,7 +8340,8 @@ app.post('/api/mc/actions/done', express.json({ limit: '8kb' }), async (req, res
   try {
     const v = await cachedMcView(clusterReqUser(req));
     if (v.error) return res.status(500).json({ error: v.error });
-    // From here to the record on disk nothing awaits: a second press finds the record.
+    // The plan is made before the #718 PR lookups and made again after them, from a fresh read of the
+    // records: from that second plan to the record on disk nothing awaits, so a second press finds the record.
     const now = Date.now();
     const card = mcNeeds.pendingCards({ nodes: v.nodes, view: v, now }).find((c) => c.id === inp.cardId);
     // The records /api/mc/now reads (pruned): what the person saw is what Done decides on.
@@ -8347,8 +8350,23 @@ app.post('/api/mc/actions/done', express.json({ limit: '8kb' }), async (req, res
     const plan = mcNeeds.actionDonePlan(card, Object.hasOwn(before, inp.cardId) ? before[inp.cardId] : undefined);
     if (plan.error) return res.status(plan.status).json({ error: plan.error });
     if (plan.already) return res.json({ cardId: inp.cardId, done: mcNeeds.doneAnswer(plan.already, { already: true }), generatedAt: now });
-    if (!mcState.setActionsDone(mcNeeds.pruneActionsDone({ ...before, [inp.cardId]: mcNeeds.actionSending(now) }, now), { now: true })) {
-      mcState.setActionsDone(before);
+    let unchecked = [];
+    if (Array.isArray(card.checks) && card.checks.length) {
+      // #718 - the Done Must Be True Rule: the PRs first. Nothing is recorded while they are read.
+      const cfg = supervisorCfg();
+      const lookups = await Promise.all(card.checks.map((t) => supervisorLookup(t, cfg).catch(() => ({ state: 'unknown' }))));
+      const verdict = mcNeeds.doneCheckVerdict(card.checks, lookups);
+      if (!verdict.ok) return res.json({ cardId: inp.cardId, done: { delivered: false, checked: false, reason: verdict.reason }, generatedAt: Date.now() });
+      unchecked = verdict.unchecked;
+    }
+    // Read again after the lookups (a second press may have recorded meanwhile); from here to the
+    // record nothing awaits.
+    const at = Date.now();
+    const fresh = mcNeeds.pruneActionsDone(mcState.actionsDone(), at);
+    const again = mcNeeds.actionDonePlan(card, Object.hasOwn(fresh, inp.cardId) ? fresh[inp.cardId] : undefined);
+    if (again.already) return res.json({ cardId: inp.cardId, done: mcNeeds.doneAnswer(again.already, { already: true }), generatedAt: at });
+    if (!mcState.setActionsDone(mcNeeds.pruneActionsDone({ ...fresh, [inp.cardId]: mcNeeds.actionSending(at) }, at), { now: true })) {
+      mcState.setActionsDone(fresh);
       return res.status(500).json({ error: 'could not record the Done' });
     }
     let out;
@@ -8360,7 +8378,7 @@ app.post('/api/mc/actions/done', express.json({ limit: '8kb' }), async (req, res
     }
     const rec = mcNeeds.actionDoneResult(out, Date.now());
     mcState.setActionsDone({ ...mcState.actionsDone(), [inp.cardId]: rec }, { now: true });
-    res.json({ cardId: inp.cardId, done: mcNeeds.doneAnswer(rec), generatedAt: Date.now() });
+    res.json({ cardId: inp.cardId, done: { ...mcNeeds.doneAnswer(rec), ...(unchecked.length ? { unchecked } : {}) }, generatedAt: Date.now() });
   } catch (e) {
     console.error(`[mc] done: ${e.message}`);
     res.status(500).json({ error: 'could not mark it done' });
