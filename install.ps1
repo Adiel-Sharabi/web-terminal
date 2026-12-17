@@ -26,6 +26,16 @@ param(
 $ErrorActionPreference = "Stop"
 $TaskName = "WebTerminal-$Port"
 
+# The one script that mounts web-terminal on the tailnet (it never takes a port already in use).
+function Invoke-TailnetMount([switch]$Off) {
+    $mount = Join-Path $InstallDir "scripts\tailnet-mount.ps1"
+    if (-not (Test-Path $mount)) { return }
+    $params = @{ ConfigFile = (Join-Path $InstallDir "config.json"); Port = $Port; Off = $Off }
+    $cmd = Get-Command tailscale -ErrorAction SilentlyContinue
+    if ($cmd) { $params.Tailscale = $cmd.Source }
+    & $mount @params
+}
+
 # --- Uninstall ---
 if ($Uninstall) {
     Write-Host "Uninstalling Web Terminal..." -ForegroundColor Yellow
@@ -34,7 +44,7 @@ if ($Uninstall) {
     $procs = Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue | ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue }
     $procs | Stop-Process -Force -ErrorAction SilentlyContinue
     if (-not $SkipTailscale) {
-        tailscale serve --https=443 off 2>$null
+        Invoke-TailnetMount -Off
     }
     Write-Host "Done. Files left in $InstallDir (delete manually if needed)." -ForegroundColor Green
     exit 0
@@ -143,7 +153,7 @@ if ($listening) {
 if (-not $SkipTailscale) {
     if (Get-Command tailscale -ErrorAction SilentlyContinue) {
         Write-Host "`nExposing via Tailscale..." -ForegroundColor Cyan
-        tailscale serve --bg $Port 2>&1
+        Invoke-TailnetMount
         $tsStatus = tailscale status --json 2>$null | ConvertFrom-Json
         $machineName = $tsStatus.Self.HostName
         $ip = (tailscale ip -4 2>$null).Trim()

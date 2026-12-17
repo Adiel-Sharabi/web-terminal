@@ -4,6 +4,8 @@
 // forwards, and what it writes down. A stub plays web-terminal so each case is exact; the
 // last block runs against the real test server.
 const { test, expect } = require('@playwright/test');
+const fs = require('fs');
+const os = require('os');
 const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
@@ -14,6 +16,8 @@ const T = require('../lib/wt-mcp-tools');
 const { authCtx, BASE } = require('./test-helpers');
 
 const ROOT = path.join(__dirname, '..');
+/** The whole program: what is deployed, with no npm module and no token store. */
+const GATEWAY_FILES = ['lib/ansi.js', 'lib/wt-grants.js', 'lib/wt-mcp-server.js', 'lib/wt-mcp-tools.js', 'scripts/wt-gateway.js'];
 const newToken = () => `wts_${crypto.randomBytes(32).toString('base64url')}`;
 const GOOD = newToken();
 const NOTHING_GRANTED = newToken();
@@ -221,11 +225,36 @@ test.describe('#686 the gateway: what it is made of', () => {
     }
     expect(() => createGateway({ upstream: 'http://127.0.0.1:7681' })).not.toThrow();
   });
-  // These files are the whole gateway: what is deployed, with no npm module and no token store.
   test('it needs these files and nothing else', () => {
     const out = execFileSync(process.execPath, ['-e', 'require(process.argv[1]); console.log(JSON.stringify(Object.keys(require.cache)))', path.join(ROOT, 'scripts', 'wt-gateway.js')], { encoding: 'utf8' });
     const files = JSON.parse(out).map((f) => path.relative(ROOT, f).replace(/\\/g, '/')).sort();
-    expect(files).toEqual(['lib/ansi.js', 'lib/wt-grants.js', 'lib/wt-mcp-server.js', 'lib/wt-mcp-tools.js', 'scripts/wt-gateway.js']);
+    expect(files).toEqual(GATEWAY_FILES);
+  });
+  // A second layer under the account it runs as, not a sandbox: it does not limit the network.
+  test('under node --permission, given only its own files to read, it serves and can do nothing else', () => {
+    test.skip(!process.allowedNodeEnvironmentFlags.has('--permission'), 'this Node has no --permission');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-gw-perm-'));
+    const probe = path.join(dir, 'probe.js');
+    fs.writeFileSync(probe, `
+      const fs = require('fs'); const http = require('http');
+      const [, , gateway, secret] = process.argv;
+      const { createGateway } = require(gateway);
+      const code = (fn) => { try { fn(); return 'ALLOWED'; } catch (e) { return e.code; } };
+      const stub = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'application/json' }); r.end('{"label":"x","grants":["read"]}'); });
+      stub.listen(0, '127.0.0.1', () => {
+        const gw = createGateway({ upstream: 'http://127.0.0.1:' + stub.address().port });
+        gw.listen(0, '127.0.0.1', async () => {
+          const r = await fetch('http://127.0.0.1:' + gw.address().port + '/wt/mcp', { method: 'POST', headers: { Authorization: 'Bearer wts_' + 'a'.repeat(43), 'Content-Type': 'application/json' }, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' });
+          console.log(JSON.stringify({ tools: (await r.json()).result.tools.length, read: code(() => fs.readFileSync(secret)), write: code(() => fs.writeFileSync(secret + '.x', 'x')), spawn: code(() => require('child_process').execFileSync(process.execPath, ['-v'])) }));
+          process.exit(0);
+        });
+      });
+    `);
+    try {
+      const allow = [probe, ...GATEWAY_FILES.map((f) => path.join(ROOT, f))].map((f) => `--allow-fs-read=${f}`);
+      const out = execFileSync(process.execPath, ['--permission', ...allow, probe, path.join(ROOT, 'scripts', 'wt-gateway.js'), path.join(ROOT, 'package.json')], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] });
+      expect(JSON.parse(out)).toEqual({ tools: T.TOOLS.length, read: 'ERR_ACCESS_DENIED', write: 'ERR_ACCESS_DENIED', spawn: 'ERR_ACCESS_DENIED' });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
   test('every tool declares a grant that exists', () => {
     const { GRANT_NAMES } = require('../lib/wt-grants');

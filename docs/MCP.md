@@ -113,7 +113,11 @@ content.
 
 `WT_GATEWAY_PORT` (7690), `WT_GATEWAY_UPSTREAM` (loopback only), `WT_GATEWAY_ORIGINS`,
 `WT_GATEWAY_LOG`. It needs no npm module: the five files `tests/wt-gateway.spec.js` lists
-are the whole program.
+are the whole program. As a second
+layer (not a sandbox: it does not limit the network) start it with Node's permission model,
+allowing only those files to be read (and the log to be written):
+`node --permission --allow-fs-read=<dir>/lib/* --allow-fs-read=<dir>/scripts/* scripts/wt-gateway.js`
+(Node 22.13 or later).
 
 ## Files
 

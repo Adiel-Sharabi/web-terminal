@@ -83,10 +83,12 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 On each server (one-time):
 ```powershell
-tailscale serve --https=443 localhost:7681
+powershell -ExecutionPolicy Bypass -File scripts\tailnet-mount.ps1
 ```
 
-Then access from any device on your tailnet: `https://server-name.tailnet.ts.net`
+It mounts on the https port `publicUrl` in `config.json` names (443 without one), only when
+nothing holds that port, and never on a port Funnel opens to the internet. Then access from any
+device on your tailnet: `https://server-name.tailnet.ts.net`
 
 ## Update
 
