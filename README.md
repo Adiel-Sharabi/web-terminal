@@ -1019,8 +1019,8 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   an answer is still taken, and on screen a card follows the same question's newer words (the old
   ones struck out), is dimmed and tagged "no longer asked" once nothing asks it, or says which
   server did not answer - never a dead card that looks answerable.
-- **Start work (#512):** one entry point in the companion's Mission Control (Now, Projects and each
-  project's page): pick a project, then work items (or a bug hunt with no list), then a machine (the
+- **Start work (#512, #707):** one entry point in the companion's Mission Control, on every tab (a button at the top of the rail on the desktop, a floating button on the phone that steps aside while a list scrolls down), and on each
+  project's page: pick a project, then work items (or a bug hunt with no list), then a machine (the
   least-loaded healthy one is suggested by `GET /api/mc/machines`). `POST /api/mc/start` creates the
   session in the project's folder with a name and a brief for its agent, and binds it to the project
   and work items at birth, so it shows under them before its first report; sessions it starts
