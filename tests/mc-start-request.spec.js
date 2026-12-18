@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const http = require('http');
 const R = require('../lib/mc-start-request');
 const C = require('../lib/supervisor-cases');
 const { emptyCwd } = require('./test-helpers');
@@ -99,45 +100,78 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
   });
 });
 
-test.describe.serial('#739 a start request end to end: nothing starts until the owner approves', () => {
-  test.setTimeout(120000);
-  const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
-  const port = 18260 + Math.floor(Math.random() * 40);
+/** One isolated authority (its own lease authority, supervisor on, a project `widgets`, Start work running `echo`)
+ *  for the end-to-end specs, with an asking session in its scan. [peerUrl]: a second machine named `beta` in its
+ *  cluster. [env]: more server environment (a usage-freeze file here is REQUIRED by a spec that freezes: the default
+ *  is the real one). */
+async function boot739(label, portBase, { peerUrl = null, env = {} } = {}) {
+  const port = portBase + Math.floor(Math.random() * 40);
   const url = `http://127.0.0.1:${port}`;
   const askerTok = crypto.randomBytes(32).toString('hex');
   const ownerTok = crypto.randomBytes(32).toString('hex');
-  let dir; let S; let asker; let owner; let from; let projectDir;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt739-'));
+  const projectDir = emptyCwd('w739-project');
+  const cfg = {
+    serverName: 'alpha', publicUrl: url, cluster: [{ name: 'alpha', url }, ...(peerUrl ? [{ name: 'beta', url: peerUrl }] : [])],
+    leases: { authority: 'alpha' }, supervisor: {},
+    projects: [{ id: 'widgets', name: 'Widgets', match: { repos: ['acme/widgets'], paths: [projectDir] } }],
+    mc: { startCommand: 'echo' },
+  };
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(cfg));
+  const t = (name) => ({ label: name, created: Date.now(), expires: Date.now() + 3600e3 });
+  fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [askerTok]: t('client:wt-mcp'), [ownerTok]: t('companion') }));
+  fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), JSON.stringify(peerUrl ? { [peerUrl]: { token: 'x', name: 'beta' } } : {}));
+  const S = await startServer(dir, port, label, { WT_SUPERVISOR_DISPATCHER_CMD: LAUNCH, WT_SUPERVISOR_MINUTE_MS: '300', ...env });
+  const asker = await bearer(S.base, askerTok);
+  const owner = await bearer(S.base, ownerTok);
+  // The asking session (the Duet bridge's place), in the supervisor's scan.
+  const r = await owner.post('/api/sessions', { data: { name: 'w739-asker', cwd: emptyCwd('w739-asker') } });
+  expect(r.ok(), await r.text()).toBe(true);
+  const from = (await r.json()).id;
+  await until(async () => ((await (await owner.get('/api/supervisor/state')).json()).sessions || []).some((n) => n.id === from), 'the asker in the scan');
+  return { dir, S, asker, owner, from, projectDir, cfg };
+}
+async function stop739(X, started) {
+  if (!X) return;
+  for (const id of [X.from, ...started]) { try { await X.owner.delete(`/api/sessions/${id}`); } catch { /* gone */ } }
+  try { await X.asker.dispose(); await X.owner.dispose(); } catch { /* gone */ }
+  try { await X.S.stop(); } catch { /* gone */ }
+  try { fs.rmSync(X.dir, { recursive: true, force: true }); } catch { /* best effort */ }
+}
+/** A machine that never answers: every connection is cut. Counts the session creations it was asked for. */
+async function deadPeer() {
+  let creates = 0;
+  const srv = http.createServer((req, res) => { if (req.method === 'POST' && req.url.split('?')[0] === '/api/sessions') creates++; req.socket.destroy(); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${srv.address().port}`, creates: () => creates, close: () => new Promise((r) => { srv.closeAllConnections?.(); srv.close(r); }) };
+}
+const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
+
+test.describe.serial('#739 a start request end to end: nothing starts until the owner approves', () => {
+  test.setTimeout(120000);
+  let dir; let S; let asker; let owner; let from; let projectDir; let X; let peer; let baseCfg;
   const started = [];
   const rows = async () => (await (await owner.get('/api/sessions')).json());
   const state = async () => (await owner.get('/api/supervisor/state')).json();
   const ask = (data) => asker.post('/api/mc/start-request', { data });
   const body = (extra = {}) => ({ project: 'widgets', server: 'alpha', task: 'fix the build', from, ...extra });
+  const approve = (id) => owner.post(`/api/supervisor/cards/${id}`, { data: { decision: 'approve' } });
+  const dismiss = (id) => owner.post(`/api/supervisor/cards/${id}`, { data: { decision: 'dismiss' } });
+  const freezeFile = () => path.join(X.freezeHome, 'freeze.json');
 
   test.beforeAll(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt739-'));
-    projectDir = emptyCwd('w739-project');
-    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
-      serverName: 'alpha', publicUrl: url, cluster: [{ name: 'alpha', url }], leases: { authority: 'alpha' }, supervisor: {},
-      projects: [{ id: 'widgets', name: 'Widgets', match: { repos: ['acme/widgets'], paths: [projectDir] } }],
-      mc: { startCommand: 'echo' },
-    }));
-    const t = (label) => ({ label, created: Date.now(), expires: Date.now() + 3600e3 });
-    fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [askerTok]: t('client:wt-mcp'), [ownerTok]: t('companion') }));
-    fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), '{}');
-    S = await startServer(dir, port, 'c739', { WT_SUPERVISOR_DISPATCHER_CMD: LAUNCH, WT_SUPERVISOR_MINUTE_MS: '300' });
-    asker = await bearer(S.base, askerTok);
-    owner = await bearer(S.base, ownerTok);
-    // The asking session (the Duet bridge's place), in the supervisor's scan.
-    const r = await owner.post('/api/sessions', { data: { name: 'w739-asker', cwd: emptyCwd('w739-asker') } });
-    expect(r.ok(), await r.text()).toBe(true);
-    from = (await r.json()).id;
-    await until(async () => (await state()).sessions?.some((n) => n.id === from), 'the asker in the scan');
+    peer = await deadPeer();
+    // dir is not known before the boot: the freeze files sit beside the config in a folder made here.
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wt739f-'));
+    X = await boot739('c739', 18260, { peerUrl: peer.url, env: { WT_USAGE_FREEZE_FILE: path.join(home, 'freeze.json'), WT_USAGE_FREEZE_STATE_FILE: path.join(home, 'freeze-state.json') } });
+    ({ dir, S, asker, owner, from, projectDir } = X);
+    baseCfg = X.cfg;
+    X.freezeHome = home;
   });
   test.afterAll(async () => {
-    for (const id of [from, ...started]) { try { await owner.delete(`/api/sessions/${id}`); } catch { /* gone */ } }
-    try { await asker.dispose(); await owner.dispose(); } catch { /* gone */ }
-    try { await S.stop(); } catch { /* gone */ }
-    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+    await stop739(X, started);
+    try { await peer.close(); } catch { /* gone */ }
+    try { fs.rmSync(X.freezeHome, { recursive: true, force: true }); } catch { /* best effort */ }
   });
 
   test('refused as Start work refuses it, and for an unknown asker; no card is made', async () => {
@@ -208,5 +242,141 @@ test.describe.serial('#739 a start request end to end: nothing starts until the 
     expect((await owner.post(`/api/supervisor/cards/${id}`, { data: { decision: 'dismiss' } })).status()).toBe(200);
     expect((await (await asker.get(`/api/mc/start-request/${id}`)).json()).status).toBe('dismissed');
     expect((await asker.get('/api/mc/start-request/deadbeef')).status()).toBe(404);
+  });
+
+  test('a task the launch command cannot hold is refused when it is FILED, not after the owner approves', async () => {
+    const before = (await state()).cards.length;
+    const long = await ask(body({ task: 'x'.repeat(400) }));
+    expect(long.status()).toBe(400);
+    expect((await long.json()).error).toContain('too long');
+    expect((await state()).cards.length).toBe(before);
+    // A task that fits is filed as usual.
+    const ok = await ask(body({ task: 'y'.repeat(100) }));
+    expect(ok.status(), await ok.text()).toBe(202);
+    expect((await dismiss((await ok.json()).id)).status()).toBe(200);
+  });
+
+  test('Approves at once start ONE session: the others are refused as busy, not run again', async () => {
+    const r = await ask(body({ task: 'race me' }));
+    expect(r.status()).toBe(202);
+    const id = (await r.json()).id;
+    const n0 = (await rows()).length;
+    const all = await Promise.all([approve(id), approve(id), approve(id)]);
+    expect(all.map((x) => x.status()).sort()).toEqual([200, 409, 409]);
+    // Refused by the in-flight guard itself: Start work's own duplicate check is a second line, not the one under test.
+    for (const x of all.filter((y) => y.status() === 409)) expect(await x.json()).toMatchObject({ started: false, refused: 'busy' });
+    const won = await all.find((x) => x.status() === 200).json();
+    started.push(won.sessionId);
+    expect((await rows()).length).toBe(n0 + 1);
+    expect((await (await asker.get(`/api/mc/start-request/${id}`)).json()).status).toBe('started');
+  });
+
+  test('a usage freeze refuses the start but keeps the request pending; once lifted, Approve starts it', async () => {
+    const r = await ask(body({ task: 'wait for the freeze' }));
+    expect(r.status()).toBe(202);
+    const id = (await r.json()).id;
+    const n0 = (await rows()).length;
+    fs.writeFileSync(freezeFile(), JSON.stringify({ since: new Date().toISOString(), reason: 'spec', by: 'spec' }));
+    try {
+      const refused = await approve(id);
+      expect(refused.status()).toBe(409);
+      const j = await refused.json();
+      expect(j).toMatchObject({ started: false, refused: 'start' });
+      expect(j).not.toHaveProperty('retired');
+      expect((await rows()).length).toBe(n0);
+      expect((await (await asker.get(`/api/mc/start-request/${id}`)).json()).status).toBe('pending');
+    } finally { fs.rmSync(freezeFile(), { force: true }); }
+    const ok = await approve(id);
+    expect(ok.status(), await ok.text()).toBe(200);
+    started.push((await ok.json()).sessionId);
+    expect((await rows()).length).toBe(n0 + 1);
+  });
+
+  test('a request that no longer checks out (its project left the config) is retired by Approve, and starts nothing', async () => {
+    const r = await ask(body({ task: 'the project goes away' }));
+    expect(r.status()).toBe(202);
+    const id = (await r.json()).id;
+    const n0 = (await rows()).length;
+    const cfgFile = path.join(dir, 'config.json');
+    const projectsNow = async () => (await (await owner.get('/api/mc/projects')).json()).projects || [];
+    fs.writeFileSync(cfgFile, JSON.stringify({ ...baseCfg, projects: [] }));
+    try {
+      // Live config refreshes within a moment: approve only once the project is gone, or a real session would start.
+      await until(async () => !(await projectsNow()).some((p) => p.id === 'widgets'), 'the project to leave the live config');
+      const refused = await approve(id);
+      expect(refused.status()).toBe(409);
+      expect(await refused.json()).toMatchObject({ started: false, refused: 'start', retired: true });
+      expect((await rows()).length).toBe(n0);
+      expect((await (await asker.get(`/api/mc/start-request/${id}`)).json()).status).toBe('withdrawn');
+    } finally {
+      fs.writeFileSync(cfgFile, JSON.stringify(baseCfg));
+      await until(async () => (await projectsNow()).some((p) => p.id === 'widgets'), 'the project back in the live config');
+    }
+  });
+
+  test('a machine that does not answer after Approve: the request reads UNCERTAIN, and a second Approve never asks it again', async () => {
+    const r = await ask(body({ server: 'beta', task: 'on the silent machine' }));
+    expect(r.status(), await r.text()).toBe(202);
+    const id = (await r.json()).id;
+    const n0 = (await rows()).length;
+    const c0 = peer.creates();
+    const first = await approve(id);
+    expect(first.status()).toBe(409);
+    expect(await first.json()).toMatchObject({ started: false, uncertain: true, refused: 'uncertain' });
+    expect(peer.creates()).toBe(c0 + 1);
+    expect((await (await asker.get(`/api/mc/start-request/${id}`)).json()).status).toBe('uncertain');
+    // Decided, not pending: asking again could start a second session.
+    expect((await approve(id)).status()).toBe(409);
+    expect(peer.creates()).toBe(c0 + 1);
+    expect((await rows()).length).toBe(n0);
+  });
+
+  test('limits: three requests waiting at once, and ten filed in an hour, are refused (429)', async () => {
+    const ids = [];
+    for (let i = 0; i < 3; i++) {
+      const r = await ask(body({ task: `waiting ${i}` }));
+      expect(r.status(), await r.text()).toBe(202);
+      ids.push((await r.json()).id);
+    }
+    // The three above are this run's 8th to 10th request of the hour (the tests before filed seven): a test added
+    // before this one that files a request makes the third refuse here, on the hour's allowance - move this one's count.
+    const full = await ask(body({ task: 'one too many' }));
+    expect(full.status()).toBe(429);
+    expect((await full.json()).error).toContain('already wait');
+    for (const id of ids) expect((await dismiss(id)).status()).toBe(200);
+    // Nothing waits now: only the hour's allowance can refuse. Keep filing (and dismissing) until it does.
+    let refused = null;
+    for (let i = 0; i < 12 && !refused; i++) {
+      const r = await ask(body({ task: `hour ${i}` }));
+      if (r.status() === 429) { refused = await r.json(); break; }
+      expect(r.status(), await r.text()).toBe(202);
+      expect((await dismiss((await r.json()).id)).status()).toBe(200);
+    }
+    expect(refused, 'a 429 within 12 more requests').toBeTruthy();
+    expect(refused.error).toContain('in the last hour');
+  });
+});
+
+// A request the owner never answers cannot be approved later: the supervisor's scan retires it (own server, own short TTL).
+test.describe.serial('#739 a start request nobody answers expires', () => {
+  test.setTimeout(120000);
+  let X;
+  test.beforeAll(async () => { X = await boot739('c739x', 18310, { env: { WT_START_REQUEST_TTL_MS: '4000' } }); });
+  test.afterAll(async () => { await stop739(X, []); });
+
+  test('the scan retires the card, the request reads expired, and an Approve is refused', async () => {
+    const { asker, owner, from } = X;
+    const n0 = (await (await owner.get('/api/sessions')).json()).length;
+    const r = await asker.post('/api/mc/start-request', { data: { project: 'widgets', server: 'alpha', task: 'nobody answers', from } });
+    expect(r.status(), await r.text()).toBe(202);
+    const id = (await r.json()).id;
+    const pending = async () => ((await (await owner.get('/api/supervisor/state')).json()).cards || []).some((c) => c.id === id && !c.decision);
+    expect(await pending()).toBe(true);
+    // The sweep (not the clock: the status reads expired by the clock alone) takes it off the owner's queue.
+    await until(async () => !(await pending()), 'the sweep to retire the expired card');
+    expect((await (await asker.get(`/api/mc/start-request/${id}`)).json()).status).toBe('expired');
+    const late = await owner.post(`/api/supervisor/cards/${id}`, { data: { decision: 'approve' } });
+    expect(late.status()).toBeGreaterThanOrEqual(400);
+    expect((await (await owner.get('/api/sessions')).json()).length).toBe(n0);
   });
 });
