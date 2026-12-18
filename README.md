@@ -953,7 +953,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   what it waits on and the runs (an orchestrator and its helper sessions) that group several;
   `GET /api/mc/subjects/:key` answers one. `GET /api/mc/projects` counts them per project and area.
 - **Answer now / My to-do (#506):** `GET /api/mc/now` lists every session stuck on you (a question,
-  a permission prompt, a decision, a reported `you` wait), most blocking first: the sessions waiting
+  a permission prompt, a decision, a reported `you` wait), most blocking first (#732: also, after every wait, the
+  supervisor's owner items that are no wait - a close-out it could not finish, a person's unsent draft holding back
+  the server's prompts - and background agents waiting on you, as ordinary cards on the same lifecycle): the sessions waiting
   above it and the work items they carry, then tracker severity, then age, with the reason in words.
   **Asks (#526):** a session keeps a standing list of decisions it needs from you (`"asks"` in its
   dashboard report, up to 5, each with its context and 2-4 options), whatever else it waits on. Each

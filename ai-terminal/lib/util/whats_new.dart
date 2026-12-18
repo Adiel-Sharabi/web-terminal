@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.145.0', [
+    'Mission Control Now: a close-out the supervisor could not finish, a draft you left unsent in a session (it holds back every prompt the server would type), and a background agent waiting on you are back as ordinary cards on Now, tagged close-out, unsent draft or background agent. Open session takes you to where you answer them.',
+  ]),
   WhatsNewEntry('1.144.0', [
     'Mission Control: a Later you set on another device, or before restarting the app, now shows as its "Later: hidden for N hours" row here too, with Bring back (on a server that supports it). A to-do whose session closed ends by itself and sits under Done saying "Ended: its session closed". A to-do you ticked Done whose card comes back says the session still asks, instead of "Back from your to-do".',
   ]),

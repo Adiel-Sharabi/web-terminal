@@ -90,7 +90,9 @@ test.describe('#561 GET /api/mc/efforts', () => {
     // #567: the compute is ONE function (mcEffortsFor) the route and the work board share; the slice holds both.
     const route = src.slice(src.indexOf('async function mcEffortsFor('), src.indexOf('// --- API: #567 Mission Control: the work board'));
     expect(route).toContain('mcRefusal(supervisorAuthority())');
-    expect(route).toContain('supervisorStateNow(cfg)');
+    // #732: the verdicts come through mcSupervisorNow, the one reader of that state beside the Now route.
+    expect(route).toContain('mcSupervisorNow()');
+    expect(src.slice(src.indexOf('function mcSupervisorNow('), src.indexOf('/** `{ <server name>: maxSessions }`'))).toContain('supervisorStateNow(cfg)');
     // The supervisor page and MC share the one function: no second copy of the stateOf call.
     expect(src.match(/supervisorLib\.stateOf\(/g)).toHaveLength(1);
     expect(src).toMatch(/app\.get\('\/api\/supervisor\/state'[\s\S]{0,700}supervisorStateNow\(cfg\)/);
@@ -100,10 +102,10 @@ test.describe('#561 GET /api/mc/efforts', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     // #567: the compute is ONE function (mcEffortsFor) the route and the work board share; the slice holds both.
     const route = src.slice(src.indexOf('async function mcEffortsFor('), src.indexOf('// --- API: #567 Mission Control: the work board'));
-    expect(route).toContain('mcBuildNow(v)');
+    expect(route).toContain('mcBuildNow(v, {');
     expect(route).not.toContain('pendingCards');
     const now = src.slice(src.indexOf("app.get('/api/mc/now'"), src.indexOf("app.post('/api/mc/todo'"));
-    expect(now).toContain('mcBuildNow(v)');
+    expect(now).toContain('mcBuildNow(v, {');
     expect(src.match(/mcNeeds\.buildNow\(/g)).toHaveLength(1);
   });
 

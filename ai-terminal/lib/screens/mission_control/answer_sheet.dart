@@ -282,10 +282,14 @@ class _McAnswerSheetState extends State<McAnswerSheet> {
   Widget _elsewhereBody(BuildContext context) => _notice(
         context,
         key: const ValueKey('mc-answer-permission'),
-        text: _card.kind == 'permission'
-            ? 'A permission prompt is answered on its session\'s own screen.'
-            : 'This is answered in its session.',
-        action: _openSessionButton(),
+        text: switch (_card.kind) {
+          'permission' => 'A permission prompt is answered on its session\'s own screen.',
+          'closeout' => 'The supervisor could not close this session out by itself. Open it to finish the work or close it.',
+          'draft' => 'Its prompt box holds text nobody sent, so the server types nothing into it. Open it to send the text or clear it.',
+          'agent' => 'A background agent waits on you. Answer it in its session.',
+          _ => 'This is answered in its session.',
+        },
+        action: _card.sessionId == null ? const SizedBox.shrink() : _openSessionButton(),
       );
 
   Widget _openSessionButton() => FilledButton.icon(
