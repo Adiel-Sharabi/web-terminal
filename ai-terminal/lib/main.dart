@@ -36,8 +36,8 @@ final navigatorKey = GlobalKey<NavigatorState>();
 /// What a notification tap does (#702): every kind - approval, idle, apierror, autoresume,
 /// owner-wait, a quiet-hours summary (which carries its top session) - pops everything
 /// pushed over the home (back to the first route) and asks Mission Control for that
-/// session's card ([McFocus]). The home shell brings Mission Control forward; Mission
-/// Control shows the card, or opens the session when Now lists none ([planMcFocus]).
+/// session's card ([McFocus]). Mission Control, the app's one home (#513), switches to Now and
+/// shows the card, or opens the session when Now lists none ([planMcFocus]).
 /// A seam apart from the widget, so the wiring is testable with a navigator.
 void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? focus}) {
   nav.popUntil((route) => route.isFirst);

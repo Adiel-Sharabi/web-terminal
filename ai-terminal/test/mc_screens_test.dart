@@ -395,36 +395,48 @@ void main() {
     late McFeed feed;
     setUp(() => feed = _Server().feed());
 
-    Future<int> pump(WidgetTester tester, Size size) async {
+    // #513 - Browse's Sessions is replaced by a counter: state that must survive a switch.
+    Future<void> pump(WidgetTester tester, Size size, {bool startOnSessions = false, McFocus? focus}) async {
       await _size(tester, size);
-      var toSessions = 0;
+      _visibleSeen.clear();
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
         home: MissionControlHome(
           feed: feed,
-          onShowSessionsHome: () => toSessions++,
-          sessionsBoardBuilder: (open) => const Scaffold(body: Text('the sessions board')),
+          focus: focus,
+          startOnSessions: startOnSessions,
+          sessionsHomeBuilder: ({required bool visible, required bool phone}) {
+            _visibleSeen.add(visible);
+            return _CounterHome(label: 'sessions', onSwitch: () {});
+          },
         ),
       ));
       await tester.pump();
       await tester.pump();
-      return toSessions;
     }
 
-    testWidgets('desktop: a side nav of Now, Sessions, Machines - no Lines tab', (tester) async {
+    Future<void> nav(WidgetTester tester, String label, {bool wide = true}) async {
+      await tester.tap(find.descendant(of: find.byKey(ValueKey(wide ? 'mc-rail' : 'mc-bottom-bar')), matching: find.text(label)));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('#513 desktop: a side nav of Now, Browse, Machines - no Missions, Board, Sessions or Lines tab, no swap', (tester) async {
       await pump(tester, const Size(1400, 900));
       expect(find.byKey(const ValueKey('mc-rail')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-bottom-bar')), findsNothing);
-      for (final l in ['Now', 'Sessions', 'Machines']) {
+      for (final l in ['Now', 'Browse', 'Machines']) {
         expect(find.descendant(of: find.byKey(const ValueKey('mc-rail')), matching: find.text(l)), findsOneWidget);
       }
-      for (final l in ['Ask', 'Lines']) {
+      for (final l in ['Ask', 'Lines', 'Missions', 'Board', 'Sessions']) {
         expect(find.descendant(of: find.byKey(const ValueKey('mc-rail')), matching: find.text(l)), findsNothing);
       }
       expect(find.byKey(const ValueKey('mc-nav-projects')), findsNothing);
-      await tester.tap(find.text('Sessions'));
-      await tester.pump();
-      expect(find.text('the sessions board'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mc-to-sessions-home')), findsNothing, reason: 'one home: nothing to swap to');
+      expect(find.byKey(const ValueKey('mc-rail-to-sessions-home')), findsNothing);
+      await nav(tester, 'Browse');
+      expect(find.text('sessions 0'), findsOneWidget, reason: 'Browse opens on Sessions');
+      expect(find.byKey(const ValueKey('mc-browse-switch')), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -439,140 +451,130 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('phone: a bottom bar of Now, Board, Machines - no Lines or Ask tab', (tester) async {
+    testWidgets('#513 phone: a bottom bar of Now, Browse, Machines; Browse holds Sessions and Board', (tester) async {
       await pump(tester, const Size(400, 860));
       expect(find.byKey(const ValueKey('mc-bottom-bar')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-rail')), findsNothing);
-      for (final l in ['Now', 'Board', 'Machines']) {
+      for (final l in ['Now', 'Browse', 'Machines']) {
         expect(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text(l)), findsOneWidget);
       }
-      for (final l in ['Lines', 'Ask']) {
+      for (final l in ['Lines', 'Ask', 'Missions', 'Board']) {
         expect(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text(l)), findsNothing);
       }
+      await nav(tester, 'Browse', wide: false);
+      expect(find.text('sessions 0'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mc-browse-sessions')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mc-browse-board')), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('the swap button goes back to the sessions home', (tester) async {
-      await _size(tester, const Size(400, 860));
-      var toSessions = 0;
-      await tester.pumpWidget(MaterialApp(
-        theme: AppTheme.dark,
-        home: MissionControlHome(feed: feed, onShowSessionsHome: () => toSessions++),
-      ));
+    testWidgets('#513 Sessions is built when first shown, then kept: its state survives a switch, and it is told when hidden', (tester) async {
+      await pump(tester, const Size(1400, 900));
+      expect(find.text('sessions 0', skipOffstage: false), findsNothing, reason: 'not built until shown');
+      await nav(tester, 'Browse');
+      await tester.tap(find.byKey(const ValueKey('bump-sessions')));
       await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('mc-to-sessions-home')));
-      expect(toSessions, 1);
+      expect(find.text('sessions 1'), findsOneWidget);
+      expect(_visibleSeen.last, isTrue);
+      await nav(tester, 'Now');
+      expect(find.text('sessions 1'), findsNothing, reason: 'hidden');
+      expect(find.text('sessions 1', skipOffstage: false), findsOneWidget, reason: 'kept');
+      expect(_visibleSeen.last, isFalse, reason: 'told it is hidden: its pane empties');
+      await nav(tester, 'Browse');
+      expect(find.text('sessions 1'), findsOneWidget, reason: 'the same State, not a new one');
+      // Board and back: the same.
+      await tester.tap(find.byKey(const ValueKey('mc-browse-board')));
+      await tester.pump();
+      expect(find.text('sessions 1'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('mc-browse-sessions')).first);
+      await tester.pump();
+      expect(find.text('sessions 1'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('hidden, it drops the tabs that poll on their own (Machines, Sessions)', (tester) async {
-      await _size(tester, const Size(1400, 900));
-      final active = ValueNotifier<bool>(true);
-      await tester.pumpWidget(MaterialApp(
-        theme: AppTheme.dark,
-        home: MissionControlHome(
-          feed: feed,
-          onShowSessionsHome: () {},
-          active: active,
-          sessionsBoardBuilder: (open) => const Scaffold(body: Text('the sessions board')),
-        ),
-      ));
-      await tester.tap(find.text('Sessions'));
+    testWidgets('#513 Sessions keeps its state across the breakpoint (a tablet turned)', (tester) async {
+      await pump(tester, const Size(1400, 900));
+      await nav(tester, 'Browse');
+      await tester.tap(find.byKey(const ValueKey('bump-sessions')));
       await tester.pump();
-      expect(find.text('the sessions board'), findsOneWidget);
-      active.value = false;
+      await _size(tester, const Size(600, 900));
       await tester.pump();
-      expect(find.text('the sessions board'), findsNothing);
-      active.value = true;
-      await tester.pump();
-      expect(find.text('the sessions board'), findsOneWidget, reason: 'back on the tab it was on');
-      expect(find.byKey(const ValueKey('mc-rail-to-sessions-home')), findsOneWidget,
-          reason: 'the way back is on the rail, so the Sessions tab has it too');
-      active.value = false;
+      expect(find.byKey(const ValueKey('mc-bottom-bar')), findsOneWidget);
+      expect(find.text('sessions 1'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('it polls only while it is the home on screen', (tester) async {
-      await _size(tester, const Size(400, 860));
-      final active = ValueNotifier<bool>(false);
-      await tester.pumpWidget(MaterialApp(
-        theme: AppTheme.dark,
-        home: MissionControlHome(feed: feed, onShowSessionsHome: () {}, active: active),
-      ));
-      expect(feed.active, isFalse);
-      active.value = true;
+    testWidgets('#513 the launch choice "Sessions" opens on Browse, Sessions', (tester) async {
+      await pump(tester, const Size(1400, 900), startOnSessions: true);
+      expect(find.text('sessions 0'), findsOneWidget);
+      expect(tester.widget<NavigationRail>(find.byKey(const ValueKey('mc-rail'))).selectedIndex, McTab.tabs.indexOf(McTab.browse));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#702 a tap waiting at launch shows Now even when the launch choice is Sessions', (tester) async {
+      final focus = McFocus()..request('s-1', kind: 'approval');
+      await pump(tester, const Size(1400, 900), startOnSessions: true, focus: focus);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.widget<NavigationRail>(find.byKey(const ValueKey('mc-rail'))).selectedIndex, McTab.tabs.indexOf(McTab.now));
+      expect(find.text('sessions 0'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#513 a session asked for from outside brings Sessions forward, once it is built', (tester) async {
+      await pump(tester, const Size(1400, 900));
+      SessionSelection.instance.select('s-1');
+      await tester.pump();
+      expect(find.text('sessions 0', skipOffstage: false), findsNothing, reason: 'no split yet: nothing to bring forward');
+      await nav(tester, 'Browse');
+      await nav(tester, 'Machines');
+      SessionSelection.instance.showBoard();
+      await tester.pump();
+      expect(find.text('sessions 0'), findsNothing, reason: 'the board is the pane at rest: nothing asked for');
+      // The session the pane already holds, asked for again: it still comes forward.
+      SessionSelection.instance.select('s-1');
+      await tester.pump();
+      expect(find.text('sessions 0'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#513 it polls Now from the start: it is the one home', (tester) async {
+      await pump(tester, const Size(400, 860));
       expect(feed.active, isTrue);
-      active.value = false;
-      expect(feed.active, isFalse);
       await tester.pumpWidget(const SizedBox());
     });
   });
 
   group('HomeShell', () {
     // [launch] null: no seam, so the stored setting decides.
-    Widget shell(AppHome? launch, {ValueNotifier<bool>? mcActive, List<ServerConfig> agentServers = const [], McFocus? focus}) => MaterialApp(
+    Widget shell(AppHome? launch, {List<ServerConfig> agentServers = const []}) => MaterialApp(
           theme: AppTheme.dark,
           home: HomeShell(
             launchHome: launch == null ? null : () async => launch,
-            focus: focus,
             agentServers: () => agentServers,
-            sessionsHomeBuilder: ({required bool visible, required VoidCallback onOpenMissionControl}) {
-              _visibleSeen.add(visible);
-              return _CounterHome(label: 'sessions', onSwitch: onOpenMissionControl);
-            },
-            missionControlBuilder: ({required VoidCallback onShowSessionsHome, required ValueListenable<bool> active}) {
-              if (mcActive != null) active.addListener(() => mcActive.value = active.value);
-              return _CounterHome(label: 'mc', onSwitch: onShowSessionsHome);
-            },
+            missionControlBuilder: ({required bool startOnSessions}) => Text('mc sessions=$startOnSessions'),
           ),
         );
 
-    testWidgets('a device that never chose opens on Mission Control (#513)', (tester) async {
+    testWidgets('a device that never chose opens on Now (#513)', (tester) async {
       await tester.pumpWidget(shell(null));
       await tester.pump();
       await tester.pump();
-      expect(find.text('mc 0'), findsOneWidget);
-      expect(find.text('sessions 0'), findsNothing, reason: 'not built until shown');
+      expect(find.text('mc sessions=false'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a device that chose the sessions home still opens on it', (tester) async {
+    testWidgets('a device that chose the sessions home opens on Sessions, inside Mission Control (#513)', (tester) async {
       SharedPreferences.setMockInitialValues({'launch.home': 'sessions'});
       await tester.pumpWidget(shell(null));
       await tester.pump();
       await tester.pump();
-      expect(find.text('sessions 0'), findsOneWidget);
-      expect(find.text('mc 0'), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    // #702 - a notification tap brings Mission Control forward, whatever home the person chose.
-    testWidgets('a tap waiting at launch opens Mission Control even when the chosen home is Sessions (#702)', (tester) async {
-      SharedPreferences.setMockInitialValues({'launch.home': 'sessions'});
-      final focus = McFocus()..request('s-1', kind: 'approval');
-      await tester.pumpWidget(shell(null, focus: focus));
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('mc 0'), findsOneWidget);
-      expect(find.text('sessions 0'), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('a tap while the Sessions home is shown switches to Mission Control (#702)', (tester) async {
-      final focus = McFocus();
-      await tester.pumpWidget(shell(AppHome.sessions, focus: focus));
-      await tester.pump();
-      expect(find.text('sessions 0'), findsOneWidget);
-      focus.request('s-1', kind: 'idle');
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('mc 0'), findsOneWidget);
+      expect(find.text('mc sessions=true'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
     // Only the sessions list used to load it, and a session screen opened from Mission Control needs it
     // for the agent's name, tint and composer marker.
-    testWidgets('a launch on Mission Control loads the agent catalogue itself (#513)', (tester) async {
+    testWidgets('a launch loads the agent catalogue itself (#513)', (tester) async {
       const alpha = ServerConfig(name: 'Alpha', baseUrl: 'http://alpha.test:7681', bearerToken: 't');
       AgentCatalog.instance.clear();
       addTearDown(AgentCatalog.instance.clear);
@@ -590,105 +592,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('opens the home the setting names', (tester) async {
-      await tester.pumpWidget(shell(AppHome.sessions));
-      await tester.pump();
-      expect(find.text('sessions 0'), findsOneWidget);
-      expect(find.text('mc 0'), findsNothing, reason: 'not built until shown');
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('launching on Mission Control: the sessions home is built when first shown', (tester) async {
-      await tester.pumpWidget(shell(AppHome.missionControl));
-      await tester.pump();
-      expect(find.text('mc 0'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('switch-mc')));
-      await tester.pump();
-      expect(find.text('sessions 0'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('switching keeps each home\'s state', (tester) async {
-      await tester.pumpWidget(shell(AppHome.sessions));
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('bump-sessions')));
-      await tester.tap(find.byKey(const ValueKey('bump-sessions')));
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('switch-sessions')));
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('bump-mc')));
-      await tester.pump();
-      expect(find.text('mc 1'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('switch-mc')));
-      await tester.pump();
-      expect(find.text('sessions 2'), findsOneWidget, reason: 'the same State, not a new one');
-      await tester.tap(find.byKey(const ValueKey('switch-sessions')));
-      await tester.pump();
-      expect(find.text('mc 1'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('Mission Control is told when it is on screen', (tester) async {
-      final mcActive = ValueNotifier<bool>(false);
-      await tester.pumpWidget(shell(AppHome.missionControl, mcActive: mcActive));
-      await tester.pump();
-      // The listener was added after the first show: read the shell's own answer.
-      final state = tester.state<HomeShellState>(find.byType(HomeShell));
-      expect(state.shown, AppHome.missionControl);
-      await tester.tap(find.byKey(const ValueKey('switch-mc')));
-      await tester.pump();
-      expect(mcActive.value, isFalse);
-      await tester.tap(find.byKey(const ValueKey('switch-sessions')));
-      await tester.pump();
-      expect(mcActive.value, isTrue);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('a session asked for from outside brings the sessions home forward', (tester) async {
-      await tester.pumpWidget(shell(AppHome.missionControl));
-      await tester.pump();
-      SessionSelection.instance.showBoard();
-      await tester.pump();
-      expect(tester.state<HomeShellState>(find.byType(HomeShell)).shown, AppHome.missionControl,
-          reason: 'the board is the pane at rest: nothing asked for');
-      SessionSelection.instance.select('s-1');
-      await tester.pump();
-      expect(tester.state<HomeShellState>(find.byType(HomeShell)).shown, AppHome.sessions);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('an ask for what the hidden pane ALREADY shows still brings the sessions home forward', (tester) async {
-      await tester.pumpWidget(shell(AppHome.sessions));
-      await tester.pump();
-      SessionSelection.instance.select('s-1');
-      await tester.tap(find.byKey(const ValueKey('switch-sessions')));
-      await tester.pump();
-      final shell0 = tester.state<HomeShellState>(find.byType(HomeShell));
-      expect(shell0.shown, AppHome.missionControl);
-      // A notification tap for the session the pane already holds: the same value again.
-      SessionSelection.instance.select('s-1');
-      await tester.pump();
-      expect(shell0.shown, AppHome.sessions);
-      await tester.tap(find.byKey(const ValueKey('switch-sessions')));
-      await tester.pump();
-      SessionSelection.instance.select('s-1');
-      await tester.pump();
-      expect(shell0.shown, AppHome.sessions);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('the sessions home is told when it is hidden', (tester) async {
-      _visibleSeen.clear();
-      await tester.pumpWidget(shell(AppHome.sessions));
-      await tester.pump();
-      expect(_visibleSeen.last, isTrue);
-      await tester.tap(find.byKey(const ValueKey('switch-sessions')));
-      await tester.pump();
-      expect(_visibleSeen.last, isFalse);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('hidden, the real sessions home keeps its rail but empties its detail pane', (tester) async {
+    testWidgets('hidden, the real sessions list keeps its rail but empties its detail pane', (tester) async {
       await _size(tester, const Size(1400, 900));
       Widget home(bool showPane) => MaterialApp(
             theme: AppTheme.dark,
@@ -702,21 +606,21 @@ void main() {
       expect(find.byType(WorkBoardScreen), findsOneWidget);
       await tester.pumpWidget(home(false));
       await tester.pump();
-      expect(find.byType(WorkBoardScreen), findsNothing, reason: 'no board poll behind Mission Control');
+      expect(find.byType(WorkBoardScreen), findsNothing, reason: 'no board poll behind another place');
       expect(find.byType(DashboardScreen), findsOneWidget, reason: 'the rail and its state stay');
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('the real sessions home offers the way into Mission Control', (tester) async {
+    testWidgets('#513 the real sessions list has no way "into Mission Control" (it is inside it); its New session clears Start work', (tester) async {
       await _size(tester, const Size(420, 900));
-      var opened = 0;
-      await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: AdaptiveHome(onOpenMissionControl: () => opened++)));
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('open-mission-control')));
-      expect(opened, 1);
       await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: const AdaptiveHome()));
       await tester.pump();
-      expect(find.byKey(const ValueKey('open-mission-control')), findsNothing, reason: 'no shell, no entry');
+      expect(find.byKey(const ValueKey('open-mission-control')), findsNothing);
+      final low = tester.getRect(find.byKey(const ValueKey('dashboard-new-session')));
+      await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: const AdaptiveHome(newSessionLift: 72)));
+      await tester.pump();
+      final lifted = tester.getRect(find.byKey(const ValueKey('dashboard-new-session')));
+      expect(low.top - lifted.top, 72, reason: 'it sits above the corner Start work floats in');
       await tester.pumpWidget(const SizedBox());
     });
   });
@@ -754,8 +658,8 @@ void main() {
     });
   });
 
-  group('Home on launch setting', () {
-    test('persists under launch.home; anything unknown is the default, Mission Control', () async {
+  group('Open on setting', () {
+    test('persists under launch.home; anything unknown is the default, Now', () async {
       await LaunchSettings.instance.setHome(AppHome.sessions);
       expect((await SharedPreferences.getInstance()).getString('launch.home'), 'sessions');
       expect(await LaunchSettings.instance.restoreHome(), AppHome.sessions);
@@ -763,7 +667,7 @@ void main() {
       expect(await LaunchSettings.instance.restoreHome(), AppHome.missionControl);
     });
 
-    test('never chosen is Mission Control; a chosen Sessions home stays (#513)', () async {
+    test('never chosen is Now; a chosen Sessions stays (#513)', () async {
       SharedPreferences.setMockInitialValues({});
       expect(await LaunchSettings.instance.restoreHome(), AppHome.missionControl);
       SharedPreferences.setMockInitialValues({'launch.home': 'sessions'});
@@ -781,7 +685,7 @@ void main() {
       final seg = find.byKey(const ValueKey('settings-launch-home'));
       expect(tester.widget<SegmentedButton<AppHome>>(seg).selected, {AppHome.missionControl});
       expect(tester.getRect(seg).right, lessThanOrEqualTo(412), reason: 'under the title, inside the screen');
-      expect(tester.getSize(find.text('Home on launch')).width, greaterThan(100), reason: 'the title is not a sliver');
+      expect(tester.getSize(find.text('Open on')).width, greaterThan(100), reason: 'the title is not a sliver');
       await tester.tap(find.descendant(of: seg, matching: find.text('Sessions')));
       await tester.pump();
       await tester.pump();
@@ -791,11 +695,11 @@ void main() {
   });
 }
 
-/// Whether the sessions home was told it is on screen, at each build.
+/// Whether Browse's Sessions was told it is on screen, at each build.
 final List<bool> _visibleSeen = [];
 
-/// What the shell's homes are replaced by: a counter (state that must survive a switch)
-/// and the switch it was handed.
+/// What Browse's Sessions is replaced by: a counter (state that must survive a switch)
+/// and a switch it was handed.
 class _CounterHome extends StatefulWidget {
   const _CounterHome({required this.label, required this.onSwitch});
   final String label;

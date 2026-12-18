@@ -631,7 +631,7 @@ void main() {
       server.extra = extra;
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
-        home: MissionControlHome(feed: feed, picks: picks, repository: repo, servers: () => const [_a], onShowSessionsHome: () {}),
+        home: MissionControlHome(feed: feed, picks: picks, repository: repo, servers: () => const [_a]),
       ));
       await tester.pumpAndSettle();
     }

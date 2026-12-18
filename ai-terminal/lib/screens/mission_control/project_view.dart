@@ -39,7 +39,6 @@ class McProjectsNavigator extends StatefulWidget {
     this.onStartMission,
     this.onRemedy,
     this.actions = const [],
-    this.active = true,
     this.now,
     this.onExit,
   });
@@ -61,11 +60,6 @@ class McProjectsNavigator extends StatefulWidget {
   /// #588 - runs the remedy of an effort's verdict, from the effort's page; null: no buttons there.
   final void Function(McVerdict verdict, McVerdictAction action)? onRemedy;
   final List<Widget> actions;
-
-  /// Whether Mission Control is the home on screen. Hidden, it still sits in the tree
-  /// (the shell keeps both homes), and its pages must not take the system Back from the
-  /// sessions home.
-  final bool active;
 
   /// Injectable for tests: the clock ages are read against.
   final DateTime? now;
@@ -174,7 +168,6 @@ class McProjectsNavigatorState extends State<McProjectsNavigator> {
   @override
   Widget build(BuildContext context) {
     return NavigatorPopHandler(
-      enabled: widget.active,
       onPopWithResult: (_) => _nav.currentState?.maybePop(),
       child: Navigator(
         key: _nav,

@@ -148,8 +148,7 @@ Widget _home(McFeed feed) => MaterialApp(
       theme: AppTheme.dark,
       home: MissionControlHome(
         feed: feed,
-        onShowSessionsHome: () {},
-        sessionsBoardBuilder: (open) => const Scaffold(body: Text('the sessions board')),
+        sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
       ),
     );
 
