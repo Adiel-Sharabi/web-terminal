@@ -1466,11 +1466,12 @@ function getFcmClient() {
 
 // Fire a content-free FCM wake to every registered device for one session event.
 // Fire-and-forget: never throws into pushNotify. Prunes tokens FCM reports dead.
-async function fcmDispatch(kind, { id, click, serverName, count, clears }) {
+// [ts] (#748): when the event happened. The phone orders an alert and a clear of the same kind
+// by it, so it is stamped at the event, never after an ntfy POST was awaited.
+async function fcmDispatch(kind, { id, click, serverName, count, clears, ts = Date.now() }) {
   if (!fcm.providerSendsFcm(pushProvider())) return;
   const devices = loadPushDevices();
   if (!devices.length) return;
-  const ts = Date.now();
   const client = getFcmClient(); // null in sink mode
   for (const dev of devices.slice()) {
     const body = fcm.buildFcmMessage(kind, {
@@ -1543,6 +1544,7 @@ async function pushNotify(kind, { id, name, reason, force, clears, serverName } 
 async function deliverPush(kind, { id, name, reason, serverName = null, click = undefined, count = undefined } = {}) {
   const provider = pushProvider();
   const local = !serverName || serverName === getServerName();
+  const ts = Date.now(); // #748: the event's time, before the ntfy POST is awaited
   if (click === undefined) click = sessionClickUrl(id);
   // ntfy (a plain HTTPS POST): build + send only when this provider sends ntfy —
   // in fcm-only mode we skip the config read, the transcript read, and the
@@ -1566,7 +1568,7 @@ async function deliverPush(kind, { id, name, reason, serverName = null, click = 
   // FCM: content-free wake to every registered device (fire-and-forget). Gated
   // here so fcm-absent (ntfy-only) mode skips the device load + async hop.
   if (fcm.providerSendsFcm(provider)) {
-    fcmDispatch(kind, { id, click, serverName: serverName || getServerName(), count }).catch(e => console.error('FCM dispatch failed:', e.message));
+    fcmDispatch(kind, { id, click, serverName: serverName || getServerName(), count, ts }).catch(e => console.error('FCM dispatch failed:', e.message));
   }
 }
 

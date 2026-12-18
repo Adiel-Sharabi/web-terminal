@@ -21,6 +21,8 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../util/notif_ledger.dart';
+
 /// Top-level background handler for notification taps that arrive while the app
 /// is killed. Routing is the UI layer's job (via
 /// [NotificationService.initialTapSessionId]); this exists only so the plugin
@@ -152,12 +154,21 @@ class NotificationService {
   /// Builds a notification from a content-free FCM [data] payload
   /// (`{kind, sessionId, serverName, ...}`).
   ///
-  /// `kind == 'clear'` cancels the session's notification instead of posting. A clear
-  /// naming the kind it retracts (`clears`, #748) cancels only while the notification
-  /// shown is that kind (see [clearApplies]); one naming none cancels whatever is shown.
+  /// `kind == 'clear'` cancels the session's notification instead of posting. Whether it
+  /// does, and whether an alert is still news, is [NotifLedger]'s call (#748): a clear names
+  /// the kind it retracts (`clears`), and both are ordered by the server's `ts`.
+  /// Pushes are handled one at a time ([_pushQueue]), so a clear never races an alert.
   /// The body is derived from the local name cache; a cache miss yields
   /// `A session …`. Never throws.
-  static Future<void> showFromPush(Map<String, String> data) async {
+  static Future<void> showFromPush(Map<String, String> data) {
+    final next = _pushQueue.then((_) => _showFromPush(data));
+    _pushQueue = next.catchError((_) {});
+    return next;
+  }
+
+  static Future<void> _pushQueue = Future.value();
+
+  static Future<void> _showFromPush(Map<String, String> data) async {
     try {
       final kind = data['kind'] ?? '';
       final sessionId = data['sessionId'] ?? '';
@@ -168,16 +179,16 @@ class NotificationService {
       final tag = key.tag;
       final id = key.id;
 
+      final ts = int.tryParse(data['ts'] ?? '');
       if (kind == 'clear') {
-        final clears = data['clears'] ?? '';
-        if (clears.isEmpty || clearApplies(clears, await _shownPayload(id, tag))) {
-          await _plugin.cancel(id: id, tag: tag);
-        }
+        final cancel = await _withLedger((l) => l.clear(sessionId, data['clears'] ?? '', ts));
+        if (cancel) await _plugin.cancel(id: id, tag: tag);
         return;
       }
 
       final spec = _specFor(kind);
       if (spec == null) return; // unknown kind — nothing to render
+      if (await _withLedger((l) => l.alertIsStale(sessionId, kind, ts))) return;
 
       final name = await _lookupName(sessionId);
       final count = int.tryParse(data['count'] ?? '');
@@ -202,6 +213,7 @@ class NotificationService {
         ),
         payload: payloadFor(kind, sessionId, serverName, count: count),
       );
+      await _withLedger((l) => l.shown(sessionId, kind, ts, count: count));
     } catch (_) {
       // A malformed/partial push must never crash the background isolate.
     }
@@ -226,6 +238,7 @@ class NotificationService {
     final key = notifKey(sessionId);
     try {
       await _plugin.cancel(id: key.id, tag: key.tag);
+      await _withLedger((l) => l.cancelled(sessionId));
     } catch (_) {
       // A cancel failure must never break session open.
     }
@@ -409,36 +422,23 @@ class NotificationService {
         if (count != null && count > 1) 'count': count,
       });
 
-  /// Whether a clear retracting [clears] (#748) applies to the notification posted with
-  /// [payload]: only while it shows that very kind, and never a summary (a count over 1:
-  /// it speaks for other sessions too). An unknown or unreadable payload is kept - a stale
-  /// notification is better than a hidden live one.
-  @visibleForTesting
-  static bool clearApplies(String clears, String? payload) {
-    if (payload == null) return false;
-    try {
-      final m = jsonDecode(payload);
-      if (m is! Map) return false;
-      final count = m['count'];
-      if (count is int && count > 1) return false;
-      return m['kind'] == clears;
-    } catch (_) {
-      return false;
-    }
-  }
+  /// SharedPreferences key of the [NotifLedger] (#748).
+  static const String ledgerPrefKey = 'wt_notif_ledger';
 
-  /// The payload of the notification this app shows under ([id], [tag]), or null when none
-  /// is shown or the platform cannot say.
-  static Future<String?> _shownPayload(int id, String tag) async {
+  /// Runs [fn] on the stored ledger and saves it. The prefs are re-read first: the
+  /// background isolate and the app each keep their own cached copy.
+  static Future<T> _withLedger<T>(T Function(NotifLedger l) fn) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    NotifLedger ledger;
     try {
-      final shown = await _plugin.getActiveNotifications();
-      for (final n in shown) {
-        if (n.id == id && n.tag == tag) return n.payload;
-      }
+      ledger = NotifLedger.fromJson(jsonDecode(prefs.getString(ledgerPrefKey) ?? '{}'));
     } catch (_) {
-      // Not readable: the caller keeps the notification.
+      ledger = NotifLedger.empty();
     }
-    return null;
+    final out = fn(ledger);
+    await prefs.setString(ledgerPrefKey, jsonEncode(ledger.toJson()));
+    return out;
   }
 
   /// The channel and priority a push of [kind] is shown with, or null when none is.

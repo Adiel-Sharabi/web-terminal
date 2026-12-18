@@ -1,32 +1,88 @@
-// #748: a clear names the kind of alert that ended; the phone retracts its notification
-// only while it shows that kind, and never a summary that speaks for other sessions.
+// #748: a clear names the kind of alert that ended; the phone keeps its own record of what
+// it shows (Android cannot read a notification's payload back) and orders a clear against an
+// alert by the server's ts, so either may arrive first.
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ai_terminal/services/notification_service.dart';
+import 'package:ai_terminal/util/notif_ledger.dart';
 
 void main() {
-  test('a clear applies only to the kind it names', () {
-    final idle = NotificationService.payloadFor('idle', 's1', 'Office');
-    expect(NotificationService.clearApplies('idle', idle), isTrue);
-    expect(NotificationService.clearApplies('owner-wait', idle), isFalse,
-        reason: 'a late "waits on you" clear must not remove a newer "finished"');
-    final approval = NotificationService.payloadFor('approval', 's1', 'Office');
-    expect(NotificationService.clearApplies('owner-wait', approval), isFalse);
-    expect(NotificationService.clearApplies('approval', approval), isTrue);
+  const s = 'sess-1';
+
+  test('a clear removes the alert it names, and only that kind', () {
+    final l = NotifLedger.empty()..shown(s, 'idle', 100);
+    expect(l.clear(s, 'owner-wait', 200), isFalse,
+        reason: 'a "waits on you" clear must not remove a "finished"');
+    expect(l.shownKind(s), 'idle');
+    expect(l.clear(s, 'idle', 200), isTrue);
+    expect(l.shownKind(s), isNull);
   });
 
-  test('a summary is never retracted by one session\'s clear', () {
-    final summary = NotificationService.payloadFor('owner-wait', 's1', 'Office', count: 3);
-    expect(NotificationService.clearApplies('owner-wait', summary), isFalse);
-    final single = NotificationService.payloadFor('owner-wait', 's1', 'Office', count: 1);
-    expect(NotificationService.clearApplies('owner-wait', single), isTrue);
+  test('an approval answered is removed (the pre-#748 auto-dismiss still works)', () {
+    final l = NotifLedger.empty()..shown(s, 'approval', 100);
+    expect(l.clear(s, 'approval', 150), isTrue);
   });
 
-  test('nothing shown, or a payload it cannot read, is kept', () {
-    expect(NotificationService.clearApplies('idle', null), isFalse);
-    expect(NotificationService.clearApplies('idle', 'not json'), isFalse);
-    expect(NotificationService.clearApplies('idle', '[1,2]'), isFalse);
-    expect(NotificationService.clearApplies('idle', '{"sessionId":"s1"}'), isFalse,
-        reason: 'a payload from before the kind was carried');
+  test('an older clear that arrives late never removes a newer alert of its kind', () {
+    // finished at 100, working (clear) at 200, finished again at 300; the clear lands last
+    final l = NotifLedger.empty()..shown(s, 'idle', 300);
+    expect(l.clear(s, 'idle', 200), isFalse);
+    expect(l.shownKind(s), 'idle');
+  });
+
+  test('an alert that arrives after the clear of its kind is not shown', () {
+    // approval at 100, answered (clear) at 150; the clear lands first
+    final l = NotifLedger.empty();
+    expect(l.clear(s, 'approval', 150), isFalse, reason: 'nothing shown yet');
+    expect(l.alertIsStale(s, 'approval', 100), isTrue);
+    expect(l.alertIsStale(s, 'approval', 160), isFalse, reason: 'a NEW approval is news');
+    expect(l.alertIsStale(s, 'idle', 100), isFalse, reason: 'another kind is untouched');
+  });
+
+  test('a clear naming no kind (opened, closed) removes any kind, but never a newer one', () {
+    final l = NotifLedger.empty()..shown(s, 'owner-wait', 100);
+    expect(l.clear(s, '', 150), isTrue);
+    expect(l.alertIsStale(s, 'idle', 120), isTrue);
+    l.shown(s, 'approval', 400);
+    expect(l.clear(s, '', 300), isFalse);
+  });
+
+  test('a summary speaking for several sessions is never removed by one session\'s clear', () {
+    final l = NotifLedger.empty()..shown(s, 'owner-wait', 100, count: 3);
+    expect(l.clear(s, 'owner-wait', 200), isFalse);
+    expect(l.clear(s, '', 200), isFalse);
+  });
+
+  test('with no record of what is shown, only a clear naming no kind cancels', () {
+    expect(NotifLedger.empty().clear(s, '', 100), isTrue, reason: 'as every clear did before');
+    expect(NotifLedger.empty().clear(s, 'idle', 100), isFalse);
+  });
+
+  test('a push without a ts (an older server) is never stale and its clear still applies', () {
+    final l = NotifLedger.empty()..clear(s, 'idle', 500);
+    expect(l.alertIsStale(s, 'idle', null), isFalse);
+    l.shown(s, 'idle', null);
+    expect(l.clear(s, 'idle', null), isTrue);
+  });
+
+  test('opening the session forgets what was shown', () {
+    final l = NotifLedger.empty()..shown(s, 'idle', 100);
+    l.cancelled(s);
+    expect(l.shownKind(s), isNull);
+  });
+
+  test('the record survives a save and a reload, and old entries are pruned', () {
+    final l = NotifLedger.empty()
+      ..shown(s, 'idle', 100, count: 2)
+      ..clear('other', 'approval', 100);
+    final back = NotifLedger.fromJson(jsonDecode(jsonEncode(l.toJson())));
+    expect(back.shownKind(s), 'idle');
+    expect(back.alertIsStale('other', 'approval', 50), isTrue);
+    // far later: the old clear is dropped
+    back.clear('third', 'idle', 100 + NotifLedger.keepMs + 1);
+    expect(back.alertIsStale('other', 'approval', 50), isFalse);
+    expect(NotifLedger.fromJson('garbage').shownKind(s), isNull);
   });
 
   test('the payload carries a count only for a summary', () {
