@@ -167,6 +167,7 @@
     .sb-bell { background: transparent; border: none; cursor: pointer; padding: 0 3px; line-height: 1; font-size: 12px; }
     .sb-bell.nl-off { opacity: 0.4; filter: grayscale(1); }
     .sb-bell.nl-important { opacity: 0.9; }
+    .sb-bell.nl-finished { opacity: 0.95; }
     .sb-bell.nl-all { opacity: 1; }
     .nl-menu { position: fixed; z-index: 1000; min-width: 220px; background: #12263f; border: 1px solid #24405f; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); padding: 4px; }
     .nl-menu .nl-head { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: #7a8aa0; padding: 6px 8px 4px; }
@@ -4189,14 +4190,16 @@
     // Per-session push (ntfy) level — bell icon + click-cycle order.
     const NOTIFY_BELL = {
       off:       { icon: '&#128277;', label: 'Off (no push)' },        // 🔕
-      important: { icon: '&#128276;', label: 'Important (approval + API errors)' }, // 🔔
-      all:       { icon: '&#128266;', label: 'All (+ finished/idle)' }, // 🔊
+      important: { icon: '&#128276;', label: 'Questions (approvals, questions, waits on you, API errors, auto-resume)' },
+      finished:  { icon: '&#9989;',   label: 'Finished (only when the task is done)' },
+      all:       { icon: '&#128266;', label: 'Everything' },
     };
     // Explicit per-session level picker (mobile-friendly: tap, not hover).
     const NOTIFY_OPTS = [
       { level: 'off',       icon: '&#128277;', label: 'Off',       desc: 'No phone notifications' },
-      { level: 'important', icon: '&#128276;', label: 'Important', desc: 'Approval + stuck API errors' },
-      { level: 'all',       icon: '&#128266;', label: 'All',       desc: '+ finished / waiting for input' },
+      { level: 'important', icon: '&#128276;', label: 'Questions', desc: 'Approvals, questions, waits on you, API errors, auto-resume' },
+      { level: 'finished',  icon: '&#9989;',   label: 'Finished',  desc: 'Only when the task is done' },
+      { level: 'all',       icon: '&#128266;', label: 'Everything', desc: 'All of the above' },
     ];
     function closeNotifyMenu() {
       const m = document.getElementById('nlMenu');
@@ -4209,11 +4212,11 @@
       }
     }
     function bellLevelOf(el) {
-      for (const lv of ['off', 'important', 'all']) if (el.classList.contains('nl-' + lv)) return lv;
+      for (const lv of ['off', 'important', 'finished', 'all']) if (el.classList.contains('nl-' + lv)) return lv;
       return 'important';
     }
     function setBellLevel(el, level) {
-      el.classList.remove('nl-off', 'nl-important', 'nl-all');
+      el.classList.remove('nl-off', 'nl-important', 'nl-finished', 'nl-all');
       el.classList.add('nl-' + level);
       el.innerHTML = NOTIFY_BELL[level].icon;
       el.title = `Notifications: ${NOTIFY_BELL[level].label} — click to change`;

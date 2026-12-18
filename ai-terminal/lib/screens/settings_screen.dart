@@ -34,6 +34,7 @@ import '../services/pin_started_settings.dart';
 import '../services/server_store.dart';
 import '../services/speech_service.dart';
 import '../theme/app_theme.dart';
+import 'quiet_hours_screen.dart';
 import '../widgets/app_bottom_sheet.dart';
 import '../services/ui_events.dart';
 
@@ -68,6 +69,15 @@ class SettingsScreen extends StatelessWidget {
           if (SpeechService.supported) const _SpeechRateSection(),
           const _PinStartedSection(),
           const _HomeSection(),
+          ListTile(
+            key: const ValueKey('settings-quiet-hours'),
+            title: const Text('Quiet hours'),
+            subtitle: const Text('Hold notifications at night and on Shabbat and Yom Tov'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => QuietHoursScreen()),
+            ),
+          ),
           const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.fromLTRB(
