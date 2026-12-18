@@ -369,7 +369,7 @@ class SessionRepository {
   bool canMoveSession(Session s) => _parentSupported[s.server.baseUrl] ?? false;
 
   /// #603 - whether the server at [baseUrl] advertises `mc-sessions` (`GET /api/mc/sessions`): Mission Control's
-  /// Missions tab is offered only when the server that answers Mission Control does. An older one would 404.
+  /// Missions grouping on Now is offered only when the server that answers Mission Control does. An older one would 404.
   bool supportsMcSessions(String baseUrl) => _mcSessionsSupported[baseUrl] ?? false;
 
   /// Test-only: marks the server at [baseUrl] as advertising `mc-sessions`.

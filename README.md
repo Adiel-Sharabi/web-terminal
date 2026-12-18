@@ -1023,8 +1023,8 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
   its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a
   "N new · M done - show the latest" pill floating over the list (only for cards: the counts, the
-  In progress rows and the rest are drawn live); the latest shows on the pill, Refresh, a pull, or
-  switching back to Mission Control (at once when no card is on screen). A mission's page keeps its
+  In progress rows and the rest are drawn live); the latest shows on the pill, Refresh or a pull
+  (at once when no card is on screen). A mission's page keeps its
   facts live under held cards too.
   A held card does not go stale under you (#661): the server keeps a re-reported wait's card id, so
   an answer is still taken, and on screen a card follows the same question's newer words (the old

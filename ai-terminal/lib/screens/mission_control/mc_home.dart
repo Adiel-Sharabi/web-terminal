@@ -157,6 +157,20 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   /// #513 - Now's In progress grouped by mission ([kMcNowGroupPrefsKey]).
   bool _groupByMission = false;
+
+  /// The person chose a grouping this run: the saved one, still loading, must not overwrite it.
+  bool _groupChosen = false;
+
+  /// What Now needs to group by mission; null when the authority does not offer missions.
+  McNowMissions? get _nowMissions => _missionsShown
+      ? McNowMissions(
+          feed: _sessions,
+          actions: _sessionsActions,
+          grouped: _groupByMission,
+          onGroup: _setGroup,
+          onNewSession: _newSession)
+      : null;
+
   final GlobalKey<McProjectsNavigatorState> _projects = GlobalKey<McProjectsNavigatorState>();
   // #608 - the body's screen claim moves between the wide and narrow layouts: remounted, it would
   // be newer than the page open inside it and be counted as the screen instead.
@@ -222,13 +236,14 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final on = prefs.getString(kMcNowGroupPrefsKey) == 'missions';
-      if (mounted && on != _groupByMission) setState(() => _groupByMission = on);
+      if (mounted && !_groupChosen && on != _groupByMission) setState(() => _groupByMission = on);
     } catch (_) {
       // Unread is the default grouping.
     }
   }
 
   void _setGroup(bool missions) {
+    _groupChosen = true;
     setState(() => _groupByMission = missions);
     unawaited(() async {
       try {
@@ -493,14 +508,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
                     onMessage: _message,
                     onRemedy: _remedy,
                     phone: !wide,
-                    missions: _missionsShown
-                        ? McNowMissions(
-                            feed: _sessions,
-                            actions: _sessionsActions,
-                            grouped: _groupByMission,
-                            onGroup: _setGroup,
-                            onNewSession: _newSession)
-                        : null)
+                    missions: _nowMissions)
                 : _feed.efforts == null
                 ? McNowView(
                     feed: _feed,
@@ -607,11 +615,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             key: const ValueKey('mc-refresh'),
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),
-            onPressed: () {
-              _feed.refresh(show: true);
-              // #513 - grouped by mission, the missions are read again too.
-              if (_missionsShown && _groupByMission) _sessions.refresh(force: true, show: true);
-            },
+            onPressed: () => unawaited(mcRefreshNow(_feed, _nowMissions)),
           ),
         IconButton(
           tooltip: 'Settings',

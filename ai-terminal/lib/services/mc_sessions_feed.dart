@@ -1,5 +1,5 @@
 // #603 - the sessions home's feed: `GET /api/mc/sessions` from the server that answered Mission Control's
-// Now (the lease authority; [McFeed.servedBy]), read every [pollInterval] while the Missions tab is on screen,
+// Now (the lease authority; [McFeed.servedBy]), read every [pollInterval] while something watches ([watch]: Now grouped by mission, a mission's page),
 // and again when the person acts. The server owns every rule; this only fetches and keeps the last answer.
 // Same shape as [McBoardFeed] (#567):
 //

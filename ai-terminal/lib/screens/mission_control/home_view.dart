@@ -65,6 +65,13 @@ class McNowMissions {
   final VoidCallback? onNewSession;
 }
 
+/// #513 - what "read Now again and show it" is, ONE rule for the Refresh button and a pull: the home, and the
+/// missions too when In progress is grouped by them (else their rows stay up to a poll old).
+Future<void> mcRefreshNow(McFeed feed, McNowMissions? missions) => Future.wait([
+      feed.refresh(show: true),
+      if (missions != null && missions.grouped) missions.feed.refresh(force: true, show: true),
+    ]);
+
 /// #662, #705 - a Now row's pill colour is its status's colour (one vocabulary).
 Color mcNowPillColor(String pill) => workStatusOfNowPill(pill).color;
 
@@ -182,7 +189,7 @@ class McHomeViewState extends State<McHomeView> {
         return Stack(children: [
           Positioned.fill(
             child: RefreshIndicator(
-              onRefresh: () => widget.feed.refresh(show: true),
+              onRefresh: () => mcRefreshNow(widget.feed, widget.missions),
               child: ListView(
                 key: const ValueKey('mc-home-list'),
                 physics: const AlwaysScrollableScrollPhysics(),
