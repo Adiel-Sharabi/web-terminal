@@ -313,7 +313,7 @@ void main() {
     });
   });
 
-  testWidgets('the Start work button is on the Now bar and opens the sheet', (tester) async {
+  testWidgets('the Start work button is on Now and opens the sheet', (tester) async {
     await _size(tester, const Size(1400, 1000));
     final auth = _Authority();
     final feed = auth.feed();
@@ -326,6 +326,61 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('mc-start-work')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('mc-start-sheet')), findsOneWidget);
+    feed.dispose();
+  });
+
+  for (final wide in [true, false]) {
+    testWidgets('#707 Start work is reachable from every tab (${wide ? 'rail button' : 'FAB'}) and opens the sheet', (tester) async {
+      await _size(tester, wide ? const Size(1400, 1000) : const Size(500, 1000));
+      final auth = _Authority();
+      final feed = auth.feed();
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark,
+        home: MissionControlHome(onShowSessionsHome: () {}, feed: feed, servers: () => const [_a]),
+      ));
+      await feed.refresh();
+      await tester.pumpAndSettle();
+      final tabs = [for (final t in wide ? McTab.desktopTabs : McTab.phoneTabs) if (t != McTab.missions) t];
+      expect(tabs.length, greaterThan(2));
+      for (final t in tabs) {
+        await tester.tap(find.descendant(of: find.byKey(ValueKey(wide ? 'mc-rail' : 'mc-bottom-bar')), matching: find.text(t.label)));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('mc-start-work')), findsOneWidget, reason: 'on ${t.name}');
+        await tester.tap(find.byKey(const ValueKey('mc-start-work')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('mc-start-sheet')), findsOneWidget, reason: 'on ${t.name}');
+        Navigator.of(tester.element(find.byKey(const ValueKey('mc-start-sheet')))).pop();
+        await tester.pumpAndSettle();
+      }
+      feed.dispose();
+    });
+  }
+
+  testWidgets('#707 on the phone the button steps aside on a scroll down, returns on a scroll up and on a tab change', (tester) async {
+    await _size(tester, const Size(500, 260));
+    final auth = _Authority();
+    final feed = auth.feed();
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark,
+      home: MissionControlHome(onShowSessionsHome: () {}, feed: feed, servers: () => const [_a]),
+    ));
+    await feed.refresh();
+    await tester.pumpAndSettle();
+    double scale() => tester.widget<AnimatedScale>(find.ancestor(of: find.byKey(const ValueKey('mc-start-work')), matching: find.byType(AnimatedScale))).scale;
+    expect(scale(), 1);
+    final list = find.byType(Scrollable).first;
+    await tester.drag(list, const Offset(0, -150));
+    await tester.pumpAndSettle();
+    expect(scale(), 0, reason: 'scrolled down');
+    await tester.drag(list, const Offset(0, 100));
+    await tester.pumpAndSettle();
+    expect(scale(), 1, reason: 'scrolled up');
+    await tester.drag(list, const Offset(0, -150));
+    await tester.pumpAndSettle();
+    expect(scale(), 0);
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text('Machines')));
+    await tester.pumpAndSettle();
+    expect(scale(), 1, reason: 'a tab change brings it back');
     feed.dispose();
   });
 

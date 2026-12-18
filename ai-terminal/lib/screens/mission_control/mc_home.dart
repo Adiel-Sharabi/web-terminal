@@ -14,6 +14,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../../api/api_client.dart';
 import '../../api/mc_ask_models.dart';
@@ -182,6 +183,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   /// Where Back from an item's page opened on the Board returns to (else Now).
   McTab _exitTo = McTab.now;
 
+  /// #707 - the phone's Start work button hides while a list scrolls down.
+  final ValueNotifier<bool> _fabShown = ValueNotifier<bool>(true);
+
   void _openBoardSubject(String key) {
     _exitTo = McTab.board;
     _openSubject(key);
@@ -335,6 +339,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   @override
   void dispose() {
+    _fabShown.dispose();
     widget.active?.removeListener(_onActive);
     _feed.active = false;
     _feed.removeListener(_syncMissions);
@@ -548,13 +553,6 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   /// The bar's buttons for the tab SHOWN (a tab gone from the bar shows Now: its buttons go with it).
   List<Widget> _actions(McTab shown) => [
-        if (shown == McTab.now || shown == McTab.projects)
-          IconButton(
-            key: const ValueKey('mc-start-work'),
-            tooltip: 'Start work',
-            icon: const Icon(Icons.play_circle_outline),
-            onPressed: _startWork,
-          ),
         if (shown == McTab.missions) ...[
           IconButton(
             key: const ValueKey('mc-sessions-new'),
@@ -644,6 +642,16 @@ class _MissionControlHomeState extends State<MissionControlHome> {
               key: const ValueKey('mc-rail'),
               selectedIndex: index,
               labelType: NavigationRailLabelType.all,
+              // #707 - Start work is one persistent button on every tab, the Sessions board
+              // (which has its own bar) too: starting work is half of supervising.
+              leading: FloatingActionButton(
+                key: const ValueKey('mc-start-work'),
+                heroTag: null,
+                tooltip: 'Start work',
+                elevation: 0,
+                onPressed: _startWork,
+                child: const Icon(Icons.play_arrow),
+              ),
               // Reachable from every tab, the Sessions board (which has its own bar) too.
               trailing: IconButton(
                 key: const ValueKey('mc-rail-to-sessions-home'),
@@ -671,12 +679,42 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       }
       return Scaffold(
         key: const ValueKey('mc-home-narrow'),
-        body: body,
+        // #707 - one Start work button on every tab. It steps aside while a list scrolls down
+        // (so it never covers the last card's buttons) and returns on a scroll up.
+        floatingActionButton: ValueListenableBuilder<bool>(
+          valueListenable: _fabShown,
+          builder: (_, shown, child) => ExcludeSemantics(
+            excluding: !shown,
+            child: ExcludeFocus(
+              excluding: !shown,
+              child: AnimatedScale(scale: shown ? 1 : 0, duration: const Duration(milliseconds: 150), child: child),
+            ),
+          ),
+          child: FloatingActionButton(
+            key: const ValueKey('mc-start-work'),
+            // Both homes live in one route (HomeShell): a shared hero tag would clash with the sessions home's button.
+            heroTag: null,
+            tooltip: 'Start work',
+            onPressed: _startWork,
+            child: const Icon(Icons.play_arrow),
+          ),
+        ),
+        body: NotificationListener<UserScrollNotification>(
+          onNotification: (n) {
+            if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+              if (n.direction == ScrollDirection.reverse) _fabShown.value = false;
+              if (n.direction == ScrollDirection.forward) _fabShown.value = true;
+            }
+            return false;
+          },
+          child: body,
+        ),
         bottomNavigationBar: NavigationBar(
           key: const ValueKey('mc-bottom-bar'),
           selectedIndex: index,
           onDestinationSelected: (i) => setState(() {
             _exitTo = McTab.now;
+            _fabShown.value = true;
             _tab = tabs[i];
           }),
           destinations: [
