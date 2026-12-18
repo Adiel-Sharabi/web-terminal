@@ -314,8 +314,8 @@ Text follows the system font scale (sp). Never fix a height that would clip a sc
 
 **The Three Weights Rule.** Use 400 for reading, 600 for the thing to look at, and 500 for controls and
 labels. Hierarchy comes from these weights and the role sizes above, never from a size picked for one screen.
-**Today:** Title Small's 600 is set at each call site, not in the theme. The context sheet's question headers
-are teal at weight 600 (`card_context_sheet.dart`).
+The theme sets Title Small to 600 and the Now headline to 700 (#723; `test/design_tokens_test.dart` checks the colour, type, radius and spacing tokens). The context
+sheet's question headers are teal at weight 600 (`card_context_sheet.dart`).
 
 ## Layout
 
