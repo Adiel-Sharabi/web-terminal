@@ -207,6 +207,19 @@ test.describe('#468 the cases L1 opens (caseCandidates)', () => {
     expect(cases.caseHolds({ rule: 'R9', fp: 'a' }, node({ circling: { sample: 'z', fp: 'a' } }), graphOf())).toBe(true);
   });
 
+  test('#742 caseHolds: a missing session is gone once its OWN server answered, whatever another peer does', () => {
+    const c = { rule: 'R4', waitAt: 100, server: 'Home' };
+    const servers = (home, other) => [{ name: 'Home', ok: home }, { name: 'ShoshanaNew', ok: other }];
+    // another peer offline for days: the scan is never complete, but Home's list is the proof
+    expect(cases.caseHolds(c, null, { ...graphOf(), complete: false, servers: servers(true, false) })).toBe(false);
+    // its own server did not answer: cannot tell, the case stays
+    expect(cases.caseHolds(c, null, { ...graphOf(), complete: false, servers: servers(false, true) })).toBe(true);
+    // its own server is not in the scan at all: cannot tell
+    expect(cases.caseHolds(c, null, { ...graphOf(), complete: true, servers: [{ name: 'Office', ok: true }] })).toBe(true);
+    // a case with no server on record keeps the cluster-wide rule
+    expect(cases.caseHolds({ rule: 'R4', waitAt: 100 }, null, { ...graphOf(), complete: false, servers: servers(true, false) })).toBe(true);
+  });
+
   test('caseDue: delivered but never TAKEN goes to the owner; taken, escalated or closed rests', () => {
     const U = cases.CASE_UNTAKEN_MS;
     const c = { id: 'c1c1c1c1', openedAt: T0, deliveredAt: null, takenAt: null, escalated: null, resolvedAt: null };
