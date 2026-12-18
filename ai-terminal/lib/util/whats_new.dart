@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.143.0', [
+    'A notification leaves your phone once it no longer applies, even if you never opened it: "finished" when the session starts working again, "waits on you" once the wait is answered or dropped, "auto-resumed" when that turn ends, and anything from a session that was closed. A newer notification for the same session is never removed by an older one\'s clear.',
+  ]),
   WhatsNewEntry('1.142.0', [
     'Notifications: each session now has four levels - Off, Questions (approvals, questions to you, a session that waits on you, API errors, auto-resume), Finished (only when the task is done) and Everything. Auto-resume now reaches the phone too.',
     'Settings has a Quiet hours screen: switch it on or off, set the night start and end, and choose whether Shabbat and Yom Tov count. It is saved on every server. Held notifications arrive as one summary that says how many sessions it covers. Desktop alerts are not held.',

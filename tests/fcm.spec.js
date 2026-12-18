@@ -23,6 +23,21 @@ test.describe('fcm.buildFcmMessage', () => {
     expect(m.message.data.deepLink).toBe('https://h/app/abc-123');
   });
 
+  test('#748 a clear naming a kind travels on its own collapse key and outlives every alert', () => {
+    const g = fcm.buildFcmMessage('clear', { sessionId: 's1', clears: 'idle' });
+    expect(g.message.data.clears).toBe('idle');
+    expect(g.message.android.collapse_key).toBe('session-s1-clear'); // never supersedes a pending alert
+    const maxAlert = Math.max(...Object.entries(fcm.FCM_TTL_SECONDS).filter(([k]) => k !== 'clear').map(([, v]) => v));
+    expect(g.message.android.ttl).toBe(`${maxAlert}s`);
+    expect(maxAlert).toBeGreaterThan(60);
+    // A clear naming no kind (opened, closed) retracts whatever is shown, on the session's key.
+    const u = fcm.buildFcmMessage('clear', { sessionId: 's1' });
+    expect(u.message.data.clears).toBeUndefined();
+    expect(u.message.android.collapse_key).toBe('session-s1');
+    // Only a clear carries it.
+    expect(fcm.buildFcmMessage('idle', { sessionId: 's1', clears: 'idle' }).message.data.clears).toBeUndefined();
+  });
+
   test('android block: priority + collapse_key + ttl per kind', () => {
     const approval = fcm.buildFcmMessage('approval', { sessionId: 's1' });
     expect(approval.message.android.priority).toBe('high');

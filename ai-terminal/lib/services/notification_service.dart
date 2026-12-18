@@ -152,7 +152,9 @@ class NotificationService {
   /// Builds a notification from a content-free FCM [data] payload
   /// (`{kind, sessionId, serverName, ...}`).
   ///
-  /// `kind == 'clear'` cancels the session's notification instead of posting.
+  /// `kind == 'clear'` cancels the session's notification instead of posting. A clear
+  /// naming the kind it retracts (`clears`, #748) cancels only while the notification
+  /// shown is that kind (see [clearApplies]); one naming none cancels whatever is shown.
   /// The body is derived from the local name cache; a cache miss yields
   /// `A session …`. Never throws.
   static Future<void> showFromPush(Map<String, String> data) async {
@@ -167,7 +169,10 @@ class NotificationService {
       final id = key.id;
 
       if (kind == 'clear') {
-        await _plugin.cancel(id: id, tag: tag);
+        final clears = data['clears'] ?? '';
+        if (clears.isEmpty || clearApplies(clears, await _shownPayload(id, tag))) {
+          await _plugin.cancel(id: id, tag: tag);
+        }
         return;
       }
 
@@ -175,7 +180,8 @@ class NotificationService {
       if (spec == null) return; // unknown kind — nothing to render
 
       final name = await _lookupName(sessionId);
-      final body = buildBody(kind, name, count: int.tryParse(data['count'] ?? ''));
+      final count = int.tryParse(data['count'] ?? '');
+      final body = buildBody(kind, name, count: count);
       final title = serverName.isEmpty ? 'Web Terminal' : serverName;
 
       await _plugin.show(
@@ -194,7 +200,7 @@ class NotificationService {
             styleInformation: BigTextStyleInformation(body),
           ),
         ),
-        payload: payloadFor(kind, sessionId, serverName),
+        payload: payloadFor(kind, sessionId, serverName, count: count),
       );
     } catch (_) {
       // A malformed/partial push must never crash the background isolate.
@@ -395,8 +401,45 @@ class NotificationService {
   /// The payload a notification of [kind] carries, which [tapFromPayload] reads back on
   /// a tap: the kind decides where the tap goes (#492).
   @visibleForTesting
-  static String payloadFor(String kind, String sessionId, String serverName) =>
-      jsonEncode({'kind': kind, 'sessionId': sessionId, 'serverName': serverName});
+  static String payloadFor(String kind, String sessionId, String serverName, {int? count}) =>
+      jsonEncode({
+        'kind': kind,
+        'sessionId': sessionId,
+        'serverName': serverName,
+        if (count != null && count > 1) 'count': count,
+      });
+
+  /// Whether a clear retracting [clears] (#748) applies to the notification posted with
+  /// [payload]: only while it shows that very kind, and never a summary (a count over 1:
+  /// it speaks for other sessions too). An unknown or unreadable payload is kept - a stale
+  /// notification is better than a hidden live one.
+  @visibleForTesting
+  static bool clearApplies(String clears, String? payload) {
+    if (payload == null) return false;
+    try {
+      final m = jsonDecode(payload);
+      if (m is! Map) return false;
+      final count = m['count'];
+      if (count is int && count > 1) return false;
+      return m['kind'] == clears;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The payload of the notification this app shows under ([id], [tag]), or null when none
+  /// is shown or the platform cannot say.
+  static Future<String?> _shownPayload(int id, String tag) async {
+    try {
+      final shown = await _plugin.getActiveNotifications();
+      for (final n in shown) {
+        if (n.id == id && n.tag == tag) return n.payload;
+      }
+    } catch (_) {
+      // Not readable: the caller keeps the notification.
+    }
+    return null;
+  }
 
   /// The channel and priority a push of [kind] is shown with, or null when none is.
   @visibleForTesting

@@ -125,6 +125,43 @@ test.describe('FCM transport (G2) via the test sink', () => {
     }
   });
 
+  test('#748 a closed session retracts what its phone still shows, whatever kind it is', async () => {
+    const ctx = await authCtx();
+    const raw = await hookCtx();
+    const token = mkToken('fcm-closed');
+    const created = (await (await ctx.post('/api/sessions', { data: { name: 'FCM Closed' } })).json()).id;
+    let deleted = false;
+    try {
+      await ctx.post('/api/push/devices', { data: { fcmToken: token, deviceName: 'S25' } });
+      await raw.post('/api/hook', {
+        headers: { 'X-WT-Session-ID': created },
+        data: { hook_event_name: 'Notification', message: 'Claude needs your permission to run a command' },
+      });
+      await expect.poll(async () =>
+        (await (await ctx.get(`/api/sessions/${created}/attention`)).json()).kind
+      ).toBe('approval');
+      await drainSink(ctx);
+
+      // Closed with the question still open: an unguarded clear, on the session's own key.
+      await ctx.delete(`/api/sessions/${created}`);
+      deleted = true;
+      let clearMsg = null;
+      await expect.poll(async () => {
+        const items = await drainSink(ctx);
+        const hit = items.find(i => i.token === token && i.data.kind === 'clear' && i.data.sessionId === created);
+        if (hit) clearMsg = hit;
+        return !!hit;
+      }, { timeout: 8000 }).toBe(true);
+      expect(clearMsg.data.clears).toBeUndefined();
+      expect(clearMsg.android.collapse_key).toBe(`session-${created}`);
+    } finally {
+      try { await ctx.delete('/api/push/devices/' + encodeURIComponent(token)); } catch {}
+      if (!deleted) { try { await ctx.delete(`/api/sessions/${created}`); } catch {} }
+      await ctx.dispose();
+      await raw.dispose();
+    }
+  });
+
   test('the G3 clear flow emits a kind:clear FCM message with the session collapse_key', async () => {
     const ctx = await authCtx();
     const raw = await hookCtx();
@@ -160,8 +197,10 @@ test.describe('FCM transport (G2) via the test sink', () => {
         if (hit) clearMsg = hit;
         return !!hit;
       }, { timeout: 8000 }).toBe(true);
-      expect(clearMsg.android.collapse_key).toBe(`session-${created}`);
-      expect(clearMsg.android.ttl).toBe('60s');
+      // #748: it names the kind it retracts and rides its own collapse key.
+      expect(clearMsg.data.clears).toBe('approval');
+      expect(clearMsg.android.collapse_key).toBe(`session-${created}-clear`);
+      expect(clearMsg.android.ttl).toBe(`${require('../lib/fcm').FCM_TTL_SECONDS.clear}s`);
       expect(clearMsg.android.priority).toBe('high');
     } finally {
       try { await ctx.delete('/api/push/devices/' + encodeURIComponent(token)); } catch {}
