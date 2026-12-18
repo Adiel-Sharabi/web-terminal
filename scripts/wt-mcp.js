@@ -11,9 +11,11 @@
 // notifications/cancelled) instead of adding the MCP SDK as a 4th runtime dependency of a
 // server whose cold restart is gated on check-deps.js. stdout carries the protocol only.
 //
-// It only ever sends GETs to the routes lib/wt-mcp-tools.js ALLOWED_GETS lists, with this
-// machine's bearer token (one labelled `client:wt-mcp` when there is one, else the newest);
-// a remote session is read through this server's own /cluster/<peer>/api proxy.
+// It only ever sends GETs to the routes lib/wt-mcp-tools.js ALLOWED_GETS lists, and ONE POST: a
+// start REQUEST (wt_start, #739; ALLOWED_POSTS), which the server files as a card for the owner and
+// which starts nothing until the owner approves it in the app. It uses this machine's bearer token
+// (one labelled `client:wt-mcp` when there is one, else the newest); a remote session is read, and
+// the Mission Control authority is reached, through this server's own /cluster/<peer>/api proxy.
 
 const readline = require('readline');
 const api = require('./wt-api');
@@ -23,8 +25,9 @@ const POLL_MS = Math.max(10, Number(process.env.WT_MCP_POLL_MS) || T.POLL_MS_DEF
 const SELF = process.env.WT_SESSION_ID ? String(process.env.WT_SESSION_ID).toLowerCase() : null;
 const TOKEN_LABEL = 'client:wt-mcp';
 const HTTP_TIMEOUT_MS = 30000;
+const START_POLL_MS = Math.max(10, Number(process.env.WT_MCP_START_POLL_MS) || T.START_POLL_MS_DEFAULT);
 
-/** request id -> AbortController (+ `wait` for a wt_wait), so notifications/cancelled can stop a running call. */
+/** request id -> AbortController (+ `wait` for a wt_wait or wt_start), so notifications/cancelled can stop a running call. */
 const inflight = new Map();
 let closing = false;
 /** Once closing and idle, let the process END ON ITS OWN (no process.exit): on Windows (node 24)
@@ -38,16 +41,27 @@ class Cancelled extends Error {}
 
 function send(o) { process.stdout.write(JSON.stringify(o) + '\n'); }
 
-/** One GET to an allowed route on this machine's server. Throws on a non-2xx. */
-async function get(route, signal) {
-  if (!T.isAllowedGet(route)) throw new Error(`internal: route not allowed (${route.split('?')[0]})`);
+/** One call to an allowed route on this machine's server -> {status, json} (json undefined when the
+ *  body was not JSON). A GET must match ALLOWED_GETS; the one POST, ALLOWED_POSTS. Never throws on a status. */
+async function request(method, route, body, signal) {
+  const allowed = method === 'GET' ? T.isAllowedGet(route) : method === 'POST' && T.isAllowedPost(route);
+  if (!allowed) throw new Error(`internal: ${method} route not allowed (${route.split('?')[0]})`);
   const t = api.target(undefined, { preferLabel: TOKEN_LABEL });   // re-read every call: tokens rotate
   const r = await fetch(t.url + route, {
-    headers: { Authorization: `Bearer ${t.token}` },
+    method,
+    headers: { Authorization: `Bearer ${t.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT_MS)]),
   });
-  if (!r.ok) throw new Error(`${route.split('?')[0].replace(/\/cluster\/[^/]+/, '/cluster/<peer>')} answered HTTP ${r.status}`);
-  return r.json();
+  return { status: r.status, json: await r.json().catch(() => undefined) };
+}
+
+/** One GET to an allowed route on this machine's server. Throws on a non-2xx. */
+async function get(route, signal) {
+  const r = await request('GET', route, undefined, signal);
+  if (r.status < 200 || r.status > 299) throw new Error(`${route.split('?')[0].replace(/\/cluster\/[^/]+/, '/cluster/<peer>')} answered HTTP ${r.status}`);
+  if (r.json === undefined) throw new Error(`${route.split('?')[0]} answered something that is not JSON`);
+  return r.json;
 }
 
 const cluster = (signal) => get('/api/cluster/sessions', signal);
@@ -151,7 +165,69 @@ async function wtWait(args, signal) {
   return T.waitResult(now, `timeout after ${timeoutSec} s: nothing met "${until}"` + (down.length ? `; ${down.join('; ')}` : '') + '. Now:');
 }
 
-const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRead, wt_wait: wtWait };
+// ---------------------------------------------------------------- wt_start (#739)
+
+/** [method] [path] on the Mission Control authority: this server when it is one, else (it answers
+ *  409 {role:'peer', authority}) the authority through this server's cluster proxy. -> {r, base}:
+ *  the answer and the proxy prefix that reached it ('' = this server). */
+async function onAuthority(method, path, body, signal) {
+  let r = await request(method, path, body, signal);
+  const via = r.status === 409 ? T.authorityBase(r.json) : null;
+  if (!via) return { r, base: '' };
+  return { r: await request(method, via + path, body, signal), base: via };
+}
+
+const startError = (r) => T.line(r.json && r.json.error, 300) || 'no reason given';
+
+/** Why a request was refused, with the project ids when the project was the problem. */
+async function startRefusal(r, signal) {
+  let text = `the start request was NOT filed (HTTP ${r.status}): ${startError(r)}`;
+  if (r.status === 400 && /project/i.test(startError(r))) {
+    const p = await onAuthority('GET', '/api/mc/projects', undefined, signal).catch(() => null);
+    const list = p && p.r.status === 200 ? T.startProjectsLine(p.r.json) : null;
+    if (list) text += `\n${list}`;
+  }
+  return text;
+}
+
+/** One read of request [id]'s status through [base]. Throws on anything but a status answer. */
+async function startStatus(base, id, signal) {
+  const r = await request('GET', `${base}/api/mc/start-request/${id}`, undefined, signal);
+  if (r.status === 404) throw new Error(`no start request ${id} on the authority (it may have been cleared)`);
+  if (r.status !== 200 || !r.json) throw new Error(`start request ${id}: the status read answered HTTP ${r.status}: ${startError(r)}`);
+  return r.json;
+}
+
+async function wtStart(args, signal) {
+  const a = T.startArgs(args, SELF);
+  let base = '';
+  let id = a.id;
+  if (!id) {
+    const filed = await onAuthority('POST', '/api/mc/start-request', a.body, signal);
+    if (filed.r.status !== 202 || !filed.r.json || !T.START_ID_RE.test(String(filed.r.json.id))) throw new Error(await startRefusal(filed.r, signal));
+    base = filed.base;
+    id = filed.r.json.id;
+  } else {
+    base = (await onAuthority('GET', `/api/mc/start-request/${id}`, undefined, signal)).base;
+  }
+  // Waiting is here, not in the agent's turns: poll the one request until it is answered or the wait ends.
+  const deadline = Date.now() + a.waitSec * 1000;
+  let st;
+  try {
+    st = await startStatus(base, id, signal);
+    while (st.status === 'pending' && Date.now() < deadline) {
+      await sleep(Math.min(START_POLL_MS, Math.max(0, deadline - Date.now())), signal);
+      if (signal.aborted) throw new Cancelled();
+      st = await startStatus(base, id, signal);
+    }
+  } catch (e) {
+    if (e instanceof Cancelled || signal.aborted) throw e;
+    throw new Error(`request ${id} was filed, but reading its status failed (${T.line(e && e.message, 200)}); check it with wt_start request=${id}`);
+  }
+  return T.formatStart(st);
+}
+
+const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRead, wt_wait: wtWait, wt_start: wtStart };
 
 // ---------------------------------------------------------------- protocol
 
@@ -183,7 +259,7 @@ async function onMessage(m) {
       if (!fn) return fail(-32602, `unknown tool: ${String(name).slice(0, 60)}`);
       const args = m.params.arguments && typeof m.params.arguments === 'object' ? m.params.arguments : {};
       const ctl = new AbortController();
-      ctl.wait = name === 'wt_wait';
+      ctl.wait = name === 'wt_wait' || name === 'wt_start';
       inflight.set(m.id, ctl);
       try {
         const text = await fn(args, ctl.signal);

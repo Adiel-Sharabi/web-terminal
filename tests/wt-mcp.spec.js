@@ -44,9 +44,12 @@ function startMcp(env) {
 /** A stub web-terminal: [state] decides each answer; every request is recorded. */
 async function startStub(state) {
   const reqs = [];
-  const server = http.createServer((req, res) => {
-    reqs.push({ method: req.method, url: req.url, auth: req.headers.authorization });
+  const server = http.createServer(async (req, res) => {
+    let text = '';
+    for await (const c of req) text += c;
+    reqs.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: text ? JSON.parse(text) : undefined });
     const json = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (state.http) { const done = state.http(req, text ? JSON.parse(text) : undefined, json); if (done) return; }
     if (req.url === '/api/cluster/sessions') return json(200, { sessions: state.cluster(), servers: [{ name: 'Stub', url: null, online: true, version: '9.9.9 (x)' }] });
     if (req.url === '/api/usage-freeze') return json(200, { frozen: false });
     if (req.url === '/api/sessions') { const v = state.local(); return v === 500 ? json(500, { error: 'worker' }) : json(200, v); }
@@ -88,7 +91,7 @@ test.describe('wt-mcp over stdio (stub server)', () => {
     const b = (await mcp.ask('initialize', { protocolVersion: '1999-01-01' }).p).result;
     expect(b.protocolVersion).toBe(require('../lib/wt-mcp-tools').PROTOCOL_VERSIONS[0]);
     const list = (await mcp.ask('tools/list', {}).p).result;
-    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait']);
+    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start']);
   });
 
   test('one version: serverInfo.version and the first line of wt_sessions both read WT_MCP_VERSION', async () => {
@@ -176,6 +179,139 @@ test.describe('wt-mcp over stdio (stub server)', () => {
     mcp.child.stdin.end();
     const code = await Promise.race([mcp.exited, new Promise((r) => setTimeout(() => r('still running'), 3000))]);
     expect(code).toBe(0);
+  });
+});
+
+// #739: wt_start files ONE start request (POST) and polls it. The stub plays the Mission Control
+// authority (or a peer that names it); nothing here starts a session: only the owner's Approve does.
+test.describe('wt_start over stdio (stub authority)', () => {
+  const REQ = '0a1b2c3d';
+  const ASK = { project: 'web-terminal', machine: 'Home', task: 'Fix the login page spacing', waitSec: 20 };
+  const OFFICE = 'https://office.example';
+  const VIA = '/cluster/' + encodeURIComponent(OFFICE);
+  let stub; let mcp; let state; let statuses;
+  const posts = () => stub.reqs.filter((q) => q.method === 'POST');
+  const spawnMcp = (env = {}) => {
+    const tokens = tokenFile({ mine: { label: 'client:wt-mcp', created: new Date().toISOString(), expires: future(24) } });
+    mcp = startMcp({ WT_API_TOKENS_FILE: tokens, WT_SESSION_PORT: String(stub.port), WT_MCP_START_POLL_MS: '40', WT_SESSION_ID: SELF, ...env });
+  };
+  test.beforeEach(async () => {
+    statuses = [{ id: REQ, server: 'Home', project: 'web-terminal', status: 'pending', expiresAt: Date.now() + 3600000 }];
+    state = {
+      cluster: () => [], local: () => [],
+      // This server IS the authority unless a test says otherwise.
+      http: (req, body, json) => {
+        if (req.method === 'POST' && req.url === '/api/mc/start-request') return json(202, { id: REQ, status: 'pending', expiresAt: Date.now() + 3600000, server: 'Home', project: 'web-terminal' }) || true;
+        if (req.url === '/api/mc/start-request/' + REQ) { const st = statuses.length > 1 ? statuses.shift() : statuses[0]; return json(200, st) || true; }
+        if (req.url === '/api/mc/projects') return json(200, { projects: [{ id: 'web-terminal', name: 'Web Terminal' }, { id: 'am8', name: 'Amadeus' }] }) || true;
+        return false;
+      },
+    };
+    stub = await startStub(state);
+  });
+  test.afterEach(async () => { try { mcp.child.kill(); } catch {} await stub.close(); });
+
+  test('files ONE request with the asking session, waits for the answer, and reports the started session', async () => {
+    spawnMcp();
+    statuses.push({ id: REQ, server: 'Home', project: 'web-terminal', status: 'started', session: { sessionId: ID_A, server: 'Home', name: 'Fix the login page' } });
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toMatch(/APPROVED and STARTED/);
+    expect(r.content[0].text).toContain(ID_A.slice(0, 8));
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0].url).toBe('/api/mc/start-request');
+    expect(posts()[0].body).toEqual({ project: 'web-terminal', server: 'Home', task: 'Fix the login page spacing', from: SELF });
+    expect(posts()[0].auth).toBe('Bearer mine');
+    expect(stub.reqs.filter((q) => q.url === '/api/mc/start-request/' + REQ).length).toBeGreaterThan(1);
+  });
+
+  test('unanswered: returns WAITING with the id to check, and never files a second request', async () => {
+    spawnMcp();
+    const r = await mcp.call('wt_start', { ...ASK, waitSec: 0 });
+    expect(r.content[0].text).toMatch(/WAITING for the owner.*Nothing is running/);
+    expect(r.content[0].text).toContain('wt_start request=' + REQ);
+    expect(posts()).toHaveLength(1);
+    // Checking later is a GET only, never a new request.
+    const again = await mcp.call('wt_start', { request: REQ, waitSec: 0 });
+    expect(again.content[0].text).toMatch(/WAITING/);
+    expect(posts()).toHaveLength(1);
+  });
+
+  test('the owner dismissing it is reported as nothing started', async () => {
+    spawnMcp();
+    statuses.splice(0, 1, { id: REQ, server: 'Home', project: 'web-terminal', status: 'dismissed' });
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.content[0].text).toMatch(/DISMISSED.*Nothing started/);
+  });
+
+  test('a server that is only a peer of the authority is asked through its cluster proxy, for the POST and every read', async () => {
+    const was = state.http;
+    state.http = (req, body, json) => {
+      if (!req.url.startsWith(VIA)) {
+        if (req.url.startsWith('/api/mc/')) return json(409, { role: 'peer', authority: { name: 'Office', url: OFFICE } }) || true;
+        return false;
+      }
+      const inner = req.url.slice(VIA.length);
+      return was({ ...req, url: inner, method: req.method }, body, json);
+    };
+    spawnMcp();
+    statuses.push({ id: REQ, server: 'Home', project: 'web-terminal', status: 'started', session: null });
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.content[0].text).toMatch(/APPROVED and STARTED/);
+    expect(posts().map((q) => q.url)).toEqual(['/api/mc/start-request', VIA + '/api/mc/start-request']);
+    const reads = stub.reqs.filter((q) => q.method === 'GET').map((q) => q.url);
+    expect(reads.every((u) => u.startsWith(VIA + '/api/mc/start-request/') || u.startsWith('/api/mc/start-request/'))).toBe(true);
+    expect(reads.some((u) => u.startsWith(VIA + '/api/mc/start-request/' + REQ))).toBe(true);
+  });
+
+  test('a refused project says so, names the projects, and nothing is left pending', async () => {
+    state.http = (req, body, json) => {
+      if (req.method === 'POST') return json(400, { error: 'no project "nope": add it under Projects in Settings first' }) || true;
+      if (req.url === '/api/mc/projects') return json(200, { projects: [{ id: 'web-terminal', name: 'Web Terminal' }] }) || true;
+      return false;
+    };
+    spawnMcp();
+    const r = await mcp.call('wt_start', { ...ASK, project: 'nope' });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/NOT filed \(HTTP 400\).*no project "nope"/);
+    expect(r.content[0].text).toContain('projects: web-terminal (Web Terminal)');
+  });
+
+  test('too many pending (429) is reported, not retried', async () => {
+    state.http = (req, body, json) => (req.method === 'POST' ? json(429, { error: '3 start requests already wait for the owner: wait for an answer first' }) || true : false);
+    spawnMcp();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/NOT filed \(HTTP 429\)/);
+    expect(posts()).toHaveLength(1);
+  });
+
+  test('a session that was not started by web-terminal cannot ask: no POST at all', async () => {
+    spawnMcp({ WT_SESSION_ID: '' });
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/WT_SESSION_ID/);
+    expect(posts()).toHaveLength(0);
+  });
+
+  test('bad arguments are refused before any request leaves', async () => {
+    spawnMcp();
+    for (const bad of [{ ...ASK, task: '' }, { ...ASK, project: undefined }, { request: 'zz' }, { ...ASK, request: REQ }]) {
+      const r = await mcp.call('wt_start', bad);
+      expect(r.isError, JSON.stringify(bad)).toBe(true);
+    }
+    expect(stub.reqs).toHaveLength(0);
+  });
+
+  test('a status read that fails after filing says the request WAS filed and how to check it', async () => {
+    const was = state.http;
+    state.http = (req, body, json) => (req.url === '/api/mc/start-request/' + REQ ? json(500, { error: 'boom' }) || true : was(req, body, json));
+    spawnMcp();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('was filed');
+    expect(r.content[0].text).toContain('wt_start request=' + REQ);
+    expect(posts()).toHaveLength(1);
   });
 });
 
