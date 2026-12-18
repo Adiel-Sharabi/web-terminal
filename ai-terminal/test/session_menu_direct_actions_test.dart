@@ -135,7 +135,7 @@ void main() {
     await _pick(tester, 'Notify level');
 
     expect(find.text('Notify me on this session'), findsOneWidget);
-    expect(find.text('Important'), findsOneWidget);
+    expect(find.text('Questions'), findsOneWidget);
     expect(find.text('Rename'), findsNothing, reason: 'no repeated choices');
     _expectNoActionsSheet(pickerIsASheet: true);
     await _dispose(tester);
