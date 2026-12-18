@@ -11055,6 +11055,37 @@ app.post('/api/claude-account/save', express.json({ limit: '4kb' }), (req, res) 
   } catch (e) { claudeAccountError(res, e); }
 });
 
+// #741 - a login changed by hand (Claude Code's own /login) writes no approval of the move,
+// and Claude Code then stops every running session to ask which account to use. So the move
+// between every two logins this machine knows is approved AHEAD of any switch
+// (lib/claude-account.js approveKnownMoves owns the rule): at start, when the login file
+// changes (a first-ever account is approved seconds after its /login), and every minute.
+// Not under WT_TEST: the account specs compare the test home's files byte for byte.
+let accountMovesNote = null;
+function approveKnownAccountMoves(why) {
+  let note;
+  try {
+    const r = claudeAccount.approveKnownMoves(claudeAccountHome());
+    if (r.added) console.log(`[claude-account] approved ${r.added} account move(s) ahead of any switch (${why})`);
+    note = r.problem;
+  } catch (e) { note = e.message; }
+  if (note && note !== accountMovesNote) console.warn(`[claude-account] account moves not approved: ${note}`);
+  accountMovesNote = note;
+}
+if (!process.env.WT_TEST) {
+  approveKnownAccountMoves('start');
+  let followUp = null;
+  fs.watchFile(claudeAccount.paths(claudeAccountHome()).cred, { interval: 2000, persistent: false }, (curr, prev) => {
+    if (curr.mtimeMs === prev.mtimeMs) return; // a read (access time), not a new login
+    approveKnownAccountMoves('login changed');
+    // /login writes ~/.claude.json's oauthAccount after the credentials: look again.
+    clearTimeout(followUp);
+    followUp = setTimeout(() => approveKnownAccountMoves('login changed'), 5000);
+    followUp.unref();
+  });
+  setInterval(() => approveKnownAccountMoves('timer'), 60 * 1000).unref();
+}
+
 // --- #483: switch this machine's Claude account when its weekly limit is hit ---
 // lib/account-autoswitch.js owns every rule (whose reading counts, which account is next,
 // the cooldown, the notice); this is the I/O. Opt-in per machine, read live:

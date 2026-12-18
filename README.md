@@ -759,9 +759,12 @@ to the other without logging in again. In the companion, the account button on a
 one and the machine switches. Its **running** sessions follow with no restart, because Claude Code
 rereads its login from disk. Only the login changes (`claudeAiOauth` in
 `~/.claude/.credentials.json`, `oauthAccount` in `~/.claude.json`), plus Claude Code's own approval
-of the move (`approvedAccountMoves` in `~/.claude.json`, from every account saved on the machine to
-the new one): without it, Claude Code 2.1.341 and later stops a running session at its next request
-and waits for someone to pick an account. MCP logins and everything else in both files stay as
+of the move (`approvedAccountMoves` in `~/.claude.json`): without it, Claude Code 2.1.341 and later
+stops a running session at its next request and waits for someone to pick an account. The server
+writes that approval **ahead of any switch**, for the move between every two accounts the machine
+knows (the saved ones, the active one, and any already named in an approval), at start, when the
+login changes and every minute. So a switch by hand (`/login` in a Claude session) does not stop
+running sessions either; a first-ever account is approved within seconds of its first login. MCP logins and everything else in both files stay as
 they were. The current login is saved before every switch, so its newest
 refresh token is never lost. Each machine is switched on its own, and each keeps **its own** saved
 copy of each account in `~/.config/web-terminal/claude-accounts/` (readable only by you): never
