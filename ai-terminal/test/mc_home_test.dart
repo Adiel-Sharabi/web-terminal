@@ -14,6 +14,7 @@ import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/now_view.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/mc_freshness.dart';
+import 'package:ai_terminal/services/mc_since.dart';
 import 'package:ai_terminal/screens/mission_control/running_view.dart' show mcFreshnessWords;
 import 'package:ai_terminal/services/session_selection.dart';
 import 'package:ai_terminal/services/ui_events.dart';
@@ -405,6 +406,30 @@ void main() {
       // No project > mission tree, no Waiting bar.
       expect(_k('mc-home-mission-e-ask'), findsNothing);
       expect(_k('mc-home-waiting'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    // #709: the strip sits at the top of Now, once, and only after a while away.
+    testWidgets('since you looked: the strip heads Now when the person was away and cards came since', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        kMcSinceKey: jsonEncode({'at': DateTime.now().subtract(const Duration(hours: 3)).millisecondsSinceEpoch, 'owed': <String>[], 'pills': <String, String>{}, 'finished': 0}),
+      });
+      await pump(tester);
+      await tester.pump();
+      expect(_k('mc-since-strip'), findsOneWidget);
+      expect(tester.widget<Text>(_k('mc-since-text')).textSpan!.toPlainText(), contains('2 new questions'));
+      expect(_top(tester, 'mc-since-strip'), lessThan(_top(tester, 'mc-home-needs-title')));
+      await tester.tap(_k('mc-since-dismiss'));
+      await tester.pump();
+      expect(_k('mc-since-strip'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('since you looked: nothing on a first open', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await pump(tester);
+      await tester.pump();
+      expect(_k('mc-since-strip'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 
