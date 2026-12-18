@@ -612,7 +612,7 @@ void main() {
       await _size(tester, const Size(1400, 2400));
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
-        home: MissionControlHome(feed: feed, onShowSessionsHome: () {}),
+        home: MissionControlHome(feed: feed),
       ));
       await feed.refresh();
       await tester.pump();

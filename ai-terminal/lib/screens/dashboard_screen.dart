@@ -101,16 +101,17 @@ class DashboardScreen extends StatefulWidget {
     this.onSelectSession,
     this.onShowBoard,
     this.onShowJournal,
-    this.onOpenMissionControl,
     this.onShowSupervisor,
+    this.newSessionLift = 0,
   });
 
   /// When set (split view), the Supervisor entry shows the Supervisor in the detail pane
   /// (#475) instead of pushing it as a full-screen route.
   final VoidCallback? onShowSupervisor;
 
-  /// #507: switches the app to Mission Control. Null (a test, an older shell): no entry.
-  final VoidCallback? onOpenMissionControl;
+  /// #513: how far the New session button sits above its usual place: inside Mission Control on a
+  /// phone, Start work floats in the same corner.
+  final double newSessionLift;
 
   /// In the wide-screen split view, the id of the session shown in the detail
   /// pane — its row is highlighted. `null` in normal (phone) mode.
@@ -740,8 +741,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                           ),
                       ],
                     ),
-                    if (widget.onOpenMissionControl != null)
-                      SliverToBoxAdapter(child: _MissionControlEntry(onTap: widget.onOpenMissionControl!)),
                     // #475 - the Supervisor: its dispatcher is no row among the sessions,
                     // and never hidden either - this one entry opens it.
                     SliverToBoxAdapter(child: SupervisorEntry(onTap: _openSupervisor)),
@@ -901,9 +900,15 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
             ),
           );
           }),
-          floatingActionButton: FloatingActionButton(
-            onPressed: () => _createSession(servers),
-            child: const Icon(Icons.add),
+          floatingActionButton: Padding(
+            padding: EdgeInsets.only(bottom: widget.newSessionLift),
+            child: FloatingActionButton(
+              key: const ValueKey('dashboard-new-session'),
+              heroTag: null,
+              tooltip: 'New session',
+              onPressed: () => _createSession(servers),
+              child: const Icon(Icons.add),
+            ),
           ),
         );
       },
@@ -1388,28 +1393,6 @@ class SupervisorEntry extends StatelessWidget {
           onTap: onTap,
         );
       },
-    );
-  }
-}
-
-/// #507 - the way into Mission Control from the session list: one slim row under the bar,
-/// so the bar's own buttons (and when they fold, [dashboardFoldsActions]) stay as they are.
-class _MissionControlEntry extends StatelessWidget {
-  const _MissionControlEntry({required this.onTap});
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListTile(
-      key: const ValueKey('open-mission-control'),
-      dense: true,
-      visualDensity: VisualDensity.compact,
-      leading: Icon(Icons.space_dashboard_outlined, color: theme.colorScheme.primary),
-      title: const Text('Mission Control'),
-      subtitle: const Text('Now, projects and machines, across the cluster'),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: onTap,
     );
   }
 }

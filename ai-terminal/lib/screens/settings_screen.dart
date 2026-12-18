@@ -774,8 +774,8 @@ class _PinStartedSectionState extends State<_PinStartedSection> {
   }
 }
 
-/// "Home on launch" (#507): the sessions home or Mission Control. [LaunchSettings] holds
-/// the choice; it takes effect at the next launch (switching now is a tap in either home).
+/// "Open on" (#507, #513): Mission Control's Now or its Sessions (under Browse). [LaunchSettings]
+/// holds the choice; it takes effect at the next launch (switching now is a tap in the nav).
 class _HomeSection extends StatefulWidget {
   const _HomeSection();
 
@@ -799,16 +799,16 @@ class _HomeSectionState extends State<_HomeSection> {
     // The choice sits UNDER the words, not beside them: two segments beside a title leave
     // a phone's title a sliver wide.
     return ListTile(
-      title: const Text('Home on launch'),
+      title: const Text('Open on'),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Which home the app opens on. Either one switches to the other in a tap.'),
+        const Text('What the app shows at launch. Now and Sessions (under Browse) are a tap apart.'),
         const SizedBox(height: 8),
         SegmentedButton<AppHome>(
         key: const ValueKey('settings-launch-home'),
         showSelectedIcon: false,
         segments: const [
+          ButtonSegment(value: AppHome.missionControl, label: Text('Now')),
           ButtonSegment(value: AppHome.sessions, label: Text('Sessions')),
-          ButtonSegment(value: AppHome.missionControl, label: Text('Mission Control')),
         ],
         selected: {_home ?? AppHome.unchosen},
         onSelectionChanged: _home == null

@@ -567,8 +567,7 @@ void main() {
         home: MissionControlHome(
           feed: mc,
           clientFactory: server.client,
-          onShowSessionsHome: () {},
-          sessionsBoardBuilder: (open) => const Scaffold(body: Text('the sessions board')),
+          sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
         ),
       ));
       await tester.pump();
@@ -581,14 +580,12 @@ void main() {
     });
     tearDown(() => mc.dispose());
 
-    testWidgets('desktop: Board is in the side nav; it shows the board, and Refresh reads the trackers again', (tester) async {
+    testWidgets('desktop: Board is under Browse in the side nav; it shows the board, and Refresh reads the trackers again', (tester) async {
       await pump(tester, const Size(2000, 1000));
-      expect(find.descendant(of: find.byKey(const ValueKey('mc-rail')), matching: find.text('Board')), findsOneWidget);
-      expect(server.boardCalls, isEmpty, reason: 'the board is not read until its tab is open');
-      await tester.tap(find.descendant(of: find.byKey(const ValueKey('mc-rail')), matching: find.text('Board')));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump();
-      }
+      expect(find.descendant(of: find.byKey(const ValueKey('mc-rail')), matching: find.text('Browse')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('mc-rail')), matching: find.text('Board')), findsNothing, reason: '#513: no tab of its own');
+      expect(server.boardCalls, isEmpty, reason: 'the board is not read until it is open');
+      await _openBoard(tester, 'mc-rail');
       expect(find.byKey(const ValueKey('mc-board-wide')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-board-card-ado:9201')), findsOneWidget);
       final n = server.boardCalls.length;
@@ -606,10 +603,7 @@ void main() {
 
     testWidgets('a card with no session opens the item page over the home; Back returns to the Board, not to Now', (tester) async {
       await pump(tester, const Size(2000, 1000));
-      await tester.tap(find.descendant(of: find.byKey(const ValueKey('mc-rail')), matching: find.text('Board')));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump();
-      }
+      await _openBoard(tester, 'mc-rail');
       await tester.tap(find.byKey(const ValueKey('mc-board-card-ado:9202')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('mc-board-wide')), findsNothing, reason: 'the item page is over the board');
@@ -620,42 +614,24 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Mission Control hidden (the sessions home on screen): the board is not on screen and not polled', (tester) async {
-      await _size(tester, const Size(2000, 1000));
-      final active = ValueNotifier<bool>(true);
-      addTearDown(active.dispose);
-      await tester.pumpWidget(MaterialApp(
-        theme: AppTheme.dark,
-        home: MissionControlHome(feed: mc, active: active, clientFactory: server.client, onShowSessionsHome: () {}),
-      ));
-      await tester.pump();
-      await tester.pump();
-      await tester.tap(find.descendant(of: find.byKey(const ValueKey('mc-rail')), matching: find.text('Board')));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump();
-      }
-      expect(find.byKey(const ValueKey('mc-board-wide')), findsOneWidget);
-      active.value = false;
-      await tester.pump();
-      await tester.pump();
-      expect(find.byKey(const ValueKey('mc-board-wide')), findsNothing);
-      final n = server.boardCalls.length;
-      await tester.pump(const Duration(seconds: 61));
-      expect(server.boardCalls.length, n, reason: 'a hidden Mission Control does not poll the board');
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('phone: Board is in the bottom bar beside Now and Machines', (tester) async {
+    testWidgets('phone: Board is under Browse in the bottom bar, beside Now and Machines', (tester) async {
       await pump(tester, const Size(400, 860));
-      for (final l in ['Now', 'Board', 'Machines']) {
+      for (final l in ['Now', 'Browse', 'Machines']) {
         expect(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text(l)), findsOneWidget);
       }
-      await tester.tap(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text('Board')));
-      for (var i = 0; i < 6; i++) {
-        await tester.pump();
-      }
+      await _openBoard(tester, 'mc-bottom-bar');
       expect(find.byKey(const ValueKey('mc-board-narrow')), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   });
+}
+
+/// #513 - Board is under Browse: the nav's Browse, then the switch's Board.
+Future<void> _openBoard(WidgetTester tester, String nav) async {
+  await tester.tap(find.descendant(of: find.byKey(ValueKey(nav)), matching: find.text('Browse')));
+  await tester.pump();
+  await tester.tap(find.byKey(const ValueKey('mc-browse-board')));
+  for (var i = 0; i < 6; i++) {
+    await tester.pump();
+  }
 }

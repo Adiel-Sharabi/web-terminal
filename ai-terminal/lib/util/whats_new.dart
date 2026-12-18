@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.140.0', [
+    'Mission Control is now the app\'s only home, with three places: Now, Browse and Machines. Browse holds Sessions - the session list you had as the other home, with its split view on a wide window - and the Board. Settings "Open on" can start the app on Sessions instead of Now.',
+    'Missions is no longer a tab: on Now, switch In progress between "Work items" and "Missions". Your cards stay first either way, and a mission opens as its own page with its cards, its sessions and a box to write to the main session.',
+  ]),
   WhatsNewEntry('1.139.0', [
     'Mission Control: when you open the app after a while (30 minutes or more), one strip at the top of Now says what changed since you last looked: new questions, newly stuck work, questions cleared, items finished, merges. Dismiss it with the X; it does not come back. It is worked out on this device from what Now already shows, so nothing new is asked of the server. If you close the app without reading it, it is there the next time.',
   ]),

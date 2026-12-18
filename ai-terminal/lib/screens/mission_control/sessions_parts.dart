@@ -33,9 +33,6 @@ const BorderSide kMcHairline = BorderSide(color: AppColors.outline);
 // ---------------------------------------------------------------------------
 // The words. Each takes what the server sent and words it; none decides anything.
 
-/// "3 things wait for you", "1 thing waits for you", "Nothing waits for you."
-String mcWaitingTitle(int n) => n <= 0 ? 'Nothing waits for you.' : (n == 1 ? '1 thing waits for you' : '$n things wait for you');
-
 /// A session's generation under its mission's lead: 1 a child, 2 a grandchild.
 String mcGeneration(int depth) => switch (depth) {
       0 => 'main session',

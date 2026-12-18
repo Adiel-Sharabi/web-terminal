@@ -1,10 +1,10 @@
 // #649 - what a Mission Control home SHOWS, held still while the person works through its cards.
 //
 // The feeds keep the server's latest answer and poll on; a home draws the answer this holds. ONE rule,
-// for the home (#589, [McHome]) and the Missions tab (#603, [McSessionsHome]):
+// for the home (#589, [McHome]) and the missions (#603, [McSessionsHome]):
 //
 //  - The latest answer is taken the first time, when the person asks to see it (`epoch` changed: the
-//    Refresh button, a pull to refresh, the "N new" pill, coming back to Mission Control), or while the
+//    Refresh button, a pull to refresh, the "N new" pill), or while the
 //    screen shows no card at all (there is nothing to move under the person).
 //  - Otherwise the screen keeps what it shows: no card leaves (an answered one keeps its row), no card
 //    or row moves, and the cards that arrived since wait behind the pill ([fresh]).
