@@ -167,7 +167,8 @@ class McHomeViewState extends State<McHomeView> {
                           McStaleBanner(message: widget.feed.homeMessage!, at: widget.feed.receivedAt),
                         if (widget.feed.supervisorMessage != null)
                           McStaleBanner(message: widget.feed.supervisorMessage!),
-                        if (!sent.complete) McIncompleteNote(silent: sent.silent),
+                        // #708: which machine is old or unreachable, one chip each (the generic note it replaces).
+                        McFreshnessChips(machines: widget.feed.freshness, now: widget.now),
                         const SizedBox(height: 8),
                         if (cards.isNotEmpty || todo) ...[
                           mcSectionTitle(context, 'Needs you', key: const ValueKey('mc-home-needs-title')),
