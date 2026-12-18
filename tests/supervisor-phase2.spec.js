@@ -289,6 +289,22 @@ test.describe('#467 R4 the owner ladder', () => {
     expect(SV.ownerWaitOf({ ...you(1, T0), reason: { kind: 'working', source: 'status' } })).toBe(false); // mid-turn
   });
 
+  test('#748 a pushed wait that leaves the ladder is reported ended, once, so its push is retracted', () => {
+    const s1 = step([you(1, T0), you(2, T0)], {}, T0);
+    expect(s1.ended).toEqual([]);
+    // answered: s1 leaves, s2 still waits
+    const s2 = step([you(2, T0)], s1.ladder, T0 + MIN);
+    expect(s2.ended).toEqual([{ id: ID(1), server: 'Home' }]);
+    expect(step([you(2, T0)], s2.ladder, T0 + 2 * MIN).ended).toEqual([]); // once
+    // a NEW wait on the same session replaces its push: nothing retracted
+    expect(step([you(2, T0 + 5 * MIN)], s2.ladder, T0 + 5 * MIN).ended).toEqual([]);
+    // a scan that missed the server keeps it: not ended
+    expect(step([], s2.ladder, T0 + 3 * MIN, false, false).ended).toEqual([]);
+    // held at night and never pushed: nothing on the phone to retract
+    const q = step([you(3, T0)], {}, T0, true);
+    expect(step([], q.ladder, T0 + MIN, true).ended).toEqual([]);
+  });
+
   test('quiet hours hold what falls due; the first scan after sends ONE summary of everything waiting', () => {
     const q1 = step([you(1, T0)], {}, T0, true);
     expect(q1.pushes).toEqual([]);
