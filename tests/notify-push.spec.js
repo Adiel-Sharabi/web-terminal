@@ -145,21 +145,29 @@ test.describe('attention record pure logic', () => {
     expect(np.buildAttentionResponse({ id: 'i', serverName: 's', lastAttention: att }).cleared).toBe(true);
   });
 
-  test('statusClearsApproval: only an off-waiting change clears an uncleared approval (G3a)', () => {
-    const approval = np.makeAttention('approval', { at: 1 });
-    // Positive: the user answered → status moved off 'waiting'.
-    expect(np.statusClearsApproval('working', approval)).toBe(true);
-    expect(np.statusClearsApproval('idle', approval)).toBe(true);
-    // Still waiting → not resolved.
-    expect(np.statusClearsApproval('waiting', approval)).toBe(false);
-    // No/blank status → nothing to conclude.
-    expect(np.statusClearsApproval('', approval)).toBe(false);
-    expect(np.statusClearsApproval(undefined, approval)).toBe(false);
-    // Already cleared → don't clear again (prevents duplicate 'clear' pushes).
-    expect(np.statusClearsApproval('working', { ...approval, cleared: true })).toBe(false);
-    // Wrong kind / no record → not an approval resolution.
-    expect(np.statusClearsApproval('working', np.makeAttention('apierror', { at: 1 }))).toBe(false);
-    expect(np.statusClearsApproval('working', null)).toBe(false);
+  test('statusEndsAttention: each alert ends when its session left the state it reported (G3a, #748)', () => {
+    const att = (kind) => np.makeAttention(kind, { at: 1 });
+    // approval: answered = any status but waiting (G3a, unchanged)
+    expect(np.statusEndsAttention('working', att('approval'))).toBe(true);
+    expect(np.statusEndsAttention('idle', att('approval'))).toBe(true);
+    expect(np.statusEndsAttention('waiting', att('approval'))).toBe(false);
+    // idle ("finished"): the session runs again
+    expect(np.statusEndsAttention('working', att('idle'))).toBe(true);
+    expect(np.statusEndsAttention('waiting', att('idle'))).toBe(true);
+    expect(np.statusEndsAttention('idle', att('idle'))).toBe(false);
+    // autoresume: the resumed turn ended
+    expect(np.statusEndsAttention('idle', att('autoresume'))).toBe(true);
+    expect(np.statusEndsAttention('working', att('autoresume'))).toBe(false);
+    // apierror ends on its recovery event, owner-wait on the supervisor's ladder - never a status
+    for (const s of ['idle', 'working', 'waiting']) {
+      expect(np.statusEndsAttention(s, att('apierror'))).toBe(false);
+      expect(np.statusEndsAttention(s, att('owner-wait'))).toBe(false);
+    }
+    // already cleared, no record, no status: nothing to end
+    expect(np.statusEndsAttention('working', { ...att('idle'), cleared: true })).toBe(false);
+    expect(np.statusEndsAttention('working', null)).toBe(false);
+    expect(np.statusEndsAttention('', att('approval'))).toBe(false);
+    expect(np.statusEndsAttention(undefined, att('approval'))).toBe(false);
   });
 
   test('apiRecoveryClearsError: clears only an uncleared apierror (G3b)', () => {

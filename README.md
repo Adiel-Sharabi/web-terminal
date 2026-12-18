@@ -431,6 +431,14 @@ only on what can be undone, and only through the gated prompt of the session's o
   (`supervisor.quietHours`; behind auth, refused untouched if `config.json` will not parse). A session
   can **ignore quiet hours** (`PATCH /api/sessions/:id/ignore-quiet-hours`, `ignoreQuietHours` on the
   session list): its pushes are not held. Held pushes still become one summary when quiet hours end.
+- **Stale notifications leave the phone, seen or not (#748).** A notification is retracted once what it
+  reported is over: "finished" when the session runs again, an approval once answered, an API error once
+  recovered, "auto-resumed" when that turn ends (one rule, `statusEndsAttention` in `lib/notify-push.js`),
+  "waits on you" once the supervisor's ladder drops the wait or case, and anything a closed session
+  still shows. The FCM clear names the kind it retracts (`data.clears`) on its own collapse key, and the
+  companion keeps its own record of what it shows (Android cannot read a notification back) and orders
+  clears and alerts by the server's `ts`: a clear removes only its kind, never a newer alert or a summary,
+  and an alert older than its clear is not shown. A clear naming no kind (opened, closed) removes any kind. ntfy cannot recall a push.
 - Every action shows inline on its session in `GET /api/supervisor/state` (`supervisor`,
   `waitState`), with `quiet` and the recent `actions`; every decision is logged with its inputs.
 - Config `supervisor`: `wake` (false: plan and log only), `ownerPush`, `remindEveryMin`,
