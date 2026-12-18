@@ -16,7 +16,7 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
-  WhatsNewEntry('1.140.1', [
+  WhatsNewEntry('1.141.1', [
     'Small card headings, journal and sheet titles are now semi-bold everywhere, as the design file says (some were medium weight). Dialog titles and tab labels are unchanged. A new test keeps the design file and the theme from drifting apart.',
   ]),
   WhatsNewEntry('1.140.0', [
