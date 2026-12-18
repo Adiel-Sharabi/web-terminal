@@ -55,7 +55,7 @@ test.describe('#506 Answer now / My to-do routes', () => {
     try {
       await report(id, { headline: 'h', items: [{ ref: 'ado:4711', title: 'Try the build', state: 'in-progress' }], wait: { on: 'you', what: 'try the build on the desk', ref: 'ado:4711' } });
       let body = await nowUntil(ctx, (b) => b.answerNow.some((c) => c.sessionId === id));
-      expect(Object.keys(body).sort()).toEqual(['actions', 'answerNow', 'generatedAt', 'lines', 'moving', 'projects', 'todo']);
+      expect(Object.keys(body).sort()).toEqual(['actions', 'answerNow', 'generatedAt', 'laters', 'lines', 'moving', 'projects', 'todo']);
       const card = body.answerNow.find((c) => c.sessionId === id);
       // #541: the wait names its item ("ref"), through the real report route and validator.
       expect(card).toMatchObject({ kind: 'wait', subjectKey: 'ado:4711', ref: 'ado:4711', title: 'Try the build', what: 'try the build on the desk', hasQuestion: false, decision: null,
@@ -130,6 +130,8 @@ test.describe('#506 Answer now / My to-do routes', () => {
       body = await (await ctx.get('/api/mc/now')).json();
       expect(body.answerNow.some((c) => c.id === card.id)).toBe(false);
       expect(body.todo.some((t) => t.id === todoId)).toBe(false);
+      // #724: the Later running is reported with its card, so any device draws its row.
+      expect(body.laters.map((x) => [x.cardId, x.until, x.card.id])).toEqual([[card.id, l.until, card.id]]);
 
       // #712: bring it back now; a second cancel is a success that says nothing was running.
       expect((await ctx.post('/api/mc/later/cancel', { data: {} })).status()).toBe(400);
@@ -138,6 +140,7 @@ test.describe('#506 Answer now / My to-do routes', () => {
       expect((await c1.json()).cancelled).toBe(true);
       body = await (await ctx.get('/api/mc/now')).json();
       expect(body.answerNow.some((c) => c.id === card.id)).toBe(true);
+      expect(body.laters).toEqual([]);
       expect((await (await ctx.post('/api/mc/later/cancel', { data: { cardId: card.id } })).json()).cancelled).toBe(false);
       expect((await ctx.post('/api/mc/later', { data: { cardId: card.id, hours: 2 } })).status()).toBe(200);
 

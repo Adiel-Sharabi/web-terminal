@@ -442,7 +442,8 @@ null if unrecorded), so a device that did not put the card off, or lost its memo
 `POST /api/mc/later/cancel`: the companion offers Bring back only on a server that sent it (an older one answers 404).
 **`ended` (#713)** on a to-do: `'session-closed'` when the to-do's own server was read in this view (`servers[].ok`) and
 lists no live session by its `sessionId`. Derived on every read, never stored; an unreadable server says nothing, so its
-to-dos stay. An ended to-do is listed with the finished ones (under Done) and the companion shows the reason and no Reopen.
+to-dos stay (this machine counts as read only when the worker's own list was: `sessionsRead` on its entry in `/api/cluster/sessions``servers`).
+One older than a week (7 days from its creation) is not listed at all. An ended to-do is listed with the finished ones (under Done) and the companion shows the reason and no Reopen.
 The Cards side of #713 needs no field: a card exists only while a live session's wait is on the person, so it goes when
 the session closes, reports a new wait (a new card id) or is answered elsewhere (`answeredIn`); the app shows Gone.
 `POST /api/mc/actions/done` shares the PR lookups of one card id: a second press (a double tap) while the first still

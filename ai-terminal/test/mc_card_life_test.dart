@@ -261,6 +261,20 @@ void main() {
       expect(lives.of(card.id)!.reason, contains('Later ended'));
     });
 
+    test('#724 - a read already under way when the person brought a Later back does not put the row back', () async {
+      final lives = McCardLives(log: (_, _, _, _) {});
+      final later = McLater(card: card, until: _t0.add(const Duration(hours: 2)), at: _t0);
+      lives.observeRead(lives.readStarted(), const {}, laters: [later]);
+      final inFlight = lives.readStarted();
+      await lives.bringBack(card, () async => 1);
+      expect(lives.of(card.id), isNull);
+      lives.observeRead(inFlight, const {}, laters: [later]);
+      expect(lives.of(card.id), isNull, reason: 'that read started before the person brought it back');
+      // A read started after the server took the cancel says where the Later stands.
+      lives.observeRead(lives.readStarted(), const {}, laters: [later]);
+      expect(lives.of(card.id)!.state, McLife.later);
+    });
+
     test('#724 - a to-do and a Done-pending entry carry a time, so they are let go once the server dropped the card', () async {
       var now = _t0;
       final lives = McCardLives(clock: () => now, log: (_, _, _, _) {});

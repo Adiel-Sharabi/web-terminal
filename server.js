@@ -6564,6 +6564,7 @@ async function _computeClusterSessions(reqUser) {
   // apart from `result` (which accumulates the peers' sessions too) so each server's block
   // is computed from ITS OWN reports only.
   const localShaped = [];
+  let localRead = true; // #713: false when the worker's list could not be read (the local sessions are unheard of, not closed)
 
   // Local sessions (via worker)
   try {
@@ -6633,6 +6634,7 @@ async function _computeClusterSessions(reqUser) {
     result.push(...localShaped);
   } catch (e) {
     console.error('worker listSessions failed:', e.message);
+    localRead = false;
   }
 
   // Remote sessions (parallel, with timeout) — skip self-reference
@@ -6756,6 +6758,7 @@ async function _computeClusterSessions(reqUser) {
     servers: [
       {
         name: getServerName(), url: null, online: true, needsAuth: false, version: localVersion, capabilities: serverCapabilities(),
+        sessionsRead: localRead, // #713: this machine's own session list was read (Mission Control ends a to-do only on a read list)
         color: getServerColor(),
         machineCapabilities: localMachineCapabilities(), // #413
         // #152 — machine-wide CPU%/memory, sampled independently of this request (see
@@ -7703,7 +7706,9 @@ async function _computeMcView(reqUser) {
     return { name: p.name, ok: c.ok, closed: c.closed.map((rec) => ({ server: p.name, serverUrl: p.url, rec, origin: null })) };
   }));
   for (const a of peerAnswers) closed.push(...a.closed);
-  const servers = [{ name: me, ok: true }, ...peerAnswers.map((a) => ({ name: a.name, ok: a.ok }))];
+  // This machine is read only when the worker's list was (#713: a failed one would end every local to-do).
+  const localEntry = (Array.isArray(cluster.servers) ? cluster.servers : []).find((s) => s && !s.url);
+  const servers = [{ name: me, ok: !localEntry || localEntry.sessionsRead !== false }, ...peerAnswers.map((a) => ({ name: a.name, ok: a.ok }))];
 
   // #512 - a session started from Start work is on its project and subjects from birth.
   // The bindings that still reach a listed session are kept alive (a long run keeps its own).
@@ -8304,12 +8309,7 @@ function mcBoundedLookup(p) {
 // reads waits for the same lookups instead of starting its own, so a card costs one lookup per PR at a time.
 const mcDoneLookupsInFlight = new Map();
 function mcDoneLookups(cardId, checks, cfg) {
-  let p = mcDoneLookupsInFlight.get(cardId);
-  if (!p) {
-    p = Promise.all(checks.map((t) => mcBoundedLookup(supervisorLookup(t, cfg)))).finally(() => mcDoneLookupsInFlight.delete(cardId));
-    mcDoneLookupsInFlight.set(cardId, p);
-  }
-  return p;
+  return mcNeeds.shareInFlight(mcDoneLookupsInFlight, cardId, () => Promise.all(checks.map((t) => mcBoundedLookup(supervisorLookup(t, cfg)))));
 }
 app.post('/api/mc/actions/done', express.json({ limit: '8kb' }), async (req, res) => {
   const refused = mcRefusal(supervisorAuthority());

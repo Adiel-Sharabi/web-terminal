@@ -384,6 +384,10 @@ class McCardLives extends ChangeNotifier {
   final Map<String, McCard> _cards = {};
   final Map<String, Timer> _undo = {};
 
+  /// Card id -> the reads started when the person brought its Later back: a read numbered up to that was already
+  /// on its way and may still list the Later, which says nothing of what the person just did (#724).
+  final Map<String, int> _laterEnded = {};
+
   /// The newest saidAt the last judged read listed, by card id: an action's baseline is the newest the app
   /// saw, never older than the card object the tap held.
   final Map<String, DateTime> _seenSaidAt = {};
@@ -523,6 +527,7 @@ class McCardLives extends ChangeNotifier {
   Future<T> bringBack<T>(McCard card, Future<T> Function() ask) async {
     final r = await ask();
     apply(card, const McBroughtBack());
+    _laterEnded[card.id] = _reads;
     return r;
   }
 
@@ -576,8 +581,11 @@ class McCardLives extends ChangeNotifier {
     // #724 - a Later the server reports that this app holds no row for is drawn (it is not in [listed]: hidden).
     for (final l in laters) {
       if (unknown.contains(l.card.id)) continue;
+      final ended = _laterEnded[l.card.id];
+      if (ended != null && seq <= ended) continue;
       apply(l.card, McLaterReported(hours: l.hours, at: l.at ?? now, mark: seq));
     }
+    _laterEnded.removeWhere((_, ended) => seq > ended);
     for (final id in _lives.keys.toList()) {
       final c = _cards[id];
       final l = _lives[id];

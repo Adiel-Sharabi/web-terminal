@@ -793,6 +793,38 @@ test.describe('#713 a to-do whose session closed ends by itself; #724 the Laters
     expect(out.todo.map((t) => [t.id, t.ended || null])).toEqual([['t-live', null], ['t-old', 'session-closed']]);
   });
 
+  test('an ended to-do older than the week finished ones are kept for is not listed (the list does not grow without end)', () => {
+    const v = { ...M.buildView({ nodes, metaByKey: {}, projects: [], now: NOW, platform: 'win32' }), servers: heard.servers };
+    const out = N.buildNow({ nodes, view: v, now: NOW, todos: [todo({ id: 't-new', createdAt: NOW - 6 * 24 * HOUR }), todo({ id: 't-old', createdAt: NOW - 8 * 24 * HOUR })] });
+    expect(out.todo.map((t) => t.id)).toEqual(['t-new']);
+  });
+
+  test('#724 shareInFlight: a second call while one runs shares it; it clears when it settles, a failure too', async () => {
+    const inFlight = new Map();
+    let starts = 0;
+    let release;
+    const start = () => { starts += 1; return new Promise((r) => { release = r; }); };
+    const a = N.shareInFlight(inFlight, 'card', start);
+    const b = N.shareInFlight(inFlight, 'card', start);
+    const other = N.shareInFlight(inFlight, 'other', () => Promise.resolve('x'));
+    expect(b).toBe(a);
+    expect(starts).toBe(1);
+    release(['looked up']);
+    expect(await Promise.all([a, b])).toEqual([['looked up'], ['looked up']]);
+    expect(await other).toBe('x');
+    expect(inFlight.size).toBe(0);
+    // A failure reaches every caller and clears too; a synchronous throw is the same.
+    const bad = () => Promise.reject(new Error('boom'));
+    const f1 = N.shareInFlight(inFlight, 'card', bad);
+    const f2 = N.shareInFlight(inFlight, 'card', bad);
+    await expect(f1).rejects.toThrow('boom');
+    await expect(f2).rejects.toThrow('boom');
+    await expect(N.shareInFlight(inFlight, 'card', () => { throw new Error('sync'); })).rejects.toThrow('sync');
+    expect(inFlight.size).toBe(0);
+    N.shareInFlight(inFlight, 'card', start);
+    expect(starts).toBe(2);
+  });
+
   test('laters: the running ones whose card still waits, soonest first; none for a card a to-do holds', () => {
     const a = asking('alpha', 'say go', 4, { items: [{ ref: 'ado:5' }] });
     const b = asking('alpha', 'say go too', 3, { items: [{ ref: 'ado:6' }] });
