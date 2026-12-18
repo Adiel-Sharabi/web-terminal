@@ -14,7 +14,8 @@
 // It only ever sends GETs to the routes lib/wt-mcp-tools.js ALLOWED_GETS lists, and ONE POST: a
 // start REQUEST (wt_start, #739; ALLOWED_POSTS), which the server files as a card for the owner and
 // which starts nothing until the owner approves it in the app. It uses this machine's bearer token
-// (one labelled `client:wt-mcp` when there is one, else the newest); a remote session is read, and
+// (one labelled `client:wt-mcp` when there is one, else the newest; the one POST needs that label
+// and sends nothing without it); a remote session is read, and
 // the Mission Control authority is reached, through this server's own /cluster/<peer>/api proxy.
 
 const readline = require('readline');
@@ -46,7 +47,10 @@ function send(o) { process.stdout.write(JSON.stringify(o) + '\n'); }
 async function request(method, route, body, signal) {
   const allowed = method === 'GET' ? T.isAllowedGet(route) : method === 'POST' && T.isAllowedPost(route);
   if (!allowed) throw new Error(`internal: ${method} route not allowed (${route.split('?')[0]})`);
-  const t = api.target(undefined, { preferLabel: TOKEN_LABEL });   // re-read every call: tokens rotate
+  // Re-read every call: tokens rotate. The start request is filed ONLY with this server's own token: the
+  // owner's Approve is refused for the credential that asked, so a request filed with the newest token
+  // (maybe the owner's companion) could never be approved.
+  const t = api.target(undefined, method === 'POST' ? { onlyLabel: TOKEN_LABEL } : { preferLabel: TOKEN_LABEL });
   const r = await fetch(t.url + route, {
     method,
     headers: { Authorization: `Bearer ${t.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },

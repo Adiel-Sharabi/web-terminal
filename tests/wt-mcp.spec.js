@@ -294,6 +294,29 @@ test.describe('wt_start over stdio (stub authority)', () => {
     expect(posts()).toHaveLength(0);
   });
 
+  test('without an unexpired client:wt-mcp token nothing is filed, even when another token is live (the owner could never approve it)', async () => {
+    for (const entries of [
+      { other: { label: 'client:companion', created: new Date().toISOString(), expires: future(24) } },
+      { mine: { label: 'client:wt-mcp', created: new Date().toISOString(), expires: future(-1) }, other: { label: 'client:companion', created: new Date().toISOString(), expires: future(24) } },
+    ]) {
+      mcp = startMcp({ WT_API_TOKENS_FILE: tokenFile(entries), WT_SESSION_PORT: String(stub.port), WT_MCP_START_POLL_MS: '40', WT_SESSION_ID: SELF });
+      const r = await mcp.call('wt_start', ASK);
+      expect(r.isError, JSON.stringify(Object.keys(entries))).toBe(true);
+      expect(r.content[0].text).toMatch(/client:wt-mcp/);
+      expect(stub.reqs).toHaveLength(0);
+      mcp.child.kill();
+    }
+  });
+
+  test('an UNCERTAIN request reads as one: the session may exist, look before asking again', async () => {
+    statuses = [{ id: REQ, server: 'Home', project: 'web-terminal', status: 'uncertain' }];
+    spawnMcp();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toMatch(/UNCERTAIN.*may exist/);
+    expect(posts()).toHaveLength(1);
+  });
+
   test('bad arguments are refused before any request leaves', async () => {
     spawnMcp();
     for (const bad of [{ ...ASK, task: '' }, { ...ASK, project: undefined }, { request: 'zz' }, { ...ASK, request: REQ }]) {

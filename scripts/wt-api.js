@@ -17,7 +17,10 @@ function readJson(file) {
 
 /** { url, token } for [want] (a peer url or name), or for this machine. On this machine an
  *  unexpired token labelled [opts.preferLabel] wins over the newest one (wt-mcp.js: its own
- *  `client:wt-mcp` token, so it never rides another client's). */
+ *  `client:wt-mcp` token, so it never rides another client's). With [opts.onlyLabel] ONLY an unexpired
+ *  token of that label is used, and none = an error: a write the owner must be able to approve (wt_start,
+ *  #739: the server refuses the owner's Approve when it comes from the credential that asked) never
+ *  falls back to another client's token. */
 function target(want, opts = {}) {
   if (want && want !== true) {
     const peers = readJson(process.env.WT_CLUSTER_TOKENS_FILE || path.join(ROOT, 'cluster-tokens.json')) || {};
@@ -32,6 +35,11 @@ function target(want, opts = {}) {
     .filter(([, v]) => v && (!v.expires || new Date(v.expires).getTime() > now))
     .sort((a, b) => new Date(b[1].expires || 0) - new Date(a[1].expires || 0));
   if (!live.length) throw new Error('no unexpired API token in api-tokens.json for the local server');
+  if (opts.onlyLabel) {
+    const only = live.find(([, v]) => v.label === opts.onlyLabel);
+    if (!only) throw new Error(`no unexpired API token labelled "${opts.onlyLabel}" in api-tokens.json for the local server`);
+    return { url: `http://127.0.0.1:${process.env.WT_SESSION_PORT || 7681}`, token: only[0] };
+  }
   const own = opts.preferLabel ? live.find(([, v]) => v.label === opts.preferLabel) : null;
   return { url: `http://127.0.0.1:${process.env.WT_SESSION_PORT || 7681}`, token: (own || live[0])[0] };
 }

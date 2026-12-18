@@ -25,7 +25,7 @@ server's own peer proxy (`/cluster/<peer>/api/...`), so no peer credentials leav
 | `wt_read` | The last turns of the transcript (default 6, max 16, one line each, page back with `before`), or the end of the terminal output (default 3000 chars) with escapes and spinner redraws removed. |
 | `wt_wait` | Blocks **inside the MCP process** until any of up to 20 sessions changes state (`change`), goes `idle`, `needs-you`, or is `gone`; returns only what changed, or a timeout (default 600 s, max 1800 s). |
 
-| `wt_start` | **Asks** the owner for a new session; starts nothing. `project` (id), `machine`, `task` (plain words, at most 500 characters, no quotes, backticks or `# The web-terminal MCP server (`wt-mcp`)
+| `wt_start` | **Asks** the owner for a new session; starts nothing. `project` (id), `machine`, `task` (plain words, at most 200 characters, no quotes, backticks or `# The web-terminal MCP server (`wt-mcp`)
 
 A Claude Code session can list, read and wait on the sessions of **every machine in the
 cluster** through five MCP tools (four that read, one that ASKS the owner for a new session), at almost no
@@ -71,7 +71,14 @@ So this process cannot start a session, and its own word that the owner agreed c
 - Only the Mission Control authority takes requests. A server that is not it answers `409 {role:
   'peer', authority:{url}}`; the tool then repeats the call through this server's own
   `/cluster/<authority>/api/...` proxy, and reads the status the same way.
+- The request is filed ONLY with this machine's own `client:wt-mcp` token (the POST sends nothing and
+  the tool says so when none is unexpired): the server refuses the owner's Approve for the credential
+  that asked, so a request filed with another client's token (the newest one) could never be approved.
+- A task is at most 200 characters: the server's limit is 500, but the launch command Start work types
+  is capped at 500 and its fixed part takes about 200; a longer task is refused at filing (400).
 - A refused project (400) lists the project ids (`GET /api/mc/projects`, first 12).
+- `uncertain`: the owner approved, but the machine did not answer in time and the session may exist
+  (the card is closed; a second Approve is refused). The tool says to look with `wt_sessions`.
 - A read-only grant of this server (the #686 gateway's `read`) must not include `wt_start`.
 
 ## Why it is cheap - the token rules, each with its gate
