@@ -309,7 +309,7 @@ Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
       onDone: () => mcRun(context, () => feed.actionDone(card)),
       onLater: (h) => mcRun(context, () => feed.later(card, h)),
       lives: feed.lives,
-      onBringBack: () => feed.bringBack(card),
+      onBringBack: feed.canBringBack ? () => feed.bringBack(card) : null,
       onOpenSession: open,
     );
   }
@@ -323,7 +323,7 @@ Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
     onTodo: () => mcRun(context, () => feed.addTodo(card)),
     onTell: card.answeredIn == null ? null : () => mcRun(context, () => feed.tellAnswered(card)),
     lives: feed.lives,
-    onBringBack: () => feed.bringBack(card),
+    onBringBack: feed.canBringBack ? () => feed.bringBack(card) : null,
     state: state,
     old: old,
     // #649 - a held screen (the home): the Answered row stays, and a card the server dropped says so.
@@ -614,7 +614,7 @@ class _AnswerNowSectionState extends State<_AnswerNowSection> {
             key: ValueKey('mc-card-${c.id}'),
             card: c,
             lives: widget.feed.lives,
-            onBringBack: () => widget.feed.bringBack(c),
+            onBringBack: widget.feed.canBringBack ? () => widget.feed.bringBack(c) : null,
             projectName: c.project == null ? null : widget.projectNames[c.project],
             now: widget.now,
             onAnswer: () => widget.onAnswer(c),
@@ -1765,7 +1765,7 @@ class _McTodoSectionState extends State<McTodoSection> {
             onDone: () => mcRun(context, () => widget.feed.actionDone(c)),
             onLater: (h) => mcRun(context, () => widget.feed.later(c, h)),
             lives: widget.feed.lives,
-            onBringBack: () => widget.feed.bringBack(c),
+            onBringBack: widget.feed.canBringBack ? () => widget.feed.bringBack(c) : null,
             onOpenSession: c.sessionId == null ? null : () => widget.onOpenSession(c.sessionId!),
           ),
           ),
@@ -1817,13 +1817,16 @@ class _McTodoSectionState extends State<McTodoSection> {
                       : theme.textTheme.bodyMedium),
               if (asked != null) Text(asked, key: ValueKey('mc-todo-asked-${t.id}'), maxLines: 3, overflow: TextOverflow.ellipsis, style: muted),
               if (line.isNotEmpty) Text(line, style: muted),
+              // #713 - a to-do the server ended by itself says why.
+              if (t.endedWords != null) Text(t.endedWords!, key: ValueKey('mc-todo-ended-${t.id}'), style: muted),
               if (notTold != null)
                 Text(notTold, key: ValueKey('mc-todo-park-${t.id}'), style: muted?.copyWith(color: AppColors.caution)),
             ]),
           ),
-          if (done)
-            TextButton(key: ValueKey('mc-todo-reopen-${t.id}'), onPressed: () => act('reopen'), child: const Text('Reopen'))
-          else ...[
+          if (done) ...[
+            // A to-do whose session closed has nothing to reopen: its card is gone with the session.
+            if (t.ended == null) TextButton(key: ValueKey('mc-todo-reopen-${t.id}'), onPressed: () => act('reopen'), child: const Text('Reopen')),
+          ] else ...[
             if (park.isRefused)
               IconButton(
                 key: ValueKey('mc-todo-tell-${t.id}'),

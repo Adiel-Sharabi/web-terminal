@@ -304,7 +304,8 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
       case McLife.donePending:
         // The Every Fold Opens Rule here too: a Later row brings the card back, a Done row opens its context.
         final scope = McQuestionScope.maybeOf(context);
-        final back = scope?.answerPort?.bringBack;
+        final port = scope?.answerPort;
+        final back = port?.offersBringBack?.call() ?? true ? port?.bringBack : null;
         final ctx = scope?.contextPort;
         return mcLifeRow(context, c, life,
             onBringBack: back == null ? null : () => back(c),

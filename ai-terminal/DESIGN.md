@@ -529,7 +529,16 @@ is the newest the app has seen for the card, never older than the card the tap h
 cannot be checked, Done tells the session, and the session is the judge.
 
 **The Cards Follow Their Session Rule (#713).** A card whose session closed or moved on is Gone. That is the
-server's report, and the app never keeps a card alive past its session.
+server's report, and the app never keeps a card alive past its session. A to-do follows it too: the server ends
+an open to-do whose session closed (`ended`, only when that server was read) and lists it under Done saying
+"Ended: its session closed", with no Reopen.
+
+**The Laters Are the Server's Rule (#724).** The server reports every Later still running (`laters` on Now), so a
+Later set on another device, or before an app restart, is a Later row here too, with Bring back. Bring back is
+offered only on a server that sends that list (it has the route; an older one would answer 404). A to-do ticked
+Done whose card is listed again says "Still waiting: you ticked the to-do done, but the session still asks"; Back
+from your to-do is only for Send back. Every to-do and Done-pending entry carries a time, so the app lets go of it
+once the server dropped its card.
 
 **The Logged Fold Rule.** Every fold and every return is written to the app's UI event log
 (`ui_events.dart`, the server's `card` UI event) with the card's session id and kind, its from and to states,

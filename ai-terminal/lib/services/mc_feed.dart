@@ -260,6 +260,11 @@ class McFeed extends ChangeNotifier {
     hurry();
   }
 
+  /// #724 - whether the server that answered Now has `POST /api/mc/later/cancel`: it reports the Laters running
+  /// ([McNow.reportsLaters]) in the same release, and an older one (which would answer the route 404) does not.
+  /// So Bring back is offered only where the server said it can; nothing is asked of it for that.
+  bool get canBringBack => _now?.reportsLaters ?? false;
+
   /// #711 - to-do actions taken from this app, by to-do id.
   final Map<String, McTodoActed> _todoActed = {};
 
@@ -470,7 +475,7 @@ class McFeed extends ChangeNotifier {
         } else {
           unknown.addAll(lives.ids.where(isSupervisorCardId));
         }
-        lives.observeRead(seq, listed, unknown: unknown);
+        lives.observeRead(seq, listed, unknown: unknown, laters: now.laters);
         // #715: what is cached is what is on screen: a view whose read merely failed keeps its last good
         // raw answer; only a server that said it has none (404) clears it.
         if (_rawServer != sv.baseUrl) {
@@ -860,6 +865,8 @@ class McFeed extends ChangeNotifier {
     }
     // Judged by the reads that start after the server took it, not by the tap.
     mine?.mark = lives.readsStarted;
+    // #724 - a card that comes back after the tick says the session still asks, not "back from your to-do".
+    if (todo.cardId != null && (action == 'done' || action == 'reopen')) lives.todoTicked(todo.cardId!, action == 'done');
     unawaited(refresh());
     return action == 'park' ? 'Asked again${mcParkWords(r)}' : null;
   }

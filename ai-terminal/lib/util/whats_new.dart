@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.141.0', [
+    'Mission Control: a Later you set on another device, or before restarting the app, now shows as its "Later: hidden for N hours" row here too, with Bring back (on a server that supports it). A to-do whose session closed ends by itself and sits under Done saying "Ended: its session closed". A to-do you ticked Done whose card comes back says the session still asks, instead of "Back from your to-do".',
+  ]),
   WhatsNewEntry('1.140.0', [
     'Mission Control is now the app\'s only home, with three places: Now, Browse and Machines. Browse holds Sessions - the session list you had as the other home, with its split view on a wide window - and the Board. Settings "Open on" can start the app on Sessions instead of Now.',
     'Missions is no longer a tab: on Now, switch In progress between "Work items" and "Missions". Your cards stay first either way, and a mission opens as its own page with its cards, its sessions and a box to write to the main session.',

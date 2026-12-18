@@ -30,6 +30,7 @@ class McAnswerPort {
     required this.openSession,
     this.askAbout,
     this.bringBack,
+    this.offersBringBack,
   });
 
   /// The AskUserQuestion on the card's session's screen; null when none is pending. Throws
@@ -51,6 +52,9 @@ class McAnswerPort {
 
   /// #712/#718 - ends the Later of a card put off from this app ([McFeed.bringBack]); null: not offered.
   final Future<String> Function(McCard card)? bringBack;
+
+  /// #724 - whether the server has the route [bringBack] needs (an older one answers 404); null: offered.
+  final bool Function()? offersBringBack;
 }
 
 class McAnswerSheet extends StatefulWidget {

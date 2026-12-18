@@ -65,6 +65,8 @@ class McCardLife {
     this.at,
     this.pick = 0,
     this.checking = false,
+    this.ticked = false,
+    this.reported = false,
   });
 
   final McLife state;
@@ -97,12 +99,19 @@ class McCardLife {
   /// Done-pending: the server checks the outcome (the card names PRs) before it tells the session.
   final bool checking;
 
+  /// To-do: the person ticked it Done on the list. A card that comes back after that does not come "back from
+  /// the to-do": the session still asks (#724).
+  final bool ticked;
+
+  /// Later: the server reported it (another device, or before an app restart), not this app's own tap (#724).
+  final bool reported;
+
   bool get returned => state == McLife.open && reason != null;
 
   /// The Later is on its way: no Bring back yet (the server has not taken it).
   bool get pending => mark == null;
 
-  McCardLife _with({bool? dropped, int? mark, DateTime? at}) => McCardLife(state,
+  McCardLife _with({bool? dropped, int? mark, DateTime? at, bool? ticked}) => McCardLife(state,
       shown: shown,
       reason: reason,
       saidAt: saidAt,
@@ -111,7 +120,9 @@ class McCardLife {
       hours: hours,
       at: at ?? this.at,
       pick: pick,
-      checking: checking);
+      checking: checking,
+      ticked: ticked ?? this.ticked,
+      reported: reported);
 
   @override
   String toString() => 'McCardLife(${state.slug}${reason == null ? '' : ', $reason'})';
@@ -185,7 +196,23 @@ class McBroughtBack extends McCardEvent {
 }
 
 class McTodoAsked extends McCardEvent {
-  const McTodoAsked();
+  const McTodoAsked(this.at);
+  final DateTime at;
+}
+
+/// #724 - the person ticked the to-do of this card Done ([ticked]) or opened it again, on the to-do list.
+class McTodoTicked extends McCardEvent {
+  const McTodoTicked(this.ticked);
+  final bool ticked;
+}
+
+/// #724 - the server reports a Later running on this card ([McNow.laters]) that this app has no row for (set on
+/// another device, or before an app restart): the row is drawn, so Bring back can be reached.
+class McLaterReported extends McCardEvent {
+  const McLaterReported({required this.hours, required this.at, required this.mark});
+  final int hours;
+  final DateTime at;
+  final int mark;
 }
 
 class McTodoTaken extends McCardEvent {
@@ -199,8 +226,11 @@ class McTodoFailed extends McCardEvent {
 
 /// Done on an action card; [checking]: the server checks the card's PRs first.
 class McDoneAsked extends McCardEvent {
-  const McDoneAsked({this.checking = false, this.saidAt});
+  const McDoneAsked({this.checking = false, this.saidAt, required this.at});
   final bool checking;
+
+  /// When Done was pressed: an entry the server dropped is let go of after [kMcLifeKeep] (#724).
+  final DateTime at;
 
   /// When the session last said it waits on the card, as the app saw it: a NEWER one listed after a drop
   /// says the session asks again.
@@ -272,14 +302,20 @@ McCardStep? mcCardStep(McCardLife? e, McCardEvent ev) {
       return state == McLife.later ? _to(null, 'later-failed') : null;
     case McBroughtBack():
       return state == McLife.later ? _to(null, 'brought-back') : null;
-    case McTodoAsked():
-      return open ? _to(const McCardLife(McLife.todo), 'todo') : null;
+    case McTodoAsked(:final at):
+      return open ? _to(McCardLife(McLife.todo, at: at), 'todo') : null;
+    case McTodoTicked(:final ticked):
+      return state == McLife.todo && e!.ticked != ticked ? _to(e._with(ticked: ticked), ticked ? 'todo-ticked' : 'todo-reopened') : null;
+    case McLaterReported(:final hours, :final at, :final mark):
+      return open
+          ? _to(McCardLife(McLife.later, hours: hours, at: at, mark: mark, reported: true), 'later-reported')
+          : null;
     case McTodoTaken(:final mark):
       return state == McLife.todo && e!.pending ? _to(e._with(mark: mark), 'todo-taken') : null;
     case McTodoFailed():
       return state == McLife.todo ? _to(null, 'todo-failed') : null;
-    case McDoneAsked(:final checking, :final saidAt):
-      return open ? _to(McCardLife(McLife.donePending, checking: checking, saidAt: saidAt), 'done') : null;
+    case McDoneAsked(:final checking, :final saidAt, :final at):
+      return open ? _to(McCardLife(McLife.donePending, checking: checking, saidAt: saidAt, at: at), 'done') : null;
     case McDoneTaken(:final mark):
       return state == McLife.donePending && e!.pending ? _to(e._with(mark: mark), 'done-taken') : null;
     case McDoneRefused(:final reason):
@@ -308,11 +344,14 @@ McCardStep? _judge(McCardLife? e, {required int seq, required bool listed, DateT
       // Listed again with nothing newer: the drop was a read that missed it, not the session taking it.
       return e.dropped ? _to(e._with(dropped: false), 'relisted') : null;
     case McLife.later:
-      return e.dropped
+      // A Later the server reported was ended elsewhere (or ran out) when its card is listed: not "did not hold".
+      return e.dropped || e.reported
           ? _to(_back('Later ended: it still waits on you.'), 'later-ended')
           : _to(_back('Still listed: the Later did not hold.'), 'later-not-held');
     case McLife.todo:
-      return _to(_back('Back from your to-do.'), 'todo-back');
+      return e.ticked
+          ? _to(_back('Still waiting: you ticked the to-do done, but the session still asks.'), 'todo-ticked-still-asks')
+          : _to(_back('Back from your to-do.'), 'todo-back');
     case McLife.donePending:
       return e.dropped && _newer(saidAt, e.saidAt)
           ? _to(_back('Asked again: the session asks this again.'), 'asked-again')
@@ -487,9 +526,16 @@ class McCardLives extends ChangeNotifier {
     return r;
   }
 
+  /// #724 - the person ticked the to-do of card [cardId] Done (or opened it again) on the list: a card that comes
+  /// back after a tick says the session still asks. Nothing when the app holds no to-do life for it.
+  void todoTicked(String cardId, bool ticked) {
+    final c = _cards[cardId];
+    if (c != null) apply(c, McTodoTicked(ticked));
+  }
+
   /// To my to-do on [card]: it leaves Needs you at once.
   Future<T> todo<T>(McCard card, Future<T> Function() ask) async {
-    apply(card, const McTodoAsked());
+    apply(card, McTodoAsked(_clock()));
     try {
       final r = await ask();
       apply(card, McTodoTaken(_reads));
@@ -502,7 +548,7 @@ class McCardLives extends ChangeNotifier {
 
   /// Done on action [card]: Done-pending at once ("Done - checking" when the server checks its PRs).
   Future<McTodoResult> done(McCard card, Future<McTodoResult> Function() ask) async {
-    apply(card, McDoneAsked(checking: card.checks.isNotEmpty, saidAt: _saidAt(card)));
+    apply(card, McDoneAsked(checking: card.checks.isNotEmpty, saidAt: _saidAt(card), at: _clock()));
     final McTodoResult r;
     try {
       r = await ask();
@@ -524,9 +570,14 @@ class McCardLives extends ChangeNotifier {
 
   /// What Now read [seq] (from [readStarted]) says: [listed] is every card id it lists, with its saidAt.
   /// [unknown]: ids this read cannot speak of (a home that could not be read): left as they are.
-  void observeRead(int seq, Map<String, DateTime?> listed, {Set<String> unknown = const {}}) {
+  void observeRead(int seq, Map<String, DateTime?> listed, {Set<String> unknown = const {}, List<McLater> laters = const []}) {
     if (_disposed) return;
     final now = _clock();
+    // #724 - a Later the server reports that this app holds no row for is drawn (it is not in [listed]: hidden).
+    for (final l in laters) {
+      if (unknown.contains(l.card.id)) continue;
+      apply(l.card, McLaterReported(hours: l.hours, at: l.at ?? now, mark: seq));
+    }
     for (final id in _lives.keys.toList()) {
       final c = _cards[id];
       final l = _lives[id];

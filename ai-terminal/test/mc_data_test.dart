@@ -115,6 +115,31 @@ void main() {
       }
     });
 
+    test('#724 / #713 - the Laters running and a to-do the server ended read as the server sent them', () {
+      final now = McNow.fromJson({
+        'laters': [
+          {'cardId': 'a|s|wait:1', 'until': 1797500000000 + 3 * 3600000, 'at': 1797500000000, 'card': {'id': 'a|s|wait:1', 'kind': 'wait'}},
+          {'cardId': 'b', 'until': 5},
+          'junk',
+        ],
+        'todo': [
+          {'id': 't-1', 'ended': 'session-closed'},
+          {'id': 't-2'},
+        ],
+      });
+      expect(now.laters, hasLength(1), reason: 'one with no card is no Later');
+      expect(now.laters.single.card.id, 'a|s|wait:1');
+      expect(now.laters.single.hours, 3);
+      expect(now.todo[0].done, isTrue, reason: 'ended by the server: listed under Done');
+      expect(now.todo[0].endedWords, 'Ended: its session closed');
+      expect(now.todo[1].done, isFalse);
+      expect(now.todo[1].endedWords, isNull);
+      expect(now.reportsLaters, isTrue);
+      expect(McNow.fromJson({'answerNow': []}).laters, isEmpty, reason: 'an older server sends none');
+      expect(McNow.fromJson({'answerNow': []}).reportsLaters, isFalse, reason: 'and has no Bring back route either');
+      expect(McNow.fromJson({'laters': []}).reportsLaters, isTrue);
+    });
+
     test('a timestamp beyond what a date can hold reads as unknown, never throws', () {
       final now = McNow.fromJson({
         'generatedAt': 1e18,
