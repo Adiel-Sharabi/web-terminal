@@ -8603,7 +8603,7 @@ async function mcStartRun(reqBody, user, { check = false } = {}) {
         });
       } catch (e) {
         console.error(`[mc] start on ${peer.name}: ${e.message}`);
-        return answer(502, { error: `${peer.name} did not answer (see this server's log)` }, true);
+        return answer(502, { error: `${peer.name} did not answer (see this server's log)` }, mcStartReq.peerMayHaveCreated({ err: e }));
       }
       let j = null;
       try { j = JSON.parse(r.body); } catch { /* not JSON: said below */ }
@@ -8611,7 +8611,8 @@ async function mcStartRun(reqBody, user, { check = false } = {}) {
         const why = (j && typeof j.error === 'string' && j.error.slice(0, 300)) || `HTTP ${r.status}`;
         // A peer's refusal of the request keeps its code (503: its restart hold); its 401 (our
         // token) must not read as the CALLER's sign-in failing, so that and the rest are a 502.
-        return answer([400, 404, 409, 503].includes(r.status) ? r.status : 502, { error: `${peer.name}: ${why}` });
+        // A server error, or a success that names no session, may still have created one: the same "uncertain" as a silent peer.
+        return answer([400, 404, 409, 503].includes(r.status) ? r.status : 502, { error: `${peer.name}: ${why}` }, mcStartReq.peerMayHaveCreated({ status: r.status }));
       }
       created = j;
     }
@@ -8696,7 +8697,7 @@ async function mcStartApprove(k, req, res) {
   }
   // The credential that asked never approves its own request: the asking side may read untrusted text.
   const me = mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity);
-  if (!k.askedBy || !me || k.askedBy === me) { // unknown on either side is no proof it is the owner
+  if (!mcStartReq.canApprove(k.askedBy, me)) { // unknown on either side is no proof it is the owner
     return res.status(403).json({ started: false, refused: 'asker', reason: 'The caller that asked for this start cannot approve it. Approve it in the app.' });
   }
   if (_startApproving.has(k.id)) return res.status(409).json({ started: false, refused: 'busy', reason: 'This start is already being approved.' });

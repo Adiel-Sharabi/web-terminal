@@ -633,7 +633,7 @@ and only while the supervisor is enabled there (the request is one of its cards)
   tracker title would ride into the new session's prompt and the card could not show it). `task`
   becomes the start's `brief` without paste (no one is there to paste it), so Start work's own limits
   hold: nothing a shell would act on, and the task shares one 500-character launch command with the
-  command itself, so a task that cannot fit is a 400 when it is FILED (never after the owner's
+  command itself (beside the default command about 200 characters of task fit), so a task that cannot fit is a 400 when it is FILED (never after the owner's
   Approve). `from` is the asking session; it must be in the supervisor's last scan (else 409), and
   the card hangs on it (it retires when that session is gone). `from` is the caller's own word, so
   the card also names the credential that filed it. The body is checked as `POST /api/mc/start`
@@ -649,8 +649,8 @@ and only while the supervisor is enabled there (the request is one of its cards)
 - **Approve** (`POST /api/supervisor/cards/:id {decision: 'approve'}`) runs Start work once, as
   `POST /api/mc/start` would, with the project folder and command in force at that moment. A restart
   hold or a usage freeze refuses it the same way (the card stays pending, to approve again). A
-  machine that does not answer inside its timeout may have created the session: the card is
-  decided `uncertain` (409, `refused: 'uncertain'`), never left pending for a second Approve. The
+  machine that does not answer inside its timeout, or answers with a server error or a success that names no session, may have created the session: the card is
+  decided `uncertain` (409, `refused: 'uncertain'`), never left pending for a second Approve. A refused connection or a plain refusal (a 4xx, its restart hold) made nothing: the card stays pending. The
   credential that asked is refused (403, `refused: 'asker'`; also when either identity is unknown):
   the card stores a one-way key of the asking identity, never the token. A request that no longer
   checks out (400) retires. `send` and `tell` are refused (400); `later` and `dismiss` work as

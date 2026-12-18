@@ -65,6 +65,28 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
     expect(R.statusOf({ ...k, decision: 'retire', outcome: 'session gone' }, NOW)).toMatchObject({ status: 'withdrawn', reason: 'session gone' });
   });
 
+  test('a peer that returned no session: only a connection that never reached it, or a plain refusal, made nothing', () => {
+    const e = (code, message) => Object.assign(new Error(message || code), code ? { code } : {});
+    // Thrown: a timeout (no code), a cut connection and a reset may have been mid-create; a refused or unresolvable one never was.
+    for (const err of [e(null, 'Timeout'), e('ECONNRESET'), e('EPIPE'), e(null, 'socket hang up')]) expect(R.peerMayHaveCreated({ err })).toBe(true);
+    for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']) expect(R.peerMayHaveCreated({ err: e(code) })).toBe(false);
+    // Answered: a server error or a success naming no session may have created one; a refusal, and the restart hold (503), did not.
+    for (const status of [200, 201, 204, 500, 502, 504]) expect(R.peerMayHaveCreated({ status })).toBe(true);
+    for (const status of [400, 401, 403, 404, 409, 429, 503]) expect(R.peerMayHaveCreated({ status })).toBe(false);
+    // Nothing readable: fail closed.
+    expect(R.peerMayHaveCreated({})).toBe(true);
+    expect(R.peerMayHaveCreated({ status: 'x' })).toBe(true);
+  });
+
+  test('who may approve: both identities known and different; an unknown one on either side never', () => {
+    const a = R.askerKey('client:wt-mcp-identity'); const b = R.askerKey('owner-identity');
+    expect(R.canApprove(a, b)).toBe(true);
+    expect(R.canApprove(a, a)).toBe(false);
+    expect(R.canApprove(null, b)).toBe(false);
+    expect(R.canApprove(a, null)).toBe(false);
+    expect(R.canApprove(null, null)).toBe(false);
+  });
+
   test('the card: what Approve starts, where, running what, for whom; the fold keeps the started session; never an autonomy class', () => {
     const checked = { project: 'p', projectName: 'Widgets', server: 'Home', command: 'claude --dangerously-skip-permissions' };
     const c = R.cardOf({ brief: 'fix the build', project: 'p', server: 'Home', paste: false }, checked, { id: FROM, name: 'Duet bridge' });
@@ -144,6 +166,21 @@ async function deadPeer() {
   const srv = http.createServer((req, res) => { if (req.method === 'POST' && req.url.split('?')[0] === '/api/sessions') creates++; req.socket.destroy(); });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   return { url: `http://127.0.0.1:${srv.address().port}`, creates: () => creates, close: () => new Promise((r) => { srv.closeAllConnections?.(); srv.close(r); }) };
+}
+/** A machine whose session creation answers as [mode] says (switchable), counting what was asked of it:
+ *  'error500' a server error, 'garbage' a 200 that names no session, 'hold' its restart hold (503). */
+async function fakePeer() {
+  let creates = 0;
+  const peer = { mode: 'error500' };
+  const srv = http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url.split('?')[0] === '/api/sessions') creates++;
+    if (peer.mode === 'garbage') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('not json'); }
+    const hold = peer.mode === 'hold';
+    res.writeHead(hold ? 503 : 500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: hold ? 'restarting' : 'boom' }));
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return Object.assign(peer, { url: `http://127.0.0.1:${srv.address().port}`, creates: () => creates, close: () => new Promise((r) => { srv.closeAllConnections?.(); srv.close(() => r()); }) });
 }
 const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
 
@@ -358,6 +395,73 @@ test.describe.serial('#739 a start request end to end: nothing starts until the 
 });
 
 // A request the owner never answers cannot be approved later: the supervisor's scan retires it (own server, own short TTL).
+test.describe.serial('#739 a machine that answered without a session: uncertain only when one may exist', () => {
+  test.setTimeout(120000);
+  let X; let peer;
+  const started = [];
+  const ask = (task) => X.asker.post('/api/mc/start-request', { data: { project: 'widgets', server: 'beta', task, from: X.from } });
+  const approve = (id) => X.owner.post(`/api/supervisor/cards/${id}`, { data: { decision: 'approve' } });
+  const status = async (id) => (await (await X.asker.get(`/api/mc/start-request/${id}`)).json()).status;
+  const filed = async (task) => { const r = await ask(task); expect(r.status(), await r.text()).toBe(202); return (await r.json()).id; };
+  test.beforeAll(async () => { peer = await fakePeer(); X = await boot739('c739u', 18360, { peerUrl: peer.url }); });
+  test.afterAll(async () => { await stop739(X, started); try { await peer.close(); } catch { /* gone */ } });
+
+  test('a server error after the create was asked: uncertain, and a second Approve never asks the machine again', async () => {
+    const id = await filed('the machine errors');
+    // The filing credential is named on the card the owner reads.
+    const k = ((await (await X.owner.get('/api/supervisor/state')).json()).cards || []).find((c) => c.id === id);
+    expect(k.why).toContain('filed with credential "client:wt-mcp"');
+    const c0 = peer.creates();
+    peer.mode = 'error500';
+    const first = await approve(id);
+    expect(first.status()).toBe(409);
+    expect(await first.json()).toMatchObject({ started: false, uncertain: true, refused: 'uncertain' });
+    expect(peer.creates()).toBe(c0 + 1);
+    expect(await status(id)).toBe('uncertain');
+    expect((await approve(id)).status()).toBe(409);
+    expect(peer.creates()).toBe(c0 + 1);
+  });
+
+  test('a success that names no session: uncertain as well', async () => {
+    const id = await filed('the machine says ok and nothing else');
+    const c0 = peer.creates();
+    peer.mode = 'garbage';
+    const r = await approve(id);
+    expect(r.status()).toBe(409);
+    expect(await r.json()).toMatchObject({ uncertain: true, refused: 'uncertain' });
+    expect(await status(id)).toBe('uncertain');
+    expect((await approve(id)).status()).toBe(409);
+    expect(peer.creates()).toBe(c0 + 1);
+  });
+
+  test('its restart hold (503) made nothing: the request stays pending, to approve again', async () => {
+    const id = await filed('the machine is restarting');
+    peer.mode = 'hold';
+    const r = await approve(id);
+    expect(r.status()).toBe(409);
+    const j = await r.json();
+    expect(j).toMatchObject({ started: false, refused: 'start' });
+    expect(j.uncertain).toBeUndefined();
+    expect(j.retired).toBeUndefined();
+    expect(await status(id)).toBe('pending');
+    const c0 = peer.creates();
+    expect((await approve(id)).status()).toBe(409); // asked again: it was never decided
+    expect(peer.creates()).toBe(c0 + 1);
+    await X.owner.post(`/api/supervisor/cards/${id}`, { data: { decision: 'dismiss' } });
+  });
+
+  test('a machine that is down (connection refused) made nothing: the request stays pending, not uncertain', async () => {
+    const id = await filed('the machine is down');
+    await peer.close();
+    const r = await approve(id);
+    expect(r.status()).toBe(409);
+    const j = await r.json();
+    expect(j).toMatchObject({ started: false, refused: 'start' });
+    expect(j.uncertain).toBeUndefined();
+    expect(await status(id)).toBe('pending');
+  });
+});
+
 test.describe.serial('#739 a start request nobody answers expires', () => {
   test.setTimeout(120000);
   let X;
