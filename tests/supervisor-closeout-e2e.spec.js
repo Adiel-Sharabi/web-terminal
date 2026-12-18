@@ -150,7 +150,7 @@ test.describe.serial('#469 close-out, then close or mark ready', () => {
     await until(async () => (await asks(B)) === 1, 'asked');
     expect(closeout(B, 'blocked', 'a branch to push').status).toBe(0);
     await until(async () => (await state()).needsYou.includes(B), 'Needs you');
-    expect((await node(B)).closeoutState).toEqual({ needs: 'blocked', left: 'a branch to push' });
+    expect((await node(B)).closeoutState).toEqual({ needs: 'blocked', left: 'a branch to push', at: expect.any(Number) });
     // FCM is data-only (the text is never in the payload): the push names the session, and the
     // supervisor log names the close-out it was for.
     await until(async () => (await drain()).some((p) => p.data && p.data.kind === 'owner-wait' && p.data.sessionId === B), 'the owner pushed');
