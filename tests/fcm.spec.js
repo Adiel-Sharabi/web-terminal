@@ -47,7 +47,7 @@ test.describe('fcm.buildFcmMessage', () => {
     expect(fcm.buildFcmMessage('apierror', { sessionId: 's' }).message.android.priority).toBe('high');
     expect(fcm.buildFcmMessage('apierror', { sessionId: 's' }).message.android.ttl).toBe('600s');
     expect(fcm.buildFcmMessage('clear', { sessionId: 's' }).message.android.priority).toBe('high');
-    expect(fcm.buildFcmMessage('clear', { sessionId: 's' }).message.android.ttl).toBe('60s');
+    expect(fcm.buildFcmMessage('clear', { sessionId: 's' }).message.android.ttl).toBe(`${fcm.FCM_TTL_SECONDS['owner-wait']}s`); // #748: as long as the longest alert
     // #25: idle is now high-priority too, so an 'all'-level "finished" push
     // wakes the phone through Android Doze instead of being deferred/dropped.
     // Delivery priority is independent of display — idle still renders on the
