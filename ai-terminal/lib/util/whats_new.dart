@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.139.0', [
+    'Mission Control: when you open the app after a while (30 minutes or more), one strip at the top of Now says what changed since you last looked: new questions, newly stuck work, questions cleared, items finished, merges. Dismiss it with the X; it does not come back. It is worked out on this device from what Now already shows, so nothing new is asked of the server. If you close the app without reading it, it is there the next time.',
+  ]),
   WhatsNewEntry('1.138.0', [
     'Mission Control: Now says which machine is old or unreachable. A small chip names it ("XPS 3 min old", "Home unreachable - last heard 3 min ago"); with every machine read fresh there is none. It replaces the line that only said a machine did not answer.',
   ]),
