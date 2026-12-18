@@ -64,10 +64,10 @@ class NotifLedger {
   /// shown (posted before this ledger existed), only a clear naming no kind cancels, as
   /// every clear did before #748.
   bool clear(String sessionId, String clears, int? ts) {
+    if (ts != null) _pruneAll(ts); // before the lookup: it drops empty sessions
     final s = _sessions.putIfAbsent(sessionId, _Session.new);
     final key = clears.isEmpty ? anyKind : clears;
     if (ts != null) {
-      _pruneAll(ts);
       final prev = s.cleared[key];
       if (prev == null || ts > prev) s.cleared[key] = ts;
     }
