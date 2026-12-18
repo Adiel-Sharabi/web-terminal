@@ -324,9 +324,9 @@ given (its `LayoutBuilder`), not to the device. A device's
 class (phone or tablet at a shortest side of 600) is recorded for usage only and never changes layout.
 
 **Desktop and wide (900 and up):**
-- **Navigation.** A navigation rail on the left with labels: Now, Missions (only when the authority offers
-  it), Board, Sessions, Machines. At its top is **Start work** (#707), one persistent button, the same on
-  every tab; its trailing button is the switch back to the sessions home.
+- **Navigation.** A navigation rail on the left with labels: **Now, Browse, Machines** (#513: Mission
+  Control is the app's one home; nothing swaps to another). At its top is **Start work** (#707), one
+  persistent button, the same on every tab.
 - **Now column.** Now is one centred column, **at most 900 wide**, with list padding 12 / 8 / 12 / 24
   (left / top / right / bottom).
 - **Cards.** Cards are **roomy**: open on their first build, showing the full question, the context, every
@@ -336,7 +336,7 @@ class (phone or tablet at a shortest side of 600) is recorded for usage only and
 - **Density.** Pointer density: compact chips and buttons are allowed.
 
 **Phone (below 900):**
-- **Navigation.** A bottom navigation bar: Now, Missions (only when offered), Board, Machines. **Start work** (#707) is a floating button on every tab; it steps aside while a list scrolls down and returns on a scroll up.
+- **Navigation.** A bottom navigation bar: **Now, Browse, Machines** (#513). **Start work** (#707) is a floating button on every tab; it steps aside while a list scrolls down and returns on a scroll up. On Browse's Sessions the list's own New session button sits one button-height above it, never under it.
 - **Content.** A single column with the same list padding. Both sheets open full screen.
 - **Card face (#662).** A Now card's face shows **the question, the reason line, the recommended option as
   one tap (a tonal button with the gold star, its consequence under it), and Later**. **Show all** opens the
@@ -373,7 +373,12 @@ supplies the rest.
 2. **Banners.** Stale data and a server that did not answer.
 3. **Needs you.** Every card, owed ones first, in the server's order, then My to-do.
 4. **In progress.** One row per live work item: dot, title, doing line, session · machine, status tag, and
-   a ⋮ menu.
+   a ⋮ menu. **Grouped by Missions** (#513; a two-segment switch "Work items | Missions" beside the section
+   title on the desktop, under it on the phone; offered only when the authority sends missions; the choice
+   is kept on the device): one row per session the person started, with its live children behind an
+   arrow, what it does, who in it asks, its open work by stage and its finished work as one muted line,
+   then New session. A mission row opens the mission's page over Now. Needs you stays flat and first
+   either way: the grouping never moves a card below what runs on its own.
 5. **Everything else.** Folded into one line (finished · wait for test · not started · stranded · closed
    sessions) with Show / Hide.
 
@@ -564,6 +569,11 @@ mission when the row has no work item.
 ### Navigation
 - **Wide:** a navigation rail with labels.
 - **Phone:** an M3 navigation bar.
+- **Browse (#513):** two places under one destination, switched by one segmented control at the top of
+  Browse (the title of Board's bar; a strip above the session list's own bar): **Sessions** (the session list, with its split pane on a wide window: the sessions home
+  that used to be a second home) and **Board** (the work items' board). Sessions is built the first time it
+  is shown and then kept, hidden, with its pane emptied, so its filters, folds and scroll survive a switch.
+  Settings "Open on" may start the app there instead of Now.
 - **Both:**
   - The selected destination is the only teal in the bar.
   - System Back always works.

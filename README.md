@@ -1008,13 +1008,20 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   is the question, its reason line, the recommended option as ONE tap (Undo still applies) and Later;
   Show all opens the full context, every option and the reply box, and every target is at least 48 dp.
   An AskUserQuestion option whose label says "(Recommended)" arrives marked `recommended: true`.
-- **The homes hold still while you answer (#649, companion):** the Mission Control home and the Missions
-  tab keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
+- **One Now, one home (#513, companion):** Mission Control is the app's only home: Now, Browse and
+  Machines, the same on the desktop rail and the phone's bottom bar. Now's In progress lists one row per
+  work item, or, switched to **Missions** (kept on the device; offered when the server advertises
+  `mc-sessions`), one row per session you started - the cards stay first and flat either way, and a
+  mission opens as its own page. **Browse** holds **Sessions** (the session list, with its split pane on a
+  wide window: what used to be the separate sessions home, built once and kept) and **Board** (the work
+  items' board). Settings "Open on" picks Now or Sessions at launch. Server routes are unchanged.
+- **The homes hold still while you answer (#649, companion):** Now and a mission's page
+  keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
   its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a
   "N new · M done - show the latest" pill floating over the list (only for cards: the counts, the
   In progress rows and the rest are drawn live); the latest shows on the pill, Refresh, a pull, or
-  switching back to Mission Control (at once when no card is on screen). The Missions tab's session
-  rows stay live under held cards too.
+  switching back to Mission Control (at once when no card is on screen). A mission's page keeps its
+  facts live under held cards too.
   A held card does not go stale under you (#661): the server keeps a re-reported wait's card id, so
   an answer is still taken, and on screen a card follows the same question's newer words (the old
   ones struck out), is dimmed and tagged "no longer asked" once nothing asks it, or says which
@@ -1110,10 +1117,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   Above the rows, everything that waits for you, each with the chain it came down (`mission > child > grandchild`) and
   the work item it is about (and the parent it sits under). `POST /api/mc/sessions/:id/attach {ref}` attaches a tracker
   item to a mission (`{ref: null}` detaches); without one, the item the lead reported is offered.
-  **Companion (Missions tab, shown when the server advertises `mc-sessions`):** the header says how many things wait for you; each
-  waiting card shows its chain, the item and "1 of N items under ...", the question and its options (answered through the same
-  Undo path as Now); cards that may already be answered come last and muted. Below, one row per mission with its counts. A row opens
-  its page (sessions by generation, a box to write to the main session); its menu moves a session into a mission or back to "Its own"
+  **Companion (Now's In progress grouped by Missions, offered when the server advertises `mc-sessions`, #513):** one row per mission
+  with its counts (the cards are Now's own, above). A row opens its page: that mission's waiting cards with their chain, the item and
+  "1 of N items under ...", the question and its options (answered through the same Undo path as Now; cards that may already be
+  answered come last and muted), sessions by generation, a box to write to the main session. A row's menu moves a session into a mission or back to "Its own"
   (`PATCH /api/sessions/:id/parent`) and attaches a tracker item. New session takes a description ("What should it do?"), starts
   `claude --dangerously-skip-permissions` with it as ONE bash-quoted argument, and "Part of <mission>" sends `parentId`. A description that does not fit the
   server's 500-character `autoCommand` whole (never cut) starts Claude alone and goes as `firstPrompt` (#659): the server holds it

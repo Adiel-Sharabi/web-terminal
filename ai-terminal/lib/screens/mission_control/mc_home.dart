@@ -1,20 +1,25 @@
-// #507 - Mission Control, the second home one build runs beside the current one.
+// #507 / #513 - Mission Control, the app's one home.
 //
-// Desktop (at or above [AdaptiveHome.splitBreakpoint]): a side nav - Now, Missions, Board,
-// Sessions, Machines. Phone: a bottom bar - Now, Missions, Board, Machines. Lines (#523) is the
-// lines of work, each line's page and each subject's (#508, #509; the projects, on a server with
-// no lines), in its own navigator; Sessions is the current sessions board; Machines is the board's
-// machines and leases view.
+// Three places, the same on a desktop (a side nav, at or above [AdaptiveHome.splitBreakpoint]) and on a
+// phone (a bottom bar): Now, Browse, Machines.
+//  - Now: every card that waits on the person, then the work in progress, by work item or by mission
+//    (#513: Missions is a grouping inside Now, no tab).
+//  - Browse: Sessions - the session list with its split pane on a wide window (the sessions home that used
+//    to be a second home, [AdaptiveHome]) - and Board, the work items' board. Sessions is built the first
+//    time it is shown and then kept, so its list, filters and pane survive a switch.
+//  - Machines: the machines and leases view.
+// Lines (#523) is the lines of work, each line's page and each subject's (#508, #509; the projects, on a
+// server with no lines), in its own navigator, over Now.
 //
-// Nothing here touches the current home's split pane: a session opens on the app's one
-// session stack over Mission Control, so Back returns here. A card is answered in place
-// (#531): "Answer" opens the answer sheet, a route over Mission Control.
+// A session opens on the app's one session stack over Mission Control (or in the Sessions split's pane),
+// so Back returns here. A card is answered in place (#531): "Answer" opens the answer sheet, a route over
+// Mission Control.
 
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../api/api_client.dart';
 import '../../api/mc_ask_models.dart';
@@ -33,13 +38,13 @@ import '../../services/mc_sessions_feed.dart';
 import '../../services/needs_you_actions.dart';
 import '../../services/session_input.dart';
 import '../../services/session_repository.dart';
+import '../../services/session_selection.dart';
 import '../../widgets/new_session_sheet.dart' show NewSessionMission, showNewSessionSheet;
 import '../../widgets/session_action_sheet.dart' show promptAndMoveSession;
 import '../../widgets/timed_snack_bar.dart';
 import '../adaptive_home.dart';
 import '../session_screen.dart' show openSessionOnStack;
 import '../settings_screen.dart';
-import '../work_board_screen.dart';
 import 'answer_sheet.dart';
 import 'ask_reply_dialog.dart';
 import 'board_view.dart';
@@ -51,9 +56,9 @@ import 'now_view.dart';
 import 'project_view.dart';
 import 'question_panel.dart';
 import 'running_view.dart';
-import 'sessions_home_view.dart';
 import 'start_work_sheet.dart';
 import '../../services/ui_events.dart';
+import '../../theme/app_theme.dart';
 
 /// #702 - how long a notification tap waits for a fresh Now before it opens the session instead.
 const Duration kMcFocusReadWait = Duration(seconds: 8);
@@ -61,14 +66,12 @@ const Duration kMcFocusReadWait = Duration(seconds: 8);
 /// #702 - how long the card a tap asked for stays outlined.
 const Duration kMcFocusOutline = Duration(seconds: 4);
 
-/// Every place Mission Control can show. Desktop shows [desktopTabs], a phone [phoneTabs].
+/// Every place Mission Control can show; [tabs] are the ones in the nav, on a desktop and a phone alike.
 enum McTab {
   now('Now', Icons.bolt_outlined, Icons.bolt),
-  // #603 - the session list as the home, grouped by mission; offered only when the authority advertises `mc-sessions`.
-  missions('Missions', Icons.flag_outlined, Icons.flag),
-  board('Board', Icons.view_kanban_outlined, Icons.view_kanban),
+  // #513 - Sessions and Board, one place ([McBrowse]).
+  browse('Browse', Icons.view_list_outlined, Icons.view_list),
   projects('Lines', Icons.account_tree_outlined, Icons.account_tree),
-  sessions('Sessions', Icons.view_list_outlined, Icons.view_list),
   machines('Machines', Icons.dns_outlined, Icons.dns);
 
   const McTab(this.label, this.icon, this.selectedIcon);
@@ -78,24 +81,38 @@ enum McTab {
 
   // No Lines tab (owner, 2026-11-26): the home is what runs. [projects] is still a place - a
   // line or project tapped on Now opens there, over Now, and Back returns to Now.
-  static const List<McTab> desktopTabs = [now, missions, board, sessions, machines];
-  static const List<McTab> phoneTabs = [now, missions, board, machines];
+  static const List<McTab> tabs = [now, browse, machines];
 }
+
+/// #513 - what Browse shows: the sessions (the session list, with its split pane on a wide window) or the
+/// work items' board.
+enum McBrowse {
+  sessions('Sessions'),
+  board('Board');
+
+  const McBrowse(this.label);
+  final String label;
+}
+
+/// #513 - how Now's In progress is grouped, kept on the device: by mission when this holds `missions`.
+const String kMcNowGroupPrefsKey = 'mc.now.group';
 
 class MissionControlHome extends StatefulWidget {
   const MissionControlHome({
     super.key,
-    required this.onShowSessionsHome,
-    this.active,
+    this.startOnSessions = false,
     this.feed,
     this.servers,
     this.clientFactory,
     this.repository,
-    this.sessionsBoardBuilder,
+    this.sessionsHomeBuilder,
     this.analyst,
     this.picks,
     this.focus,
   });
+
+  /// #513 - open on Browse, Sessions (the person chose it, [LaunchSettings]); else on Now.
+  final bool startOnSessions;
 
   /// Where a notification tap asks for a session's card (#702); defaults to [McFocus.instance].
   final McFocus? focus;
@@ -103,12 +120,6 @@ class MissionControlHome extends StatefulWidget {
   /// Test seam: what sends an answer to a card's session.
   @visibleForTesting
   final McPickSender? picks;
-
-  /// Switches the app to the current sessions home.
-  final VoidCallback onShowSessionsHome;
-
-  /// Whether Mission Control is the home on screen: it polls only then. Null: always.
-  final ValueListenable<bool>? active;
 
   /// Injectable for tests; defaults to a feed over [AppConfig.servers].
   final McFeed? feed;
@@ -122,9 +133,9 @@ class MissionControlHome extends StatefulWidget {
   /// Injectable for tests; defaults to [SessionRepository.instance].
   final SessionRepository? repository;
 
-  /// Test seam: the Sessions tab's board.
+  /// Test seam: Browse's Sessions, given whether it is on screen. Defaults to [AdaptiveHome].
   @visibleForTesting
-  final Widget Function(void Function(Session) onOpenSession)? sessionsBoardBuilder;
+  final Widget Function({required bool visible, required bool phone})? sessionsHomeBuilder;
 
   /// Injectable for tests; defaults to an [McAnalyst] over [servers] that asks the
   /// feed's server first.
@@ -135,7 +146,17 @@ class MissionControlHome extends StatefulWidget {
 }
 
 class _MissionControlHomeState extends State<MissionControlHome> {
-  McTab _tab = McTab.now;
+  late McTab _tab = widget.startOnSessions ? McTab.browse : McTab.now;
+
+  /// #513 - what Browse shows; kept while another tab is on screen.
+  late McBrowse _browse = McBrowse.sessions;
+
+  /// #513 - Browse's Sessions is built the first time it is shown, then kept (hidden, its pane empty).
+  late bool _sessionsBuilt = widget.startOnSessions;
+  final GlobalKey _sessionsSlot = GlobalKey(debugLabel: 'mc-browse-sessions');
+
+  /// #513 - Now's In progress grouped by mission ([kMcNowGroupPrefsKey]).
+  bool _groupByMission = false;
   final GlobalKey<McProjectsNavigatorState> _projects = GlobalKey<McProjectsNavigatorState>();
   // #608 - the body's screen claim moves between the wide and narrow layouts: remounted, it would
   // be newer than the page open inside it and be counted as the screen instead.
@@ -153,7 +174,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   McBoardFeed? _boardFeed;
   McBoardFeed get _board => _boardFeed ??= McBoardFeed(feed: _feed, client: _client, isForeground: () => _repo.isForeground);
 
-  // #603 - the Missions tab's feed (`GET /api/mc/sessions`): made on first use, polled only while the tab shows.
+  // #603 - the missions' feed (`GET /api/mc/sessions`): made on first use, polled only while Now's In progress
+  // is grouped by mission or a mission's page is open (#513).
   McSessionsFeed? _sessionsFeed;
   McSessionsFeed get _sessions =>
       _sessionsFeed ??= McSessionsFeed(feed: _feed, client: _client, isForeground: () => _repo.isForeground);
@@ -166,8 +188,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     changed: () => _sessions.hurry(),
   );
 
-  /// Whether the Missions tab is offered: the server that answers Mission Control advertises `mc-sessions`
-  /// (an older one would 404). Kept in state so the bars rebuild when it becomes known.
+  /// Whether Now offers grouping by mission: the server that answers Mission Control advertises `mc-sessions`
+  /// (an older one would 404). Kept in state so Now rebuilds when it becomes known.
   bool _missionsShown = false;
 
   bool get _missionsOn {
@@ -183,11 +205,46 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   /// Where Back from an item's page opened on the Board returns to (else Now).
   McTab _exitTo = McTab.now;
 
+  /// #513 - something asked the Sessions split's pane to show a session or the Supervisor
+  /// ([SessionSelection.asked]): Browse's Sessions comes forward, so the answer is seen - also when the pane
+  /// already shows it. Only once Sessions is built: until then there is no split to ask.
+  void _onAsked() {
+    if (!mounted || !_sessionsBuilt) return;
+    if (_tab == McTab.browse && _browse == McBrowse.sessions) return;
+    setState(() {
+      _exitTo = McTab.now;
+      _tab = McTab.browse;
+      _browse = McBrowse.sessions;
+    });
+  }
+
+  Future<void> _loadGroup() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final on = prefs.getString(kMcNowGroupPrefsKey) == 'missions';
+      if (mounted && on != _groupByMission) setState(() => _groupByMission = on);
+    } catch (_) {
+      // Unread is the default grouping.
+    }
+  }
+
+  void _setGroup(bool missions) {
+    setState(() => _groupByMission = missions);
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(kMcNowGroupPrefsKey, missions ? 'missions' : 'items');
+      } catch (_) {
+        // Unsaved: it holds for this run only.
+      }
+    }());
+  }
+
   /// #707 - the phone's Start work button hides while a list scrolls down.
   final ValueNotifier<bool> _fabShown = ValueNotifier<bool>(true);
 
   void _openBoardSubject(String key) {
-    _exitTo = McTab.board;
+    _exitTo = McTab.browse;
     _openSubject(key);
   }
 
@@ -287,8 +344,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     super.initState();
     _missionsShown = _missionsOn;
     _feed.addListener(_syncMissions);
-    widget.active?.addListener(_onActive);
-    _onActive();
+    _feed.active = true;
+    unawaited(_loadGroup());
+    SessionSelection.instance.asked.addListener(_onAsked);
     _focus.addListener(_onFocus);
     // A tap that came before Mission Control was built (a cold start, the sessions home) waits here.
     if (_focus.pending != null) WidgetsBinding.instance.addPostFrameCallback((_) => _onFocus());
@@ -320,27 +378,16 @@ class _MissionControlHomeState extends State<MissionControlHome> {
           if (mounted && _cardFocus.value?.seq == seq) _cardFocus.value = null;
         });
       case McFocusSession(:final sessionId):
-        // The read can take 8 s: do not pull the person out of a session they opened, or over the
-        // sessions home, meanwhile.
-        if (!_isActive || ModalRoute.of(context)?.isCurrent == false) return;
+        // The read can take 8 s: do not pull the person out of a session they opened meanwhile.
+        if (ModalRoute.of(context)?.isCurrent == false) return;
         _openSession(sessionId);
-    }
-  }
-
-  @override
-  void didUpdateWidget(MissionControlHome old) {
-    super.didUpdateWidget(old);
-    if (old.active != widget.active) {
-      old.active?.removeListener(_onActive);
-      widget.active?.addListener(_onActive);
-      _onActive();
     }
   }
 
   @override
   void dispose() {
     _fabShown.dispose();
-    widget.active?.removeListener(_onActive);
+    SessionSelection.instance.asked.removeListener(_onAsked);
     _feed.active = false;
     _feed.removeListener(_syncMissions);
     _boardFeed?.dispose();
@@ -352,15 +399,6 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     _cardFocus.dispose();
     if (_needsMade) _needs.dispose();
     super.dispose();
-  }
-
-  bool get _isActive => widget.active?.value ?? true;
-
-  void _onActive() {
-    _feed.active = _isActive;
-    // The Sessions and Machines tabs poll on their own timers: they are dropped while
-    // Mission Control is hidden and built again when it comes back.
-    if (mounted) setState(() {});
   }
 
   void _openSession(String id, {Session? initial}) =>
@@ -437,9 +475,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   /// [wide]: Mission Control is at least [AdaptiveHome.splitBreakpoint] wide; narrower, Now's cards show
   /// the phone face (#662).
-  Widget _body(McTab tab, {bool wide = true}) => !_isActive && (tab == McTab.sessions || tab == McTab.machines || tab == McTab.board || tab == McTab.missions)
-      ? const SizedBox.shrink()
-      : switch (tab) {
+  Widget _body(McTab tab, {bool wide = true}) => switch (tab) {
         // #589 - the one home when the authority sends it; else (#561) the Running home when it sends
         // efforts; an older one keeps the Now screen.
         McTab.now => ListenableBuilder(
@@ -456,7 +492,15 @@ class _MissionControlHomeState extends State<MissionControlHome> {
                     onStartMission: (m) => _startMission(m.effort),
                     onMessage: _message,
                     onRemedy: _remedy,
-                    phone: !wide)
+                    phone: !wide,
+                    missions: _missionsShown
+                        ? McNowMissions(
+                            feed: _sessions,
+                            actions: _sessionsActions,
+                            grouped: _groupByMission,
+                            onGroup: _setGroup,
+                            onNewSession: _newSession)
+                        : null)
                 : _feed.efforts == null
                 ? McNowView(
                     feed: _feed,
@@ -483,7 +527,6 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             onStartMission: _startMission,
             onRemedy: _remedy,
             actions: _actions(McTab.projects),
-            active: _isActive,
             // Late by a frame: only while that page is still what shows (a rail tap may have moved on).
             onExit: () {
               if (mounted && _tab == McTab.projects) {
@@ -492,14 +535,10 @@ class _MissionControlHomeState extends State<MissionControlHome> {
               }
             },
           ),
-        McTab.sessions => (widget.sessionsBoardBuilder ??
-            (open) => WorkBoardScreen(embedded: true, onOpenSession: open))((s) => _openSession(s.id, initial: s)),
-        McTab.missions => McSessionsHomeView(
-            feed: _sessions,
-            actions: _sessionsActions,
-            onOpenSession: _openSession,
-          ),
-        McTab.board => McBoardView(feed: _board, onOpenSession: _openSession, onOpenSubject: _openBoardSubject),
+        // Browse's Sessions is not built here: it is kept apart ([_sessionsHome]).
+        McTab.browse => _browse == McBrowse.board
+            ? McBoardView(feed: _board, onOpenSession: _openSession, onOpenSubject: _openBoardSubject)
+            : const SizedBox.shrink(),
         McTab.machines => McMachinesView(
             servers: _servers,
             client: _client,
@@ -533,7 +572,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         mission: McStartMission(id: e.id, name: e.name));
   }
 
-  /// #603 - New session from the Missions tab: the sheet offers "Part of" a mission for every row.
+  /// #603 - New session from Now's missions: the sheet offers "Part of" a mission for every row.
   void _newSession() {
     final servers = _servers();
     if (servers.isEmpty) {
@@ -554,42 +593,26 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     );
   }
 
-  /// The bar's buttons for the tab SHOWN (a tab gone from the bar shows Now: its buttons go with it).
+  /// The bar's buttons for the tab SHOWN.
   List<Widget> _actions(McTab shown) => [
-        if (shown == McTab.missions) ...[
-          IconButton(
-            key: const ValueKey('mc-sessions-new'),
-            tooltip: 'New session',
-            icon: const Icon(Icons.add),
-            onPressed: _newSession,
-          ),
-          IconButton(
-            key: const ValueKey('mc-sessions-refresh'),
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh),
-            onPressed: () => _sessions.refresh(force: true, show: true),
-          ),
-        ],
-        if (_tab == McTab.board)
+        if (shown == McTab.browse && _browse == McBrowse.board)
           IconButton(
             key: const ValueKey('mc-board-refresh'),
             tooltip: 'Refresh (reads the trackers again)',
             icon: const Icon(Icons.refresh),
             onPressed: () => _board.refresh(candidates: true, force: true),
           ),
-        if (_tab == McTab.now)
+        if (shown == McTab.now)
           IconButton(
             key: const ValueKey('mc-refresh'),
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),
-            onPressed: () => _feed.refresh(show: true),
+            onPressed: () {
+              _feed.refresh(show: true);
+              // #513 - grouped by mission, the missions are read again too.
+              if (_missionsShown && _groupByMission) _sessions.refresh(force: true, show: true);
+            },
           ),
-        IconButton(
-          key: const ValueKey('mc-to-sessions-home'),
-          tooltip: 'Back to the sessions home',
-          icon: const Icon(Icons.swap_horiz),
-          onPressed: widget.onShowSessionsHome,
-        ),
         IconButton(
           tooltip: 'Settings',
           icon: const Icon(Icons.settings_outlined),
@@ -612,31 +635,95 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         child: McCardFocus(notifier: _cardFocus, child: _layout()));
   }
 
+  /// #513 - Browse's switch between Sessions and Board: the title of its bar.
+  Widget _browseSwitch() => SegmentedButton<McBrowse>(
+        key: const ValueKey('mc-browse-switch'),
+        showSelectedIcon: false,
+        segments: [
+          for (final b in McBrowse.values)
+            ButtonSegment(value: b, label: Text(b.label, key: ValueKey('mc-browse-${b.name}'))),
+        ],
+        selected: {_browse},
+        onSelectionChanged: (v) => setState(() {
+          _browse = v.first;
+          _fabShown.value = true;
+        }),
+      );
+
+  /// #513 - Browse's Sessions: the session list (with its split pane on a wide window) under Browse's bar.
+  /// Built once and then kept: hidden, it takes no keys, runs no animations and empties its pane (no
+  /// session socket, keyboard hook or board poll behind another tab); its selection is kept.
+  Widget _sessionsHome({required bool visible, required bool wide}) {
+    final home = (widget.sessionsHomeBuilder ??
+        ({required bool visible, required bool phone}) =>
+            // On a phone Start work floats where the list's own New session button would: that one sits above it.
+            AdaptiveHome(showPane: visible, newSessionLift: phone ? 72 : 0))(visible: visible, phone: !wide);
+    return ExcludeFocus(
+      excluding: !visible,
+      child: TickerMode(
+        enabled: visible,
+        child: Column(key: _sessionsSlot, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // Sessions brings its own bar (the list's); Browse's switch sits above it.
+          Material(
+            color: AppColors.surface,
+            child: SafeArea(
+              bottom: false,
+              child: SizedBox(
+                height: 56,
+                child: Row(children: [const SizedBox(width: 16), _browseSwitch(), const Spacer()]),
+              ),
+            ),
+          ),
+          Expanded(child: MediaQuery.removePadding(context: context, removeTop: true, child: home)),
+        ]),
+      ),
+    );
+  }
+
   Widget _layout() {
     return LayoutBuilder(builder: (context, box) {
       final wide = box.maxWidth >= AdaptiveHome.splitBreakpoint;
-      final tabs = [
-        for (final t in wide ? McTab.desktopTabs : McTab.phoneTabs)
-          if (t != McTab.missions || _missionsShown) t,
-      ];
-      // A tab the other layout has (Sessions on a phone) shows Now: the choice is kept,
-      // so turning back shows it again.
-      // A line or project opened from Now shows over Now, which stays lit in the bar.
-      final shown = _tab == McTab.projects || tabs.contains(_tab) ? _tab : McTab.now;
+      const tabs = McTab.tabs;
+      // A line or project opened from Now (or an item from the Board) shows over it, which stays lit in the bar.
+      final shown = _tab;
       final index = tabs.indexOf(shown == McTab.projects ? _exitTo : shown);
-      // The Sessions board and the Projects navigator bring their own bars.
-      final page = shown == McTab.sessions || shown == McTab.projects
+      final sessionsShown = shown == McTab.browse && _browse == McBrowse.sessions;
+      if (sessionsShown) _sessionsBuilt = true;
+      // The Projects navigator brings its own bars; Browse's bar is its switch.
+      final page = sessionsShown
+          ? const SizedBox.shrink()
+          : shown == McTab.projects
           ? _body(shown, wide: wide)
           : Scaffold(
               appBar: AppBar(
                 automaticallyImplyLeading: false,
-                title: Text(shown == McTab.now ? 'Mission Control' : shown.label),
+                title: shown == McTab.now
+                    ? const Text('Mission Control')
+                    : shown == McTab.browse
+                    ? _browseSwitch()
+                    : Text(shown.label),
                 actions: _actions(shown),
               ),
               body: _body(shown, wide: wide),
             );
-      // #608 - named by the tab on screen, which is not always the one chosen (above).
-      final body = UiScreen(key: _bodyScreen, name: 'mc-${shown.name}', child: page);
+      // #608 - named by the place on screen (Board keeps its name). Browse's Sessions claims none of its own:
+      // the list, the board in its pane or a session in it each claims its own name.
+      final named = sessionsShown
+          ? page
+          : UiScreen(key: _bodyScreen, name: shown == McTab.browse ? 'mc-${_browse.name}' : 'mc-${shown.name}', child: page);
+      final body = IndexedStack(
+        index: sessionsShown ? 1 : 0,
+        sizing: StackFit.expand,
+        children: [
+          named,
+          if (_sessionsBuilt) _sessionsHome(visible: sessionsShown, wide: wide) else const SizedBox.shrink(),
+        ],
+      );
+      void select(int i) => setState(() {
+            _exitTo = McTab.now;
+            _fabShown.value = true;
+            _tab = tabs[i];
+          });
       if (wide) {
         return Scaffold(
           key: const ValueKey('mc-home-wide'),
@@ -645,8 +732,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
               key: const ValueKey('mc-rail'),
               selectedIndex: index,
               labelType: NavigationRailLabelType.all,
-              // #707 - Start work is one persistent button on every tab, the Sessions board
-              // (which has its own bar) too: starting work is half of supervising.
+              // #707 - Start work is one persistent button on every tab, Browse's Sessions (which has its
+              // own bar) too: starting work is half of supervising.
               leading: FloatingActionButton(
                 key: const ValueKey('mc-start-work'),
                 heroTag: null,
@@ -655,17 +742,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
                 onPressed: _startWork,
                 child: const Icon(Icons.play_arrow),
               ),
-              // Reachable from every tab, the Sessions board (which has its own bar) too.
-              trailing: IconButton(
-                key: const ValueKey('mc-rail-to-sessions-home'),
-                tooltip: 'Back to the sessions home',
-                icon: const Icon(Icons.swap_horiz),
-                onPressed: widget.onShowSessionsHome,
-              ),
-              onDestinationSelected: (i) => setState(() {
-                _exitTo = McTab.now;
-                _tab = tabs[i];
-              }),
+              onDestinationSelected: select,
               destinations: [
                 for (final t in tabs)
                   NavigationRailDestination(
@@ -695,7 +772,6 @@ class _MissionControlHomeState extends State<MissionControlHome> {
           ),
           child: FloatingActionButton(
             key: const ValueKey('mc-start-work'),
-            // Both homes live in one route (HomeShell): a shared hero tag would clash with the sessions home's button.
             heroTag: null,
             tooltip: 'Start work',
             onPressed: _startWork,
@@ -715,11 +791,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         bottomNavigationBar: NavigationBar(
           key: const ValueKey('mc-bottom-bar'),
           selectedIndex: index,
-          onDestinationSelected: (i) => setState(() {
-            _exitTo = McTab.now;
-            _fabShown.value = true;
-            _tab = tabs[i];
-          }),
+          onDestinationSelected: select,
           destinations: [
             for (final t in tabs)
               NavigationDestination(

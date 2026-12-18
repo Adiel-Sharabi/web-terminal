@@ -319,7 +319,7 @@ void main() {
     final feed = auth.feed();
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.dark,
-      home: MissionControlHome(onShowSessionsHome: () {}, feed: feed, servers: () => const [_a]),
+      home: MissionControlHome(feed: feed, servers: () => const [_a]),
     ));
     await feed.refresh();
     await tester.pumpAndSettle();
@@ -336,11 +336,15 @@ void main() {
       final feed = auth.feed();
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
-        home: MissionControlHome(onShowSessionsHome: () {}, feed: feed, servers: () => const [_a]),
+        // Browse's Sessions is the real session list elsewhere (its spinner never settles here).
+        home: MissionControlHome(
+            feed: feed,
+            servers: () => const [_a],
+            sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list'))),
       ));
       await feed.refresh();
       await tester.pumpAndSettle();
-      final tabs = [for (final t in wide ? McTab.desktopTabs : McTab.phoneTabs) if (t != McTab.missions) t];
+      const tabs = McTab.tabs;
       expect(tabs.length, greaterThan(2));
       for (final t in tabs) {
         await tester.tap(find.descendant(of: find.byKey(ValueKey(wide ? 'mc-rail' : 'mc-bottom-bar')), matching: find.text(t.label)));
@@ -362,7 +366,7 @@ void main() {
     final feed = auth.feed();
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.dark,
-      home: MissionControlHome(onShowSessionsHome: () {}, feed: feed, servers: () => const [_a]),
+      home: MissionControlHome(feed: feed, servers: () => const [_a]),
     ));
     await feed.refresh();
     await tester.pumpAndSettle();

@@ -1,7 +1,7 @@
-// #507 - "Home on launch": which home the app opens on, the sessions home or Mission
-// Control. One persisted string, `launch.home`; absent (or a value this build does not
-// know) means [AppHome.unchosen] - Mission Control since #513, on every platform. A
-// stored choice is never overridden.
+// #507 / #513 - "Open on": what Mission Control, the app's one home, shows at launch - Now, or the
+// sessions under Browse. One persisted string, `launch.home` (its values are the ones the two homes
+// of #507 stored, so a choice made then still holds); absent (or a value this build does not know)
+// means [AppHome.unchosen], Now. A stored choice is never overridden.
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -33,12 +33,12 @@ class LaunchSettings {
   }
 }
 
-/// The two homes one build runs side by side (#507).
+/// What the app opens on (#507; one home since #513).
 enum AppHome {
-  /// The session list and the board.
+  /// Browse, Sessions: the session list (with its split pane on a wide window).
   sessions('sessions'),
 
-  /// Mission Control: Now, Missions, Board, Machines.
+  /// Now.
   missionControl('mission-control');
 
   const AppHome(this.wire);

@@ -58,6 +58,12 @@ class McQuestionScope extends InheritedWidget {
 
   static McQuestionScope? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<McQuestionScope>();
 
+  /// #513 - this scope again, over [child]: for a page pushed on a navigator above Mission Control's own
+  /// tree (a mission's page), whose cards would otherwise find no scope and lose the in-place answer, the
+  /// context sheet and the one card lifecycle.
+  McQuestionScope carry(Widget child) => McQuestionScope(
+      analyst: analyst, onSend: onSend, onAnswer: onAnswer, answerPort: answerPort, contextPort: contextPort, lives: lives, child: child);
+
   /// Opens [card]'s panel as a page over the current one; [askFirst] opens it with the box
   /// for a question about the whole card ready (#531's "Ask about this").
   void open(BuildContext context, McCard card, {bool askFirst = false}) =>

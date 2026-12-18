@@ -152,7 +152,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
         navigatorObservers: [nav],
-        home: MissionControlHome(feed: feed, focus: focus, onShowSessionsHome: () {}),
+        home: MissionControlHome(feed: feed, focus: focus),
       ));
       await feed.refresh();
       await tester.pump();

@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.139.0', [
+    'Mission Control is now the app\'s only home, with three places: Now, Browse and Machines. Browse holds Sessions - the session list you had as the other home, with its split view on a wide window - and the Board. Settings "Open on" can start the app on Sessions instead of Now.',
+    'Missions is no longer a tab: on Now, switch In progress between "Work items" and "Missions". Your cards stay first either way, and a mission opens as its own page with its cards, its sessions and a box to write to the main session.',
+  ]),
   WhatsNewEntry('1.137.0', [
     'Mission Control on the phone: a card shows the question, why it waits and the recommended option as one button, with Later beside it. A tap on the card or on Show all opens it in place. One tap on the button answers (with the usual few seconds to undo it). Show all opens the full context, every option and the reply box. On the phone, the buttons and option rows on these cards are at least 48 dp tall. The desktop card is unchanged.',
   ]),

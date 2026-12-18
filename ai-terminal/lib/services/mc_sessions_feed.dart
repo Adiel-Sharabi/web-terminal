@@ -96,7 +96,22 @@ class McSessionsFeed extends ChangeNotifier {
   /// The server the answer came from; actions on a row go through it.
   ServerConfig? get servedBy => _homeFrom ?? feed.servedBy;
 
-  /// Polls while true. The Missions tab turns it on while it shows.
+  int _viewers = 0;
+
+  /// #513 - a screen that shows the missions starts watching ([watch]) and stops when it goes ([unwatch]); the
+  /// feed polls while any watches. Two can show at once (Now's rows under a mission's page), and either may go
+  /// first: a count, never one flag each sets.
+  void watch() {
+    _viewers++;
+    active = true;
+  }
+
+  void unwatch() {
+    if (_viewers > 0) _viewers--;
+    if (_viewers == 0) active = false;
+  }
+
+  /// Polls while true ([watch]).
   bool get active => _active;
   set active(bool on) {
     if (on == _active) return;
