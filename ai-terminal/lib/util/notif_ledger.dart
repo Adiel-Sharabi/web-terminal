@@ -4,10 +4,15 @@
 /// returns no payload), so the app keeps its own record: the alert it last posted for a
 /// session (kind, server time `ts`, summary count) and, per kind, the newest clear's `ts`.
 /// A clear and an alert may arrive in either order (a clear that names a kind rides its own
-/// FCM collapse key), so both are ordered by the server's `ts`:
-///   - an alert older than a clear of its kind (or of every kind) is stale: not shown;
-///   - a clear removes the shown alert only when it is that kind (or names none), is not
-///     newer than the clear, and is not a summary (a count over 1 speaks for other sessions).
+/// FCM collapse key), so both are ordered by the server's `ts`. An alert and the clear of
+/// its kind are always stamped by the same server (the session's own, or the supervisor for
+/// "waits on you"), so the two times share one clock:
+///   - an alert older than a clear of its kind is stale: not shown;
+///   - a kind-named clear removes the shown alert only when it is that kind and not newer.
+/// A clear naming no kind (the session was opened or closed) rides the alerts' own collapse
+/// key, so FCM already orders it; it removes what is shown whatever its time, and records
+/// nothing (its server's clock need not match the alert's). No clear removes a summary (a
+/// count over 1 speaks for other sessions); opening the session on this phone still does.
 /// Pure: [NotificationService] loads and saves it.
 library;
 
@@ -16,9 +21,6 @@ class NotifLedger {
 
   /// An empty ledger.
   factory NotifLedger.empty() => NotifLedger._({});
-
-  /// A clear naming no kind is recorded under this key.
-  static const String anyKind = '*';
 
   /// Clears older than this, relative to the newest one seen, are dropped: no alert lives
   /// longer (the server's longest FCM TTL is 2 h).
@@ -46,8 +48,8 @@ class NotifLedger {
   bool alertIsStale(String sessionId, String kind, int? ts) {
     final s = _sessions[sessionId];
     if (s == null || ts == null) return false;
-    final c = [s.cleared[kind], s.cleared[anyKind]].whereType<int>();
-    return c.any((t) => t >= ts);
+    final c = s.cleared[kind];
+    return c != null && c >= ts;
   }
 
   /// Records that an alert of [kind] stamped [ts] is now shown for [sessionId].
@@ -64,16 +66,22 @@ class NotifLedger {
   /// shown (posted before this ledger existed), only a clear naming no kind cancels, as
   /// every clear did before #748.
   bool clear(String sessionId, String clears, int? ts) {
+    if (clears.isEmpty) {
+      final s = _sessions[sessionId];
+      if (s == null || s.kind == null) return true; // as every clear did before #748
+      final applies = !((s.count ?? 0) > 1);
+      if (applies) s.forgetShown();
+      return applies;
+    }
     if (ts != null) _pruneAll(ts); // before the lookup: it drops empty sessions
     final s = _sessions.putIfAbsent(sessionId, _Session.new);
-    final key = clears.isEmpty ? anyKind : clears;
     if (ts != null) {
-      final prev = s.cleared[key];
-      if (prev == null || ts > prev) s.cleared[key] = ts;
+      final prev = s.cleared[clears];
+      if (prev == null || ts > prev) s.cleared[clears] = ts;
     }
     final kind = s.kind;
-    if (kind == null) return clears.isEmpty;
-    final applies = (clears.isEmpty || kind == clears) &&
+    if (kind == null) return false;
+    final applies = kind == clears &&
         !((s.count ?? 0) > 1) &&
         (ts == null || s.ts == null || s.ts! <= ts);
     if (applies) s.forgetShown();

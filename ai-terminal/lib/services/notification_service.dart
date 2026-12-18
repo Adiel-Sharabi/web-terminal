@@ -188,7 +188,7 @@ class NotificationService {
 
       final spec = _specFor(kind);
       if (spec == null) return; // unknown kind — nothing to render
-      if (await _withLedger((l) => l.alertIsStale(sessionId, kind, ts))) return;
+      if (await _staleAlert(sessionId, kind, ts)) return;
 
       final name = await _lookupName(sessionId);
       final count = int.tryParse(data['count'] ?? '');
@@ -421,6 +421,16 @@ class NotificationService {
         'serverName': serverName,
         if (count != null && count > 1) 'count': count,
       });
+
+  /// Whether an alert is older than its clear. An unreadable ledger is "not stale": a
+  /// stale notification is better than a lost one.
+  static Future<bool> _staleAlert(String sessionId, String kind, int? ts) async {
+    try {
+      return await _withLedger((l) => l.alertIsStale(sessionId, kind, ts));
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// SharedPreferences key of the [NotifLedger] (#748).
   static const String ledgerPrefKey = 'wt_notif_ledger';

@@ -40,12 +40,13 @@ void main() {
     expect(l.alertIsStale(s, 'idle', 100), isFalse, reason: 'another kind is untouched');
   });
 
-  test('a clear naming no kind (opened, closed) removes any kind, but never a newer one', () {
-    final l = NotifLedger.empty()..shown(s, 'owner-wait', 100);
-    expect(l.clear(s, '', 150), isTrue);
-    expect(l.alertIsStale(s, 'idle', 120), isTrue);
-    l.shown(s, 'approval', 400);
-    expect(l.clear(s, '', 300), isFalse);
+  test('a clear naming no kind (opened, closed) removes any kind, whatever its clock says', () {
+    // it may come from another server than the alert (the supervisor's "waits on you"),
+    // and FCM already orders it on the alerts' own collapse key
+    final l = NotifLedger.empty()..shown(s, 'owner-wait', 400);
+    expect(l.clear(s, '', 300), isTrue);
+    expect(l.shownKind(s), isNull);
+    expect(l.alertIsStale(s, 'owner-wait', 350), isFalse, reason: 'it records nothing');
   });
 
   test('a summary speaking for several sessions is never removed by one session\'s clear', () {
