@@ -13,6 +13,9 @@ import 'package:ai_terminal/screens/mission_control/home_view.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/now_view.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
+import 'package:ai_terminal/services/mc_freshness.dart';
+import 'package:ai_terminal/services/mc_since.dart';
+import 'package:ai_terminal/screens/mission_control/running_view.dart' show mcFreshnessWords;
 import 'package:ai_terminal/services/session_selection.dart';
 import 'package:ai_terminal/services/ui_events.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
@@ -179,8 +182,9 @@ class _Server {
   /// What the server does with a Later (the real one drops the card from the home at once).
   void Function(String id)? onLater;
 
-  McFeed feed() => McFeed(
+  McFeed feed({DateTime Function()? clock}) => McFeed(
         servers: () => const [_a],
+        clock: clock ?? DateTime.now,
         client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
           if (req.url.path == '/api/mc/home') {
             homeCalls++;
@@ -402,6 +406,32 @@ void main() {
       // No project > mission tree, no Waiting bar.
       expect(_k('mc-home-mission-e-ask'), findsNothing);
       expect(_k('mc-home-waiting'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    // #709: the strip sits at the top of Now, once, and only after a while away.
+    testWidgets('since you looked: the strip heads Now when the person was away and cards came since', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        kMcSinceKey: jsonEncode({'at': DateTime.now().subtract(const Duration(hours: 3)).millisecondsSinceEpoch, 'owed': <String>[], 'pills': <String, String>{}, 'finished': 0}),
+      });
+      await pump(tester);
+      // The strip mounts with the first answer, so it judges the next live read (the poll).
+      await feed.refresh();
+      await tester.pump();
+      expect(_k('mc-since-strip'), findsOneWidget);
+      expect(tester.widget<Text>(_k('mc-since-text')).textSpan!.toPlainText(), contains('2 new questions'));
+      expect(_top(tester, 'mc-since-strip'), lessThan(_top(tester, 'mc-home-needs-title')));
+      await tester.tap(_k('mc-since-dismiss'));
+      await tester.pump();
+      expect(_k('mc-since-strip'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('since you looked: nothing on a first open', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await pump(tester);
+      await tester.pump();
+      expect(_k('mc-since-strip'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -707,6 +737,100 @@ void main() {
       expect(feed.homeMessage, startsWith('The home could not be read'));
       expect(_k('mc-stale'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  // #708 - which machine's data on Now is old or unreachable, one chip each.
+  group('per-machine freshness', () {
+    // The screen's clock is _t0 + 1 min; the feed's is 2 min earlier, so a machine heard at its first read
+    // was heard 3 min ago.
+    final heardAt = DateTime.fromMillisecondsSinceEpoch(_t0 - 120000);
+    var clockNow = heardAt;
+    Map<String, dynamic> homeWith(List<(String, bool)> servers) =>
+        {..._home(), 'servers': [for (final (n, ok) in servers) {'name': n, 'ok': ok}]};
+    late _Server server;
+    late McFeed feed;
+    setUp(() {
+      server = _Server();
+      clockNow = heardAt;
+      feed = server.feed(clock: () => clockNow);
+    });
+    tearDown(() => feed.dispose());
+
+    Future<void> pump(WidgetTester tester) async {
+      await _size(tester, const Size(1000, 5000));
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark,
+        home: Scaffold(
+          body: McHomeView(
+            feed: feed,
+            onAnswer: (_) {},
+            onOpenSession: (_) {},
+            onOpenEffort: (_) {},
+            onOpenSubject: (_) {},
+            onOpenLine: (_) {},
+            onStartWork: (_, _) {},
+            onStartMission: (_) {},
+            onMessage: (_) {},
+            now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000),
+          ),
+        ),
+      ));
+      await feed.refresh();
+      await tester.pump();
+    }
+
+    testWidgets('every machine read fresh: no chip', (tester) async {
+      server.homeBody = homeWith([('Alpha', true), ('Beta', true)]);
+      await pump(tester);
+      expect(_k('mc-freshness-chips'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a machine that never answered is unreachable; the one that did has no chip', (tester) async {
+      server.homeBody = homeWith([('Alpha', true), ('Beta', false)]);
+      await pump(tester);
+      expect(find.text('Beta unreachable'), findsOneWidget);
+      expect(_k('mc-freshness-Alpha'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a machine that stops answering says when it was last heard', (tester) async {
+      server.homeBody = homeWith([('Alpha', true), ('Beta', true)]);
+      await pump(tester);
+      expect(_k('mc-freshness-chips'), findsNothing);
+      // A later read (the screen's clock is 3 min after the first) that Beta does not answer: it is the FIRST
+      // read that heard it, not this one.
+      clockNow = heardAt.add(const Duration(minutes: 1));
+      server.homeBody = homeWith([('Alpha', true), ('Beta', false)]);
+      await feed.refresh();
+      await tester.pump();
+      expect(find.text('Beta unreachable - last heard 3 min ago'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a home read that failed makes every machine in it old, by that read\'s age', (tester) async {
+      server.homeBody = homeWith([('Alpha', true), ('Beta', true)]);
+      await pump(tester);
+      server.homeStatus = 500;
+      await feed.refresh();
+      await tester.pump();
+      expect(find.text('Alpha 3 min old'), findsOneWidget);
+      expect(find.text('Beta 3 min old'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    test('the rule and the words', () {
+      final t = DateTime(2026, 12, 18, 12);
+      final servers = [const McServerState('A', true), const McServerState('B', false)];
+      final fresh = mcFreshness(servers: servers, heard: {'B': t}, stale: false, homeAt: t);
+      expect([for (final f in fresh) '${f.name}:${f.state.name}'], ['B:unreachable']);
+      final old = mcFreshness(servers: servers, heard: const {}, stale: true, homeAt: t);
+      expect([for (final f in old) '${f.name}:${f.state.name}'], ['A:old', 'B:unreachable']);
+      expect(mcFreshnessWords(old[0], now: t.add(const Duration(seconds: 20))), 'A under 1 min old');
+      expect(mcFreshnessWords(old[0], now: t.add(const Duration(hours: 2))), 'A 2 h old');
+      expect(mcFreshnessWords(old[1], now: t), 'B unreachable');
+      expect(mcFreshnessWords(McMachineFreshness('B', McFreshness.unreachable, t), now: t), 'B unreachable - last heard just now');
     });
   });
 

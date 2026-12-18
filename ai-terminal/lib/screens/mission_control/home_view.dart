@@ -27,6 +27,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
 import 'now_view.dart';
 import 'running_view.dart';
+import 'since_strip.dart';
 
 /// #662 - what a Now row's pill says ([McNowRow.pill]); a stage is its readable name, a newer word as sent.
 String mcNowPillLabel(String pill) => switch (pill) {
@@ -162,12 +163,15 @@ class McHomeViewState extends State<McHomeView> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         _header(context, live),
                         if (_searchOpen) _searchField(),
+                        // #709: what changed since the person last looked (one strip; shown only after a while away).
+                        McSinceStrip(feed: widget.feed, now: widget.now),
                         if (widget.feed.message != null) McStaleBanner(message: widget.feed.message!, at: widget.feed.receivedAt),
                         if (widget.feed.homeMessage != null)
                           McStaleBanner(message: widget.feed.homeMessage!, at: widget.feed.receivedAt),
                         if (widget.feed.supervisorMessage != null)
                           McStaleBanner(message: widget.feed.supervisorMessage!),
-                        if (!sent.complete) McIncompleteNote(silent: sent.silent),
+                        // #708: which machine is old or unreachable, one chip each (the generic note it replaces).
+                        McFreshnessChips(machines: widget.feed.freshness, now: widget.now),
                         const SizedBox(height: 8),
                         if (cards.isNotEmpty || todo) ...[
                           mcSectionTitle(context, 'Needs you', key: const ValueKey('mc-home-needs-title')),

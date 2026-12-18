@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 
 import '../../api/mc_models.dart';
 import '../../services/mc_feed.dart';
+import '../../services/mc_freshness.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
 import '../../widgets/format_utils.dart';
@@ -193,6 +194,61 @@ class McMachineChips extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// #708 - the words of one machine's freshness chip: `XPS 3 min old`, `Home unreachable - last heard 3 min ago`.
+String mcFreshnessWords(McMachineFreshness f, {DateTime? now}) {
+  final at = f.heardAt;
+  final d = at == null ? null : (now ?? DateTime.now()).difference(at);
+  final age = d == null ? null : (d.isNegative ? Duration.zero : d);
+  switch (f.state) {
+    case McFreshness.old:
+      if (age == null) return '${f.name} old';
+      return age.inMinutes < 1 ? '${f.name} under 1 min old' : '${f.name} ${mcAge(age)} old';
+    case McFreshness.unreachable:
+      if (age == null) return '${f.name} unreachable';
+      final ago = mcAge(age);
+      return '${f.name} unreachable - last heard ${ago == 'just now' ? ago : '$ago ago'}';
+  }
+}
+
+/// #708 - on Now: one chip per machine whose data is old or missing, saying which and how old. Nothing
+/// when every machine was read fresh. Both are amber, like the stale banner they refine (Fault Red is the
+/// status vocabulary's alone); the cloud icon marks the one that did not answer, whose cards and rows may be
+/// missing (the tooltip says so).
+class McFreshnessChips extends StatelessWidget {
+  const McFreshnessChips({super.key, required this.machines, this.now});
+  final List<McMachineFreshness> machines;
+  final DateTime? now;
+
+  @override
+  Widget build(BuildContext context) {
+    if (machines.isEmpty) return const SizedBox.shrink();
+    final small = Theme.of(context).textTheme.labelMedium;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(
+        key: const ValueKey('mc-freshness-chips'),
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final m in machines)
+            Tooltip(
+              message: m.state == McFreshness.unreachable
+                  ? '${m.name} did not answer: its cards and work may be missing'
+                  : 'What ${m.name} shows was read some time ago',
+              child: Chip(
+                key: ValueKey('mc-freshness-${m.name}'),
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(m.state == McFreshness.unreachable ? Icons.cloud_off : Icons.schedule,
+                    size: 14, color: AppColors.caution),
+                label: Text(mcFreshnessWords(m, now: now), style: small),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
