@@ -539,8 +539,7 @@ void main() {
         theme: AppTheme.dark,
         home: MissionControlHome(
           feed: feed,
-          onShowSessionsHome: () {},
-          sessionsBoardBuilder: (open) => const Scaffold(body: Text('the sessions board')),
+          sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
         ),
       ));
       await feed.refresh();
@@ -569,9 +568,7 @@ void main() {
         theme: AppTheme.dark,
         home: MissionControlHome(
           feed: feed,
-          active: ValueNotifier<bool>(true),
-          onShowSessionsHome: () {},
-          sessionsBoardBuilder: (open) => const Scaffold(body: Text('the sessions board')),
+          sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
         ),
       ));
       await feed.refresh();
@@ -594,15 +591,12 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    Future<ValueNotifier<bool>> openSubject(WidgetTester tester, McFeed feed) async {
-      final active = ValueNotifier<bool>(true);
+    Future<void> openSubject(WidgetTester tester, McFeed feed) async {
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
         home: MissionControlHome(
           feed: feed,
-          active: active,
-          onShowSessionsHome: () {},
-          sessionsBoardBuilder: (open) => const Scaffold(body: Text('the sessions board')),
+          sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
         ),
       ));
       await feed.refresh();
@@ -612,7 +606,6 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mc-subject-acme/widgets#41')));
       await tester.pumpAndSettle();
       expect(find.byType(McSubjectScreen), findsOneWidget);
-      return active;
     }
 
     testWidgets('the system Back steps back through the Projects pages', (tester) async {
@@ -630,19 +623,6 @@ void main() {
       // No Lines tab (2026-11-26): the last Back lands on Now, not on a list no tab shows.
       expect(find.byKey(const ValueKey('mc-projects-tab')), findsNothing);
       expect(find.byType(McNowView), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('hidden (the sessions home on screen), its pages leave the system Back alone', (tester) async {
-      await _size(tester, const Size(1400, 2400));
-      final feed = _Cluster().feed();
-      addTearDown(feed.dispose);
-      final active = await openSubject(tester, feed);
-      active.value = false;
-      await tester.pump();
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.byType(McSubjectScreen), findsOneWidget, reason: 'the hidden page is not popped');
       await tester.pumpWidget(const SizedBox());
     });
   });

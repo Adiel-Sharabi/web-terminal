@@ -82,8 +82,8 @@ class SessionSelection {
   final ValueNotifier<DetailPane> pane = ValueNotifier<DetailPane>(DetailPane.board);
 
   /// #507 - ticks on EVERY ask to show a session, even one for what the
-  /// pane already shows ([pane] notifies only a change). The home shell reads it: an ask
-  /// while Mission Control is on screen must bring the sessions home forward.
+  /// pane already shows ([pane] notifies only a change). Mission Control reads it (#513): an
+  /// ask brings Browse's Sessions forward.
   final ValueNotifier<int> asked = ValueNotifier<int>(0);
 
   /// The session the split view shows, or null when the board, the journal or the Supervisor is showing.
@@ -125,7 +125,7 @@ class SessionSelection {
   ///
   /// Narrow windows leave this false, so the notification path keeps exactly
   /// the push behaviour #45 specified and verified (one screen above the list,
-  /// one Back to return). Read by `main.dart`; written by `AdaptiveHome` as it
+  /// one Back to return). Read by `open_supervisor.dart`; written by `AdaptiveHome` as it
   /// crosses the breakpoint. Deliberately a plain field and not a notifier —
   /// it is written during build, and anything that rebuilt in response would
   /// loop.

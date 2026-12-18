@@ -12,8 +12,12 @@ import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/home_view.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/now_view.dart';
+import 'package:ai_terminal/screens/mission_control/question_panel.dart';
+import 'package:ai_terminal/screens/mission_control/sessions_home_view.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/mc_freshness.dart';
+import 'package:ai_terminal/services/session_repository.dart';
+import 'package:ai_terminal/services/mc_since.dart';
 import 'package:ai_terminal/screens/mission_control/running_view.dart' show mcFreshnessWords;
 import 'package:ai_terminal/services/session_selection.dart';
 import 'package:ai_terminal/services/ui_events.dart';
@@ -170,6 +174,14 @@ Map<String, dynamic> _home() => {
       'generatedAt': _t0,
     };
 
+/// A repository that says the app is in the foreground - a feed polls only then - without starting any timer of its own.
+class _ForegroundRepo extends SessionRepository {
+  _ForegroundRepo() : super.forTest();
+
+  @override
+  bool get isForeground => true;
+}
+
 class _Server {
   int homeStatus = 200;
   Object? homeBody;
@@ -181,10 +193,16 @@ class _Server {
   /// What the server does with a Later (the real one drops the card from the home at once).
   void Function(String id)? onLater;
 
-  McFeed feed({DateTime Function()? clock}) => McFeed(
-        servers: () => const [_a],
-        clock: clock ?? DateTime.now,
-        client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
+  /// #513 - what `GET /api/mc/sessions` answers (the missions); read only when Now groups by mission.
+  int sessionsCalls = 0;
+
+  McFeed feed({DateTime Function()? clock}) => McFeed(servers: () => const [_a], clock: clock ?? DateTime.now, client: client);
+
+  ApiClient client(ServerConfig sv) => ApiClient(sv, httpClient: MockClient((req) async {
+          if (req.url.path == '/api/mc/sessions') {
+            sessionsCalls++;
+            return http.Response(File('test/fixtures/mc_sessions.json').readAsStringSync(), 200);
+          }
           if (req.url.path == '/api/mc/home') {
             homeCalls++;
             if (homeStatus != 200) return http.Response(jsonEncode({'error': 'no'}), homeStatus);
@@ -208,8 +226,7 @@ class _Server {
             return http.Response(jsonEncode(now), 200);
           }
           return http.Response(jsonEncode({'error': 'Not found'}), 404);
-        })),
-      );
+        }));
 }
 
 Future<void> _size(WidgetTester tester, Size s) async {
@@ -405,6 +422,32 @@ void main() {
       // No project > mission tree, no Waiting bar.
       expect(_k('mc-home-mission-e-ask'), findsNothing);
       expect(_k('mc-home-waiting'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    // #709: the strip sits at the top of Now, once, and only after a while away.
+    testWidgets('since you looked: the strip heads Now when the person was away and cards came since', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        kMcSinceKey: jsonEncode({'at': DateTime.now().subtract(const Duration(hours: 3)).millisecondsSinceEpoch, 'owed': <String>[], 'pills': <String, String>{}, 'finished': 0}),
+      });
+      await pump(tester);
+      // The strip mounts with the first answer, so it judges the next live read (the poll).
+      await feed.refresh();
+      await tester.pump();
+      expect(_k('mc-since-strip'), findsOneWidget);
+      expect(tester.widget<Text>(_k('mc-since-text')).textSpan!.toPlainText(), contains('2 new questions'));
+      expect(_top(tester, 'mc-since-strip'), lessThan(_top(tester, 'mc-home-needs-title')));
+      await tester.tap(_k('mc-since-dismiss'));
+      await tester.pump();
+      expect(_k('mc-since-strip'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('since you looked: nothing on a first open', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await pump(tester);
+      await tester.pump();
+      expect(_k('mc-since-strip'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -903,7 +946,7 @@ void main() {
       await _size(tester, const Size(1400, 2400));
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
-        home: MissionControlHome(feed: feed, onShowSessionsHome: () {}),
+        home: MissionControlHome(feed: feed),
       ));
       await feed.refresh();
       await tester.pump();
@@ -965,7 +1008,7 @@ void main() {
 
     testWidgets('#662 narrow: Now\'s card shows its phone face (folded, Show all); widened, the roomy card opens', (tester) async {
       await _size(tester, const Size(412, 2400));
-      await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: MissionControlHome(feed: feed, onShowSessionsHome: () {})));
+      await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: MissionControlHome(feed: feed)));
       await feed.refresh();
       await tester.pump();
       await tester.pump();
@@ -994,6 +1037,119 @@ void main() {
         expect(_k('mc-effort-page'), findsOneWidget);
         expect(UiEvents.instance.current, 'mc-effort', reason: 'at $width px');
       }
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('#513 Missions is a grouping of Now\'s In progress', () {
+    late _Server server;
+    late McFeed feed;
+
+    Future<void> pump(WidgetTester tester, {Size size = const Size(1400, 2400), SessionRepository? repository}) async {
+      await _size(tester, size);
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark,
+        home: MissionControlHome(feed: feed, servers: () => const [_a], clientFactory: server.client, repository: repository),
+      ));
+      await feed.refresh();
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    setUp(() {
+      server = _Server();
+      feed = server.feed();
+    });
+    tearDown(() {
+      feed.dispose();
+      SessionRepository.instance.debugSetMcSessionsSupported(_a.baseUrl, false);
+    });
+
+    testWidgets('an authority without the missions route: In progress by work item only, no switch', (tester) async {
+      await pump(tester);
+      expect(_k('mc-home-progress-title'), findsOneWidget);
+      expect(_k('mc-home-group'), findsNothing);
+      expect(server.sessionsCalls, 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('by work item first; Missions shows the missions under the cards, and the choice is kept', (tester) async {
+      SessionRepository.instance.debugSetMcSessionsSupported(_a.baseUrl, true);
+      await pump(tester);
+      expect(_k('mc-home-group'), findsOneWidget);
+      expect(_k('mc-home-row-acme/widgets#41'), findsOneWidget, reason: 'by work item, the default');
+      expect(server.sessionsCalls, 0, reason: 'the missions are not read until they are shown');
+      await tester.tap(_k('mc-home-group-missions'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(_k('mc-sess-row-lead-widgets'), findsOneWidget);
+      expect(_k('mc-home-row-acme/widgets#41'), findsNothing);
+      expect(_top(tester, 'mc-home-needs-title'), lessThan(_top(tester, 'mc-sessions-home')), reason: 'what waits on the person stays first');
+      expect(_k('mc-sessions-new'), findsOneWidget, reason: 'New session, with "Part of" a mission');
+      expect((await SharedPreferences.getInstance()).getString(kMcNowGroupPrefsKey), 'missions');
+      // A new Mission Control (the next launch) opens grouped as it was left.
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester);
+      expect(_k('mc-sess-row-lead-widgets'), findsOneWidget);
+      await tester.tap(_k('mc-home-group-items'));
+      await tester.pump();
+      expect(_k('mc-home-row-acme/widgets#41'), findsOneWidget);
+      expect((await SharedPreferences.getInstance()).getString(kMcNowGroupPrefsKey), 'items');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a mission tapped opens its page over Now, its cards under Mission Control\'s scope; Back returns to Now', (tester) async {
+      final repo = _ForegroundRepo()..debugSetMcSessionsSupported(_a.baseUrl, true);
+      SharedPreferences.setMockInitialValues({kMcNowGroupPrefsKey: 'missions'});
+      await pump(tester, repository: repo);
+      await tester.tap(_k('mc-sess-row-lead-widgets'));
+      await tester.pumpAndSettle();
+      expect(find.byType(McMissionPage), findsOneWidget);
+      expect(McQuestionScope.maybeOf(tester.element(find.byType(McMissionPage)))?.answerPort, isNotNull);
+      expect(_k('mc-sess-card-Office|s-parser|decision:1'), findsOneWidget, reason: 'the mission\'s own card');
+      await tester.tap(_k('mc-mission-back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(McMissionPage), findsNothing);
+      expect(_k('mc-home-list'), findsOneWidget);
+      expect(_k('mc-sess-row-lead-widgets'), findsOneWidget);
+      // The mission page's own watch ended with it; Now's still holds, so the missions go on being read.
+      final before = server.sessionsCalls;
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pump();
+      expect(server.sessionsCalls, greaterThan(before), reason: 'still polled after the page closed: Now shows the rows');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a pull on Now reads the missions again too, as Refresh does, when they are shown', (tester) async {
+      SessionRepository.instance.debugSetMcSessionsSupported(_a.baseUrl, true);
+      SharedPreferences.setMockInitialValues({kMcNowGroupPrefsKey: 'missions'});
+      // A pull needs a quarter of the list's height: a short window.
+      await pump(tester, size: const Size(1000, 700));
+      final before = server.sessionsCalls;
+      await tester.fling(_k('mc-home-list'), const Offset(0, 500), 1500);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(server.sessionsCalls, greaterThan(before), reason: 'the pull read the missions');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('phone: the switch sits under the title with full-size targets; a wide window keeps it beside the title, compact', (tester) async {
+      SessionRepository.instance.debugSetMcSessionsSupported(_a.baseUrl, true);
+      await pump(tester, size: const Size(400, 2400));
+      final title = tester.getRect(_k('mc-home-progress-title'));
+      final phone = tester.getRect(_k('mc-home-group'));
+      expect(phone.right, lessThanOrEqualTo(400));
+      expect(phone.top, greaterThanOrEqualTo(title.bottom), reason: 'a phone has no room for both on one line');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester);
+      final wideTitle = tester.getRect(_k('mc-home-progress-title'));
+      final wide = tester.getRect(_k('mc-home-group'));
+      expect(wide.top, lessThan(wideTitle.bottom), reason: 'beside the title on a wide window');
+      expect(wide.height, lessThan(phone.height), reason: 'a desktop pointer gets the compact density, a phone keeps its targets');
       await tester.pumpWidget(const SizedBox());
     });
   });

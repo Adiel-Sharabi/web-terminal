@@ -15,7 +15,6 @@ import 'package:ai_terminal/screens/mission_control/answer_sheet.dart';
 import 'package:ai_terminal/screens/mission_control/card_context_sheet.dart';
 import 'package:ai_terminal/screens/mission_control/card_decision.dart' show kMcCollapse, kMcUndoWindow;
 import 'package:ai_terminal/services/mc_card_context.dart' show McContextReply;
-import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
 import 'package:ai_terminal/screens/mission_control/sessions_home_view.dart';
 import 'package:ai_terminal/screens/mission_control/sessions_parts.dart';
@@ -220,6 +219,20 @@ void main() {
       expect(feed.message, startsWith('The sessions could not be read'));
     });
 
+    test('#513 it polls while any screen watches it: two can, and either may leave first', () {
+      feed.watch(); // Now's rows
+      feed.watch(); // a mission's page over them
+      feed.unwatch(); // the rows leave first
+      expect(feed.active, isTrue, reason: 'the page still shows');
+      feed.unwatch();
+      expect(feed.active, isFalse, reason: 'nothing shows the missions: no poll');
+      feed.unwatch();
+      expect(feed.active, isFalse);
+      feed.watch();
+      expect(feed.active, isTrue, reason: 'an extra unwatch never leaves the count below zero');
+      feed.unwatch();
+    });
+
     test('an answer with no rows is no sessions home', () async {
       server.sessionsBody = {'waiting': <dynamic>[]};
       await feed.refresh();
@@ -247,22 +260,19 @@ void main() {
       expect(mcClosedNote(1), '1 finished session not shown');
       expect(mcClosedNote(3), '3 finished sessions not shown');
     });
-
-    test('the header', () {
-      expect(mcWaitingTitle(0), 'Nothing waits for you.');
-      expect(mcWaitingTitle(1), '1 thing waits for you');
-      expect(mcWaitingTitle(5), '5 things wait for you');
-    });
   });
 
-  group('the home', () {
+  // #513 - Missions is a grouping inside Now: its rows ([McMissionRows]) and, a row tapped, the mission's page
+  // ([McMissionPage]) with that mission's cards. [page] null: the rows; else the page of that main session.
+  group('the missions', () {
     late _Server server;
     late McFeed mc;
     late McSessionsFeed feed;
     late List<String> opened;
     late List<(String, String)> answers;
 
-    Future<void> pump(WidgetTester tester, {Size size = const Size(1200, 4200), List<Session>? sessions, bool wentOut = false, Future<bool>? sendGate}) async {
+    Future<void> pump(WidgetTester tester,
+        {Size size = const Size(1200, 4200), List<Session>? sessions, bool wentOut = false, Future<bool>? sendGate, String? page, String query = ''}) async {
       await _size(tester, size);
       opened = [];
       answers = [];
@@ -298,14 +308,25 @@ void main() {
           ),
           // #718 - the app's one card lifecycle, as Mission Control's home places it.
           lives: mc.lives,
-          child: Scaffold(
-            body: McSessionsHomeView(
-              feed: feed,
-              actions: actions,
-              onOpenSession: opened.add,
-              now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000),
-            ),
-          ),
+          child: page != null
+              ? McMissionPage(
+                  feed: feed,
+                  actions: actions,
+                  leadId: page,
+                  onOpenSession: opened.add,
+                  now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000),
+                )
+              : Scaffold(
+                  body: ListView(children: [
+                    McMissionRows(
+                      feed: feed,
+                      actions: actions,
+                      onOpenSession: opened.add,
+                      query: query,
+                      now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000),
+                    ),
+                  ]),
+                ),
         ),
       ));
       await _settle(tester);
@@ -322,44 +343,43 @@ void main() {
       mc.dispose();
     });
 
-    testWidgets('#649 a poll never removes or moves a card on screen; the pill or a pull shows the latest', (tester) async {
-      await pump(tester);
-      const parser = 'Office|s-parser|decision:1';
+    testWidgets('#649 on a mission page a poll never removes or moves a card; the pill or a pull shows the latest', (tester) async {
+      await pump(tester, page: 'lead-ai');
       const ai = 'Office|lead-ai|decision:2';
+      const maybe = 'Office|s-old|decision:9';
+      const fresh = 'Office|s-limits|decision:5';
       final top = tester.getTopLeft(_k('mc-sess-card-$ai')).dy;
       final body = _fixture();
       final waiting = (body['waiting'] as List).cast<Map<String, dynamic>>();
-      final fresh = {...waiting.firstWhere((w) => w['id'] == ai), 'id': 'Office|lead-ai|decision:3', 'what': 'A new one'};
-      body['waiting'] = [fresh, ...waiting.where((w) => w['id'] != parser)];
+      // Another session of the same mission asks; the maybe-answered card is gone from the server's list.
+      final next = {...waiting.firstWhere((w) => w['id'] == ai), 'id': fresh, 'what': 'A new one'};
+      body['waiting'] = [next, ...waiting.where((w) => w['id'] != maybe)];
       server.sessionsBody = body;
       await feed.refresh();
       await _settle(tester);
-      expect(_k('mc-sess-card-$parser'), findsOneWidget, reason: 'the card the server dropped stays');
-      expect(tester.widget<Opacity>(_k('mc-sess-dim-$parser')).opacity, 0.4, reason: 'dimmed, at the same height');
-      expect(find.descendant(of: _k('mc-sess-card-$parser'), matching: _k('mc-sess-gone-$parser')), findsOneWidget, reason: '#661 it says why');
-      expect(tester.widget<ButtonStyleButton>(_k('mc-sess-option-$parser-0')).onPressed, isNull, reason: 'a gone card takes no answer');
-      expect(find.descendant(of: _k('mc-sess-open-$parser'), matching: find.text('Open session')), findsOneWidget);
-      expect(tester.widget<Opacity>(_k('mc-sess-dim-$ai')).opacity, 1);
-      expect(_k('mc-sess-card-Office|lead-ai|decision:3'), findsNothing, reason: 'a new card waits behind the pill');
+      expect(_k('mc-sess-card-$maybe'), findsOneWidget, reason: 'the card the server dropped stays');
+      expect(tester.widget<Opacity>(_k('mc-sess-dim-$maybe')).opacity, 0.4, reason: 'dimmed, at the same height');
+      expect(find.descendant(of: _k('mc-sess-card-$maybe'), matching: _k('mc-sess-gone-$maybe')), findsOneWidget, reason: '#661 it says why');
+      expect(_k('mc-sess-card-$fresh'), findsNothing, reason: 'a new card waits behind the pill');
       expect(tester.getTopLeft(_k('mc-sess-card-$ai')).dy, top, reason: 'nothing on screen moved');
       expect(find.text('1 new · 1 done - show the latest'), findsOneWidget);
       await tester.tap(_k('mc-sessions-latest'));
       await _settle(tester);
-      expect(_k('mc-sess-card-$parser'), findsNothing);
-      expect(_k('mc-sess-card-Office|lead-ai|decision:3'), findsOneWidget);
+      expect(_k('mc-sess-card-$maybe'), findsNothing);
+      expect(_k('mc-sess-card-$fresh'), findsOneWidget);
       // A pull to refresh is the same ask: held until then.
       server.sessionsBody = _fixture();
       await feed.refresh();
       await _settle(tester);
-      expect(_k('mc-sess-card-$parser'), findsNothing);
+      expect(_k('mc-sess-card-$maybe'), findsNothing);
       await feed.refresh(force: true, show: true);
       await _settle(tester);
-      expect(_k('mc-sess-card-$parser'), findsOneWidget);
+      expect(_k('mc-sess-card-$maybe'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('#661 a renamed card stays where it was and answers with the new id; a changed one shows both wordings', (tester) async {
-      await pump(tester);
+      await pump(tester, page: 'lead-widgets');
       const parser = 'Office|s-parser|decision:1';
       final top = tester.getTopLeft(_k('mc-sess-card-$parser')).dy;
       Map<String, dynamic> renamed(String id, {String? question}) {
@@ -396,7 +416,7 @@ void main() {
     });
 
     testWidgets('#661 a card answered here keeps its "Answered" line when its session asks the next question', (tester) async {
-      await pump(tester, wentOut: true);
+      await pump(tester, wentOut: true, page: 'lead-widgets');
       const id = 'Office|s-parser|decision:1';
       final top = tester.getTopLeft(_k('mc-sess-card-$id')).dy;
       await tester.tap(_k('mc-sess-option-$id-0'));
@@ -422,8 +442,8 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('#649 only the cards are held: the session rows are always the latest answer', (tester) async {
-      await pump(tester);
+    testWidgets('#649 only the cards are held: the mission itself is always the latest answer', (tester) async {
+      await pump(tester, page: 'lead-widgets');
       final body = _fixture();
       final rows = (body['rows'] as List).cast<Map<String, dynamic>>();
       rows[0]['doing'] = 'Doing something new now';
@@ -432,12 +452,12 @@ void main() {
       await feed.refresh();
       await _settle(tester);
       expect(_k('mc-sess-card-Office|s-parser|decision:1'), findsOneWidget, reason: 'the card is held');
-      expect(find.text('Doing something new now'), findsOneWidget, reason: 'the row is live');
+      expect(find.textContaining('Doing something new now'), findsOneWidget, reason: 'the mission is live');
       await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('#649 a card answered here that the server then dropped was taken: never "Not taken"', (tester) async {
-      await pump(tester);
+      await pump(tester, page: 'lead-widgets');
       const id = 'Office|s-parser|decision:1';
       await tester.tap(_k('mc-sess-option-$id-0'));
       await tester.pump();
@@ -455,7 +475,7 @@ void main() {
     });
 
     testWidgets('#719 a card the server stops asking inside its Undo window says so in its row; Take it back still works', (tester) async {
-      await pump(tester);
+      await pump(tester, page: 'lead-widgets');
       const id = 'Office|s-parser|decision:1';
       await tester.tap(_k('mc-sess-option-$id-0'));
       await tester.pump();
@@ -473,7 +493,7 @@ void main() {
     });
 
     testWidgets('#718 no re-read of the list, failed or not, says "Not taken"; the worker\'s report does, on the card', (tester) async {
-      await pump(tester);
+      await pump(tester, page: 'lead-widgets');
       const id = 'Office|s-parser|decision:1';
       await tester.tap(_k('mc-sess-option-$id-0'));
       await tester.pump();
@@ -496,44 +516,29 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('the header counts what waits for the person: the real debts only', (tester) async {
-      await pump(tester);
-      expect(_plain(tester, 'mc-sessions-title'), '2 things wait for you');
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('nothing waiting: "Nothing waits for you."', (tester) async {
-      final body = _fixture();
-      body['waiting'] = <dynamic>[];
-      body['waitingCount'] = 0;
-      server.sessionsBody = body;
-      await pump(tester);
-      expect(_plain(tester, 'mc-sessions-title'), 'Nothing waits for you.');
-      expect(find.textContaining('things wait'), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-
     testWidgets('a card shows where it comes from: mission > child > grandchild, then its age', (tester) async {
-      await pump(tester);
+      await pump(tester, page: 'lead-widgets');
       expect(_firstText(tester, 'mc-sess-chain-Office|s-parser|decision:1'),
           'Widgets module › parser fixes (child) › 9001 parser timeout (grandchild) · 9 min');
+      await pump(tester, page: 'lead-ai');
       expect(_firstText(tester, 'mc-sess-chain-Office|lead-ai|decision:2'), 'AI questions epic · 40 min',
           reason: 'the main session itself asks: no chain');
       await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('a card shows the item it is about and "1 of N items under <its parent>"', (tester) async {
-      await pump(tester);
+      await pump(tester, page: 'lead-widgets');
       const id = 'Office|s-parser|decision:1';
       expect(find.descendant(of: _k('mc-sess-card-$id'), matching: find.text('PBI 9001')), findsOneWidget);
       expect(find.descendant(of: _k('mc-sess-card-$id'), matching: find.text('Parser read times out after 30 s on a cold start')), findsOneWidget);
       expect(_plain(tester, 'mc-sess-under-$id'), '· 1 of 7 items under Feature 100 Widget checks');
+      await pump(tester, page: 'lead-ai');
       expect(_k('mc-sess-under-Office|lead-ai|decision:2'), findsNothing, reason: 'no item, no line');
       await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('the question is the biggest text, with its context and the options as buttons', (tester) async {
-      await pump(tester);
+      await pump(tester, page: 'lead-widgets');
       const id = 'Office|s-parser|decision:1';
       final q = tester.widget<Text>(_k('mc-sess-question-$id'));
       expect(q.data, startsWith('Raise the cold-start timeout to 60 s'));
@@ -547,13 +552,11 @@ void main() {
     });
 
     testWidgets('a card that may already be answered is listed after the real ones, muted', (tester) async {
-      await pump(tester);
-      const real = 'Office|s-parser|decision:1';
-      const real2 = 'Office|lead-ai|decision:2';
+      await pump(tester, page: 'lead-ai');
+      const real = 'Office|lead-ai|decision:2';
       const maybe = 'Office|s-old|decision:9';
       // The server's answer lists it FIRST; the app puts the debts before it.
       expect(_top(tester, 'mc-sess-card-$maybe'), greaterThan(_top(tester, 'mc-sess-card-$real')));
-      expect(_top(tester, 'mc-sess-card-$maybe'), greaterThan(_top(tester, 'mc-sess-card-$real2')));
       expect(_plain(tester, 'mc-sess-maybe-$maybe'), 'It may already be answered');
       final fade = tester.widget<Opacity>(find.ancestor(of: _k('mc-sess-maybe-$maybe'), matching: find.byType(Opacity)).first);
       expect(fade.opacity, lessThan(1));
@@ -562,7 +565,7 @@ void main() {
     });
 
     testWidgets('an option answers through the answer port, after the Undo window; Undo stops it', (tester) async {
-      await pump(tester);
+      await pump(tester, page: 'lead-widgets');
       const id = 'Office|s-parser|decision:1';
       await tester.tap(_k('mc-sess-option-$id-1'));
       await tester.pump();
@@ -592,7 +595,7 @@ void main() {
     testWidgets('#719 the card folds at the tap into "Answering", then "Sending" until the session answers, and opens again if the send fails',
         (tester) async {
       final gate = Completer<bool>();
-      await pump(tester, sendGate: gate.future);
+      await pump(tester, sendGate: gate.future, page: 'lead-widgets');
       const id = 'Office|s-parser|decision:1';
       final top = tester.getTopLeft(_k('mc-sess-card-$id')).dy;
       final tall = tester.getSize(_k('mc-sess-card-$id')).height;
@@ -617,7 +620,7 @@ void main() {
     });
 
     testWidgets('Open opens the card\'s context sheet, the existing one', (tester) async {
-      await pump(tester);
+      await pump(tester, page: 'lead-widgets');
       await tester.tap(_k('mc-sess-open-Office|s-parser|decision:1'));
       await _settle(tester);
       expect(find.byType(McCardContextSheet), findsOneWidget);
@@ -732,9 +735,35 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('phone: the same home in one column', (tester) async {
+    testWidgets('#513 the rows list no card of their own: the cards are Now\'s', (tester) async {
+      await pump(tester);
+      expect(find.byKey(const ValueKey('mc-sess-card-Office|s-parser|decision:1')), findsNothing);
+      expect(_k('mc-sessions-title'), findsNothing);
+      expect(_k('mc-sess-row-lead-widgets'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#513 a row tapped opens its mission\'s page, carrying the scope its cards answer through', (tester) async {
+      await pump(tester);
+      await tester.tap(_k('mc-sess-row-lead-ai'));
+      await tester.pumpAndSettle();
+      expect(find.byType(McMissionPage), findsOneWidget);
+      expect(_plain(tester, 'mc-mission-title'), 'AI questions epic');
+      expect(McQuestionScope.maybeOf(tester.element(find.byType(McMissionPage)))?.answerPort, isNotNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('#513 Now\'s search cuts the rows: by name, what it does, its item or a session inside it', (tester) async {
+      await pump(tester, query: 'parser timeout');
+      expect(_k('mc-sess-row-lead-widgets'), findsOneWidget, reason: 'a session inside it matches');
+      expect(_k('mc-sess-row-lead-ai'), findsNothing);
+      await pump(tester, query: 'nothing like this');
+      expect(_plain(tester, 'mc-sessions-empty'), 'No mission matches "nothing like this".');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('phone: one column', (tester) async {
       await pump(tester, size: const Size(420, 5200));
-      expect(_plain(tester, 'mc-sessions-title'), '2 things wait for you');
       // The counts sit under the row, not beside it.
       expect(_top(tester, 'mc-sess-open-line-lead-widgets'), greaterThan(_top(tester, 'mc-sess-row-lead-widgets') + 20));
       expect(_left(tester, 'mc-sess-open-line-lead-widgets'), lessThan(200));
@@ -783,19 +812,28 @@ void main() {
             send: (c, t) async => true,
             openSession: (_) {},
           ),
+          // #513 - the page is pushed over the screen that opened it, carrying its scope.
           child: Scaffold(
-            body: McSessionsHomeView(
-              feed: feed,
-              actions: actions,
-              onOpenSession: opened.add,
-              now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000),
+            body: Builder(
+              builder: (ctx) => TextButton(
+                key: const ValueKey('open-mission-page'),
+                onPressed: () => McMissionPage.open(ctx,
+                    feed: feed,
+                    actions: actions,
+                    leadId: 'lead-widgets',
+                    onOpenSession: opened.add,
+                    now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000)),
+                child: const Text('the screen under it'),
+              ),
             ),
           ),
         ),
       ));
       await _settle(tester);
-      await tester.tap(_k('mc-sess-row-lead-widgets'));
-      await _settle(tester);
+      await tester.tap(_k('open-mission-page'));
+      await tester.pumpAndSettle();
+      expect(McQuestionScope.maybeOf(tester.element(find.byType(McMissionPage)))?.answerPort, isNotNull,
+          reason: 'its cards answer in place: the scope is carried onto the route');
     }
 
     setUp(() async {
@@ -832,8 +870,8 @@ void main() {
       expect(_left(tester, 'mc-mission-session-s-fix'), greaterThan(_left(tester, 'mc-mission-session-lead-widgets')));
       expect(_plain(tester, 'mc-mission-closed'), '3 finished sessions not shown');
       await tester.tap(_k('mc-mission-back'));
-      await _settle(tester);
-      expect(_k('mc-sessions-home'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('the screen under it'), findsOneWidget, reason: 'Back returns to what opened it');
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -870,57 +908,6 @@ void main() {
       final posts = server.to('POST', '/api/sessions/lead-widgets/prompt');
       expect(posts.single.body, {'text': 'also open a child for the cache report'});
       expect(_plain(tester, 'mc-mission-sent'), 'Sent to the main session.');
-      await tester.pumpWidget(const SizedBox());
-    });
-  });
-
-  group('the Missions tab', () {
-    late _Server server;
-    late McFeed mc;
-
-    Future<void> pump(WidgetTester tester, {Size size = const Size(1400, 2400)}) async {
-      await _size(tester, size);
-      await tester.pumpWidget(MaterialApp(
-        theme: AppTheme.dark,
-        home: MissionControlHome(
-          feed: mc,
-          onShowSessionsHome: () {},
-          servers: () => server.servers,
-          clientFactory: server.client,
-        ),
-      ));
-      await mc.refresh();
-      await _settle(tester);
-    }
-
-    setUp(() {
-      server = _Server();
-      mc = server.feed();
-    });
-    tearDown(() => mc.dispose());
-
-    testWidgets('an authority that does not advertise mc-sessions: no tab', (tester) async {
-      SessionRepository.instance.debugSetMcSessionsSupported(_office.baseUrl, false);
-      await pump(tester);
-      expect(_k('mc-nav-board'), findsOneWidget, reason: 'the other tabs are there');
-      expect(_k('mc-nav-missions'), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('an authority that advertises it: the tab, on a desktop and on a phone', (tester) async {
-      SessionRepository.instance.debugSetMcSessionsSupported(_office.baseUrl, true);
-      await pump(tester);
-      expect(_k('mc-rail'), findsOneWidget);
-      expect(_k('mc-nav-missions'), findsOneWidget);
-      await tester.tap(_k('mc-nav-missions'));
-      await _settle(tester);
-      expect(_k('mc-sessions-home'), findsOneWidget);
-      expect(find.text('Missions'), findsWidgets);
-      await tester.pumpWidget(const SizedBox());
-
-      await pump(tester, size: const Size(420, 900));
-      expect(_k('mc-bottom-bar'), findsOneWidget);
-      expect(_k('mc-nav-missions'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   });

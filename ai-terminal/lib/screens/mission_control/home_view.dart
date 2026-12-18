@@ -16,6 +16,9 @@
 // A card is the same card every Mission Control screen shows ([mcWaitCard], here `roomy`), and a row
 // opens its work item's page, or its mission's ([McEffortScreen]) when it holds no item.
 // An authority without the home keeps the Running view - see [McFeed.home].
+// #513 - Missions is a grouping of In progress, not a tab: "Work items" (one row per live work item, above)
+// or "Missions" (one row per session the person started, [McMissionRows]). Needs you stays flat and first
+// either way: what waits on the person never moves below what runs on its own.
 
 import 'package:flutter/material.dart';
 import 'card_focus.dart';
@@ -25,8 +28,12 @@ import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
+import '../../services/mc_sessions_actions.dart';
+import '../../services/mc_sessions_feed.dart';
 import 'now_view.dart';
 import 'running_view.dart';
+import 'sessions_home_view.dart' show McMissionRows;
+import 'since_strip.dart';
 
 /// #662 - what a Now row's pill says ([McNowRow.pill]); a stage is its readable name, a newer word as sent.
 String mcNowPillLabel(String pill) => switch (pill) {
@@ -36,6 +43,35 @@ String mcNowPillLabel(String pill) => switch (pill) {
       'waiting' => WorkStatus.waiting.label,
       _ => kMcStageOrder.contains(pill) ? mcStageLabel(pill) : pill,
     };
+
+/// #513 - what Now needs to group In progress by mission. Null on [McHomeView.missions]: the authority does
+/// not offer `GET /api/mc/sessions`, and In progress lists work items only.
+class McNowMissions {
+  const McNowMissions({
+    required this.feed,
+    required this.actions,
+    required this.grouped,
+    required this.onGroup,
+    this.onNewSession,
+  });
+
+  final McSessionsFeed feed;
+  final McSessionsActions actions;
+
+  /// Whether In progress is grouped by mission (the person's choice, kept by Mission Control).
+  final bool grouped;
+  final ValueChanged<bool> onGroup;
+
+  /// "New session", offered under the missions (the sheet's "Part of" lists them); null: none.
+  final VoidCallback? onNewSession;
+}
+
+/// #513 - what "read Now again and show it" is, ONE rule for the Refresh button and a pull: the home, and the
+/// missions too when In progress is grouped by them (else their rows stay up to a poll old).
+Future<void> mcRefreshNow(McFeed feed, McNowMissions? missions) => Future.wait([
+      feed.refresh(show: true),
+      if (missions != null && missions.grouped) missions.feed.refresh(force: true, show: true),
+    ]);
 
 /// #662, #705 - a Now row's pill colour is its status's colour (one vocabulary).
 Color mcNowPillColor(String pill) => workStatusOfNowPill(pill).color;
@@ -55,6 +91,7 @@ class McHomeView extends StatefulWidget {
     this.onRemedy,
     this.now,
     this.phone = false,
+    this.missions,
   });
 
   final McFeed feed;
@@ -84,6 +121,9 @@ class McHomeView extends StatefulWidget {
   /// #662 - Mission Control is narrower than its breakpoint (its own LayoutBuilder): each card shows
   /// the phone face ([McAnswerCard.phone]).
   final bool phone;
+
+  /// #513 - In progress grouped by mission; null: by work item only.
+  final McNowMissions? missions;
 
   @override
   State<McHomeView> createState() => McHomeViewState();
@@ -150,7 +190,7 @@ class McHomeViewState extends State<McHomeView> {
         return Stack(children: [
           Positioned.fill(
             child: RefreshIndicator(
-              onRefresh: () => widget.feed.refresh(show: true),
+              onRefresh: () => mcRefreshNow(widget.feed, widget.missions),
               child: ListView(
                 key: const ValueKey('mc-home-list'),
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -162,6 +202,8 @@ class McHomeViewState extends State<McHomeView> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         _header(context, live),
                         if (_searchOpen) _searchField(),
+                        // #709: what changed since the person last looked (one strip; shown only after a while away).
+                        McSinceStrip(feed: widget.feed, now: widget.now),
                         if (widget.feed.message != null) McStaleBanner(message: widget.feed.message!, at: widget.feed.receivedAt),
                         if (widget.feed.homeMessage != null)
                           McStaleBanner(message: widget.feed.homeMessage!, at: widget.feed.receivedAt),
@@ -323,9 +365,51 @@ class McHomeViewState extends State<McHomeView> {
     final now = home.now;
     final ids = <String>{};
     final remedied = <String>{};
+    final missions = widget.missions;
+    final title = mcSectionTitle(context, 'In progress', key: const ValueKey('mc-home-progress-title'));
+    final group = missions == null
+        ? null
+        : SegmentedButton<bool>(
+            key: const ValueKey('mc-home-group'),
+            showSelectedIcon: false,
+            // Pointer density on a desktop; a phone keeps the 48 dp targets (DESIGN.md, Layout).
+            style: widget.phone ? null : const ButtonStyle(visualDensity: VisualDensity.compact),
+            segments: const [
+              ButtonSegment(value: false, label: Text('Work items', key: ValueKey('mc-home-group-items'))),
+              ButtonSegment(value: true, label: Text('Missions', key: ValueKey('mc-home-group-missions'))),
+            ],
+            selected: {missions.grouped},
+            onSelectionChanged: (v) => missions.onGroup(v.first),
+          );
     return [
-      mcSectionTitle(context, 'In progress', key: const ValueKey('mc-home-progress-title')),
-      if (now == null)
+      if (group == null)
+        title
+      // A phone has no room for both on one line: the switch goes under the title.
+      else if (widget.phone) ...[
+        title,
+        Align(alignment: Alignment.centerLeft, child: group),
+        const SizedBox(height: 8),
+      ] else
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: title), group]),
+      if (missions != null && missions.grouped) ...[
+        McMissionRows(
+          feed: missions.feed,
+          actions: missions.actions,
+          onOpenSession: widget.onOpenSession,
+          query: _query,
+          now: widget.now,
+        ),
+        if (missions.onNewSession != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const ValueKey('mc-sessions-new'),
+              onPressed: missions.onNewSession,
+              icon: const Icon(Icons.add),
+              label: const Text('New session'),
+            ),
+          ),
+      ] else if (now == null)
         Text('This server is too old to list the work in progress; update it.', key: const ValueKey('mc-home-now-old'), style: muted)
       else if (now.rows.isEmpty)
         Text(_searching ? 'Nothing in progress matches "${_query.trim()}".' : 'Nothing is running.',
