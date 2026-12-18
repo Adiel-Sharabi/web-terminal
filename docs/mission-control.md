@@ -271,6 +271,7 @@ per card id (8 s after a failed read) and waited for at most 1.5 s, so a slow pe
 on that card and never a slow Now. A subject's `needsYou` question card carries it too.
 ```
 Todo = { id, cardId, kind, subjectKey, ref, title, project, text, server, sessionId, sessionName, createdAt, doneAt|null,
+  ended: 'session-closed'|absent,   // #713, below
   park: { state: 'sending'|'delivered'|'refused'|'uncertain'|'none', refused: code|null, reason: words|null, at } }
 ```
 Answer now = every LIVE session whose wait is `you` by the subjects' own rule (`sessionWaitOn`:
@@ -434,6 +435,19 @@ then, back only if still pending (404 when the card no longer waits). Not the su
 card is listed again; idempotent (`cancelled: false` when none was running). A to-do action on a to-do already
 in the state it asks for (`done` on done, `reopen` on open, `back` on sent back) answers 200 with the to-do and
 changes nothing (#711); a to-do carries `what`, the one line its card asked.
+**`laters` (#724)** on `GET /api/mc/now`: `[{cardId, until, at, card}]`, the Laters still running whose card still
+waits on the person (soonest first, at most 50; `card` is the card as Answer now would list it, `at` when it was put off,
+null if unrecorded), so a device that did not put the card off, or lost its memory with an app restart, draws the
+"Later: hidden for N hours" row and can Bring back. The list's presence, even empty, is also the flag that the server has
+`POST /api/mc/later/cancel`: the companion offers Bring back only on a server that sent it (an older one answers 404).
+**`ended` (#713)** on a to-do: `'session-closed'` when the to-do's own server was read in this view (`servers[].ok`) and
+lists no live session by its `sessionId`. Derived on every read, never stored; an unreadable server says nothing, so its
+to-dos stay (this machine counts as read only when the worker's own list was: `sessionsRead` on its entry in `/api/cluster/sessions``servers`).
+One older than a week (7 days from its creation) is not listed at all. An ended to-do is listed with the finished ones (under Done) and the companion shows the reason and no Reopen.
+The Cards side of #713 needs no field: a card exists only while a live session's wait is on the person, so it goes when
+the session closes, reports a new wait (a new card id) or is answered elsewhere (`answeredIn`); the app shows Gone.
+`POST /api/mc/actions/done` shares the PR lookups of one card id: a second press (a double tap) while the first still
+reads waits for the same lookups instead of starting its own (#724).
 Capability `mc-needs`.
 
 ### Action waits (#522)

@@ -325,6 +325,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     },
     askAbout: (card) => McQuestionScope.openPanel(context, card: card, analyst: _analyst, onSend: _sendPick, askFirst: true),
     bringBack: (card) => _feed.bringBack(card),
+    offersBringBack: () => _feed.canBringBack,
   );
 
   // #571 - a card tapped opens its full context: the session's own last reply, the items it names

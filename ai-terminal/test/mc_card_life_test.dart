@@ -30,9 +30,26 @@ void main() {
       ('Later taken sets the mark', _l(McLife.later), McLaterTaken(5, _t0), McLife.later, 'later-taken', null),
       ('Later refused opens it', _l(McLife.later), const McLaterFailed(), McLife.open, 'later-failed', null),
       ('Bring back opens it', _l(McLife.later, mark: 1), const McBroughtBack(), McLife.open, 'brought-back', null),
-      ('To my to-do', null, const McTodoAsked(), McLife.todo, 'todo', null),
+      ('To my to-do', null, McTodoAsked(_t0), McLife.todo, 'todo', null),
+      ('ticking the to-do Done is remembered', _l(McLife.todo, mark: 1), const McTodoTicked(true), McLife.todo, 'todo-ticked', null),
+      ('ticking it again moves nothing', const McCardLife(McLife.todo, ticked: true), const McTodoTicked(true), null, null, null),
+      ('reopening the to-do forgets the tick', const McCardLife(McLife.todo, ticked: true), const McTodoTicked(false), McLife.todo,
+          'todo-reopened', null),
+      ('a to-do ticked Done whose card is listed again: the session still asks (#724)',
+          const McCardLife(McLife.todo, mark: 1, ticked: true), const McRead(2, listed: true), McLife.open, 'todo-ticked-still-asks',
+          'Still waiting: you ticked the to-do done'),
+      ('the server reports a Later this app has no row for (#724)', null, McLaterReported(hours: 2, at: _t0, mark: 7), McLife.later,
+          'later-reported', null),
+      ('a reported Later never replaces a card that is folded another way', _l(McLife.answered), McLaterReported(hours: 2, at: _t0, mark: 7),
+          null, null, null),
+      ('a reported Later does not replace this app\'s own pending one', _l(McLife.later), McLaterReported(hours: 2, at: _t0, mark: 7), null,
+          null, null),
+      ('a reported Later whose card is listed: it ended, not "did not hold"', const McCardLife(McLife.later, mark: 7, reported: true),
+          const McRead(8, listed: true), McLife.open, 'later-ended', 'Later ended'),
+      ('the read that reported the Later does not judge it', const McCardLife(McLife.later, mark: 7, reported: true),
+          const McRead(7, listed: true), null, null, null),
       ('to-do refused opens it', _l(McLife.todo), const McTodoFailed(), McLife.open, 'todo-failed', null),
-      ('Done', null, const McDoneAsked(checking: true), McLife.donePending, 'done', null),
+      ('Done', null, McDoneAsked(checking: true, at: _t0), McLife.donePending, 'done', null),
       ('Done taken', _l(McLife.donePending), const McDoneTaken(2), McLife.donePending, 'done-taken', null),
       ('a PR still open returns it with the reason', _l(McLife.donePending), const McDoneRefused('Still open: PR #703'), McLife.open,
           'check-failed', 'Still open: PR #703'),
@@ -224,6 +241,62 @@ void main() {
       expect(sent, 0);
       expect(lives.of(card.id)!.state, McLife.answered);
       expect(lives.of(card.id)!.shown, 'typed');
+    });
+
+    test('#724 - a Later the server reports is drawn on a device that did not start it, once, and ends with a reason', () {
+      final logs = <String>[];
+      final lives = McCardLives(clock: () => _t0, log: (c, f, t, r) => logs.add('$f>$t:$r'));
+      final later = McLater(card: card, until: _t0.add(const Duration(hours: 2)), at: _t0);
+      expect(later.hours, 2);
+      final first = lives.readStarted();
+      lives.observeRead(first, const {}, laters: [later]);
+      expect(lives.of(card.id)!.state, McLife.later);
+      expect(lives.of(card.id)!.hours, 2);
+      expect(lives.of(card.id)!.pending, isFalse, reason: 'the server holds it: Bring back is reachable');
+      // Still reported, still hidden: nothing moves, nothing is logged twice.
+      lives.observeRead(lives.readStarted(), const {}, laters: [later]);
+      expect(logs, ['open>later:later-reported']);
+      // The Later ran out: the card is listed again.
+      lives.observeRead(lives.readStarted(), {card.id: _t1});
+      expect(lives.of(card.id)!.reason, contains('Later ended'));
+    });
+
+    test('#724 - a read already under way when the person brought a Later back does not put the row back', () async {
+      final lives = McCardLives(clock: () => _t0, log: (_, _, _, _) {});
+      final later = McLater(card: card, until: _t0.add(const Duration(hours: 2)), at: _t0);
+      lives.observeRead(lives.readStarted(), const {}, laters: [later]);
+      final inFlight = lives.readStarted();
+      await lives.bringBack(card, () async => 1);
+      expect(lives.of(card.id), isNull);
+      lives.observeRead(inFlight, const {}, laters: [later]);
+      expect(lives.of(card.id), isNull, reason: 'that read started before the person brought it back');
+      // A read started after the server took the cancel says where the Later stands.
+      lives.observeRead(lives.readStarted(), const {}, laters: [later]);
+      expect(lives.of(card.id)!.state, McLife.later);
+    });
+
+    test('#724 - a to-do and a Done-pending entry carry a time, so they are let go once the server dropped the card', () async {
+      var now = _t0;
+      final lives = McCardLives(clock: () => now, log: (_, _, _, _) {});
+      final other = const McCard(id: 'alpha|s2|action:1', kind: 'action', sessionId: '22222222-2222-4333-8444-555555555555');
+      await lives.todo(card, () async => 1);
+      await lives.done(other, () async => const McTodoResult(delivered: true));
+      expect(lives.of(card.id)!.at, _t0);
+      expect(lives.of(other.id)!.at, _t0);
+      lives.observeRead(lives.readStarted(), const {});
+      expect(lives.ids, hasLength(2), reason: 'kept while fresh');
+      now = _t0.add(kMcLifeKeep + const Duration(minutes: 1));
+      lives.observeRead(lives.readStarted(), const {});
+      expect(lives.ids, isEmpty);
+    });
+
+    test('#724 - a card of a to-do ticked Done that comes back says the session still asks', () async {
+      final lives = McCardLives(log: (_, _, _, _) {});
+      await lives.todo(card, () async => 1);
+      lives.todoTicked(card.id, true);
+      lives.observeRead(lives.readStarted(), {card.id: _t1});
+      expect(lives.of(card.id)!.reason, contains('Still waiting'));
+      expect(lives.of(card.id)!.reason, isNot(contains('Back from your to-do')));
     });
   });
 }

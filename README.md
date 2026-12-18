@@ -1112,6 +1112,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   it and the card says so; one that cannot be read is named and Done goes ahead. A to-do's Done or Send back,
   and a Later's Bring back, act at the tap (#711, #712). Every fold and return is logged (`card` UI event).
   Contract: `docs/mission-control.md` (`saidAt`, `checks`); rules: `ai-terminal/DESIGN.md` "Card lifecycle".
+  **Follow-ups (#724, #713):** `GET /api/mc/now` reports the Laters running (`laters`), so every device, and the app after
+  a restart, shows the Later row and can Bring back (offered only on a server that sends it); a to-do whose session closed
+  ends by itself and sits under Done saying so (`ended`); a to-do ticked Done whose card comes back says the session still
+  asks; Done's PR lookups are shared per card, so a double tap costs no more than one.
 - **One home by project (#589, server):** `GET /api/mc/home` (capability `mc-home`) arranges what runs as
   project > mission > item and places every card that waits on you exactly once: on the item it is about, else on its
   mission, else on its project; `order` lists them in screen order for a "Waiting on you" bar. A card about no work

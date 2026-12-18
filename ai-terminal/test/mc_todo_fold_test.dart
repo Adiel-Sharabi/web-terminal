@@ -52,6 +52,9 @@ Map<String, dynamic> _todo(String id, {String? ref, String? title, String? what,
 class _Server {
   Set<String> cards = {};
   List<Map<String, dynamic>> todos = [];
+
+  /// #724 - the Laters the server reports; null: an older server, which sends none (and has no Bring back route).
+  List<Map<String, dynamic>>? laters = [];
   Completer<http.Response>? gate;
   final List<String> posts = [];
 
@@ -65,7 +68,7 @@ class _Server {
             return http.Response(jsonEncode({'todo': todos.isEmpty ? null : todos.first}), 200);
           }
           if (req.url.path != '/api/mc/now') return http.Response('{}', 404);
-          return http.Response(jsonEncode({'answerNow': [for (final id in cards) _card(id)], 'todo': todos}), 200);
+          return http.Response(jsonEncode({'answerNow': [for (final id in cards) _card(id)], 'todo': todos, if (laters != null) 'laters': laters}), 200);
         })),
       );
 }
@@ -144,6 +147,35 @@ void main() {
       expect(find.text('Release lead'), findsOneWidget);
       expect(find.text('Should I merge the PR now?'), findsOneWidget);
       expect(find.text('To-do'), findsNothing);
+    });
+  });
+
+  group('#713 a to-do whose session closed ends by itself', () {
+    testWidgets('it is listed under Done with its reason, and has no Reopen', (tester) async {
+      server.todos = [
+        _todo('t1', ref: 'acme/web#7', title: 'Fix login'),
+        {..._todo('t2', ref: 'acme/web#8', title: 'Old one'), 'ended': 'session-closed'},
+      ];
+      await pumpTodos(tester);
+      expect(_key('mc-todo-t1'), findsOneWidget);
+      expect(_key('mc-todo-t2'), findsNothing, reason: 'not among the open ones');
+      expect(find.text('Done (1)'), findsOneWidget);
+      await tester.tap(_key('mc-todo-done-toggle'));
+      await tester.pump();
+      expect(_key('mc-todo-t2'), findsOneWidget);
+      expect(find.text('Ended: its session closed'), findsOneWidget);
+      expect(_key('mc-todo-reopen-t2'), findsNothing);
+    });
+  });
+
+  group('#724 Bring back only where the server has the route', () {
+    testWidgets('an older server (no laters list) is not offered it', (tester) async {
+      server.laters = null;
+      await pumpTodos(tester);
+      expect(feed.canBringBack, isFalse);
+      server.laters = [];
+      await feed.refresh();
+      expect(feed.canBringBack, isTrue);
     });
   });
 

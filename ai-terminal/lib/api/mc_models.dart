@@ -499,6 +499,10 @@ class McTodo {
   final String? what;
   final McPark park;
 
+  /// #713 - why the server ended this to-do by itself ("session-closed"); null: it is open or finished by the
+  /// person. An ended to-do is listed under Done, with this reason and no Reopen.
+  final String? ended;
+
   const McTodo({
     required this.id,
     this.cardId,
@@ -514,6 +518,7 @@ class McTodo {
     this.sessionName,
     this.what,
     this.park = const McPark(),
+    this.ended,
   });
 
   static McTodo? fromJson(dynamic json) {
@@ -535,10 +540,45 @@ class McTodo {
       sessionName: _str(m['sessionName']),
       what: _str(m['what']),
       park: McPark.fromJson(m['park']),
+      ended: _str(m['ended']),
     );
   }
 
-  bool get done => doneAt != null;
+  bool get done => doneAt != null || ended != null;
+
+  /// The words for [ended] (an unknown reason from a newer server reads as a plain end).
+  String? get endedWords => switch (ended) {
+        null => null,
+        'session-closed' => 'Ended: its session closed',
+        _ => 'Ended: it was no longer needed',
+      };
+}
+
+/// #724 - a Later the server reports as running (`laters` on `GET /api/mc/now`): the card it hides, so a
+/// device that did not start it (or lost it with an app restart) draws its row.
+class McLater {
+  final McCard card;
+  final DateTime until;
+
+  /// When it was put off; null when the server did not record it.
+  final DateTime? at;
+  const McLater({required this.card, required this.until, this.at});
+
+  static McLater? fromJson(dynamic json) {
+    final m = _map(json);
+    final card = McCard.fromJson(m['card']);
+    final until = _at(m['until']);
+    if (card == null || until == null) return null;
+    return McLater(card: card, until: until, at: _at(m['at']));
+  }
+
+  /// The hours it was put off for (at least 1): what its row says.
+  int get hours {
+    final from = at;
+    if (from == null) return 1;
+    final h = (until.difference(from).inMinutes / 60).round();
+    return h < 1 ? 1 : h;
+  }
 }
 
 /// "Moving on its own": sessions working or idle with nothing owed to the person.
@@ -561,6 +601,13 @@ class McNow {
   /// #522: the action cards, ranked; the top of My to-do. Empty from an older server.
   final List<McCard> actions;
   final List<McTodo> todo;
+
+  /// #724 - the Laters running, with their cards. Empty from an older server.
+  final List<McLater> laters;
+
+  /// #724 - the server sent the `laters` list at all (even an empty one): it can report them, and it has the
+  /// Bring back route (`POST /api/mc/later/cancel`); an older one has neither.
+  final bool reportsLaters;
   final McMoving moving;
   final List<McProject> projects;
 
@@ -573,6 +620,8 @@ class McNow {
     this.answerNow = const [],
     this.actions = const [],
     this.todo = const [],
+    this.laters = const [],
+    this.reportsLaters = false,
     this.moving = const McMoving(),
     this.projects = const [],
     this.lines,
@@ -585,6 +634,8 @@ class McNow {
       answerNow: _list(m['answerNow'], McCard.fromJson),
       actions: _list(m['actions'], McCard.fromJson),
       todo: _list(m['todo'], McTodo.fromJson),
+      laters: _list(m['laters'], McLater.fromJson),
+      reportsLaters: m['laters'] is List,
       moving: McMoving.fromJson(m['moving']),
       projects: _list(m['projects'], McProject.fromJson),
       lines: m['lines'] is List ? _list(m['lines'], McLine.fromJson) : null,

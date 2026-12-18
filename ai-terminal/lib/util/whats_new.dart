@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.144.0', [
+    'Mission Control: a Later you set on another device, or before restarting the app, now shows as its "Later: hidden for N hours" row here too, with Bring back (on a server that supports it). A to-do whose session closed ends by itself and sits under Done saying "Ended: its session closed". A to-do you ticked Done whose card comes back says the session still asks, instead of "Back from your to-do".',
+  ]),
   WhatsNewEntry('1.143.0', [
     'A notification leaves your phone once it no longer applies, even if you never opened it: "finished" when the session starts working again, "waits on you" once the wait is answered or dropped, "auto-resumed" when that turn ends, and anything from a session that was closed. A newer notification for the same session is never removed by an older one\'s clear.',
   ]),
