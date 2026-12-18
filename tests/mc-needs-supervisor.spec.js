@@ -125,3 +125,13 @@ test.describe('#732 Now: background agents waiting on the person', () => {
     expect(v.answerNow).toHaveLength(1);
   });
 });
+
+test.describe('#732 a peer\'s agent rows are data: shaped before they reach a card', () => {
+  test('non-string, over-long or id-less rows are bounded or dropped', () => {
+    const rows = [{ id: { x: 1 }, sessionId: null, waitingFor: 'w' }, { id: 'ok1', name: 'n'.repeat(500), cwdTail: 7, waitingFor: 'w', startedAt: 5 }, { id: 'bad id', waitingFor: 'w' }];
+    const cards = N.agentCards({ nodes: [], agents: [{ server: 'beta', serverUrl: null, rows }], subjects: new Map(), owed: new Set(), now: NOW });
+    expect(cards).toHaveLength(1);
+    expect(cards[0].sessionName.length).toBeLessThanOrEqual(103);
+    expect(cards[0].id).toBe('beta|agent-ok1|agent:5');
+  });
+});

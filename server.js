@@ -7915,19 +7915,34 @@ async function mcPeerAgents(url, token) {
   return read;
 }
 
-async function mcBackgroundAgents(reqUser) {
+let _mcAgentsNow = { at: 0, agents: [] };
+let _mcAgentsRead = null;
+const MC_AGENTS_TTL_MS = 30 * 1000;
+/** The agents list as last read; a poll NEVER waits on `claude agents` or a peer (a run can take 10 s, a peer 3 s: the companion's own
+ *  deadline is 10 s). A stale list starts one read in the background; the first poll after a start has none. */
+function mcBackgroundAgents(reqUser) {
+  if (!_mcAgentsRead && Date.now() - _mcAgentsNow.at >= MC_AGENTS_TTL_MS) {
+    _mcAgentsRead = mcReadBackgroundAgents(reqUser).then((agents) => { _mcAgentsNow = { at: Date.now(), agents }; }, () => {}).finally(() => { _mcAgentsRead = null; });
+  }
+  return _mcAgentsNow.agents;
+}
+
+async function mcReadBackgroundAgents(reqUser) {
   const out = [];
   try {
-    const own = _backgroundListing ? await _backgroundListing.get() : null;
-    if (own && own.available && Array.isArray(own.agents)) out.push({ server: getServerName(), serverUrl: null, rows: own.agents });
     const cluster = await cachedClusterSessions(reqUser);
     const tokens = loadClusterTokens();
-    await Promise.all((Array.isArray(cluster.servers) ? cluster.servers : []).filter((s) => s && s.url && typeof s.name === 'string' && s.name !== getServerName()).map(async (s) => {
+    const own = (async () => {
+      const l = _backgroundListing ? await _backgroundListing.get() : null;
+      if (l && l.available && Array.isArray(l.agents)) out.push({ server: getServerName(), serverUrl: null, rows: l.agents });
+    })();
+    const peers = (Array.isArray(cluster.servers) ? cluster.servers : []).filter((s) => s && s.url && typeof s.name === 'string' && s.name !== getServerName()).map(async (s) => {
       const tok = tokens[s.url];
       if (!s.online || s.needsAuth || !tok || !tok.token) return;
       const rows = await mcPeerAgents(s.url, tok.token);
       if (rows.length) out.push({ server: s.name, serverUrl: s.url, rows });
-    }));
+    });
+    await Promise.all([own, ...peers]);
   } catch (e) { console.error(`[mc] background agents: ${e.message}`); }
   return out;
 }
@@ -7964,7 +7979,7 @@ async function mcEffortsParts(v, reqUser) {
   const supervisor = mcSupervisorNow();
   // The cards Now SHOWS (held on My to-do and put off by Later are out, a question carries its face): the person
   // is never offered a card here that Answer now would not offer.
-  const n = mcBuildNow(v, { supervisor, agents: await mcBackgroundAgents(reqUser) });
+  const n = mcBuildNow(v, { supervisor, agents: mcBackgroundAgents(reqUser) });
   const cards = await mcCardFaces(n.answerNow, { keep: n.pending });
   const efforts = mcEfforts.buildEfforts({ nodes: v.nodes, subjects: v.subjects, cards, actions: n.actions, servers: v.servers, supervisor,
     slots: await mcSlots(reqUser), now: v.generatedAt });
@@ -8261,7 +8276,7 @@ app.get('/api/mc/now', async (req, res) => {
   try {
     const v = await cachedMcView(clusterReqUser(req));
     if (v.error) return res.status(500).json({ error: v.error });
-    const n = mcBuildNow(v, { supervisor: mcSupervisorNow(), agents: await mcBackgroundAgents(clusterReqUser(req)) });
+    const n = mcBuildNow(v, { supervisor: mcSupervisorNow(), agents: mcBackgroundAgents(clusterReqUser(req)) });
     res.json({ answerNow: await mcCardFaces(n.answerNow, { keep: n.pending }), actions: n.actions, todo: n.todo, laters: n.laters, moving: n.moving, projects: v.projectsOut, lines: v.linesOut, generatedAt: v.generatedAt });
   } catch (e) {
     console.error(`[mc] now: ${e.message}`);
