@@ -16,8 +16,16 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
-  WhatsNewEntry('1.142.0', [
+  WhatsNewEntry('1.143.0', [
     'Mission Control: a Later you set on another device, or before restarting the app, now shows as its "Later: hidden for N hours" row here too, with Bring back (on a server that supports it). A to-do whose session closed ends by itself and sits under Done saying "Ended: its session closed". A to-do you ticked Done whose card comes back says the session still asks, instead of "Back from your to-do".',
+  ]),
+  WhatsNewEntry('1.142.0', [
+    'Notifications: each session now has four levels - Off, Questions (approvals, questions to you, a session that waits on you, API errors, auto-resume), Finished (only when the task is done) and Everything. Auto-resume now reaches the phone too.',
+    'Settings has a Quiet hours screen: switch it on or off, set the night start and end, and choose whether Shabbat and Yom Tov count. It is saved on every server. Held notifications arrive as one summary that says how many sessions it covers. Desktop alerts are not held.',
+    'A session\'s notification menu has "Ignore quiet hours", so one important session still notifies you at night.',
+  ]),
+  WhatsNewEntry('1.141.1', [
+    'Small card headings, journal and sheet titles are now semi-bold everywhere, as the design file says (some were medium weight). Dialog titles and tab labels are unchanged. A new test keeps the design file and the theme from drifting apart.',
   ]),
   WhatsNewEntry('1.140.0', [
     'Mission Control is now the app\'s only home, with three places: Now, Browse and Machines. Browse holds Sessions - the session list you had as the other home, with its split view on a wide window - and the Board. Settings "Open on" can start the app on Sessions instead of Now.',

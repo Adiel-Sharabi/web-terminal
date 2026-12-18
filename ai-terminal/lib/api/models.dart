@@ -140,8 +140,13 @@ class Session {
   /// Epoch milliseconds of the last activity, or `null` if unknown.
   final int? lastActivity;
 
-  /// Per-session push level: `off`, `important` or `all`.
+  /// Per-session push level (wire value): `off`, `important`, `finished` or `all`
+  /// (shown as Off / Questions / Finished / Everything, `util/notify_levels.dart`).
   final String notifyLevel;
+
+  /// #699: quiet hours do not hold this session's pushes. A server that predates it
+  /// sends nothing, which reads as `false`.
+  final bool ignoreQuietHours;
 
   /// The command this session was launched with (e.g.
   /// `claude --dangerously-skip-permissions`), or `''` for a plain shell. Used
@@ -302,6 +307,7 @@ class Session {
     required this.lastActivity,
     required this.notifyLevel,
     required this.server,
+    this.ignoreQuietHours = false,
     this.autoCommand = '',
     this.metrics,
     this.agent,
@@ -341,6 +347,7 @@ class Session {
     claudeSessionId: claudeSessionId,
     lastActivity: lastActivity,
     notifyLevel: notifyLevel,
+    ignoreQuietHours: ignoreQuietHours,
     server: server,
     autoCommand: autoCommand,
     metrics: metrics,
@@ -378,6 +385,7 @@ class Session {
       agentSessionId: json['agentSessionId']?.toString(),
       lastActivity: _asInt(json['lastActivity']),
       notifyLevel: (json['notifyLevel'] ?? 'important').toString(),
+      ignoreQuietHours: json['ignoreQuietHours'] == true,
       autoCommand: (json['autoCommand'] ?? '').toString(),
       server: server,
       metrics: SessionMetrics.fromJson(json['metrics']),
@@ -1713,6 +1721,43 @@ class ServerResources {
 
 /// A JSON number that might arrive as `int`, `double`, or not at all.
 num? _num(Object? v) => v is num ? v : null;
+
+/// One server's quiet hours as the app edits them (#699): `GET/PUT /api/quiet-hours`.
+/// [nights] is `HH:MM-HH:MM` (start-end, may cross midnight) or null for holy days only;
+/// the server keeps every other setting (zone, place) in its own config file.
+class QuietHours {
+  const QuietHours({required this.enabled, required this.nights, required this.holyDays, this.quietNow = false});
+
+  final bool enabled;
+  final String? nights;
+  final bool holyDays;
+
+  /// Whether this server is holding pushes right now.
+  final bool quietNow;
+
+  factory QuietHours.fromJson(Map<String, dynamic> j) => QuietHours(
+        enabled: j['enabled'] != false,
+        nights: j['nights'] is String ? j['nights'] as String : null,
+        holyDays: j['holyDays'] != false,
+        quietNow: (j['quiet'] is Map) && (j['quiet'] as Map)['quiet'] == true,
+      );
+
+  /// The start and end of [nights] as minutes after midnight, or null.
+  static ({int from, int to})? parseNights(String? nights) {
+    final m = RegExp(r'^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$').firstMatch(nights ?? '');
+    if (m == null) return null;
+    return (
+      from: int.parse(m[1]!) * 60 + int.parse(m[2]!),
+      to: int.parse(m[3]!) * 60 + int.parse(m[4]!),
+    );
+  }
+
+  /// `HH:MM-HH:MM` for two minute-of-day values.
+  static String formatNights(int from, int to) {
+    String hm(int m) => '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
+    return '${hm(from)}-${hm(to)}';
+  }
+}
 
 /// The `GET /api/version` response used for per-server feature gating and the
 /// resolved display name.

@@ -832,7 +832,7 @@ class ApiClient {
   }
 
   /// Reads the per-session push level (`GET /api/sessions/:id/notify-level`),
-  /// one of `off` / `important` / `all`.
+  /// one of `off` / `important` / `finished` / `all`.
   Future<String> notifyLevel(String sessionId) async {
     final res = await _send('GET', '/api/sessions/$sessionId/notify-level');
     return (_asMap(_decode(res))['level'] ?? 'important').toString();
@@ -842,6 +842,19 @@ class ApiClient {
   Future<void> setNotifyLevel(String sessionId, String level) async {
     await _send('PATCH', '/api/sessions/$sessionId/notify-level',
         body: {'level': level});
+  }
+
+  /// #699: this server's quiet hours (`GET /api/quiet-hours`).
+  Future<QuietHours> quietHours() async =>
+      QuietHours.fromJson(_asMap(_decode(await _send('GET', '/api/quiet-hours'))));
+
+  /// #699: saves this server's quiet hours (`PUT /api/quiet-hours`); every server keeps its own.
+  Future<QuietHours> setQuietHours(QuietHours q) async => QuietHours.fromJson(_asMap(_decode(
+      await _send('PUT', '/api/quiet-hours', body: {'enabled': q.enabled, 'nights': q.nights, 'holyDays': q.holyDays}))));
+
+  /// #699: one session ignores quiet hours (`PATCH /api/sessions/:id/ignore-quiet-hours`).
+  Future<void> setIgnoreQuietHours(String sessionId, bool ignore) async {
+    await _send('PATCH', '/api/sessions/$sessionId/ignore-quiet-hours', body: {'ignore': ignore});
   }
 
   /// Turns the 5-hour auto-resume off (or back on) for one session
@@ -1381,6 +1394,10 @@ class ApiClient {
         case 'POST':
           res = await _http
               .post(uri, headers: headers, body: payload)
+              .timeout(deadline);
+        case 'PUT':
+          res = await _http
+              .put(uri, headers: headers, body: payload)
               .timeout(deadline);
         case 'PATCH':
           res = await _http

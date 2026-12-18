@@ -175,7 +175,7 @@ class NotificationService {
       if (spec == null) return; // unknown kind — nothing to render
 
       final name = await _lookupName(sessionId);
-      final body = buildBody(kind, name);
+      final body = buildBody(kind, name, count: int.tryParse(data['count'] ?? ''));
       final title = serverName.isEmpty ? 'Web Terminal' : serverName;
 
       await _plugin.show(
@@ -227,8 +227,15 @@ class NotificationService {
 
   /// Pure body builder (unit-tested): maps a [kind] + optional [name] to the
   /// notification body. A null/empty [name] falls back to `A session`.
-  static String buildBody(String kind, String? name) {
+  ///
+  /// [count] > 1 is a held summary (#699): one push for everything that came in
+  /// during quiet hours, so the body counts instead of naming one session.
+  static String buildBody(String kind, String? name, {int? count}) {
     final n = (name == null || name.isEmpty) ? 'A session' : name;
+    if (count != null && count > 1) {
+      if (kind == 'owner-wait') return '$count things wait on you';
+      return '$count sessions while it was quiet';
+    }
     switch (kind) {
       case 'approval':
         return '$n needs your approval';
@@ -236,6 +243,8 @@ class NotificationService {
         return '$n stopped — API error';
       case 'idle':
         return '$n finished';
+      case 'autoresume':
+        return '$n resumed on its own';
       case 'owner-wait':
         return '$n waits on you';
       default:
@@ -404,6 +413,10 @@ class NotificationService {
         return const _KindSpec(
             channelApproval, 'Needs Approval', Importance.max, Priority.max);
       case 'apierror':
+        return const _KindSpec(
+            channelApiError, 'API Error', Importance.high, Priority.high);
+      case 'autoresume':
+        // Same weight as an API error: both are the agent recovering by itself.
         return const _KindSpec(
             channelApiError, 'API Error', Importance.high, Priority.high);
       case 'owner-wait':

@@ -19,6 +19,36 @@ test.describe('notify-push pure logic', () => {
     expect(np.shouldPush('approval', undefined)).toBe(true);
   });
 
+  test('#699 finished level: only the task-done push, nothing else', () => {
+    // Questions (= important) stays as is; Finished is idle ONLY; each gate is pinned alone.
+    expect(np.shouldPush('idle', 'finished')).toBe(true);
+    for (const k of ['approval', 'apierror', 'autoresume']) expect(np.shouldPush(k, 'finished')).toBe(false);
+    for (const k of ['approval', 'apierror', 'autoresume']) expect(np.shouldPush(k, 'important')).toBe(true);
+    expect(np.shouldPush('idle', 'important')).toBe(false);
+    for (const k of ['approval', 'apierror', 'autoresume', 'idle']) expect(np.shouldPush(k, 'all')).toBe(true);
+    expect(np.shouldPush('clear', 'finished')).toBe(true);
+    // wire values stay; the four names are presentation only
+    expect(np.LEVELS).toEqual(['off', 'important', 'finished', 'all']);
+    expect(np.LEVEL_NAMES).toEqual({ off: 'Off', important: 'Questions', finished: 'Finished', all: 'Everything' });
+    expect(np.normalizeLevel('finished')).toBe('finished');
+    expect(np.DEFAULT_LEVEL).toBe('important');
+  });
+
+  test('#699 owner-wait ("Waiting on you") is a Question: it follows the level', () => {
+    // Before #699 the supervisor sent it past every level; now Off and Finished silence it.
+    expect(np.shouldPush('owner-wait', 'important')).toBe(true);
+    expect(np.shouldPush('owner-wait', 'all')).toBe(true);
+    expect(np.shouldPush('owner-wait', undefined)).toBe(true); // an old peer sends no level
+    expect(np.shouldPush('owner-wait', 'off')).toBe(false);
+    expect(np.shouldPush('owner-wait', 'finished')).toBe(false);
+    // the matrix is the one place: every level's list is what shouldPush answers
+    for (const lv of np.LEVELS) {
+      for (const k of ['approval', 'apierror', 'autoresume', 'owner-wait', 'idle']) {
+        expect(np.shouldPush(k, lv)).toBe(np.LEVEL_KINDS[lv].includes(k));
+      }
+    }
+  });
+
   test('shouldPush: clear bypasses the level gate (a dismissal, not an alert)', () => {
     // G3: a 'clear' resolves/auto-dismisses a prior alert, so it must be
     // delivered regardless of the session's level — even 'off' (there may be a
@@ -205,7 +235,7 @@ test.describe('notify-level picker UI', () => {
       await row.locator('.sb-bell').click();
       const menu = page.locator('#nlMenu');
       await expect(menu).toBeVisible();
-      await expect(menu.locator('.nl-opt')).toHaveCount(3);
+      await expect(menu.locator('.nl-opt')).toHaveCount(4);
       await expect(menu.locator('.nl-opt.active')).toHaveAttribute('data-level', 'important');
 
       // Choose "All" → menu closes, level persists server-side.
