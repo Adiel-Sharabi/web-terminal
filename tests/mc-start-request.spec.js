@@ -17,12 +17,11 @@ const FROM = '0b0e1d2c-3a4b-4c5d-8e6f-7a8b9c0d1e2f';
 const NOW = 1_800_000_000_000;
 
 test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
-  test('the request takes project, server, task, subjects and from, nothing else; task is the brief, never pasted', () => {
+  test('the request takes project, server, task and from, nothing else; task is the brief, never pasted', () => {
     const ok = R.parseRequest({ project: 'p', server: 'Home', task: '  fix the build  ', from: FROM.toUpperCase() });
     expect(ok).toEqual({ value: { start: { project: 'p', server: 'Home', brief: 'fix the build', paste: false }, from: FROM } });
-    expect(R.parseRequest({ project: 'p', server: 'h', task: 't', from: FROM, subjects: ['#1'] }).value.start.subjects).toEqual(['#1']);
     // Anything Start work would take beyond these (a mission, a line, a hunt, a name, paste) is refused, named.
-    for (const k of ['mission', 'line', 'hunt', 'name', 'paste', 'brief', 'cwd', 'autoCommand']) {
+    for (const k of ['subjects', 'mission', 'line', 'hunt', 'name', 'paste', 'brief', 'cwd', 'autoCommand']) {
       expect(R.parseRequest({ project: 'p', server: 'h', task: 't', from: FROM, [k]: 'x' }).error).toContain(`unknown field "${k}"`);
     }
     expect(R.parseRequest({ project: 'p', server: 'h', task: 't' }).error).toContain('from is required');
@@ -59,6 +58,8 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
     const started = { sessionId: FROM, server: 'Home', name: 'p: fix' };
     expect(R.statusOf({ ...k, decision: 'approve', started }, NOW)).toMatchObject({ status: 'started', session: started });
     expect(R.statusOf({ ...k, decision: 'dismiss' }, NOW).status).toBe('dismissed');
+    // Approve ran but the machine did not answer: the session may exist, so it never reads started or withdrawn.
+    expect(R.statusOf({ ...k, decision: 'approve', outcome: 'uncertain' }, NOW)).toMatchObject({ status: 'uncertain' });
     expect(R.statusOf({ ...k, decision: 'retire', outcome: 'expired' }, NOW).status).toBe('expired');
     expect(R.statusOf({ ...k, decision: 'retire', outcome: 'session gone' }, NOW)).toMatchObject({ status: 'withdrawn', reason: 'session gone' });
   });
@@ -68,6 +69,9 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
     const c = R.cardOf({ brief: 'fix the build', project: 'p', server: 'Home', paste: false }, checked, { id: FROM, name: 'Duet bridge' });
     expect(c.text).toBe('Start a session on Home in Widgets: fix the build');
     expect(c.why).toBe('Asked by "Duet bridge". Nothing starts unless you approve.');
+    // `from` is the caller's own word: the card also names the credential that filed it.
+    expect(R.cardOf({ brief: 'x', project: 'p', server: 'Home', paste: false }, checked, { id: FROM, name: 'am8 lead' }, 'client:wt-mcp').why)
+      .toBe('Asked by "am8 lead" (filed with credential "client:wt-mcp"). Nothing starts unless you approve.');
     const k = { id: 'abcd1234', cls: 'start', sessionId: FROM, server: 'Home', name: 'Duet bridge', text: c.text, at: NOW, start: c.start, askedBy: 'ffff' };
     const view = C.cardView(k, null);
     expect(view.title).toBe('Start a session');

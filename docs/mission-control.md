@@ -628,25 +628,37 @@ Start work that waits for the owner: an agent that may not start a session itsel
 bridge, which reads untrusted text) asks, and only the owner's Approve starts it. Authority only,
 and only while the supervisor is enabled there (the request is one of its cards).
 
-- `POST /api/mc/start-request` `{project, server, task, subjects?, from}` -> **202**
-  `{id, status: 'pending', expiresAt, server, project}`. No other field is taken. `task` becomes
-  the start's `brief` without paste (no one is there to paste it), so Start work's own limits hold:
-  at most 500 characters, nothing a shell would act on. `from` is the asking session; it must be in
-  the supervisor's last scan (else 409), and the card hangs on it (it retires when that session is
-  gone). The body is checked as `POST /api/mc/start` checks it, with the same 400s; **nothing
-  starts**. It becomes the supervisor's card of class `start` ("Start a session", `does` names
-  the machine, the project, the command it runs and the WHOLE task: what the owner reads is the brief Approve
-  runs, never a cut of it) and an `owner-wait` push. At most
-  3 requests wait at once and 10 are filed an hour (429).
+- `POST /api/mc/start-request` `{project, server, task, from}` -> **202**
+  `{id, status: 'pending', expiresAt, server, project}`. No other field is taken (no work items: a
+  tracker title would ride into the new session's prompt and the card could not show it). `task`
+  becomes the start's `brief` without paste (no one is there to paste it), so Start work's own limits
+  hold: nothing a shell would act on, and the task shares one 500-character launch command with the
+  command itself, so a task that cannot fit is a 400 when it is FILED (never after the owner's
+  Approve). `from` is the asking session; it must be in the supervisor's last scan (else 409), and
+  the card hangs on it (it retires when that session is gone). `from` is the caller's own word, so
+  the card also names the credential that filed it. The body is checked as `POST /api/mc/start`
+  checks it, with the same 400s; **nothing starts**. It becomes the supervisor's card of class
+  `start` ("Start a session", `does` names the machine, the project, the command it runs and the
+  WHOLE task: what the owner reads is the brief Approve runs, never a cut of it) and an
+  `owner-wait` push. At most 3 requests wait at once and 10 are filed an hour (429), for all askers
+  together.
 - `GET /api/mc/start-request/:id` -> `{id, server, project, status}`: `pending` (with
   `expiresAt`), `started` (with `session: {sessionId, server, name}`), `dismissed`, `expired`,
-  or `withdrawn` (with `reason`: its asking session went, or the request no longer checks out).
+  `uncertain` (Approve ran, but the machine did not answer: the session may exist), or `withdrawn`
+  (with `reason`: its asking session went, or the request no longer checks out).
 - **Approve** (`POST /api/supervisor/cards/:id {decision: 'approve'}`) runs Start work once, as
-  `POST /api/mc/start` would, so a restart hold or a usage freeze refuses it the same way (the card
-  stays pending, to approve again). The credential that asked is refused (403, `refused: 'asker'`):
+  `POST /api/mc/start` would, with the project folder and command in force at that moment. A restart
+  hold or a usage freeze refuses it the same way (the card stays pending, to approve again). A
+  machine that does not answer inside its timeout may have created the session: the card is
+  decided `uncertain` (409, `refused: 'uncertain'`), never left pending for a second Approve. The
+  credential that asked is refused (403, `refused: 'asker'`; also when either identity is unknown):
   the card stores a one-way key of the asking identity, never the token. A request that no longer
   checks out (400) retires. `send` and `tell` are refused (400); `later` and `dismiss` work as
   on any card. Unanswered for an hour, it expires (retired at the next scan, refused on Approve).
+- **What confines an asker.** The asker key is defence in depth: it refuses only the credential that
+  filed the request, and any other credential of the owner's can approve, as on every card. What keeps
+  the Duet bridge from approving is that its MCP (`docs/MCP.md`) can POST to this one route and
+  has no way to call the supervisor's card route, and that the bridge has no shell or HTTP tool.
 - `start` is never an autonomy class: `supervisor.autonomy` cannot make it act, and the
   dispatcher has no verb that makes one.
 
