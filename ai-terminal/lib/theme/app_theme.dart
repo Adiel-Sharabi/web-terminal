@@ -110,12 +110,22 @@ class AppTheme {
     ).textTheme;
     final textTheme = baseText
         .copyWith(
+          // DESIGN.md Typography: the Now title is 700, 24/32 (#723; was the M3 default 400).
+          headlineSmall: baseText.headlineSmall?.copyWith(
+            fontSize: 24,
+            fontWeight: FontWeight.w700,
+          ),
           titleLarge: baseText.titleLarge?.copyWith(
             fontSize: 22,
             fontWeight: FontWeight.w500,
           ),
           titleMedium: baseText.titleMedium?.copyWith(
             fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+          // DESIGN.md: Title Small is 600 (#723; was the M3 default 500, set per call site).
+          titleSmall: baseText.titleSmall?.copyWith(
+            fontSize: 14,
             fontWeight: FontWeight.w600,
           ),
           bodyLarge: baseText.bodyLarge?.copyWith(
@@ -132,6 +142,10 @@ class AppTheme {
           ),
           labelLarge: baseText.labelLarge?.copyWith(
             fontSize: 14,
+            fontWeight: FontWeight.w500,
+          ),
+          labelMedium: baseText.labelMedium?.copyWith(
+            fontSize: 12,
             fontWeight: FontWeight.w500,
           ),
           labelSmall: baseText.labelSmall?.copyWith(
