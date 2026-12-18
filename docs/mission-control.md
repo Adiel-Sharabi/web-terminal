@@ -247,8 +247,8 @@ project, area and line its items are in (`lib/projects.js` `countWait`), never o
 `GET /api/mc/now` -> `{answerNow: [Card], actions: [Card], todo: [Todo], moving: {working, idle, total}, projects: [Project], generatedAt}`
 ```
 Card = { id,                     // '<server>|<sessionId>|<kind>:<at>' - names the WAIT, not the session (below)
-  kind: 'question'|'permission'|'decision'|'wait'|'action'|'ask'|'possible-ask',
-  blocking: bool,                // false for an `ask` / `possible-ask` (#526): the session is not held up by it
+  kind: 'question'|'permission'|'decision'|'wait'|'action'|'ask'|'possible-ask'|'closeout'|'draft'|'agent',
+  blocking: bool,                // false for an `ask` / `possible-ask` (#526) and a `closeout` / `draft` / `agent` (#732): the session is not held up by it
   askId, replyPrefix, maybeAnswered,  // an `ask` (#526): its short name, what an answer typed from the card begins with, may-be-answered
   answeredIn: {server, serverUrl, sessionId, name, at}|absent,  // #547, a wait/decision card: where it may have been answered instead (below)
   supervisor: bool,              // the card is the supervisor dispatcher's own (#532); a to-do on it parks nothing
@@ -269,6 +269,17 @@ its stored token), at most 4 questions, each `{header (<= 40 chars, one line)|nu
 one line)}`; `null` when the question cannot be read (then the card shows that, not a guess). Cached 30 s
 per card id (8 s after a failed read) and waited for at most 1.5 s, so a slow peer costs `questions: null`
 on that card and never a slow Now. A subject's `needsYou` question card carries it too.
+```
+`closeout`, `draft` and `agent` (#732) are what only the removed Questions page listed, now ordinary Now cards on the one card
+lifecycle (Later, To my to-do, Gone; a to-do on one parks nothing: `park.state` `none`, `not-blocking`), ranked after every wait.
+`closeout`: a supervisor owner item that is no reported wait - a close-out blocked, unanswered or asked too often
+(`lib/closeout.js` `needs`; `what` = "Close-out: <what is left>"). `draft`: a person's unsent text in a session's prompt box that
+holds back everything the server would type (#479; `what` says whether it is sent or cleared). Both read the supervisor's own state
+(`stateOf`, only on the authority where it runs), one card per session and none for a session that already has a blocking card.
+`agent`: a background agent (`claude agents`, #366) whose `waitingFor` is set, read from every server's
+`/api/dashboard/background-agents` (a peer's cached 30 s); `sessionId` is the listed session running its conversation, else null
+(nothing to open); `sessionName` = "<agent name> - <folder>", `askedAt` = when the agent started. Ids: `<server>|<session>|closeout:<at>`,
+`<server>|<session>|draft:<since>`, `<server>|agent-<id>|agent:<startedAt>`.
 ```
 Todo = { id, cardId, kind, subjectKey, ref, title, project, text, server, sessionId, sessionName, createdAt, doneAt|null,
   ended: 'session-closed'|absent,   // #713, below

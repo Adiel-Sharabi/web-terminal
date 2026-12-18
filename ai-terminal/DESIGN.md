@@ -475,8 +475,10 @@ from".
 
 ### Card lifecycle (normative, #718)
 
-Every card kind (question, permission, decision, wait, ask, action, to-do, supervisor recommendation,
-supervisor case) follows ONE lifecycle. A single
+Every card kind (question, permission, decision, wait, ask, action, close-out, unsent draft, background agent, to-do,
+supervisor recommendation, supervisor case) follows ONE lifecycle. A close-out, an unsent draft and a background agent
+(#732) are `you` cards that hold nobody up: tagged **close-out**, **unsent draft** or **background agent**, answered in their
+session (Open session; an agent in no listed session has none), never in a second list. A single
 Dart model owns it. The screen only draws the state the model gives, and has no fold or return logic of its
 own.
 

@@ -143,7 +143,7 @@ class _McCardContextSheetState extends State<McCardContextSheet> {
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
           Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
             if (c.project != null) McTag(c.project!),
-            McTag(c.isPossibleAsk ? 'possible unreported question' : c.kind, muted: true),
+            McTag(c.isPossibleAsk ? 'possible unreported question' : c.kindLabel, muted: true),
             if (c.maybeAnswered) McTag('may be answered', muted: true),
             if (c.why.severity != null) McTag('severity ${c.why.severity}', color: AppColors.caution),
             if (age != null) Text(age, style: muted),

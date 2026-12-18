@@ -1297,7 +1297,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
                 child: Wrap(spacing: 6, runSpacing: 4, children: [
                   if (c.project != null) McTag(widget.projectName ?? c.project!, key: const ValueKey('mc-card-project')),
                   // #661 - a gone or unheard card says so in the place of its kind, so it does not grow.
-                  if (held == null || widget.state == McHeldState.changed) McTag(c.isPossibleAsk ? 'possible unreported question' : c.kind, muted: true),
+                  if (held == null || widget.state == McHeldState.changed) McTag(c.isPossibleAsk ? 'possible unreported question' : c.kindLabel, muted: true),
                   ?held,
                   // #526 - a prompt typed into the session since it asked: it may be settled.
                   // #547 - or a wait answered in another session: the tag says which one.

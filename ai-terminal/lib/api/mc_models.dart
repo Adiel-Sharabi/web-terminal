@@ -435,6 +435,15 @@ class McCard {
   /// #522: a thing to DO, never phrased or answered as a question.
   bool get isAction => kind == 'action';
 
+  /// #732 - a close-out the supervisor could not finish, an unsent draft holding back the server's prompts, or a
+  /// background agent waiting on the person: no wait, answered in its session. The kind as a tag says it (a wait's kind is its own word).
+  String get kindLabel => switch (kind) {
+        'closeout' => 'close-out',
+        'draft' => 'unsent draft',
+        'agent' => 'background agent',
+        _ => kind,
+      };
+
   /// A card with a session can be answered: a question, a permission, a decision or a
   /// reported wait.
   bool get answerable => sessionId != null;
