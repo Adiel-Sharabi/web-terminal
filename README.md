@@ -1008,6 +1008,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   is the question, its reason line, the recommended option as ONE tap (Undo still applies) and Later;
   Show all opens the full context, every option and the reply box, and every target is at least 48 dp.
   An AskUserQuestion option whose label says "(Recommended)" arrives marked `recommended: true`.
+  **Per-machine freshness (#708, companion):** under the header, one small chip for each machine whose data is
+  old or missing - `XPS 3 min old` (the latest read failed; the age is the read on screen) or `Home unreachable -
+  last heard 3 min ago` (it did not answer; its cards may be missing). Amber, like the stale banner. Every machine read fresh: no chip.
+  Client only: it reads `servers` of `GET /api/mc/home`; the rule is `lib/services/mc_freshness.dart`.
 - **The homes hold still while you answer (#649, companion):** the Mission Control home and the Missions
   tab keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
   its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a

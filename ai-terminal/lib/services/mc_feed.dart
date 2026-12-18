@@ -34,6 +34,7 @@ import '../api/models.dart';
 import '../api/supervisor_models.dart';
 import '../util/supervisor_cards.dart';
 import 'mc_card_life.dart';
+import 'mc_freshness.dart';
 
 /// How long an authority that answered 404 to the efforts is left alone before it is asked again.
 const Duration kEffortsRetry = Duration(minutes: 5);
@@ -155,6 +156,10 @@ class McFeed extends ChangeNotifier {
   final Map<String, DateTime> _noEfforts = {};
   McHome? _home;
   String? _homeMessage;
+
+  /// #708 - when [_home] was read, and when each machine in it last answered (by name).
+  DateTime? _homeAt;
+  final Map<String, DateTime> _heard = {};
   final Map<String, DateTime> _noHome = {};
 
   /// #729 - the authority's supervisor answer and its cards merged into [_home] ([home] serves that).
@@ -206,6 +211,14 @@ class McFeed extends ChangeNotifier {
 
   /// Why [home] is old (its last read failed), or null.
   String? get homeMessage => _homeMessage;
+
+  /// #708 - the machines whose data on Now is old or missing, by [mcFreshness]'s one rule.
+  List<McMachineFreshness> get freshness {
+    final home = _shownHome;
+    if (home == null) return const [];
+    return mcFreshness(
+        servers: home.servers, heard: _heard, stale: _message != null || _homeMessage != null, homeAt: _homeAt);
+  }
 
   /// The server that answered [now]; actions on a card go to it.
   ServerConfig? get servedBy => _servedBy;
@@ -566,6 +579,7 @@ class McFeed extends ChangeNotifier {
       _now = now;
       _efforts = efforts;
       _home = home;
+      if (home != null) _noteHeard(home, at);
       _mergeHome();
       _at = at;
       _status = McStatus.ok;
@@ -628,17 +642,32 @@ class McFeed extends ChangeNotifier {
   /// #589 - the home, by the same rules as [_applyEfforts].
   void _applyHome(ServerConfig sv, (McHome?, bool, String?) r) {
     final (home, unsupported, why) = r;
-    if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _home = null;
+    if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _forgetHomeRead();
     if (home != null) {
       _noHome.remove(sv.baseUrl);
       _home = home;
       _homeMessage = null;
+      _noteHeard(home, clock());
     } else if (unsupported) {
-      _home = null;
+      _forgetHomeRead();
       _homeMessage = null;
     } else {
       _homeMessage = _home == null ? null : 'The home could not be read: ${why ?? 'no answer'}';
     }
+  }
+
+  /// #708 - every machine [home] says answered was heard from at [at].
+  void _noteHeard(McHome home, DateTime at) {
+    _homeAt = at;
+    for (final s in home.servers) {
+      if (s.ok) _heard[s.name] = at;
+    }
+  }
+
+  void _forgetHomeRead() {
+    _home = null;
+    _homeAt = null;
+    _heard.clear();
   }
 
   bool _supervisorDue() {
@@ -693,7 +722,7 @@ class McFeed extends ChangeNotifier {
       _at = null;
       _efforts = null;
       _effortsMessage = null;
-      _home = null;
+      _forgetHomeRead();
       _homeMessage = null;
       _forgetSupervisor();
       _shownHome = null;
