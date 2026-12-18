@@ -9,6 +9,7 @@
 // screen says it does not know.
 
 import 'models.dart' show BriefDecision;
+import 'supervisor_models.dart' show SupervisorCard, SupervisorCase;
 
 String? _str(dynamic v) {
   if (v is! String) return null;
@@ -355,6 +356,12 @@ class McCard {
   /// when Done was never pressed. My to-do never serves a told card; a subject may, briefly.
   final McPark? done;
 
+  /// #729 - a supervisor recommendation card ([proposal]) or escalated case ([supCase]), built by the app
+  /// from `GET /api/supervisor/state` ([supervisorCardsOf]); null on every card of Mission Control's own.
+  /// Answered by the supervisor's routes, never by typing into the session from here.
+  final SupervisorCard? proposal;
+  final SupervisorCase? supCase;
+
   const McCard({
     required this.id,
     this.kind = 'wait',
@@ -382,7 +389,12 @@ class McCard {
     this.questions = const [],
     this.action,
     this.done,
+    this.proposal,
+    this.supCase,
   });
+
+  /// #729 - a supervisor's card or case, not one of Mission Control's waits.
+  bool get isSupervisor => proposal != null || supCase != null;
 
   /// Null when it has no id: a card that cannot be addressed cannot be parked or answered.
   static McCard? fromJson(dynamic json) {
@@ -2069,6 +2081,9 @@ class McHome {
 
   /// #662 - the work in progress, one row per live item; null from a server older than #662.
   final McHomeNow? now;
+  /// #729 - the supervisor's cards and escalated cases that wait on the person, oldest first. Not in
+  /// `/api/mc/home`: the feed adds them from `GET /api/supervisor/state` ([withSupervisor]).
+  final List<McCard> supervisor;
   const McHome(
       {this.projects = const [],
       this.order = const [],
@@ -2076,7 +2091,19 @@ class McHome {
       this.servers = const [],
       this.complete = true,
       this.generatedAt,
-      this.now});
+      this.now,
+      this.supervisor = const []});
+
+  /// This home with the supervisor's cards [cards] in it.
+  McHome withSupervisor(List<McCard> cards) => McHome(
+      projects: projects,
+      order: order,
+      machines: machines,
+      servers: servers,
+      complete: complete,
+      generatedAt: generatedAt,
+      now: now,
+      supervisor: cards);
 
   static McHome fromJson(dynamic json) {
     final m = _map(json);
@@ -2098,19 +2125,22 @@ class McHome {
   /// The servers that did not answer.
   List<String> get silent => [for (final s in servers) if (!s.ok) s.name];
 
-  /// #649 - every card the home places (a project's loose ones, a mission's and its items').
+  /// #649 - every card the home places (a project's loose ones, a mission's and its items'), and #729 the
+  /// supervisor's.
   List<McCard> get allCards => [
         for (final p in projects) ...[
           ...p.cards,
           ...p.todo,
           for (final m in p.missions) ...m.allCards,
         ],
+        ...supervisor,
       ];
 
   Set<String> get cardIds => {for (final c in allCards) c.id};
 
   /// Every card of the home, flat and each once, in the order Now shows them: the owed ones in the
-  /// server's [order], then the rest (possible asks, maybe-answered) in the order the home places them.
+  /// server's [order], then the supervisor's (#729), then the rest (possible asks, maybe-answered) in the
+  /// order the home places them.
   List<McCard> get cardsInOrder {
     final all = allCards;
     final byId = <String, McCard>{};
@@ -2119,7 +2149,7 @@ class McHome {
     }
     final placed = <String>{};
     return [
-      for (final c in [for (final id in order) ?byId[id], ...all])
+      for (final c in [for (final id in order) ?byId[id], ...supervisor, ...all])
         if (placed.add(c.id)) c,
     ];
   }
@@ -2188,7 +2218,8 @@ class McHome {
         generatedAt: generatedAt,
         now: now == null
             ? null
-            : McHomeNow(rows: [for (final r in now!.rows) if (hit(r.searchText)) r], counts: now!.counts, rest: now!.rest));
+            : McHomeNow(rows: [for (final r in now!.rows) if (hit(r.searchText)) r], counts: now!.counts, rest: now!.rest),
+        supervisor: [for (final c in supervisor) if (hit(mcCardSearchText(c))) c]);
   }
 }
 

@@ -19,6 +19,9 @@ const List<WhatsNewEntry> kWhatsNew = [
   WhatsNewEntry('1.136.0', [
     'Mission Control on the phone: a card shows the question, why it waits and the recommended option as one button, with Later beside it. A tap on the card or on Show all opens it in place. One tap on the button answers (with the usual few seconds to undo it). Show all opens the full context, every option and the reply box. On the phone, the buttons and option rows on these cards are at least 48 dp tall. The desktop card is unchanged.',
   ]),
+  WhatsNewEntry('1.135.0', [
+    'Mission Control: the supervisor\'s recommendations and the cases it asks you about are on Now again, and you answer them there. Approve or Dismiss (with a moment to take it back), edit and send your own words, tell the supervisor, or put it off with Later; a case takes a reply or "Nothing needed". A refusal says why.',
+  ]),
   WhatsNewEntry('1.133.0', [
     'Mission Control: a card now says why it comes first. When a session gives a reason ("the release waits") and what waits on it ("blocks #703"), that is the one reason line on the card, in amber when something is held up. Without one, the card shows the server\'s own line as before.',
   ]),
