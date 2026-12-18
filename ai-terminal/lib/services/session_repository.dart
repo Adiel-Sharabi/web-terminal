@@ -921,6 +921,7 @@ class SessionRepository {
             'claudeSessionId': s.claudeSessionId,
             'lastActivity': s.lastActivity,
             'notifyLevel': s.notifyLevel,
+            'ignoreQuietHours': s.ignoreQuietHours,
             'autoCommand': s.autoCommand,
             'serverBaseUrl': s.server.baseUrl,
             // #60: so the pinned group's instant cold-launch paint (ahead of
@@ -964,6 +965,7 @@ class SessionRepository {
           claudeSessionId: e['claudeSessionId']?.toString(),
           lastActivity: _asInt(e['lastActivity']),
           notifyLevel: (e['notifyLevel'] ?? 'important').toString(),
+          ignoreQuietHours: e['ignoreQuietHours'] == true,
           autoCommand: (e['autoCommand'] ?? '').toString(),
           server: server,
           favorite: e['favorite'] == true,

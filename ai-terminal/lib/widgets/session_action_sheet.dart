@@ -14,6 +14,7 @@ import '../api/models.dart';
 import '../services/pin_started_settings.dart';
 import '../services/session_repository.dart';
 import '../theme/app_theme.dart';
+import '../util/notify_levels.dart';
 import '../util/session_tree.dart';
 import 'app_bottom_sheet.dart';
 
@@ -55,7 +56,7 @@ Future<void> showSessionActionsSheet(
   );
 }
 
-/// Opens a compact notify-level picker — just the three push levels, no
+/// Opens a compact notify-level picker — just the four push levels, no
 /// rename/kill/fork — mirroring the web's per-card bell menu
 /// (`showNotifyLevelMenu`). The full picker (with those other actions) is
 /// [showSessionActionsSheet].
@@ -91,6 +92,17 @@ Future<void> showNotifyLevelPicker(
                 context,
                 onChanged,
                 () => api.setNotifyLevel(session.id, level),
+              );
+              if (context.mounted) Navigator.pop(context);
+            },
+          ),
+          _IgnoreQuietSwitch(
+            value: session.ignoreQuietHours,
+            onChanged: (on) async {
+              await _runSessionAction(
+                context,
+                onChanged,
+                () => api.setIgnoreQuietHours(session.id, on),
               );
               if (context.mounted) Navigator.pop(context);
             },
@@ -659,6 +671,13 @@ class _SessionActionsSheet extends StatelessWidget {
             groupValue: session.notifyLevel,
             onSelected: (level) => _setNotifyLevel(context, level),
           ),
+          _IgnoreQuietSwitch(
+            value: session.ignoreQuietHours,
+            onChanged: (on) async {
+              await _run(context, () => api.setIgnoreQuietHours(session.id, on));
+              if (context.mounted) Navigator.pop(context);
+            },
+          ),
           const SizedBox(height: 8),
         ],
       ),
@@ -666,8 +685,9 @@ class _SessionActionsSheet extends StatelessWidget {
   }
 }
 
-/// The three notify-level radio rows, shared by the full actions sheet and
-/// the compact per-card bell picker so both stay in sync.
+/// The notify-level radio rows (Off / Questions / Finished / Everything, from
+/// `kNotifyLevels`), shared by the full actions sheet and the compact per-card
+/// bell picker so both stay in sync.
 class _NotifyLevelRadios extends StatelessWidget {
   const _NotifyLevelRadios({required this.groupValue, required this.onSelected});
 
@@ -679,25 +699,36 @@ class _NotifyLevelRadios extends StatelessWidget {
     return RadioGroup<String>(
       groupValue: groupValue,
       onChanged: (v) => onSelected(v!),
-      child: const Column(
+      child: Column(
         children: [
-          RadioListTile<String>(
-            value: 'off',
-            title: Text('Off'),
-            subtitle: Text('No phone notifications'),
-          ),
-          RadioListTile<String>(
-            value: 'important',
-            title: Text('Important'),
-            subtitle: Text('Approval + stuck API errors'),
-          ),
-          RadioListTile<String>(
-            value: 'all',
-            title: Text('All'),
-            subtitle: Text('+ finished / waiting for input'),
-          ),
+          for (final l in kNotifyLevels)
+            RadioListTile<String>(
+              value: l.wire,
+              title: Text(l.name),
+              subtitle: Text(l.blurb),
+            ),
         ],
       ),
+    );
+  }
+}
+
+/// #699: "Ignore quiet hours" for one session - its pushes go out at night too, instead
+/// of being held for the morning summary.
+class _IgnoreQuietSwitch extends StatelessWidget {
+  const _IgnoreQuietSwitch({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      key: const ValueKey('ignore-quiet-hours'),
+      value: value,
+      onChanged: onChanged,
+      title: const Text('Ignore quiet hours'),
+      subtitle: const Text('Notify me about this session at night too'),
     );
   }
 }

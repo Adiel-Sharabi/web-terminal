@@ -1,6 +1,6 @@
 /// Desktop alert path (issue #16): on Windows/macOS/Linux — where there is no
 /// FCM push — this watches the merged session list and raises an OS toast when
-/// a session needs attention (approval, stuck API error) or, at the `all`
+/// a session needs attention (approval, stuck API error) or, at the `finished` or `all`
 /// notify level, finishes. It mirrors the phone-push trigger levels using the
 /// per-session Notify Level, and suppresses an alert for a session the user is
 /// already looking at in a focused window.
@@ -18,6 +18,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../api/models.dart';
+import '../util/notify_levels.dart';
 import 'notification_service.dart';
 import 'session_repository.dart';
 
@@ -36,20 +37,11 @@ String desktopAlertKind(String status, bool apiError) {
   }
 }
 
-/// Whether an alert [kind] passes the per-session [notifyLevel]:
-/// `off` → nothing; `important` → approval + apierror; `all` → everything.
+/// Whether an alert [kind] passes the per-session [notifyLevel] - the level table
+/// in `util/notify_levels.dart` (#699: Off / Questions / Finished / Everything).
 /// An unknown level is treated as `important` (the app default).
-bool desktopAlertPasses(String kind, String notifyLevel) {
-  switch (notifyLevel) {
-    case 'off':
-      return false;
-    case 'all':
-      return kind != 'none';
-    case 'important':
-    default:
-      return kind == 'approval' || kind == 'apierror';
-  }
-}
+bool desktopAlertPasses(String kind, String notifyLevel) =>
+    notifyLevelPasses(kind, notifyLevel);
 
 /// The minimal per-session facts the decider needs — decoupled from [Session]
 /// and the repository so the decision logic is pure and testable.

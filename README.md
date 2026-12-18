@@ -418,8 +418,19 @@ only on what can be undone, and only through the gated prompt of the session's o
 - **Quiet hours.** Nights (`22:00-08:00`), **Shabbat and every Yom Tov** (Israeli calendar) by
   Jerusalem times, from 1 h before candle-lighting (40 min before sunset) to 1 h after tzeit (8.5°),
   computed on the server with no outside service. Owner-wait, approval, API-error, auto-resume and
-  idle pushes are **held, never dropped**; when quiet hours end, ONE push replaces them (the
-  supervisor's "N things wait on you", and each server's own held pushes that still wait).
+  idle pushes are **held, never dropped**, each only when the session's level lets that kind through;
+  when quiet hours end, ONE push replaces them (the supervisor's "N things wait on you", and each
+  server's own held pushes that still wait). A summary of several carries `data.count` and the phone
+  says "N sessions while it was quiet".
+- **Notification control (#699).** Each session's push level is Off / Questions (`important`: approvals,
+  questions, API errors, auto-resume, and the supervisor's "Waiting on you" push) / Finished (`finished`:
+  only the task-done push; one shared table, `LEVEL_KINDS` in `lib/notify-push.js`, mirrored in
+  the companion and gated by `tests/notify-levels-parity.spec.js`) / Everything (`all`); Off and Finished
+  silence the owner-wait push. The wire values are unchanged, and desktop alerts keep firing in quiet hours. Quiet hours are edited in the companion (Settings > Quiet hours:
+  on/off, night start-end, Shabbat and Yom Tov), saved on every server through `GET/PUT /api/quiet-hours`
+  (`supervisor.quietHours`; behind auth, refused untouched if `config.json` will not parse). A session
+  can **ignore quiet hours** (`PATCH /api/sessions/:id/ignore-quiet-hours`, `ignoreQuietHours` on the
+  session list): its pushes are not held. Held pushes still become one summary when quiet hours end.
 - Every action shows inline on its session in `GET /api/supervisor/state` (`supervisor`,
   `waitState`), with `quiet` and the recent `actions`; every decision is logged with its inputs.
 - Config `supervisor`: `wake` (false: plan and log only), `ownerPush`, `remindEveryMin`,
