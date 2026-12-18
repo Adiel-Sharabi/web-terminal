@@ -262,7 +262,7 @@ void main() {
     });
 
     test('#724 - a read already under way when the person brought a Later back does not put the row back', () async {
-      final lives = McCardLives(log: (_, _, _, _) {});
+      final lives = McCardLives(clock: () => _t0, log: (_, _, _, _) {});
       final later = McLater(card: card, until: _t0.add(const Duration(hours: 2)), at: _t0);
       lives.observeRead(lives.readStarted(), const {}, laters: [later]);
       final inFlight = lives.readStarted();
