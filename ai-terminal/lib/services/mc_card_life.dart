@@ -355,6 +355,9 @@ class McCardLives extends ChangeNotifier {
   /// Card [id]'s life; null: open, never acted on (or let go).
   McCardLife? of(String id) => _lives[id];
 
+  /// Every card id with a life (folded, or returned with its reason).
+  Iterable<String> get ids => _lives.keys;
+
   /// Every card id that is folded now (answering, sending, answered, later, to-do, Done-pending).
   Iterable<String> get folded => _lives.entries.where((e) => e.value.state != McLife.open).map((e) => e.key);
 
@@ -453,6 +456,8 @@ class McCardLives extends ChangeNotifier {
       final c = _cards[id];
       final l = _lives[id];
       if (c == null || l == null || c.sessionId != sessionId || (server != null && c.server != null && c.server != server)) continue;
+      // #729 - the report is about words this app typed; a supervisor card's answer goes to the supervisor.
+      if (c.isSupervisor) continue;
       final at = l.at;
       if (l.state != McLife.answered || l.dropped || at == null || now.difference(at) > kMcNotTakenWindow) continue;
       apply(c, const McNotTaken());

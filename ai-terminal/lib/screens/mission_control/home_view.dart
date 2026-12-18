@@ -160,6 +160,8 @@ class McHomeViewState extends State<McHomeView> {
                         if (widget.feed.message != null) McStaleBanner(message: widget.feed.message!, at: widget.feed.receivedAt),
                         if (widget.feed.homeMessage != null)
                           McStaleBanner(message: widget.feed.homeMessage!, at: widget.feed.receivedAt),
+                        if (widget.feed.supervisorMessage != null)
+                          McStaleBanner(message: widget.feed.supervisorMessage!),
                         if (!sent.complete) McIncompleteNote(silent: sent.silent),
                         const SizedBox(height: 8),
                         if (cards.isNotEmpty || todo) ...[
@@ -211,7 +213,8 @@ class McHomeViewState extends State<McHomeView> {
   /// search cuts the lists, not the totals.
   Widget _header(BuildContext context, McHome sent) {
     final theme = Theme.of(context);
-    final owed = sent.now?.counts.owed ?? sent.order.length;
+    // #729 - the supervisor's cards wait on the person too; the server's count knows nothing of them.
+    final owed = (sent.now?.counts.owed ?? sent.order.length) + sent.supervisor.length;
     final rows = sent.now?.rows.length ?? 0;
     final stuck = sent.now?.counts.stuck ?? 0;
     final parts = [
