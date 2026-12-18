@@ -180,7 +180,20 @@ class AppTheme {
           side: const BorderSide(color: AppColors.outlineVariant),
         ),
       ),
+      tabBarTheme: const TabBarThemeData(
+        // Flutter's tab label is titleSmall (600 now); DESIGN.md: controls are 500.
+        labelStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, height: 1.43, letterSpacing: 0.1),
+        unselectedLabelStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, height: 1.43, letterSpacing: 0.1),
+      ),
+      // Flutter's dialog title is headlineSmall; DESIGN.md reserves the 700 headline for the Now title,
+      // so the title stays the 24/400 it had before that token was set (#723).
       dialogTheme: DialogThemeData(
+        titleTextStyle: const TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.w400,
+          height: 1.33,
+          color: AppColors.onSurface,
+        ),
         backgroundColor: AppColors.surface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(

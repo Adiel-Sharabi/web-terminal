@@ -75,7 +75,7 @@ void main() {
     }
   });
 
-  test('colour tokens: DESIGN.md and AppColors list the same names', () {
+  test('colour tokens: DESIGN.md and the test map list the same names', () {
     expect(fm['colors']!.keys.toSet(), colours.keys.toSet(),
         reason: 'a colour token exists on one side only: add it to both (and to `colours` here)');
   });
@@ -107,7 +107,7 @@ void main() {
       expect(hex(e.value), fm['colors']![e.key]!['']!.toUpperCase(),
           reason: 'ColorScheme slot for `${e.key}` differs from DESIGN.md');
     }
-    expect(hex(AppTheme.dark.scaffoldBackgroundColor), fm['colors']!['background']![''],
+    expect(hex(AppTheme.dark.scaffoldBackgroundColor), fm['colors']!['background']!['']!.toUpperCase(),
         reason: 'scaffold background differs from DESIGN.md `background`');
   });
 
@@ -140,6 +140,7 @@ void main() {
       final d = fm['typography']![e.key]!;
       final s = e.value!;
       expect(s.fontSize, sp(d['fontSize']!), reason: '${e.key}: fontSize');
+      expect(int.parse(d['fontWeight']!) % 100, 0, reason: '${e.key}: weight must be a multiple of 100');
       expect(s.fontWeight, FontWeight.values[int.parse(d['fontWeight']!) ~/ 100 - 1],
           reason: '${e.key}: fontWeight');
       expect(s.height! * s.fontSize!, closeTo(sp(d['lineHeight']!), 0.25) /* M3 stores height as a 2-decimal ratio */,
@@ -149,7 +150,20 @@ void main() {
     }
   });
 
+  test('the headline and Title Small weights do not leak into dialog titles or tab labels (#723)', () {
+    final th = AppTheme.dark;
+    expect(th.dialogTheme.titleTextStyle!.fontWeight, FontWeight.w400);
+    expect(th.tabBarTheme.labelStyle!.fontWeight, FontWeight.w500);
+    expect(th.tabBarTheme.unselectedLabelStyle!.fontWeight, FontWeight.w500);
+  });
+
   test('radii and spacing tokens equal AppShape / AppSpacing', () {
+    // mc-list and mc-card-gap are layout constants with no theme constant; every other name is checked below.
+    const unthemed = {'mc-list', 'mc-card-gap'};
+    expect(fm['rounded']!.keys.toSet(), {'small', 'medium', 'large'}, reason: 'a rounded token was added: map it below');
+    expect(fm['spacing']!.keys.toSet().difference(unthemed),
+        {'grid', 'screen', 'card', 'list-row-vertical', 'list-row-horizontal'},
+        reason: 'a spacing token was added: map it below or list it in unthemed');
     final r = fm['rounded']!;
     expect(AppShape.small, sp(r['small']![''] ?? ''), reason: 'rounded.small');
     expect(AppShape.medium, sp(r['medium']![''] ?? ''), reason: 'rounded.medium');
