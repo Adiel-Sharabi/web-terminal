@@ -415,6 +415,8 @@ void main() {
         kMcSinceKey: jsonEncode({'at': DateTime.now().subtract(const Duration(hours: 3)).millisecondsSinceEpoch, 'owed': <String>[], 'pills': <String, String>{}, 'finished': 0}),
       });
       await pump(tester);
+      // The strip mounts with the first answer, so it judges the next live read (the poll).
+      await feed.refresh();
       await tester.pump();
       expect(_k('mc-since-strip'), findsOneWidget);
       expect(tester.widget<Text>(_k('mc-since-text')).textSpan!.toPlainText(), contains('2 new questions'));

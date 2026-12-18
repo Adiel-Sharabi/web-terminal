@@ -160,6 +160,34 @@ void main() {
       expect(s.delta!.newQuestions, 1, reason: 'the live read that follows is judged');
     });
 
+    test('reads while the app is hidden do not move the snapshot (Windows keeps polling)', () async {
+      keep(_snap(owed: {'a'}, ago: const Duration(minutes: 1)));
+      final s = make();
+      await s.load();
+      s.observe(_home(owed: ['a']), _t.add(const Duration(seconds: 1)));
+      clock = _t.add(const Duration(seconds: 2));
+      s.leave();
+      await pumpEventQueue();
+      clock = _t.add(const Duration(hours: 3));
+      s.observe(_home(owed: ['a', 'b', 'c']), clock);
+      await pumpEventQueue();
+      expect((await stored())!['owed'], ['a'], reason: 'what the person last saw');
+      s.arrive();
+      s.observe(_home(owed: ['a', 'b', 'c']), clock.add(const Duration(seconds: 1)));
+      expect(s.delta!.newQuestions, 2);
+    });
+
+    test('a strip left unread, judged anew with nothing left to say, goes away', () async {
+      keep(_snap(owed: {'a'}));
+      final s = make();
+      await s.load();
+      s.observe(_home(owed: ['a', 'b']), _t.add(const Duration(seconds: 1)));
+      expect(s.delta, isNotNull);
+      s.arrive();
+      s.observe(_home(owed: ['a']), clock.add(const Duration(seconds: 2)));
+      expect(s.delta, isNull);
+    });
+
     test('back to the front after a while: judged anew against what was seen on leaving', () async {
       keep(_snap(owed: {'a'}, ago: const Duration(minutes: 1)));
       final s = make();

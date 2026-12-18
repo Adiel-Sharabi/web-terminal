@@ -90,7 +90,7 @@ class McSinceDelta {
   /// Rows that are stuck now and were not (a new row that is stuck counts).
   final int newlyStuck;
 
-  /// Items that left the work in progress as finished since.
+  /// The net rise in the items the server lists as finished (an item that ages off its list is not counted back).
   final int finished;
 
   /// Rows that have reached the `merged` stage since.
@@ -158,7 +158,11 @@ class McSince extends ChangeNotifier {
   McLookSnapshot? _stored;
   bool _loaded = false;
   bool _decided = false;
-  DateTime _arrivedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  late DateTime _arrivedAt = _clock();
+
+  /// The app is not in front (minimised, backgrounded): reads are not looked at, so the snapshot stays
+  /// what the person last saw. (Windows never reports `paused`, so the feed keeps polling while hidden.)
+  bool _away = false;
   DateTime? _savedAt;
   McHome? _last;
   McSinceDelta? _delta;
@@ -189,7 +193,7 @@ class McSince extends ChangeNotifier {
   void observe(McHome home, DateTime readAt) {
     _last = home;
     _readAt = readAt;
-    if (!_loaded || _disposed || readAt.isBefore(_arrivedAt)) return;
+    if (!_loaded || _disposed || _away || readAt.isBefore(_arrivedAt)) return;
     final stored = _stored;
     if (!_decided) {
       _decided = true;
@@ -201,6 +205,12 @@ class McSince extends ChangeNotifier {
           notifyListeners();
           return;
         }
+      }
+      if (_delta != null) {
+        // Judged anew and nothing is left to say (it was answered elsewhere meanwhile).
+        _delta = null;
+        _since = null;
+        notifyListeners();
       }
     }
     if (_delta == null) _save(home, throttle: true);
@@ -219,12 +229,14 @@ class McSince extends ChangeNotifier {
   /// The app left the front: the snapshot is what was on screen now (unless the strip is still unread).
   void leave() {
     final home = _last;
-    if (home != null && _delta == null && _loaded) _save(home, throttle: false);
+    if (home != null && _delta == null && _loaded && !_away) _save(home, throttle: false);
+    _away = true;
   }
 
   /// The app came back to the front: the next live read is judged anew.
   void arrive() {
     _arrivedAt = _clock();
+    _away = false;
     _decided = false;
   }
 
