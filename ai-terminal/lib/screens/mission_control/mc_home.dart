@@ -435,7 +435,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   void _remedy(McVerdict verdict, McVerdictAction action) => unawaited(_remedies.run(verdict, action));
 
-  Widget _body(McTab tab) => !_isActive && (tab == McTab.sessions || tab == McTab.machines || tab == McTab.board || tab == McTab.missions)
+  /// [wide]: Mission Control is at least [AdaptiveHome.splitBreakpoint] wide; narrower, Now's cards show
+  /// the phone face (#662).
+  Widget _body(McTab tab, {bool wide = true}) => !_isActive && (tab == McTab.sessions || tab == McTab.machines || tab == McTab.board || tab == McTab.missions)
       ? const SizedBox.shrink()
       : switch (tab) {
         // #589 - the one home when the authority sends it; else (#561) the Running home when it sends
@@ -453,7 +455,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
                     onStartWork: (item, projectId) => _startWork(projectId: projectId, subjectKeys: [item.key]),
                     onStartMission: (m) => _startMission(m.effort),
                     onMessage: _message,
-                    onRemedy: _remedy)
+                    onRemedy: _remedy,
+                    phone: !wide)
                 : _feed.efforts == null
                 ? McNowView(
                     feed: _feed,
@@ -623,14 +626,14 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       final index = tabs.indexOf(shown == McTab.projects ? _exitTo : shown);
       // The Sessions board and the Projects navigator bring their own bars.
       final page = shown == McTab.sessions || shown == McTab.projects
-          ? _body(shown)
+          ? _body(shown, wide: wide)
           : Scaffold(
               appBar: AppBar(
                 automaticallyImplyLeading: false,
                 title: Text(shown == McTab.now ? 'Mission Control' : shown.label),
                 actions: _actions(shown),
               ),
-              body: _body(shown),
+              body: _body(shown, wide: wide),
             );
       // #608 - named by the tab on screen, which is not always the one chosen (above).
       final body = UiScreen(key: _bodyScreen, name: 'mc-${shown.name}', child: page);

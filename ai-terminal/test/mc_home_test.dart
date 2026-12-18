@@ -866,6 +866,23 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('#662 narrow: Now\'s card shows its phone face (folded, Show all); widened, the roomy card opens', (tester) async {
+      await _size(tester, const Size(412, 2400));
+      await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: MissionControlHome(feed: feed, onShowSessionsHome: () {})));
+      await feed.refresh();
+      await tester.pump();
+      await tester.pump();
+      final pick = _k('mc-card-$_pick');
+      expect(pick, findsOneWidget);
+      expect(find.descendant(of: pick, matching: find.text('Show all')), findsOneWidget);
+      expect(find.descendant(of: pick, matching: _k('mc-card-opt-1')), findsNothing, reason: 'folded on the phone');
+      tester.view.physicalSize = const Size(1400, 2400);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: pick, matching: _k('mc-card-opt-1')), findsOneWidget, reason: 'the wide roomy card answers in place');
+      expect(find.descendant(of: pick, matching: _k('mc-card-expand')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('#608 crossing the wide/narrow breakpoint keeps the open sub-page as the screen', (tester) async {
       await pump(tester);
       await tester.tap(_k('mc-home-row-menu-acme/widgets#41'));

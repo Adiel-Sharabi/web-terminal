@@ -54,6 +54,7 @@ class McHomeView extends StatefulWidget {
     this.onMessage,
     this.onRemedy,
     this.now,
+    this.phone = false,
   });
 
   final McFeed feed;
@@ -79,6 +80,10 @@ class McHomeView extends StatefulWidget {
 
   /// Injectable for tests: the clock ages are read against.
   final DateTime? now;
+
+  /// #662 - Mission Control is narrower than its breakpoint (its own LayoutBuilder): each card shows
+  /// the phone face ([McAnswerCard.phone]).
+  final bool phone;
 
   @override
   State<McHomeView> createState() => McHomeViewState();
@@ -296,7 +301,8 @@ class McHomeViewState extends State<McHomeView> {
           state: held.state,
           old: held.old,
           held: true,
-          roomy: true),
+          roomy: true,
+          phone: widget.phone),
     );
   }
 
