@@ -26,6 +26,7 @@ import 'card_decision.dart';
 import 'card_focus.dart';
 import 'lines_view.dart';
 import 'question_panel.dart';
+import 'supervisor_card.dart';
 
 /// The hours a card can be put off for (`POST /api/mc/later`, 1-24).
 const List<int> kMcLaterHours = [1, 2, 4, 8, 24];
@@ -290,6 +291,11 @@ Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
     String? slotKey}) {
   final sessionId = card.sessionId;
   final open = sessionId == null ? null : () => onOpenSession(sessionId);
+  // #729 - the supervisor's cards and cases are answered by its own routes, never typed from here.
+  if (card.isSupervisor) {
+    return McSupervisorCard(
+        key: ValueKey('mc-sup-${slotKey ?? card.id}'), card: card, feed: feed, onOpenSession: open, state: state, now: now);
+  }
   if (card.isAction) {
     return McActionCard(
       key: ValueKey('mc-action-${slotKey ?? card.id}'),

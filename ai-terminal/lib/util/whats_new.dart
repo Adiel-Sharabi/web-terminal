@@ -16,8 +16,11 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
-  WhatsNewEntry('1.134.0', [
+  WhatsNewEntry('1.136.0', [
     'Mission Control: Start work is on every tab. On the desktop it is the button at the top of the left rail; on the phone it is a round button that steps aside while you scroll down. Machine load is already in its Machine list.',
+  ]),
+  WhatsNewEntry('1.135.0', [
+    'Mission Control: the supervisor\'s recommendations and the cases it asks you about are on Now again, and you answer them there. Approve or Dismiss (with a moment to take it back), edit and send your own words, tell the supervisor, or put it off with Later; a case takes a reply or "Nothing needed". A refusal says why.',
   ]),
   WhatsNewEntry('1.133.0', [
     'Mission Control: a card now says why it comes first. When a session gives a reason ("the release waits") and what waits on it ("blocks #703"), that is the one reason line on the card, in amber when something is held up. Without one, the card shows the server\'s own line as before.',
