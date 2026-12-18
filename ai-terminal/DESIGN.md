@@ -370,16 +370,17 @@ supplies the rest.
 **Now, top to bottom:**
 1. **Header.** "Now" and one live counts line ("2 waiting on you · 5 in progress · 1 stuck", in amber when
    anything waits on the person, else "Nothing waits on you" in grey), with the search toggle.
-2. **Banners.** Stale data and a server that did not answer.
-3. **Needs you.** Every card, owed ones first, in the server's order, then My to-do.
-4. **In progress.** One row per live work item: dot, title, doing line, session · machine, status tag, and
+2. **Since you looked (#709).** After 30 minutes or more away, ONE dismissible strip (neutral surface, 1 dp outline, no status colour: it names no state, it counts changes): "Since you looked, 3h ago: 2 new questions · 1 newly stuck · 4 cleared · 2 finished · 1 merged", most urgent first, only the parts that are not zero, and no strip when nothing changed. The X is 48 dp. Dismissing stores what was seen; closing the app unread keeps the change. Rule: `McSince` (`lib/services/mc_since.dart`), widget `McSinceStrip`, one insertion at the top of Now.
+3. **Banners.** Stale data and a server that did not answer.
+4. **Needs you.** Every card, owed ones first, in the server's order, then My to-do.
+5. **In progress.** One row per live work item: dot, title, doing line, session · machine, status tag, and
    a ⋮ menu. **Grouped by Missions** (#513; a two-segment switch "Work items | Missions" beside the section
    title on the desktop, under it on the phone; offered only when the authority sends missions; the choice
    is kept on the device): one row per session the person started, with its live children behind an
    arrow, what it does, who in it asks, its open work by stage and its finished work as one muted line,
    then New session. A mission row opens the mission's page over Now. Needs you stays flat and first
    either way: the grouping never moves a card below what runs on its own.
-5. **Everything else.** Folded into one line (finished · wait for test · not started · stranded · closed
+6. **Everything else.** Folded into one line (finished · wait for test · not started · stranded · closed
    sessions) with Show / Hide.
 
 The "N new · N done - show the latest" pill floats at the top, over the list, never inside it.
