@@ -635,7 +635,8 @@ and only while the supervisor is enabled there (the request is one of its cards)
   the supervisor's last scan (else 409), and the card hangs on it (it retires when that session is
   gone). The body is checked as `POST /api/mc/start` checks it, with the same 400s; **nothing
   starts**. It becomes the supervisor's card of class `start` ("Start a session", `does` names
-  the machine, the project, the command it runs and the task) and an `owner-wait` push. At most
+  the machine, the project, the command it runs and the WHOLE task: what the owner reads is the brief Approve
+  runs, never a cut of it) and an `owner-wait` push. At most
   3 requests wait at once and 10 are filed an hour (429).
 - `GET /api/mc/start-request/:id` -> `{id, server, project, status}`: `pending` (with
   `expiresAt`), `started` (with `session: {sessionId, server, name}`), `dismissed`, `expired`,

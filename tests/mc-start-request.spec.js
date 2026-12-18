@@ -80,6 +80,19 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
     expect(C.autonomyRecord(null, folded.cards)).not.toHaveProperty('start');
     expect(C.CLASSES).not.toContain('start');
   });
+
+  test('what the owner reads is all that runs: the longest task shows whole, on the card and in what Approve does', () => {
+    const task = 'Fix the build, then check each machine and report: '.repeat(10).slice(0, R.TASK_MAX).trim();
+    expect(task.length).toBeGreaterThan(450);
+    const p = R.parseRequest({ project: 'p', server: 'Home', task, from: FROM });
+    const checked = { project: 'p', projectName: 'Widgets', server: 'Home', command: 'claude --dangerously-skip-permissions' };
+    const c = R.cardOf(p.value.start, checked, { id: FROM, name: 'Duet bridge' });
+    // The brief Approve runs is the card's task, character for character.
+    expect(c.start.task).toBe(c.start.body.brief);
+    expect(c.text.endsWith(task)).toBe(true);
+    const view = C.cardView({ id: 'abcd1234', cls: 'start', sessionId: FROM, server: 'Home', name: 'Duet bridge', text: c.text, at: NOW, start: c.start }, null);
+    expect(view.does).toContain(`to: ${task}. Asked by`);
+  });
 });
 
 test.describe.serial('#739 a start request end to end: nothing starts until the owner approves', () => {
