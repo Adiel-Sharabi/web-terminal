@@ -242,6 +242,22 @@ test.describe('loginsOf', () => {
 
 test.describe('planRenewal (edge 14)', () => {
   const plan = (machines, o = {}) => planRenewal(machines, { now: NOW, ...o });
+
+  test('one email in two organizations on a machine: only its ACTIVE login is planned, the other is skipped in words (review S4)', () => {
+    // A renewal is keyed by the email: two starts for it would reach ONE folder, and the second would find the first.
+    const org = (o) => ({ organization: o });
+    const withActive = plan([machine('m1', [L('x@example.com', 3, { ...org('P'), active: true }), L('x@example.com', 3, org('T'))])]);
+    expect(withActive.planned.map((p) => p.email)).toEqual(['x@example.com']);
+    expect(withActive.skipped).toHaveLength(1);
+    expect(withActive.skipped[0].why).toMatch(/another organization.*active/);
+    // none of them active (another account is): none is planned - the rule names the way out, it does not dead-end
+    const noneActive = plan([machine('m1', [L('y@example.com', 3, { active: true }), L('x@example.com', 3, org('P')), L('x@example.com', 4, org('T'))])]);
+    expect(noneActive.planned.map((p) => p.email)).toEqual(['y@example.com']);
+    expect(noneActive.skipped.map((s) => s.email)).toEqual(['x@example.com', 'x@example.com']);
+    // a same-case-insensitive email counts as the same email; a lone login is unaffected
+    const mixed = plan([machine('m1', [L('X@Example.com', 3, { active: true }), L('x@example.com', 3)]), machine('m2', [L('x@example.com', 3)])]);
+    expect(mixed.planned.map((p) => p.machine)).toEqual(['m1', 'm2']);
+  });
   test('inside the window is planned, outside is skipped "not due yet"', () => {
     const r = plan([machine('m1', [L('a@example.com', 10), L('b@example.com', 40)])]);
     expect(r.planned.map((p) => p.email)).toEqual(['a@example.com']);

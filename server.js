@@ -1374,15 +1374,19 @@ const _NTFY_SINK = process.env.WT_NTFY_TEST ? [] : null;
 // The ONE ntfy HTTP path: the session-event pushes (deliverPush) and the account-switch
 // notice (#483) both post through here. [target] is { server, topic } (notifyPush.ntfyTarget)
 // or null; under WT_NTFY_TEST [sinkEntry] is captured instead and nothing is sent.
+// Resolves true when the notice was delivered (or captured), false when there was no target or the
+// POST failed - the push callers ignore it, the #764 daily notice reads it (a day is "sent" only if it was).
 async function postNtfy(target, msg, sinkEntry) {
-  if (_NTFY_SINK) { _NTFY_SINK.push(sinkEntry); return; }
-  if (!target) return;
+  if (_NTFY_SINK) { _NTFY_SINK.push(sinkEntry); return true; }
+  if (!target) return false;
   try {
-    await fetch(target.server, {
+    const r = await fetch(target.server, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ topic: target.topic, title: msg.title, message: msg.message, priority: msg.priority, tags: msg.tags, click: msg.click }),
     });
-  } catch (e) { console.error('ntfy push failed:', e.message); }
+    if (!r.ok) console.error('ntfy push failed: HTTP', r.status);
+    return r.ok;
+  } catch (e) { console.error('ntfy push failed:', e.message); return false; }
 }
 
 // --- FCM transport + device registry (G1/G2) ------------------------------
@@ -11463,7 +11467,12 @@ function reloginDailyCheck() {
     setLastDay: saveReloginAlertDay,
     publicUrl: liveConfig('publicUrl', null),
     // The ONE ntfy path (postNtfy); a spec reads the captured push from the test sink.
-    notify: (message) => postNtfy(cfg.ntfy ? notifyPush.ntfyTarget(cfg.ntfy) : ntfyConfig(), message, { kind: 'claude-relogin', ...message }),
+    // A notice nobody received is not "sent": it throws, so the day is not recorded and the next tick tries again.
+    notify: async (message) => {
+      if (!await postNtfy(cfg.ntfy ? notifyPush.ntfyTarget(cfg.ntfy) : ntfyConfig(), message, { kind: 'claude-relogin', ...message })) {
+        throw new Error('the notice could not be sent (no ntfy target configured, or the server refused it)');
+      }
+    },
   });
 }
 const reloginWrap = (fn) => async (req, res) => {

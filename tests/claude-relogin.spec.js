@@ -191,10 +191,34 @@ test.describe('claude-relogin - pure rules', () => {
     expect(v({ ok: false, reason: 'error', text: j({ is_error: true, api_error_status: 401, result: 'Invalid' }) })).toBe('fail');
     expect(v({ ok: false, reason: 'error', text: j({ is_error: true, api_error_status: 403, result: 'Forbidden' }) })).toBe('fail');
     expect(v({ ok: false, reason: 'error', text: j({ is_error: true, api_error_status: 400, result: 'bad request' }) })).toBe('fail');
-    expect(v({ ok: false, reason: 'error', text: '' })).toBe('fail');
-    expect(v({ ok: false, reason: 'error' })).toBe('fail');
     expect(v({ ok: true, text: 'something else' })).toBe('fail');
     expect(v({})).toBe('fail');
+    expect(v({ ok: true, text: '' })).toBe('fail');
+  });
+
+  test('classifyTest: a rejection beats any wording, and only the API\'s own answer proves a limit (review S1)', () => {
+    const j = (o) => JSON.stringify(o);
+    const v = (r) => R.classifyTest(r).verdict;
+    // a 401/403/no_credential is a rejected login whatever words the error carries: never installed
+    expect(v({ ok: false, reason: 'error', text: j({ is_error: true, api_error_status: 403, result: 'Your usage limit was reached for this org' }) })).toBe('fail');
+    expect(v({ ok: false, reason: 'error', text: j({ is_error: true, api_error_status: 401, result: 'Invalid token - the limit resets at 3pm' }) })).toBe('fail');
+    expect(v({ ok: false, reason: 'error', text: j({ is_error: true, api_error: 'no_credential', api_error_status: null, result: 'You hit your limit' }) })).toBe('fail');
+    // "reset" alone is no limit ("Connection reset by peer"); plain text is never the API's JSON answer
+    expect(v({ ok: false, reason: 'error', text: 'API Error: Connection reset by peer' })).not.toBe('limited');
+    expect(v({ ok: false, reason: 'error', text: j({ is_error: true, api_error_status: null, result: 'socket hang up, connection reset' }) })).not.toBe('limited');
+    expect(v({ ok: false, reason: 'error', text: 'Claude usage limit reached' })).toBe('fail');
+    // the phrases a limit notice does use still count
+    expect(v({ ok: false, reason: 'error', text: j({ is_error: true, api_error_status: null, result: 'Limit resets at 5pm' }) })).toBe('limited');
+    expect(v({ ok: false, reason: 'error', text: j({ is_error: true, api_error_status: null, result: 'too many requests' }) })).toBe('limited');
+  });
+
+  test('classifyTest: a run that printed nothing is tried again, never discarded (review S2)', () => {
+    const v = (r) => R.classifyTest(r).verdict;
+    expect(v({ ok: false, reason: 'error', text: '' })).toBe('retry');
+    expect(v({ ok: false, reason: 'error' })).toBe('retry');
+    expect(v({ ok: false, reason: 'error', text: '   ' })).toBe('retry');
+    // ...but an answer that is not a pass and says nothing known stays a failure
+    expect(v({ ok: false, reason: 'error', text: 'something unknown' })).toBe('fail');
   });
 
   test('classifyStatus passes only a logged-in status naming the wanted account', () => {
@@ -515,6 +539,79 @@ test.describe('claude-relogin - the factory with a fake claude', () => {
     expect(t.tests).toHaveLength(0);
     const after = liveBytes(home);
     expect(after[0].equals(before[0]) && after[1].equals(before[1])).toBe(true);
+  });
+
+  test('review S2: a test run that printed nothing keeps the approved login and tries again; a later answer installs it', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home });
+    let n = 0;
+    t.testAnswer = () => (++n === 1 ? { ok: false, reason: 'error' } : PASS);
+    await t.rl.start(WANT);
+    const w = await reach(t, 'waiting');
+    await t.rl.deliver(WANT, approve(w));
+    const done = await reach(t, 'installed');
+    expect(t.tests.length).toBeGreaterThanOrEqual(2); // the empty run was retried, the approval was not thrown away
+    expect(done.result).toMatchObject({ action: 'install-live' });
+  });
+
+  test('review S3: a login process whose start time cannot be read is stopped at once, never left running unstoppable', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const before = liveBytes(home);
+    const t = make({ home, deps: { processStart: async () => ({ known: false }) } });
+    const s = await t.rl.start(WANT);
+    expect(s.phase).toBe('failed');
+    expect(s.error).toMatch(/could not identify the login process/);
+    const pid = t.spawned[0].pid;
+    await dead(pid); // killed through the handle we hold
+    expect(fs.existsSync(path.join(dirOf(home, WANT), '.claude'))).toBe(false); // and scrubbed
+    const after = liveBytes(home);
+    expect(after[0].equals(before[0]) && after[1].equals(before[1])).toBe(true);
+    // a start time that is unreadable once and then known is accepted (the read is tried again)
+    let calls = 0;
+    const t2 = make({ home, deps: { processStart: async (pid2) => (++calls === 1 ? { known: false } : { known: true, startMs: t.alive(pid2) ? 1 : null }) } });
+    const s2 = await t2.rl.start(WANT);
+    expect(s2.phase).toBe('starting');
+    expect(stateOf(home, WANT).startMs).toBe(1);
+    await t2.rl.cancel(WANT);
+  });
+
+  test('review S3: complete login files with a process that cannot be read are finished after the grace, not stranded', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    let blind = false; // flipped once the login is waiting: the dependency closes over it
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const t2 = make({ home, deps: { processStart: async (pid) => (blind ? { known: false } : { known: true, startMs: alive(pid) ? 1 : null }) } });
+    await t2.rl.start(WANT);
+    await reach(t2, 'waiting');
+    // the login wrote its files while it is still running, and the process can no longer be read
+    const cfg = path.join(dirOf(home, WANT), '.claude');
+    fs.mkdirSync(cfg, { recursive: true });
+    fs.writeFileSync(path.join(cfg, '.credentials.json'), JSON.stringify({ claudeAiOauth: {
+      accessToken: 'access-' + NEW_REFRESH, refreshToken: NEW_REFRESH, expiresAt: Date.now() + 3600e3, refreshTokenExpiresAt: Date.now() + 30 * 864e5, subscriptionType: 'max' } }));
+    fs.writeFileSync(path.join(cfg, '.claude.json'), JSON.stringify({ oauthAccount: ACCOUNT_A.account }, null, 2));
+    blind = true;
+    const done = await reach(t2, 'installed');
+    expect(done.result).toMatchObject({ action: 'install-live' });
+    expect(credJson(home).claudeAiOauth.refreshToken).toBe(NEW_REFRESH);
+  });
+
+  test('review S6: an approval whose state is not the one this login asked for is refused and never reaches claude', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const seen = [];
+    const t = make({ home, deps: { callback: async (port, pq) => { seen.push({ port, pq }); return { ok: true, status: 200 }; } } });
+    await t.rl.start(WANT);
+    const w = await reach(t, 'waiting');
+    await expect(t.rl.deliver(WANT, { code: 'code-1234567', state: 'bogus-state-1234' })).rejects.toThrow(/does not belong/);
+    expect(seen).toEqual([]);
+    expect(stateOf(home, WANT).phase).toBe('waiting'); // the real approval can still come
+    const ok = await t.rl.deliver(WANT, approve(w));
+    expect(ok.ok).toBe(true);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].pq).toContain('state=' + new URL(w.url).searchParams.get('state'));
+    await t.rl.cancel(WANT);
   });
 
   test('edge 13: two starts for one email run ONE login; the second returns the existing state', async () => {

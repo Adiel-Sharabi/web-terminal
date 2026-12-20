@@ -247,7 +247,7 @@ test.describe('/api/claude-account/relogin on an isolated server', () => {
       fs.mkdirSync(path.join(dirOf, '.claude'), { recursive: true });
       fs.writeFileSync(path.join(dirOf, 'state.json'), JSON.stringify({
         v: 1, email, phase: 'waiting', createdAt: Date.now(), ceilingAt: Date.now() + 3600e3, attempt: 1,
-        url: `https://claude.example/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A${real.address().port}%2Fcallback`,
+        url: `https://claude.example/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A${real.address().port}%2Fcallback&state=${STATE}`,
         port: real.address().port, verify: { tries: 0, note: null },
       }));
       const r = await ctx.post('/api/claude-account/relogin/deliver', {
@@ -263,6 +263,11 @@ test.describe('/api/claude-account/relogin on an isolated server', () => {
       const kept = JSON.parse(fs.readFileSync(path.join(dirOf, 'state.json'), 'utf8'));
       expect(kept.port).toBe(real.address().port);
       expect(JSON.stringify(kept)).not.toMatch(new RegExp(`evil|steal|${other.address().port}`));
+      // An approval with another state than the login's own authorize address is refused: it never reaches claude (review S6).
+      fs.writeFileSync(path.join(dirOf, 'state.json'), JSON.stringify({ ...kept, phase: 'waiting', url: kept.url || `https://claude.example/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A${real.address().port}%2Fcallback&state=${STATE}` }));
+      const wrong = await ctx.post('/api/claude-account/relogin/deliver', { data: { email, code: CODE, state: 'otherState-12345' } });
+      expect(wrong.status()).toBe(409);
+      expect(got.real).toHaveLength(1); // still only the first, correct delivery
       // An account with no login in progress is refused, whatever port the request names.
       const none = await ctx.post('/api/claude-account/relogin/deliver', { data: { email: 'zzz@example.com', code: CODE, state: STATE, port: other.address().port } });
       expect(none.status()).toBe(409);
