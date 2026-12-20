@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude logins</title>
+<style>
+  :root { --bg:#f6f7fb; --fg:#1d2330; --card:#fff; --line:#d5d9e4; --muted:#5d667a; --accent:#0a6cff; --red:#c4251c; --amber:#a35d00; --green:#17803d; --warn-bg:#fff4d6; --err-bg:#fde7e5; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171f; --fg:#e4e8f1; --card:#1c212d; --line:#2e3547; --muted:#9aa4ba; --accent:#6aa5ff; --red:#ff7b72; --amber:#f0b04a; --green:#4cc27a; --warn-bg:#3a2f12; --err-bg:#3d1a18; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:16px/1.45 system-ui,'Segoe UI',sans-serif; }
+  main { max-width:860px; margin:0 auto; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  h2 { font-size:17px; margin:0 0 2px; }
+  p { margin:4px 0; }
+  .muted { color:var(--muted); font-size:14px; }
+  .banner { background:var(--warn-bg); border:1px solid var(--amber); border-radius:8px; padding:10px 12px; margin:12px 0; }
+  .lost { background:var(--err-bg); border:1px solid var(--red); border-radius:8px; padding:8px 12px; margin:12px 0; }
+  .bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:14px 0; }
+  .group, .others { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:12px 0; }
+  .row { border-top:1px solid var(--line); padding:10px 0; display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; }
+  .row:first-of-type { border-top:0; }
+  .mname { font-weight:600; min-width:90px; }
+  .days { font-variant-numeric:tabular-nums; }
+  .red { color:var(--red); font-weight:600; }
+  .amber { color:var(--amber); font-weight:600; }
+  .ok { color:var(--green); font-weight:600; }
+  .note { flex-basis:100%; font-size:14px; color:var(--muted); }
+  .err { flex-basis:100%; color:var(--red); font-size:14px; font-weight:600; }
+  button, a.btn { font:inherit; padding:6px 14px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; text-decoration:none; }
+  button.primary, a.btn { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  ul { margin:6px 0 0; padding-left:20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Claude logins</h1>
+  <p class="muted">Renews the Claude login of every machine in the cluster that is close to its deadline: you approve each one with a single click.</p>
+  <div id="banner"></div>
+  <div id="lost"></div>
+  <div class="bar"><button id="renew" class="primary" type="button">Renew logins</button><span id="renewOut" class="muted"></span></div>
+  <div id="others"></div>
+  <div id="groups"></div>
+  <p class="muted" id="stamp"></p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var API = '/api/claude-account/relogin/';
+  var POLL_MS = 4000;
+  var data = null;
+  var lost = false;
+  var busy = false;
+  var polling = false;
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function $(id) { return document.getElementById(id); }
+
+  function toMs(v) {
+    if (v === null || v === undefined || v === '') return null;
+    var n = typeof v === 'number' ? v : Date.parse(v);
+    return isNaN(n) ? null : n;
+  }
+  function rel(v) {
+    var t = toMs(v);
+    if (t === null) return 'unknown';
+    var d = t - Date.now();
+    var s = Math.abs(d) / 1000;
+    var txt;
+    if (s < 60) txt = 'a moment';
+    else if (s < 3600) txt = Math.round(s / 60) + ' min';
+    else if (s < 86400) txt = Math.round(s / 3600) + ' h';
+    else txt = Math.round(s / 86400) + ' days';
+    if (txt === 'a moment') return d >= 0 ? 'in a moment' : 'just now';
+    return d >= 0 ? 'in ' + txt : txt + ' ago';
+  }
+
+  function daysCell(login) {
+    var c = el('span', 'days');
+    var d = login ? login.daysLeft : null;
+    if (typeof d !== 'number') { c.textContent = 'deadline unknown'; return c; }
+    var r = Math.round(d * 10) / 10;
+    c.textContent = d <= 0 ? 'expired' : r + ' days left';
+    if (d <= 5) c.className += ' red'; else if (d <= 25) c.className += ' amber';
+    return c;
+  }
+
+  function phaseText(r) {
+    switch (r.phase) {
+      case 'starting': return 'starting';
+      case 'waiting': return 'waiting for your approval';
+      case 'delivered': case 'verifying': return 'approved, finishing';
+      case 'installed': return 'installed ' + rel(r.finishedAt);
+      case 'wrong-account': return 'wrong account approved';
+      case 'failed': return 'failed';
+      case 'expired': return 'expired before it was approved';
+      case 'refused': return 'refused';
+      case 'cancelled': return 'cancelled';
+      default: return String(r.phase || '');
+    }
+  }
+
+  async function post(path, body) {
+    var res = await fetch(API + path, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    var json = null;
+    try { json = await res.json(); } catch (e) { json = null; }
+    if (!res.ok) throw new Error((json && (json.error || json.reason)) || ('HTTP ' + res.status));
+    return json || {};
+  }
+
+  async function act(btn, path, body) {
+    btn.disabled = true;
+    try { await post(path, body); } catch (e) { $('renewOut').textContent = 'Failed: ' + e.message; }
+    poll();
+  }
+
+  function actionButton(label, path, body) {
+    var b = el('button', '', label);
+    b.type = 'button';
+    b.addEventListener('click', function () { act(b, path, body); });
+    return b;
+  }
+
+  function addRow(parent, machine, login, r, relayFailed) {
+    var row = el('div', 'row');
+    row.appendChild(el('span', 'mname', machine.name));
+    row.appendChild(daysCell(login));
+    if (r) {
+      row.appendChild(el('span', '', phaseText(r)));
+      if (r.phase === 'waiting') {
+        var u = typeof r.url === 'string' ? r.url : '';
+        if (u.indexOf('https://') === 0) {
+          var a = el('a', 'btn', 'Authorize');
+          a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer';
+          row.appendChild(a);
+        } else {
+          row.appendChild(el('span', 'err', 'no valid login address'));
+        }
+      }
+      if (r.phase === 'delivered' || r.phase === 'verifying' || r.phase === 'installed') {
+        row.appendChild(el('span', 'ok', '\u2713 approved'));
+      }
+      if (r.error) row.appendChild(el('span', 'err', r.error));
+      if (r.phase === 'wrong-account' || r.code === 'wrong-account' || r.code === 'wrong-org') {
+        row.appendChild(actionButton('Restart', 'renew', { only: [{ machine: machine.name, email: r.email }], force: true }));
+      }
+      if (['starting', 'waiting', 'delivered'].indexOf(r.phase) >= 0) {
+        row.appendChild(actionButton('Cancel', 'cancel', { machine: machine.name, email: r.email }));
+      }
+      var notes = [r.result && r.result.warning, r.movesProblem, r.cleanupNote, r.verify && r.verify.note];
+      notes.forEach(function (n) { if (n) row.appendChild(el('span', 'note', n)); });
+    }
+    var rf = relayFailed[machine.name + '|' + String((r && r.email) || (login && login.email) || '').toLowerCase()];
+    if (rf) row.appendChild(el('span', 'err', 'this PC cannot listen for the approval: ' + rf));
+    parent.appendChild(row);
+  }
+
+  function render() {
+    var banner = $('banner'), lostBox = $('lost'), others = $('others'), groups = $('groups');
+    clear(banner); clear(lostBox); clear(others); clear(groups);
+    var h = location.hostname;
+    if (['localhost', '127.0.0.1', '[::1]', '::1'].indexOf(h) < 0) {
+      banner.appendChild(el('div', 'banner', 'Open this page from web-terminal on the PC you are sitting at (http://localhost:' + (location.port || '<port>') + '/claude-logins), so Authorize lands on this PC.'));
+    }
+    if (lost) lostBox.appendChild(el('div', 'lost', 'Connection lost. Showing the last data received.'));
+    if (!data) return;
+    var machines = Array.isArray(data.machines) ? data.machines : [];
+    var relayFailed = data.relayFailed || {};
+
+    var out = machines.filter(function (m) { return m.reachable === false || m.supported === false; });
+    if (out.length) {
+      var box = el('div', 'others');
+      box.appendChild(el('h2', '', 'Machines that cannot take part'));
+      var ul = el('ul');
+      out.forEach(function (m) {
+        var why = m.reachable === false ? 'not reachable' : 'not supported';
+        ul.appendChild(el('li', '', m.name + ': ' + why + (m.reason ? ' (' + m.reason + ')' : '')));
+      });
+      box.appendChild(ul);
+      others.appendChild(box);
+    }
+
+    var byAcct = {};
+    var order = [];
+    machines.forEach(function (m) {
+      if (m.reachable === false || m.supported === false) return;
+      var seen = {};
+      (m.logins || []).forEach(function (l) {
+        var k = String(l.email || '').toLowerCase();
+        if (!k) return;
+        if (!byAcct[k]) { byAcct[k] = { email: l.email, label: l.label, org: l.organization, rows: [] }; order.push(k); }
+        if (!byAcct[k].label && l.label) byAcct[k].label = l.label;
+        if (!byAcct[k].org && l.organization) byAcct[k].org = l.organization;
+        seen[k] = true;
+        byAcct[k].rows.push({ m: m, login: l, r: latest(m, k) });
+      });
+      (m.relogins || []).forEach(function (r) {
+        var k = String(r.email || '').toLowerCase();
+        if (!k || seen[k]) return;
+        seen[k] = true;
+        if (!byAcct[k]) { byAcct[k] = { email: r.email, label: '', org: r.organization, rows: [] }; order.push(k); }
+        byAcct[k].rows.push({ m: m, login: null, r: latest(m, k) });
+      });
+    });
+    order.forEach(function (k) {
+      var g = byAcct[k];
+      var box = el('section', 'group');
+      box.appendChild(el('h2', '', 'Sign in to claude.ai as ' + g.email + ' first'));
+      var sub = [g.label, g.org].filter(Boolean).join(' / ');
+      if (sub) box.appendChild(el('p', 'muted', sub));
+      box.appendChild(el('p', 'muted', 'click Authorize only if the page says Signed in as ' + g.email));
+      g.rows.forEach(function (x) { addRow(box, x.m, x.login, x.r, relayFailed); });
+      groups.appendChild(box);
+    });
+    if (!order.length) groups.appendChild(el('p', 'muted', 'No logins found.'));
+    $('stamp').textContent = data.at ? 'Updated ' + rel(data.at) : '';
+  }
+
+  function latest(m, k) {
+    var best = null;
+    (m.relogins || []).forEach(function (r) {
+      if (String(r.email || '').toLowerCase() !== k) return;
+      if (!best || (toMs(r.createdAt) || 0) >= (toMs(best.createdAt) || 0)) best = r;
+    });
+    return best;
+  }
+
+  async function poll() {
+    if (polling) return;
+    polling = true;
+    try {
+      var res = await fetch(API + 'overview', { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      data = await res.json();
+      lost = false;
+    } catch (e) {
+      lost = true;
+    }
+    polling = false;
+    render();
+  }
+
+  $('renew').addEventListener('click', async function () {
+    if (busy) return;
+    busy = true;
+    var btn = $('renew');
+    btn.disabled = true;
+    var out = $('renewOut');
+    out.textContent = 'Starting...';
+    try {
+      var r = await post('renew', {});
+      var f = (r.started || []).filter(function (s) { return s.ok === false; });
+      var parts = [(r.started || []).length - f.length + ' started'];
+      if ((r.skipped || []).length) parts.push(r.skipped.length + ' skipped');
+      if (f.length) parts.push(f.length + ' failed: ' + f.map(function (s) { return s.machine + ' ' + (s.error || ''); }).join('; '));
+      if ((r.unknown || []).length) parts.push(r.unknown.length + ' with unknown deadline');
+      out.textContent = parts.join(', ');
+    } catch (e) {
+      out.textContent = 'Failed: ' + e.message;
+    }
+    busy = false;
+    btn.disabled = false;
+    poll();
+  });
+
+  render();
+  poll();
+  setInterval(poll, POLL_MS);
+})();
+</script>
+</body>
+</html>

@@ -184,6 +184,20 @@ test.describe('usage freeze - rules', () => {
     }
   });
 
+  test('a failed run keeps what the child printed: { ok:false, reason:error, text } (#764, lib/model-cli.js)', async () => {
+    const spawn = () => {
+      const child = new EventEmitter();
+      child.stdout = Object.assign(new EventEmitter(), { setEncoding() {} });
+      child.stdin = Object.assign(new EventEmitter(), {
+        end() { setImmediate(() => { child.stdout.emit('data', '{"is_error":true,"api_error":"no_credential"}'); child.emit('close', 1); }); },
+      });
+      child.kill = () => {};
+      return child;
+    };
+    const runner = createCliRunner({ spawn, scratchDir: () => os.tmpdir(), limits: { maxRunning: 1, maxQueued: 1 } });
+    expect(await runner.run(['m'], 'p', 1000)).toEqual({ ok: false, reason: 'error', text: '{"is_error":true,"api_error":"no_credential"}' });
+  });
+
   test('the gated prompt refuses while frozen, whatever the row', () => {
     expect(safePrompt.REASONS).toContain('usage-freeze');
     expect(safePrompt.promptRefusal({ agent: 'claude', status: 'idle' }, { freeze: true })).toBe('usage-freeze');

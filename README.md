@@ -823,6 +823,34 @@ moment) says so in its notice, and no further automatic switch happens until you
 The notice has its own `ntfy` target, so it does not turn on the session pushes. Read live; off by
 default.
 
+**Renew every Claude login from one page** (#764) — a Claude login has a fixed deadline about 30 days
+after it was made, and using it does not extend it: when it passes, the machine's sessions stop on a
+login that has expired. `http://localhost:7681/claude-logins`, opened **on the PC you sit at** (use
+that machine's own port if it is not 7681), renews the logins of this machine and of every cluster
+peer in one sitting. **Renew logins** starts a `claude auth login` for every login that falls due
+within `windowDays` (default 25) on each reachable Windows machine, and the page then shows one
+**Authorize** button per machine and account. claude.ai blocks a scripted click on its Authorize
+button, so that one click per machine and account stays with you; the page does the rest. The
+approval comes back to the PC you sit at, goes to the login on the machine that owns it, the new login
+is tried with one real request, and only then is it installed through the same code as the account
+switch above, so running sessions keep going. A renewal never installs a login for a different
+email or organization than the one wanted (the page says "wrong account approved"), and **Restart**
+and **Cancel** sit beside every login in progress. A machine needs the `claude` command and Git for
+Windows (Claude opens its login page through Git bash); any other machine says why it cannot renew.
+A machine that holds one email in several organizations renews only that email's ACTIVE login (the
+others are listed as skipped, with the reason: make one active with the account switch first).
+Config in `config.json`, read live: `"relogin": { "alert": false, "alertDays": 5, "windowDays": 25,
+"recentDays": 3, "command": ["claude"], "ntfy": { "topic": "<your topic>" } }` (`recentDays`: a login
+renewed that recently is not started again; `command`: the claude to run). With `alert` true, set on
+ONE machine only, that machine sends one ntfy notice a day while any login is within `alertDays` of
+its deadline or past it (to `relogin.ntfy`, else the server's own `ntfy`), with a link to the page when
+`publicUrl` is set. Routes, all behind auth: `GET /api/claude-account/relogin` (this machine's logins
+and renewals), `GET .../relogin/overview` (every machine), `POST .../relogin/start`
+(`{"email", "restart"?}`), `.../deliver` (`{"email", "code", "state"}`), `.../cancel`
+(`{"email", "machine"?}`), `.../renew` (`{"only"?: [{"machine", "email"}], "force"?}`) and
+`.../alert-check`; advertised as the `claude-relogin` capability. No response, log or push carries a
+token, and the authorize address leaves the server only while a login waits for its approval.
+
 **Helper sessions don't pile up** — an agent that starts a session with `POST /api/sessions`
 (often on another machine) and never closes it used to hold one of the machine's session slots
 for as long as it lived. Now a session nobody opens within two minutes of creating it counts as
