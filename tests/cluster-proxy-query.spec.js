@@ -92,29 +92,17 @@ test.describe('#678 cluster proxy: the query string reaches the peer', () => {
 
   // #767 - the wildcard is DECODED and the fetch parses the path again (`new URL` folds dot segments, reads a backslash
   // as `/`, strips tabs and newlines), so the path that was sent was not the path that was built. Refused here, before any
-  // connection: the peer stub records EVERY request, and sees none.
+  // connection: the peer stub records EVERY request, and sees none. The full table of spellings is judged in
+  // tests/cluster-fetch.spec.js; this test proves the route hands the DECODED wildcard to that check and relays its 400.
+  // Only plain-looking requests go over the socket: a traversal-shaped request to 127.0.0.1 makes some endpoint-protection
+  // products cut the machine's loopback for minutes.
   test('#767 a path the fetch would rewrite is refused and nothing reaches the peer', async () => {
-    const BS = String.fromCodePoint(92);
     /** @type {Array<[string, string]>} */
     const rows = [
-      ['dot segments', 'x/../../other/y'],
-      ['%2e%2e', 'x/%2e%2e/%2e%2e/other/y'],
-      ['%2E%2E', 'x/%2E%2E/%2E%2E/other/y'],
-      ['double-encoded %252e', 'x/%252e%252e/%252e%252e/other/y'],
-      ['a dot segment that stays under /api/', 'a/../b'],
-      ['a single dot', 'a/./b'],
-      ['backslashes', `x${BS}..${BS}..${BS}other${BS}y`],
-      ['%5c', 'x%5c..%5c..%5cother%5cy'],
-      ['double-encoded %255c', 'x%255c..%255cy'],
-      ['a trailing space (stripped by the parser, then folded)', '..%20'],
-      ['a trailing space, query fully filtered', '..%20?token=x'],
-      ['a tab', 'x/.%09./y'],
-      ['a newline', 'x/.%0a./y'],
-      ['a carriage return', 'x/..%0d/y'],
-      ['a leading // (host-looking)', '/evil/api/x'],
-      ['an absolute url', 'http://evil/api/x'],
-      ['an absolute url, encoded', 'http%3A%2F%2Fevil%2Fapi%2Fx'],
       ['an empty segment', 'x//y'],
+      ['a trailing space (stripped by the parser)', 'x%20'],
+      ['a trailing space, query fully filtered', 'x%20?token=x'],
+      ['a tab', 'x%09y'],
     ];
     for (const [why, tail] of rows) {
       seen.length = 0;

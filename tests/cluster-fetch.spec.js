@@ -8,7 +8,7 @@
 // the companion's 10 s client timeout, so it never arrived while a peer was down.
 const { test, expect } = require('@playwright/test');
 const http = require('http');
-const { clusterFetch } = require('../lib/cluster-fetch');
+const { clusterFetch, peerUrlProblem } = require('../lib/cluster-fetch');
 
 /** A DNS answer that never comes: the socket stays "connecting" for good, deterministically. */
 const neverResolves = () => {};
@@ -69,6 +69,12 @@ test.describe('clusterFetch', () => {
 // again: `new URL` folds dot segments (also as %2e / %2E), reads a backslash as `/`, strips tabs and newlines and
 // drops a '#' fragment, so the path that was sent was not the path that was built. The URL is judged BEFORE any
 // connection: a plain `/api/...` path, no dot or empty segment, nothing the parser would rewrite.
+//
+// No traversal-shaped bytes ever go over a socket here: some endpoint-protection products read such a request to
+// 127.0.0.1 as an attack and cut every loopback connect of the machine for minutes. A refused URL is therefore aimed at a
+// port nobody listens on: it is refused only if the answer is the 400 and not a connection error, and a library that
+// let it through would fail with ECONNREFUSED before a byte was written. The accepted look-alikes are judged as a parse,
+// and the real peer stub only ever sees plain paths.
 const TAB = String.fromCodePoint(9);
 const LF = String.fromCodePoint(10);
 const CR = String.fromCodePoint(13);
@@ -77,10 +83,16 @@ const BS = String.fromCodePoint(92);
 test.describe('#767 clusterFetch refuses a path that is not the plain /api/ path it was given', () => {
   /** @type {import('http').Server} */ let peer;
   let base = '';
+  let deadBase = '';
   /** @type {string[]} */ const seen = [];
   test.beforeAll(async () => {
     peer = await serve((req, res) => { seen.push(String(req.url)); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":true}'); });
     base = `http://127.0.0.1:${/** @type {import('net').AddressInfo} */ (peer.address()).port}`;
+    // A port nobody listens on: the one a server just released.
+    const gone = await serve(() => {});
+    const gonePort = /** @type {import('net').AddressInfo} */ (gone.address()).port;
+    await new Promise((resolve) => gone.close(resolve));
+    deadBase = `http://127.0.0.1:${gonePort}`;
   });
   test.afterAll(() => { peer.close(); });
   test.beforeEach(() => { seen.length = 0; });
@@ -126,8 +138,8 @@ test.describe('#767 clusterFetch refuses a path that is not the plain /api/ path
   ];
   /** @type {Array<[string, () => any]>} */
   const BAD_WHOLE = [
-    ['userinfo that changes the host', () => `${base}@evil.example/api/x`],
-    ['a backslash after the host', () => `http://evil.example${BS}127.0.0.1/api/x`],
+    ['userinfo that changes the host', () => `${deadBase}@peer.invalid/api/x`],
+    ['a backslash after the host', () => `http://peer.invalid${BS}127.0.0.1/api/x`],
     ['a file: url', () => 'file:///api/x'],
     ['an ftp: url', () => 'ftp://127.0.0.1/api/x'],
     ['a url with no scheme', () => '//127.0.0.1/api/x'],
@@ -141,41 +153,34 @@ test.describe('#767 clusterFetch refuses a path that is not the plain /api/ path
 
   for (const [why, tail] of BAD) {
     test(`refused, nothing sent: ${why}`, async () => {
-      expect(await clusterFetch(base + tail, { timeout: 1000 })).toEqual(REFUSED);
-      expect(seen).toEqual([]);
+      // The rule says no, and the call answers the 400 without a connection (a closed port would otherwise reject).
+      expect(peerUrlProblem(deadBase + tail), why).not.toBeNull();
+      expect(await clusterFetch(deadBase + tail, { timeout: 1000 })).toEqual(REFUSED);
     });
   }
   for (const [why, make] of BAD_WHOLE) {
     test(`refused, nothing sent: ${why}`, async () => {
+      expect(peerUrlProblem(make()), why).not.toBeNull();
       expect(await clusterFetch(make(), { timeout: 1000 })).toEqual(REFUSED);
-      expect(seen).toEqual([]);
     });
   }
 
   // The refusal is about the URL, never the method: a POST's body is not written either.
   test('refused for a POST too', async () => {
-    expect(await clusterFetch(`${base}/api/x/../y`, { method: 'POST', body: '{"a":1}', timeout: 1000 })).toEqual(REFUSED);
-    expect(seen).toEqual([]);
+    expect(await clusterFetch(`${deadBase}/api/x/../y`, { method: 'POST', body: '{"a":1}', timeout: 1000 })).toEqual(REFUSED);
   });
 
-  // The positive control: what real callers send keeps working, byte for byte.
+  // The positive control: what real callers send keeps working, byte for byte (over a real socket: plain paths only).
   /** @type {string[]} */
-  const GOOD = [
+  const GOOD_WIRE = [
     '/api/sessions',
     '/api/sessions/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/transcript?limit=3&before=ab%3D1',
     '/api/work-items/Adiel-Sharabi%2Fweb-terminal%235',
     '/api/sessions/',
     '/api/',
-    '/api/a%2F..%2Fb',
-    '/api/x?next=../../y',
-    '/api/x?u=http://evil/z',
-    '/api/files/a..b',
-    '/api/.hidden',
-    '/api/x/...',
     '/api/x%20y/%C3%A9',
-    '/api/x%zz',
   ];
-  for (const tail of GOOD) {
+  for (const tail of GOOD_WIRE) {
     test(`still sent as is: ${tail}`, async () => {
       const r = await clusterFetch(base + tail, { timeout: 1000 });
       expect(r.status).toBe(200);
@@ -188,13 +193,32 @@ test.describe('#767 clusterFetch refuses a path that is not the plain /api/ path
     expect(r.status).toBe(200);
     expect(seen).toEqual(['/api/x%20y/z']);
   });
+  // Look-alikes of the refused shapes that are plain data: accepted, and the path the fetch would send (pathname + search,
+  // as lib/cluster-fetch.js builds it) is the path given. Judged as a parse, never put on a wire.
+  /** @type {string[]} */
+  const GOOD_LOOKALIKE = [
+    '/api/a%2F..%2Fb',
+    '/api/x?next=../../y',
+    '/api/x?u=http://evil/z',
+    '/api/files/a..b',
+    '/api/.hidden',
+    '/api/x/...',
+    '/api/x%zz',
+  ];
+  for (const tail of GOOD_LOOKALIKE) {
+    test(`accepted, parsed as given: ${tail}`, () => {
+      const url = deadBase + tail;
+      expect(peerUrlProblem(url)).toBeNull();
+      const u = new URL(url);
+      expect(u.pathname + u.search).toBe(tail);
+    });
+  }
 
   // The rules above are an enumeration of what `new URL` rewrites; this is the proof it is complete. Every URL of up to
   // five atoms after `/api/` that the helper ACCEPTS must parse to the same origin, still under /api/, with the segments
   // it was given: nothing folded, nothing dropped, nothing split, nothing stripped. A rewrite the rules above do not know of
   // shows up here (a trailing space did: it is stripped, and the dot segment before it then folded).
   test('anything it accepts parses to the same origin and the same segments', () => {
-    const { peerUrlProblem } = require('../lib/cluster-fetch');
     const origin = 'http://127.0.0.1:1';
     const atoms = ['.', '/', BS, '%2e', '%2E', '%5c', '%252e', TAB, LF, ' ', 'a', '?', '#', '%2f', '@', ':'];
     /** @type {string[]} */ const bad = [];
