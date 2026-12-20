@@ -1,0 +1,227 @@
+// @ts-check
+// #756 - a message request: a message to a running session that waits for the owner. It is filed as the supervisor's
+// `message` card on the session it is FOR, and types NOTHING; only Approve (or the owner's own words in its place)
+// types it, once, through the gated prompt, and never on the credential that asked. Pure rules first, then one
+// isolated server that is its own lease authority (the supervisor-cards rig; never a real claude).
+const { test, expect, request: pwRequest } = require('@playwright/test');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const M = require('../lib/mc-message-request');
+const R = require('../lib/mc-start-request');
+const C = require('../lib/supervisor-cases');
+const { emptyCwd } = require('./test-helpers');
+const { ROOT, until, startServer, bearer } = require('./supervisor-rig');
+
+const FROM = '0b0e1d2c-3a4b-4c5d-8e6f-7a8b9c0d1e2f';
+const TO = '1b0e1d2c-3a4b-4c5d-8e6f-7a8b9c0d1e2f';
+const NOW = 1_800_000_000_000;
+
+test.describe('#756 message request rules (lib/mc-message-request.js)', () => {
+  test('the request takes session, text and from, nothing else, and only what the gated prompt can type', () => {
+    expect(M.parseRequest({ session: TO.toUpperCase(), text: '  run the tests again  ', from: FROM.toUpperCase() }))
+      .toEqual({ value: { session: TO, text: 'run the tests again', from: FROM } });
+    for (const k of ['tag', 'template', 'expectWaitAt', 'clearWait', 'server']) {
+      expect(M.parseRequest({ session: TO, text: 't', from: FROM, [k]: 'x' }).error).toContain(`unknown field "${k}"`);
+    }
+    expect(M.parseRequest({ text: 't', from: FROM }).error).toContain('session is required');
+    expect(M.parseRequest({ session: TO.slice(0, 8), text: 't', from: FROM }).error).toContain('session is required');
+    expect(M.parseRequest({ session: TO, text: 't' }).error).toContain('from is required');
+    expect(M.parseRequest({ session: TO, text: 't', from: TO }).error).toContain('itself');
+    expect(M.parseRequest({ session: TO, text: '  ', from: FROM }).error).toContain('non-empty');
+    expect(M.parseRequest({ session: TO, text: 'two\nlines', from: FROM }).error).toContain('one line');
+    expect(M.parseRequest({ session: TO, text: 'x'.repeat(600), from: FROM }).error).toContain('at most');
+    expect(M.parseRequest(null).error).toBeTruthy();
+  });
+
+  test('what the owner reads is what is typed: hidden and reordering characters are refused, Hebrew is not', () => {
+    for (const cp of [0x202e, 0x2066, 0x200b, 0x2060, 0xfeff, 0xe0041]) {
+      expect(M.parseRequest({ session: TO, text: `ok ${String.fromCodePoint(cp)} then`, from: FROM }).error, cp.toString(16)).toContain('hidden');
+    }
+    const hebrew = `${String.fromCodePoint(0x5d4, 0x5e8, 0x5e5)} tests ${String.fromCodePoint(0x200f)}(7)`;
+    expect(M.parseRequest({ session: TO, text: hebrew, from: FROM }).value.text).toBe(hebrew);
+  });
+
+  test('its own allowance: start requests do not use it up, nor it theirs', () => {
+    const cards = (cls, n, extra = {}) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${cls}${i}`, { id: `${cls}${i}`, cls, at: NOW - 1000, decision: null, ...extra }]));
+    const max = R.REQUEST_CLASSES.message;
+    expect(R.rateRefusal(cards('message', max.pending), NOW, 'message')).toContain('message requests already wait');
+    expect(R.rateRefusal(cards('message', max.pending - 1), NOW, 'message')).toBeNull();
+    expect(R.rateRefusal(cards('message', max.perHour, { decision: 'dismiss' }), NOW, 'message')).toContain('in the last hour');
+    expect(R.rateRefusal(cards('start', R.PER_HOUR_MAX, { decision: 'dismiss' }), NOW, 'message')).toBeNull();
+    expect(R.rateRefusal(cards('message', max.perHour), NOW)).toBeNull();
+  });
+
+  test('the card shows the whole message and who asked; the status a caller reads; never an autonomy class', () => {
+    const text = 'Run the tests again and report. '.repeat(14).trim();
+    expect(text.length).toBeGreaterThan(400);
+    const k = { id: 'abcd1234', cls: 'message', sessionId: TO, server: 'Home', name: 'parser', text, at: NOW, decision: null, askedBy: 'ffff',
+      why: M.whyOf({ id: FROM, name: 'Duet bridge' }, 'client:wt-mcp') };
+    const view = C.cardView(k, null);
+    expect(view.title).toBe('Send a message');
+    expect(view.does).toBe(`Approve types this into "parser" on Home, which then acts on it: ${text}`);
+    expect(view.why).toBe('Asked by "Duet bridge" (filed with credential "client:wt-mcp"). Nothing is sent unless you approve.');
+    expect(view).not.toHaveProperty('askedBy');
+    expect(C.CLASSES).not.toContain('message');
+    expect(C.autonomyRecord(null, { a: k })).not.toHaveProperty('message');
+
+    expect(M.statusOf(k, NOW)).toEqual({ id: 'abcd1234', server: 'Home', session: { sessionId: TO, name: 'parser' }, status: 'pending', expiresAt: NOW + R.TTL_MS });
+    expect(M.statusOf(k, NOW + R.TTL_MS).status).toBe('expired');
+    expect(M.statusOf({ ...k, decision: 'approve', outcome: 'delivered' }, NOW)).toMatchObject({ status: 'sent', edited: false });
+    expect(M.statusOf({ ...k, decision: 'send', outcome: 'delivered' }, NOW)).toMatchObject({ status: 'sent', edited: true });
+    expect(M.statusOf({ ...k, decision: 'approve', outcome: 'uncertain' }, NOW).status).toBe('uncertain');
+    expect(M.statusOf({ ...k, decision: 'dismiss' }, NOW).status).toBe('dismissed');
+    expect(M.statusOf({ ...k, decision: 'tell' }, NOW).status).toBe('dismissed');
+    expect(M.statusOf({ ...k, decision: 'retire', outcome: 'session gone' }, NOW)).toMatchObject({ status: 'withdrawn', reason: 'session gone' });
+  });
+});
+
+const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
+const TAG = '[web-terminal supervisor]';
+
+/** One isolated authority with an asking session and a target "agent" that ran one turn and is idle. */
+async function boot756(label, portBase, env = {}) {
+  const port = portBase + Math.floor(Math.random() * 40);
+  const url = `http://127.0.0.1:${port}`;
+  const askerTok = crypto.randomBytes(32).toString('hex');
+  const ownerTok = crypto.randomBytes(32).toString('hex');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt756-'));
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ serverName: 'alpha', publicUrl: url, cluster: [{ name: 'alpha', url }], leases: { authority: 'alpha' }, supervisor: {},
+    checkIn: { typingQuietMin: 0.01, deliverMs: 1000 } }));
+  const t = (name) => ({ label: name, created: Date.now(), expires: Date.now() + 3600e3 });
+  fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [askerTok]: t('client:wt-mcp'), [ownerTok]: t('companion') }));
+  fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), '{}');
+  const S = await startServer(dir, port, label, { WT_SUPERVISOR_DISPATCHER_CMD: LAUNCH, WT_SUPERVISOR_MINUTE_MS: '300', ...env });
+  const asker = await bearer(S.base, askerTok);
+  const owner = await bearer(S.base, ownerTok);
+  const X = { dir, S, asker, owner, from: '', to: '', made: [] };
+  const create = async (name, data = {}) => {
+    const r = await owner.post('/api/sessions', { data: { name, cwd: emptyCwd(name), ...data } });
+    expect(r.ok(), await r.text()).toBe(true);
+    const id = (await r.json()).id;
+    X.made.push(id);
+    return id;
+  };
+  X.from = await create('w756-asker');
+  X.to = await create('w756-target', { agent: 'claude', autoCommand: LAUNCH });
+  const rows = async () => (await (await owner.get('/api/sessions')).json());
+  await until(async () => (await rows()).find((s) => s.id === X.to)?.agentReady === true, 'the target ready');
+  await turn(X, 'Stop');
+  await until(async () => {
+    const ids = ((await (await owner.get('/api/supervisor/state')).json()).sessions || []).map((n) => n.id);
+    return ids.includes(X.from) && ids.includes(X.to);
+  }, 'both sessions in the scan');
+  return X;
+}
+/** Start a turn in the target (`UserPromptSubmit`), and end it when [last] is 'Stop'. */
+async function turn(X, last) {
+  const c = await pwRequest.newContext({ baseURL: X.S.base });
+  const headers = { 'X-WT-Hook-Token': fs.readFileSync(path.join(ROOT, '.hook-token'), 'utf8').trim(), 'X-WT-Session-ID': X.to };
+  X.conv = X.conv || crypto.randomUUID();
+  for (const ev of last === 'Stop' ? ['UserPromptSubmit', 'Stop'] : ['UserPromptSubmit']) {
+    const r = await c.post('/api/hook', { headers, data: { hook_event_name: ev, session_id: X.conv, prompt: 'work' } });
+    expect(r.status(), await r.text()).toBe(200);
+  }
+  await c.dispose();
+  const want = last === 'Stop' ? 'idle' : 'working';
+  await until(async () => (await (await X.owner.get('/api/sessions')).json()).find((s) => s.id === X.to)?.status === want, `the target ${want}`);
+}
+async function stop756(X) {
+  if (!X) return;
+  for (const id of X.made) { try { await X.owner.delete(`/api/sessions/${id}`); } catch { /* gone */ } }
+  try { await X.asker.dispose(); await X.owner.dispose(); } catch { /* gone */ }
+  try { await X.S.stop(); } catch { /* gone */ }
+  try { fs.rmSync(X.dir, { recursive: true, force: true }); } catch { /* best effort */ }
+}
+
+test.describe.serial('#756 a message request end to end: nothing is typed until the owner approves', () => {
+  test.setTimeout(120000);
+  let X;
+  const ask = (text, extra = {}) => X.asker.post('/api/mc/message-request', { data: { session: X.to, text, from: X.from, ...extra } });
+  const filed = async (text) => { const r = await ask(text); expect(r.status(), await r.text()).toBe(202); return (await r.json()).id; };
+  const decide = (who, id, data) => who.post(`/api/supervisor/cards/${id}`, { data });
+  const status = async (id) => (await (await X.asker.get(`/api/mc/message-request/${id}`)).json()).status;
+  const screen = async () => (await (await X.owner.get(`/api/sessions/${X.to}/scrollback`)).json()).data || '';
+  const cards = async () => (await (await X.owner.get('/api/supervisor/state')).json()).cards || [];
+  test.beforeAll(async () => { X = await boot756('c756', 18420); });
+  test.afterAll(async () => { await stop756(X); });
+
+  test('refused without a token, for an unknown asker or target, and for text that cannot be typed; no card is made', async () => {
+    const before = (await cards()).length;
+    const anon = await bearer(X.S.base, 'not-a-token');
+    expect((await anon.post('/api/mc/message-request', { data: {}, maxRedirects: 0 })).status()).toBe(401);
+    expect((await anon.get('/api/mc/message-request/deadbeef', { maxRedirects: 0 })).status()).toBe(401);
+    await anon.dispose();
+    expect((await ask('hi', { from: FROM })).status()).toBe(409);
+    expect((await ask('hi', { session: TO })).status()).toBe(404);
+    expect((await ask('two\nlines')).status()).toBe(400);
+    expect((await X.asker.get('/api/mc/message-request/deadbeef')).status()).toBe(404);
+    expect((await cards()).length).toBe(before);
+  });
+
+  let id;
+  test('a request is a pending card on the target and types nothing; the asker can neither approve it nor put words in its place', async () => {
+    id = await filed('run the parser tests again');
+    const k = (await cards()).find((c) => c.id === id);
+    expect(k).toMatchObject({ cls: 'message', decision: null, sessionId: X.to, server: 'alpha', title: 'Send a message', text: 'run the parser tests again' });
+    expect(k).not.toHaveProperty('askedBy');
+    expect(k.why).toContain('Asked by "w756-asker" (filed with credential "client:wt-mcp")');
+    for (const data of [{ decision: 'approve' }, { decision: 'send', text: 'something else' }]) {
+      const r = await decide(X.asker, id, data);
+      expect(r.status()).toBe(403);
+      expect((await r.json()).refused).toBe('asker');
+    }
+    expect(await status(id)).toBe('pending');
+    expect(await screen()).not.toContain(TAG);
+  });
+
+  test('a working session refuses the Approve and the request stays pending; once idle, Approve types it once', async () => {
+    await turn(X, 'working');
+    const busy = await decide(X.owner, id, { decision: 'approve' });
+    expect(busy.status()).toBe(409);
+    expect(await busy.json()).toMatchObject({ delivered: false, refused: 'not-idle' });
+    expect(await status(id)).toBe('pending');
+    expect(await screen()).not.toContain(TAG);
+    await turn(X, 'Stop');
+    const ok = await decide(X.owner, id, { decision: 'approve' });
+    expect(ok.status(), await ok.text()).toBe(200);
+    expect((await ok.json()).delivered).toBe(true);
+    expect(await status(id)).toBe('sent');
+    await until(async () => (await screen()).includes(`${TAG} run the parser tests again`), 'the message on the target\'s screen');
+    expect((await decide(X.owner, id, { decision: 'approve' })).status()).toBe(409);
+  });
+
+  test('dismissed: nothing is typed and the request reads dismissed', async () => {
+    const other = await filed('never mind this one');
+    expect((await decide(X.owner, other, { decision: 'dismiss' })).status()).toBe(200);
+    expect(await status(other)).toBe('dismissed');
+    expect(await screen()).not.toContain('never mind this one');
+  });
+
+  test('the owner\'s own words in its place are typed instead, and the request says so', async () => {
+    await turn(X, 'Stop'); // the fake agent starts no turn for the message typed before, and one in flight refuses the next
+    const other = await filed('the first wording');
+    const r = await decide(X.owner, other, { decision: 'send', text: 'the better wording' });
+    expect(r.status(), await r.text()).toBe(200);
+    expect(await (await X.asker.get(`/api/mc/message-request/${other}`)).json()).toMatchObject({ status: 'sent', edited: true });
+    await until(async () => (await screen()).includes('the better wording'), 'the owner\'s words on the screen');
+    expect(await screen()).not.toContain('the first wording');
+  });
+});
+
+test.describe.serial('#756 a message request nobody answers expires', () => {
+  test.setTimeout(120000);
+  let X;
+  test.beforeAll(async () => { X = await boot756('c756x', 18470, { WT_START_REQUEST_TTL_MS: '4000' }); });
+  test.afterAll(async () => { await stop756(X); });
+
+  test('the scan retires it, and a late Approve types nothing', async () => {
+    const r = await X.asker.post('/api/mc/message-request', { data: { session: X.to, text: 'nobody answers', from: X.from } });
+    expect(r.status(), await r.text()).toBe(202);
+    const id = (await r.json()).id;
+    await until(async () => (await (await X.asker.get(`/api/mc/message-request/${id}`)).json()).status === 'expired', 'the request to expire');
+    expect((await X.owner.post(`/api/supervisor/cards/${id}`, { data: { decision: 'approve' } })).status()).toBe(409);
+    expect((await (await X.owner.get(`/api/sessions/${X.to}/scrollback`)).json()).data || '').not.toContain('nobody answers');
+  });
+});

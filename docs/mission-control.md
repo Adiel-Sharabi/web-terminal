@@ -687,6 +687,28 @@ and only while the supervisor is enabled there (the request is one of its cards)
 - `start` is never an autonomy class: `supervisor.autonomy` cannot make it act, and the
   dispatcher has no verb that makes one.
 
+## Message requests (#756) - `lib/mc-message-request.js`
+
+A message to a running session that waits for the owner: the start request's shape, for an agent that may
+not type into a session itself. Authority only, and only while the supervisor is enabled there.
+
+- `POST /api/mc/message-request` `{session, text, from}` -> **202** `{id, status: 'pending', expiresAt,
+  server, session: {sessionId, name}}`. Full ids, no other field. `text` is checked as the gated prompt
+  checks it (one line, at most 511 bytes with its tag), and hidden or direction-changing characters are
+  refused, so what the owner reads is what is typed. Both sessions must be in the supervisor's last scan
+  (`from` 409, `session` 404); the supervisor's own session takes none (400). It becomes the supervisor's
+  card of class `message` ("Send a message", `does` holds the WHOLE text) on the session it is FOR, so it
+  retires when that session is gone, and an `owner-wait` push. **Nothing is typed.** At most 5 wait at once
+  and 30 are filed an hour (429), apart from the start requests' own allowance.
+- `GET /api/mc/message-request/:id` -> `{id, server, session, status}`: `pending` (with `expiresAt`), `sent`
+  (`edited: true` when the owner sent words of their own instead), `uncertain` (it went out and no answer
+  came), `dismissed`, `expired`, or `withdrawn` (with `reason`).
+- **Approve** and **Edit, then send** are the card route's own typing paths, through the gated prompt on the
+  session's server. A refusal (the session is working, has unsent text, a freeze) leaves the card pending, to
+  approve again. Both are refused to the credential that asked (403, `refused: 'asker'`) and after the hour
+  (409, `refused: 'expired'`).
+- What confines an asker is as for a start request, and `message` is never an autonomy class either.
+
 ## Lines of work (#523) - `lib/mc-lines.js`
 A project runs several lines of work side by side (a bug hunt, health checks, a feature, a release
 cut, a docket of fixes); the person follows each apart, and the tracker's Area Path does not follow
