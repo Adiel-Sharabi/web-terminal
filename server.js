@@ -127,6 +127,7 @@ const mcBinding = require('./lib/mc-binding'); // #512 - a session bound to a pr
 const mcStart = require('./lib/mc-start'); // #512 - Start work: the request, the name and brief, the machine
 const mcStartReq = require('./lib/mc-start-request'); // #739 - a start that waits for the owner's Approve
 const mcMessageReq = require('./lib/mc-message-request'); // #756 - a message that waits for the owner's Approve
+const mcCloseReq = require('./lib/mc-close-request'); // #771 - a close that waits for the owner's Approve
 const firstPromptLib = require('./lib/first-prompt'); // #659 - a new session's first prompt, typed once its agent is ready
 const mcLines = require('./lib/mc-lines'); // #523 - lines of work: which line a work item is on
 const mcQuestions = require('./lib/mc-questions'); // #510 - questions with context on demand
@@ -1557,7 +1558,7 @@ async function deliverPush(kind, { id, name, reason, serverName = null, click = 
   const provider = pushProvider();
   const local = !serverName || serverName === getServerName();
   const ts = Date.now(); // #748: the event's time, before the ntfy POST is awaited
-  if (click === undefined) click = sessionClickUrl(id);
+  if (click === undefined && id != null) click = sessionClickUrl(id); // #771: a push for no session names no session page
   // ntfy (a plain HTTPS POST): build + send only when this provider sends ntfy —
   // in fcm-only mode we skip the config read, the transcript read, and the
   // message build entirely.
@@ -1570,7 +1571,7 @@ async function deliverPush(kind, { id, name, reason, serverName = null, click = 
     // today's behavior. NOTE: this feeds ONLY the ntfy detail; /attention does
     // its own independent transcript read, so that path is unaffected here.
     const includeContent = (liveConfig('ntfy', {}) || {}).includeContent !== false;
-    const detail = includeContent && local ? transcript.lastAssistantText(_nstate(id).transcriptPath) : '';
+    const detail = includeContent && local && id != null ? transcript.lastAssistantText(_nstate(id).transcriptPath) : '';
     const msg = notifyPush.buildNtfyMessage(kind, { sessionName: name, serverName: serverName || getServerName(), reason, click, detail });
     await postNtfy(cfg, msg, { kind, id, ...msg });
   }
@@ -8817,23 +8818,28 @@ function mcStartRequestRefusal(res) {
   return false;
 }
 
+/** #771 - did a scoped credential (#769) make this request? Only one may leave `from` out: the card then names the credential. */
+const isScopedReq = (req) => Boolean(req._wtAuth && req._wtAuth.mode === 'scoped');
+
 app.post('/api/mc/start-request', express.json({ limit: '16kb' }), async (req, res) => {
   if (mcStartRequestRefusal(res)) return;
-  const p = mcStartReq.parseRequest(req.body);
+  const p = mcStartReq.parseRequest(req.body, { scoped: isScopedReq(req) });
   if (p.error) return res.status(400).json({ error: p.error });
   casesLoad();
   const now = Date.now();
   const busy = mcStartReq.rateRefusal(_disp.state.cards, now);
   if (busy) return res.status(429).json({ error: busy });
-  // The asking session as the supervisor's last scan saw it: the card hangs on it, and retires with it.
-  const n = ((_sup.graph && _sup.graph.nodes) || []).find((x) => x && x.id === p.value.from) || null;
-  if (!n) return res.status(409).json({ error: 'the asking session is not in the supervisor\'s last scan: try again in a minute' });
+  // The asking session as the supervisor's last scan saw it: the card hangs on it, and retires with it. With no
+  // asking session (#771: a scoped credential left `from` out) the card hangs on no session: it ends by Approve,
+  // Dismiss or its hour, and nothing in a scan can retire it.
+  const n = p.value.from ? ((_sup.graph && _sup.graph.nodes) || []).find((x) => x && x.id === p.value.from) || null : null;
+  if (p.value.from && !n) return res.status(409).json({ error: 'the asking session is not in the supervisor\'s last scan: try again in a minute' });
   try {
     const checked = await mcStartRun(p.value.start, clusterReqUser(req), { check: true });
     if (checked.status !== 200) return res.status(checked.status).json(checked.json);
     const c = mcStartReq.cardOf(p.value.start, checked.json, n, req._wtAuth && req._wtAuth.label);
-    const card = supCard({ cls: 'start', n, text: c.text, why: c.why, start: c.start, askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity) });
-    ownerPush(n.id, n.server, 'Start request', `Approve a new session on ${checked.json.server}? ${c.start.task}`.slice(0, 200));
+    const card = supCard({ cls: 'start', n, server: checked.json.server, text: c.text, why: c.why, start: c.start, askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity) });
+    ownerPush(n ? n.id : null, n ? n.server : checked.json.server, 'Start request', `Approve a new session on ${checked.json.server}? ${c.start.task}`.slice(0, 200));
     res.status(202).json({ id: card.id, status: 'pending', expiresAt: card.at + mcStartReq.TTL_MS, server: checked.json.server, project: checked.json.project });
   } catch (e) {
     console.error(`[mc] start request: ${e.message}`);
@@ -8857,18 +8863,19 @@ app.get('/api/mc/start-request/:id', (req, res) => {
 // lib/mc-message-request.js holds the rules; docs/mission-control.md "Message requests" the contract.
 app.post('/api/mc/message-request', express.json({ limit: '4kb' }), (req, res) => {
   if (mcStartRequestRefusal(res)) return;
-  const p = mcMessageReq.parseRequest(req.body);
+  const p = mcMessageReq.parseRequest(req.body, { scoped: isScopedReq(req) });
   if (p.error) return res.status(400).json({ error: p.error });
   casesLoad();
   const busy = mcStartReq.rateRefusal(_disp.state.cards, Date.now(), 'message');
   if (busy) return res.status(429).json({ error: busy });
   const nodes = (_sup.graph && _sup.graph.nodes) || [];
-  const asker = nodes.find((x) => x && x.id === p.value.from);
-  if (!asker) return res.status(409).json({ error: 'the asking session is not in the supervisor\'s last scan: try again in a minute' });
+  // #771: a scoped credential may ask with no asking session; the card then names the credential alone.
+  const asker = p.value.from ? nodes.find((x) => x && x.id === p.value.from) || null : null;
+  if (p.value.from && !asker) return res.status(409).json({ error: 'the asking session is not in the supervisor\'s last scan: try again in a minute' });
   const n = nodes.find((x) => x && x.id === p.value.session);
   if (!n) return res.status(404).json({ error: 'no such session in the supervisor\'s last scan (it is closed, its machine is down, or it started less than a minute ago)' });
   if (isDispatcherRow(n)) return res.status(400).json({ error: 'the supervisor\'s own session takes no message requests' });
-  const card = supCard({ cls: 'message', n, text: p.value.text, why: mcMessageReq.whyOf(asker, req._wtAuth && req._wtAuth.label),
+  const card = supCard({ cls: 'message', n, text: p.value.text, why: mcStartReq.askedWhy('message', asker, req._wtAuth && req._wtAuth.label),
     askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity) });
   // The card shows all of it; the push is cut, and says so.
   const note = Array.from(`Send to "${n.name || n.id.slice(0, 8)}" on ${n.server}? ${p.value.text}`);
@@ -8884,6 +8891,56 @@ app.get('/api/mc/message-request/:id', (req, res) => {
   res.json(mcMessageReq.statusOf(k, Date.now(), _cardActing.has(k.id)));
 });
 
+// --- API: #771 close requests: closing a finished session, which waits for the owner's Approve ---
+// POST /api/mc/close-request {session, from?} -> 202 {id, server, session, status: 'pending', expiresAt}
+//   Filed as the supervisor's `close-request` card on the session it is FOR, and pushed to the owner. NOTHING is closed
+//   here: only the owner's Approve on that card closes it, once, through the gated close every close goes through
+//   (lib/closeout.js closeRefusal, re-checked at Approve and again by the session's own server at the kill).
+//   `from` is the asking session (the caller's own word); a scoped credential may leave it out.
+// GET /api/mc/close-request/:id -> {id, server, session, status: pending|closed|ended|uncertain|dismissed|expired|withdrawn}
+// lib/mc-close-request.js holds the rules; docs/mission-control.md "Close requests" the contract.
+app.post('/api/mc/close-request', express.json({ limit: '1kb' }), (req, res) => {
+  if (mcStartRequestRefusal(res)) return;
+  const p = mcCloseReq.parseRequest(req.body, { scoped: isScopedReq(req) });
+  if (p.error) return res.status(400).json({ error: p.error });
+  casesLoad();
+  const now = Date.now();
+  // A duplicate is answered before the allowance: a retry after a lost answer must not read "too many requests".
+  const dup = mcCloseReq.pendingFor(_disp.state.cards, p.value.session, now);
+  if (dup) return res.status(409).json({ error: 'a close request for that session already waits for the owner', id: dup.id });
+  const busy = mcStartReq.rateRefusal(_disp.state.cards, now, 'close-request');
+  if (busy) return res.status(429).json({ error: busy });
+  const graph = _sup.graph || {};
+  const nodes = graph.nodes || [];
+  const asker = p.value.from ? nodes.find((x) => x && x.id === p.value.from) || null : null;
+  if (p.value.from && !asker) return res.status(409).json({ error: 'the asking session is not in the supervisor\'s last scan: try again in a minute' });
+  const n = nodes.find((x) => x && x.id === p.value.session);
+  if (!n) {
+    // A hand-off changes a session's id: a card for the old id never closes its successor (match by id, never by name).
+    const successor = (graph.aliases || {})[p.value.session];
+    if (successor) return res.status(404).json({ error: `that session was replaced by ${successor}: ask again with that id if you mean it` });
+    return res.status(404).json({ error: 'no such session in the supervisor\'s last scan (it is closed, its machine is down, or it started less than a minute ago)' });
+  }
+  if (isDispatcherRow(n)) return res.status(400).json({ error: 'the supervisor\'s own session takes no close requests' });
+  if (mcCloseReq.familyRefusal(nodes, asker, n.id, graph.aliases)) {
+    return res.status(409).json({ error: 'the session that asks is supervised by that session: ask the owner in words, not by closing it', refused: 'family' });
+  }
+  const standing = mcCloseReq.filingRefusal(n);
+  if (standing) return res.status(409).json({ error: supCases.refusalText(standing, n.server), refused: standing });
+  const card = supCard({ cls: 'close-request', n, text: mcCloseReq.cardText(n), why: mcStartReq.askedWhy('close-request', asker, req._wtAuth && req._wtAuth.label),
+    askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity) });
+  ownerPush(n.id, n.server, 'Close request', `Close "${supCases.oneLine(n.name || n.id.slice(0, 8), 60)}" on ${n.server}?`);
+  res.status(202).json(mcCloseReq.statusOf(card, card.at));
+});
+
+app.get('/api/mc/close-request/:id', (req, res) => {
+  if (mcStartRequestRefusal(res)) return;
+  casesLoad();
+  const k = supCardById(req.params.id);
+  if (!k || k.cls !== 'close-request') return res.status(404).json({ error: 'no such close request' });
+  res.json(mcCloseReq.statusOf(k, Date.now(), _cardActing.has(k.id)));
+});
+
 /** The cards a decision is being carried out for (POST /api/supervisor/cards/:id): one at a time, and the scan leaves
  *  them alone. Carrying one out takes seconds (a peer, a new session), and until it is recorded the card still reads
  *  pending: a second Approve would act twice, and the expiry would retire a card that is being sent. */
@@ -8891,15 +8948,8 @@ const _cardActing = new Set();
 
 /** #739 - Approve on start card [k]: Start work, once, recorded as the card's decision. */
 async function mcStartApprove(k, req, res) {
-  if (mcStartReq.expired(k, Date.now())) {
-    supRetireCard(k, 'expired');
-    return res.status(409).json({ started: false, refused: 'expired', reason: 'This start request expired, so nothing was started. Ask again.', retired: true });
-  }
-  // The credential that asked never approves its own request: the asking side may read untrusted text.
-  const me = mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity);
-  if (!mcStartReq.canApprove(k.askedBy, me)) { // unknown on either side is no proof it is the owner
-    return res.status(403).json({ started: false, refused: 'asker', reason: 'The caller that asked for this start cannot approve it. Approve it in the app.' });
-  }
+  // Not the request's own checks (expiry, "the credential that asked never approves"): supCardDecide asks the one request
+  // gate (lib/mc-start-request.js requestRefusal) for every request class before this runs.
   const r = await mcStartRun(k.start && k.start.body, clusterReqUser(req));
   if (r.uncertain) {
     // The machine did not answer inside the timeout and may have created the session: decided, never left
@@ -8922,6 +8972,34 @@ async function mcStartApprove(k, req, res) {
   supervisorLog({ event: 'card-approved', cardId: k.id, id: k.sessionId, outcome: 'started', started: started.sessionId });
   supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: 'start', text: k.text, outcome: 'started', caseId: k.caseId });
   return res.json({ started: true, ...started });
+}
+
+/** #771 - Approve on close-request card [k]: the session's gated close, once, on the session as the LATEST scan shows it
+ *  (up to an hour passes after filing; the session's own server re-checks every gate at the kill). [decide] records the
+ *  decision (supCardDecide's). Never "closed" unless it was: a refusal says its own words and leaves the card pending;
+ *  a session already gone is `ended`; no answer from its machine is `uncertain` (a second Approve then reads "already
+ *  approved"), never "nothing was closed". Answers `{closed, ...}`. */
+async function mcCloseApprove(k, decide, res) {
+  const n = ((_sup.graph && _sup.graph.nodes) || []).find((x) => x && x.id === k.sessionId) || null;
+  const pending = (why, reason, extra = {}) => res.status(409).json({ closed: false, refused: why, reason, ...extra });
+  const note = (outcome) => supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: 'close-request', text: k.text, outcome, caseId: k.caseId });
+  if (!n) return pending('not-in-scan', supCases.refusalText('not-in-scan', k.server));
+  const closeoutAt = mcCloseReq.cleanCloseoutAt(n);
+  if (closeoutAt === null) return pending('not-clean', supCases.refusalText('not-clean', n.server));
+  const c = await supervisorClose({ id: n.id, server: n.server, closeoutAt });
+  if (c.closed) { decide('closed'); note('closed'); return res.json({ closed: true }); }
+  if (c.uncertain) {
+    decide('uncertain'); note('uncertain');
+    return pending('uncertain', `${n.server} did not answer in time. The session may have closed: look before asking again.`, { uncertain: true });
+  }
+  // Its own server has no such session: gone before Approve, so this card closed nothing.
+  if (c.gone) { decide('ended'); note('ended'); return res.json({ closed: false, ended: true, reason: 'That session was already gone: nothing was closed by this card.' }); }
+  // Not an agent's session any more (its owner opened it): that cannot change back, so the card can never apply.
+  if (c.why === 'owner') {
+    supRetireCard(k, 'no longer valid');
+    return pending('owner', `${supCases.refusalText('owner', n.server)} The card was retired.`, { retired: true });
+  }
+  return pending(c.why, mcCloseReq.nothingClosedText(c.why, n.server) || supCases.refusalText(c.why, n.server));
 }
 
 // --- API: #510 Mission Control: questions with context on demand (lib/mc-questions.js) ---
@@ -10242,7 +10320,13 @@ async function deliverGatedPrompt(a, by) {
 function ownerPush(id, server, name, text, count = undefined) {
   const local = server === getServerName();
   let click;
-  if (local) {
+  if (id == null) {
+    // #771: a request that hangs on no session (a start asked by a credential alone): nothing to note attention on, and
+    // no session to open; the tap opens the app, where Mission Control lists the card.
+    const peer = local ? null : getClusterConfig().find((x) => x && x.name === server && x.url);
+    const base = local ? liveConfig('publicUrl', null) : peer && peer.url;
+    click = base ? `${String(base).replace(/\/+$/, '')}/app` : undefined;
+  } else if (local) {
     click = sessionClickUrl(id);
     _nstate(id).lastAttention = notifyPush.makeAttention('owner-wait', { reason: text, name });
   } else {
@@ -10589,8 +10673,10 @@ function dispatchState() {
 }
 
 /** Make a recommendation card: typed into [n] only when the owner approves it. */
-function supCard({ cls, n, text, why, caseId, closeoutAt, spawn, undo, start, askedBy }) {
-  const card = { id: crypto.randomBytes(4).toString('hex'), cls, sessionId: n.id, server: n.server, name: n.name || null,
+function supCard({ cls, n, server, text, why, caseId, closeoutAt, spawn, undo, start, askedBy }) {
+  // #771: a start request asked by a credential with no session hangs on none (n null): `sessionId` is null, `server` the
+  // machine it would start on. No scan can retire it (lib/supervisor-cases.js cardRetirements skips it).
+  const card = { id: crypto.randomBytes(4).toString('hex'), cls, sessionId: n ? n.id : null, server: n ? n.server : (server || null), name: n ? n.name || null : null,
     text, why: supCases.oneLine(why, 200), caseId: caseId || null, at: Date.now(),
     // #475: an answer for the owner names how to take it back; Approve's note in the feed carries it.
     ...(undo ? { undo: supCases.oneLine(undo, 160) } : {}),
@@ -10603,8 +10689,8 @@ function supCard({ cls, n, text, why, caseId, closeoutAt, spawn, undo, start, as
     // #739, #756: a request keeps who asked: that credential never approves it.
     ...(mcStartReq.isRequest({ cls }) ? { askedBy: askedBy || null } : {}) };
   casesEvent({ event: 'card', card });
-  supervisorLog({ event: 'card', cardId: card.id, cls, id: n.id, caseId: card.caseId });
-  supervisorNote({ at: card.at, id: n.id, server: n.server, rule: cls, text, outcome: 'card', caseId: card.caseId, undo: card.undo });
+  supervisorLog({ event: 'card', cardId: card.id, cls, id: card.sessionId, caseId: card.caseId });
+  supervisorNote({ at: card.at, id: card.sessionId, server: card.server, rule: cls, text, outcome: 'card', caseId: card.caseId, undo: card.undo });
   return card;
 }
 
@@ -10824,7 +10910,7 @@ app.post('/api/supervisor/cards/:id', express.json({ limit: '4kb' }), async (req
     return res.status(409).json({ error: `already ${was}`, reason: `This card was already ${was}.` });
   }
   if (_cardActing.has(k.id)) {
-    const did = { start: 'started', spawn: 'replaced', close: 'closed' }[k.cls] || 'delivered';
+    const did = (mcStartReq.REQUEST_CLASSES[k.cls] || {}).key || { spawn: 'replaced', close: 'closed' }[k.cls] || 'delivered';
     return res.status(409).json({ [did]: false, refused: 'busy', reason: 'This card is already being acted on.' });
   }
   _cardActing.add(k.id);
@@ -10853,23 +10939,17 @@ async function supCardDecide(k, req, res) {
     decide('dismissed');
     return res.json({ ok: true });
   }
-  if (k.cls === 'start' && (decision === 'send' || decision === 'tell')) {
-    return res.status(400).json({ error: 'a start request is approved, put off or dismissed', reason: 'A start request can only be approved, put off or dismissed.' });
-  }
-  // #756 - `tell` would type the ASKER's words into the dispatcher as the owner's note.
-  if (k.cls === 'message' && decision === 'tell') {
-    return res.status(400).json({ error: 'a message request is approved, edited, put off or dismissed', reason: 'A message request can be approved, sent in your own words, put off or dismissed.' });
-  }
-  // #756 - a message request types into a session, so whatever types it (Approve, or words put in its place) is the
-  // owner's alone, inside its hour: never the credential that asked, which may read text other people wrote.
-  if (k.cls === 'message' && (decision === 'approve' || decision === 'send')) {
-    if (mcStartReq.expired(k, Date.now())) {
-      supRetireCard(k, 'expired');
-      return res.status(409).json({ delivered: false, refused: 'expired', reason: 'This message request expired, so nothing was sent. Ask again.', retired: true });
-    }
-    if (!mcStartReq.canApprove(k.askedBy, mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity))) {
-      return res.status(403).json({ delivered: false, refused: 'asker', reason: 'The caller that asked for this message cannot approve it. Approve it in the app.' });
-    }
+  // #739, #756, #771 - a request class takes only the decisions its table lists: `tell` would type the ASKER's words into
+  // the dispatcher as the owner's note, `send` (a start or close card) has nothing of the owner's words to type.
+  const notTaken = mcStartReq.decisionRefusal(k, decision);
+  if (notTaken) return res.status(400).json(notTaken.json);
+  // THE request gate: whatever acts on a request (Approve, or words put in its place) is the owner's alone, inside its
+  // hour, never the credential that asked, which may read text other people wrote. One check for every class; no class
+  // keeps a copy (tests/mc-request-gate.spec.js reads this file for it).
+  const gated = mcStartReq.requestRefusal({ card: k, me: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity), now: Date.now(), decision });
+  if (gated) {
+    if (gated.retire) supRetireCard(k, gated.retire);
+    return res.status(gated.status).json(gated.json);
   }
   if (decision === 'later') {
     const { until, error } = supLaterUntil(b.hours);
@@ -10917,6 +10997,8 @@ async function supCardDecide(k, req, res) {
   if (decision !== 'approve') return res.status(400).json({ error: 'decision must be approve, send, tell, later or dismiss' });
   // #739 - a start request: Approve runs Start work once, as the owner, never for the caller that asked.
   if (k.cls === 'start') return mcStartApprove(k, req, res);
+  // #771 - a close request: the gated close, once, on the session as the last scan shows it.
+  if (k.cls === 'close-request') return mcCloseApprove(k, decide, res);
   // #470 - a spawn card replaces (through the session's own server, which re-checks everything).
   if (k.cls === 'spawn') {
     const sp = k.spawn || {};
