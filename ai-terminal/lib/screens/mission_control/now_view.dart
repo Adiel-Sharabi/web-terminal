@@ -18,6 +18,7 @@ import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/format_utils.dart';
+import '../../widgets/notify_bell.dart';
 import '../../widgets/question_overlay.dart' show buildAnswerFrames;
 import '../../widgets/timed_snack_bar.dart';
 import 'answer_sheet.dart' show McAnswerPort;
@@ -1311,6 +1312,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
                 const SizedBox(width: 8),
                 Text(age, key: const ValueKey('mc-card-age'), style: muted),
               ],
+              if (c.sessionId != null) NotifyBell(compact: true, sessionId: c.sessionId!, serverName: c.server),
               if (_expandable && !roomy)
                 IconButton(
                   key: const ValueKey('mc-card-expand'),
@@ -1957,6 +1959,7 @@ class McActionCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Text(age, style: muted),
               ],
+              if (c.sessionId != null) NotifyBell(compact: true, sessionId: c.sessionId!, serverName: c.server),
             ]),
             const SizedBox(height: 6),
             if (oldWords != null) ...[
