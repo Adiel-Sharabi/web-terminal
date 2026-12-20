@@ -124,11 +124,27 @@ Future<void> openNotifyControl(
   return showNotifyLevelPicker(context, session, onChanged: repo.refresh, api: api);
 }
 
+/// The ONE choice between the desktop menu and the phone sheet (#765): on a wide window the
+/// anchored menu under [anchor], else the bottom sheet. Every bell and row goes through it.
+Future<void> openNotifyLevelAt(
+  BuildContext anchor,
+  Session session, {
+  required VoidCallback onChanged,
+  ApiClient? api,
+}) {
+  if (notifyWide(anchor)) {
+    return showNotifyLevelMenu(anchor, session,
+        position: notifyMenuBelow(anchor), onChanged: onChanged, api: api);
+  }
+  return showNotifyLevelPicker(anchor, session, onChanged: onChanged, api: api);
+}
+
 class NotifyBell extends StatelessWidget {
   const NotifyBell({
     super.key,
     required this.sessionId,
     this.serverName,
+    this.compact = false,
     this.repository,
     this.apiFor,
   });
@@ -138,6 +154,10 @@ class NotifyBell extends StatelessWidget {
 
   /// The server's name as Mission Control and the cards carry it; null = any (one match only).
   final String? serverName;
+
+  /// Icon only, even on a wide window (a card header, a tight row); a click still opens the
+  /// desktop menu there, and the sheet on a phone (#765).
+  final bool compact;
 
   /// Injectable for tests; production reads [SessionRepository.instance].
   final SessionRepository? repository;
@@ -157,17 +177,18 @@ class NotifyBell extends StatelessWidget {
         final level = notifyLevelOf(session.notifyLevel);
         final icon = Icon(notifyBellIcon(level.wire), size: 20);
         final tip = 'Notifications: ${level.name}';
-        if (!notifyWide(context)) {
-          return IconButton(
-            key: ValueKey('notify-bell-$sessionId'),
-            tooltip: tip,
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            icon: icon,
-            onPressed: () => showNotifyLevelPicker(
-              context,
-              session,
-              onChanged: repo.refresh,
-              api: apiFor?.call(session.server),
+        if (compact || !notifyWide(context)) {
+          return Builder(
+            builder: (anchor) => IconButton(
+              key: ValueKey('notify-bell-$sessionId'),
+              tooltip: tip,
+              visualDensity: compact ? VisualDensity.compact : null,
+              constraints: compact
+                  ? const BoxConstraints(minWidth: 40, minHeight: 40)
+                  : const BoxConstraints(minWidth: 48, minHeight: 48),
+              icon: icon,
+              onPressed: () => openNotifyLevelAt(anchor, session,
+                  onChanged: repo.refresh, api: apiFor?.call(session.server)),
             ),
           );
         }
@@ -183,13 +204,8 @@ class NotifyBell extends StatelessWidget {
               ),
               icon: icon,
               label: Text(level.name, key: ValueKey('notify-bell-label-$sessionId')),
-              onPressed: () => showNotifyLevelMenu(
-                anchor,
-                session,
-                position: notifyMenuBelow(anchor),
-                onChanged: repo.refresh,
-                api: apiFor?.call(session.server),
-              ),
+              onPressed: () => openNotifyLevelAt(anchor, session,
+                  onChanged: repo.refresh, api: apiFor?.call(session.server)),
             ),
           ),
         );
@@ -233,13 +249,8 @@ class NotifyLevelRow extends StatelessWidget {
             subtitle: Text(level.blurb),
             trailing: const Icon(Icons.chevron_right),
             onTap: () {
-              final api = apiFor?.call(session.server);
-              if (notifyWide(anchor)) {
-                showNotifyLevelMenu(anchor, session,
-                    position: notifyMenuBelow(anchor), onChanged: repo.refresh, api: api);
-              } else {
-                showNotifyLevelPicker(anchor, session, onChanged: repo.refresh, api: api);
-              }
+              openNotifyLevelAt(anchor, session,
+                  onChanged: repo.refresh, api: apiFor?.call(session.server));
             },
           ),
         );
