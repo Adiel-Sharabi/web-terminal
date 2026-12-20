@@ -68,14 +68,14 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
   test('a peer that returned no session: only a connection that never reached it, or a plain refusal, made nothing', () => {
     const e = (code, message) => Object.assign(new Error(message || code), code ? { code } : {});
     // Thrown: a timeout (no code), a cut connection and a reset may have been mid-create; a refused or unresolvable one never was.
-    for (const err of [e(null, 'Timeout'), e('ECONNRESET'), e('EPIPE'), e(null, 'socket hang up')]) expect(R.peerMayHaveCreated({ err })).toBe(true);
-    for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']) expect(R.peerMayHaveCreated({ err: e(code) })).toBe(false);
+    for (const err of [e(null, 'Timeout'), e('ECONNRESET'), e('EPIPE'), e(null, 'socket hang up')]) expect(R.peerMayHaveActed({ err })).toBe(true);
+    for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']) expect(R.peerMayHaveActed({ err: e(code) })).toBe(false);
     // Answered: a server error or a success naming no session may have created one; a refusal, and the restart hold (503), did not.
-    for (const status of [200, 201, 204, 500, 502, 504]) expect(R.peerMayHaveCreated({ status })).toBe(true);
-    for (const status of [400, 401, 403, 404, 409, 429, 503]) expect(R.peerMayHaveCreated({ status })).toBe(false);
+    for (const status of [200, 201, 204, 500, 502, 504]) expect(R.peerMayHaveActed({ status })).toBe(true);
+    for (const status of [400, 401, 403, 404, 409, 429, 503]) expect(R.peerMayHaveActed({ status })).toBe(false);
     // Nothing readable: fail closed.
-    expect(R.peerMayHaveCreated({})).toBe(true);
-    expect(R.peerMayHaveCreated({ status: 'x' })).toBe(true);
+    expect(R.peerMayHaveActed({})).toBe(true);
+    expect(R.peerMayHaveActed({ status: 'x' })).toBe(true);
   });
 
   test('who may approve: both identities known and different; an unknown one on either side never', () => {

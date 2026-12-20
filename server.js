@@ -8714,7 +8714,7 @@ async function mcStartRun(reqBody, user, { check = false } = {}) {
         });
       } catch (e) {
         console.error(`[mc] start on ${peer.name}: ${e.message}`);
-        return answer(502, { error: `${peer.name} did not answer (see this server's log)` }, mcStartReq.peerMayHaveCreated({ err: e }));
+        return answer(502, { error: `${peer.name} did not answer (see this server's log)` }, mcStartReq.peerMayHaveActed({ err: e }));
       }
       let j = null;
       try { j = JSON.parse(r.body); } catch { /* not JSON: said below */ }
@@ -8723,7 +8723,7 @@ async function mcStartRun(reqBody, user, { check = false } = {}) {
         // A peer's refusal of the request keeps its code (503: its restart hold); its 401 (our
         // token) must not read as the CALLER's sign-in failing, so that and the rest are a 502.
         // A server error, or a success that names no session, may still have created one: the same "uncertain" as a silent peer.
-        return answer([400, 404, 409, 503].includes(r.status) ? r.status : 502, { error: `${peer.name}: ${why}` }, mcStartReq.peerMayHaveCreated({ status: r.status }));
+        return answer([400, 404, 409, 503].includes(r.status) ? r.status : 502, { error: `${peer.name}: ${why}` }, mcStartReq.peerMayHaveActed({ status: r.status }));
       }
       created = j;
     }
@@ -8796,7 +8796,7 @@ app.get('/api/mc/start-request/:id', (req, res) => {
   casesLoad();
   const k = supCardById(req.params.id);
   if (!k || k.cls !== 'start') return res.status(404).json({ error: 'no such start request' });
-  res.json(mcStartReq.statusOf(k, Date.now()));
+  res.json(mcStartReq.statusOf(k, Date.now(), _cardActing.has(k.id)));
 });
 
 // --- API: #756 message requests: a message to a running session that waits for the owner's Approve ---
@@ -8820,7 +8820,9 @@ app.post('/api/mc/message-request', express.json({ limit: '4kb' }), (req, res) =
   if (isDispatcherRow(n)) return res.status(400).json({ error: 'the supervisor\'s own session takes no message requests' });
   const card = supCard({ cls: 'message', n, text: p.value.text, why: mcMessageReq.whyOf(asker, req._wtAuth && req._wtAuth.label),
     askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity) });
-  ownerPush(n.id, n.server, 'Message request', `Send to "${n.name || n.id.slice(0, 8)}" on ${n.server}? ${p.value.text}`.slice(0, 200));
+  // The card shows all of it; the push is cut, and says so.
+  const note = Array.from(`Send to "${n.name || n.id.slice(0, 8)}" on ${n.server}? ${p.value.text}`);
+  ownerPush(n.id, n.server, 'Message request', note.length > 200 ? `${note.slice(0, 197).join('')}...` : note.join(''));
   res.status(202).json({ ...mcMessageReq.statusOf(card, card.at) });
 });
 
@@ -8829,11 +8831,15 @@ app.get('/api/mc/message-request/:id', (req, res) => {
   casesLoad();
   const k = supCardById(req.params.id);
   if (!k || k.cls !== 'message') return res.status(404).json({ error: 'no such message request' });
-  res.json(mcMessageReq.statusOf(k, Date.now()));
+  res.json(mcMessageReq.statusOf(k, Date.now(), _cardActing.has(k.id)));
 });
 
+/** The cards a decision is being carried out for (POST /api/supervisor/cards/:id): one at a time, and the scan leaves
+ *  them alone. Carrying one out takes seconds (a peer, a new session), and until it is recorded the card still reads
+ *  pending: a second Approve would act twice, and the expiry would retire a card that is being sent. */
+const _cardActing = new Set();
+
 /** #739 - Approve on start card [k]: Start work, once, recorded as the card's decision. */
-const _startApproving = new Set();
 async function mcStartApprove(k, req, res) {
   if (mcStartReq.expired(k, Date.now())) {
     supRetireCard(k, 'expired');
@@ -8844,34 +8850,28 @@ async function mcStartApprove(k, req, res) {
   if (!mcStartReq.canApprove(k.askedBy, me)) { // unknown on either side is no proof it is the owner
     return res.status(403).json({ started: false, refused: 'asker', reason: 'The caller that asked for this start cannot approve it. Approve it in the app.' });
   }
-  if (_startApproving.has(k.id)) return res.status(409).json({ started: false, refused: 'busy', reason: 'This start is already being approved.' });
-  _startApproving.add(k.id);
-  try {
-    const r = await mcStartRun(k.start && k.start.body, clusterReqUser(req));
-    if (r.uncertain) {
-      // The machine did not answer inside the timeout and may have created the session: decided, never left
-      // pending (a second Approve could start a second one), and never "nothing was started".
-      casesEvent({ event: 'decided', cardId: k.id, decision: 'approve', by: (req._wtAuth && req._wtAuth.label) || 'owner', outcome: 'uncertain' });
-      supervisorLog({ event: 'card-approved', cardId: k.id, id: k.sessionId, outcome: 'uncertain' });
-      supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: 'start', text: k.text, outcome: 'uncertain', caseId: k.caseId });
-      return res.status(409).json({ started: false, uncertain: true, refused: 'uncertain', reason: `${(r.json && r.json.error) || 'The machine did not answer'}. The session may have started there: look on that machine before asking again.` });
-    }
-    if (r.status !== 200) {
-      // A request that no longer checks out (400) can never start: it retires. Anything else (a
-      // restart hold, a usage freeze, a machine down) leaves it pending, to approve again later.
-      const retired = r.status === 400;
-      if (retired) supRetireCard(k, 'no longer valid');
-      const why = (r.json && r.json.error) || `HTTP ${r.status}`;
-      return res.status(409).json({ started: false, refused: 'start', reason: `Nothing was started: ${why}`, ...(retired ? { retired: true } : {}) });
-    }
-    const started = { sessionId: r.json.sessionId, server: r.json.server, name: r.json.name };
-    casesEvent({ event: 'decided', cardId: k.id, decision: 'approve', by: (req._wtAuth && req._wtAuth.label) || 'owner', outcome: 'started', started });
-    supervisorLog({ event: 'card-approved', cardId: k.id, id: k.sessionId, outcome: 'started', started: started.sessionId });
-    supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: 'start', text: k.text, outcome: 'started', caseId: k.caseId });
-    return res.json({ started: true, ...started });
-  } finally {
-    _startApproving.delete(k.id);
+  const r = await mcStartRun(k.start && k.start.body, clusterReqUser(req));
+  if (r.uncertain) {
+    // The machine did not answer inside the timeout and may have created the session: decided, never left
+    // pending (a second Approve could start a second one), and never "nothing was started".
+    casesEvent({ event: 'decided', cardId: k.id, decision: 'approve', by: (req._wtAuth && req._wtAuth.label) || 'owner', outcome: 'uncertain' });
+    supervisorLog({ event: 'card-approved', cardId: k.id, id: k.sessionId, outcome: 'uncertain' });
+    supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: 'start', text: k.text, outcome: 'uncertain', caseId: k.caseId });
+    return res.status(409).json({ started: false, uncertain: true, refused: 'uncertain', reason: `${(r.json && r.json.error) || 'The machine did not answer'}. The session may have started there: look on that machine before asking again.` });
   }
+  if (r.status !== 200) {
+    // A request that no longer checks out (400) can never start: it retires. Anything else (a
+    // restart hold, a usage freeze, a machine down) leaves it pending, to approve again later.
+    const retired = r.status === 400;
+    if (retired) supRetireCard(k, 'no longer valid');
+    const why = (r.json && r.json.error) || `HTTP ${r.status}`;
+    return res.status(409).json({ started: false, refused: 'start', reason: `Nothing was started: ${why}`, ...(retired ? { retired: true } : {}) });
+  }
+  const started = { sessionId: r.json.sessionId, server: r.json.server, name: r.json.name };
+  casesEvent({ event: 'decided', cardId: k.id, decision: 'approve', by: (req._wtAuth && req._wtAuth.label) || 'owner', outcome: 'started', started });
+  supervisorLog({ event: 'card-approved', cardId: k.id, id: k.sessionId, outcome: 'started', started: started.sessionId });
+  supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: 'start', text: k.text, outcome: 'started', caseId: k.caseId });
+  return res.json({ started: true, ...started });
 }
 
 // --- API: #510 Mission Control: questions with context on demand (lib/mc-questions.js) ---
@@ -10148,8 +10148,8 @@ function supRefusal(status, json) {
 }
 
 /** Type one planned prompt through the gated prompt of the session's own server.
- *  `{delivered}`, `{uncertain}` (the request went out and no answer came: it may have
- *  landed, so it is never sent again), or `{why}`. */
+ *  `{delivered}`, `{uncertain}` (the request went out and no plain answer came: it may have
+ *  landed, so it is never sent again - lib/mc-start-request.js peerMayHaveActed), or `{why}`. */
 const supervisorDeliver = (a) => deliverGatedPrompt(a, 'supervisor');
 /** The one way a server-built prompt reaches a session on ANY server: gatedPrompt here, POST
  *  /api/sessions/:id/prompt on a peer (with this server's stored token). [by] names the caller
@@ -10175,11 +10175,11 @@ async function deliverGatedPrompt(a, by) {
     let j = {};
     try { j = JSON.parse(r.body); } catch { /* not JSON */ }
     if (r.ok && j.delivered) return { delivered: true };
-    return supRefusal(r.status, j);
+    // A server error, or a success that does not say delivered: it may have been typed all the same.
+    return mcStartReq.peerMayHaveActed({ status: r.status }) ? { uncertain: true } : supRefusal(r.status, j);
   } catch (e) {
-    // Refused at connect: nothing was sent. A timeout: it may have been typed.
-    if (e && (e.code === 'ECONNREFUSED' || e.code === 'ENOTFOUND' || e.code === 'EHOSTUNREACH')) return { why: 'unreachable' };
-    return { uncertain: true };
+    // Refused at connect: nothing was sent. A timeout or a cut connection: it may have been typed.
+    return mcStartReq.peerMayHaveActed({ err: e }) ? { uncertain: true } : { why: 'unreachable' };
   }
 }
 
@@ -10583,10 +10583,11 @@ function supervisorRetireCards(cfg, graph) {
   casesLoad();
   const r = supCases.cardRetirements({ cards: _disp.state.cards, graph, prev: _disp.cardAbsent, confirmMs: cfg.orphanConfirmMs });
   _disp.cardAbsent = r.sightings;
-  for (const x of r.retire) supRetireCard(_disp.state.cards[x.cardId], x.reason);
+  // A card being carried out is left alone: what it records is what happened.
+  for (const x of r.retire) if (!_cardActing.has(x.cardId)) supRetireCard(_disp.state.cards[x.cardId], x.reason);
   // #739, #756 - a request the owner left unanswered past its time can no longer be approved.
   const now = Date.now();
-  for (const k of Object.values(_disp.state.cards)) if (!k.decision && mcStartReq.expired(k, now)) supRetireCard(k, 'expired');
+  for (const k of Object.values(_disp.state.cards)) if (!k.decision && !_cardActing.has(k.id) && mcStartReq.expired(k, now)) supRetireCard(k, 'expired');
 }
 
 /** Every supervisor route below answers only on the authority. */
@@ -10768,6 +10769,15 @@ app.post('/api/supervisor/cards/:id', express.json({ limit: '4kb' }), async (req
       retire: `retired (${k.outcome || 'it no longer applies'})` }[k.decision] || k.decision;
     return res.status(409).json({ error: `already ${was}`, reason: `This card was already ${was}.` });
   }
+  if (_cardActing.has(k.id)) {
+    const did = { start: 'started', spawn: 'replaced', close: 'closed' }[k.cls] || 'delivered';
+    return res.status(409).json({ [did]: false, refused: 'busy', reason: 'This card is already being acted on.' });
+  }
+  _cardActing.add(k.id);
+  try { await supCardDecide(k, req, res); } finally { _cardActing.delete(k.id); }
+});
+/** One decision on pending card [k], which the caller holds in _cardActing until it is recorded. */
+async function supCardDecide(k, req, res) {
   const b = req.body || {};
   const decision = b.decision;
   const by = (req._wtAuth && req._wtAuth.label) || 'owner';
@@ -10789,6 +10799,10 @@ app.post('/api/supervisor/cards/:id', express.json({ limit: '4kb' }), async (req
   }
   if (k.cls === 'start' && (decision === 'send' || decision === 'tell')) {
     return res.status(400).json({ error: 'a start request is approved, put off or dismissed', reason: 'A start request can only be approved, put off or dismissed.' });
+  }
+  // #756 - `tell` would type the ASKER's words into the dispatcher as the owner's note.
+  if (k.cls === 'message' && decision === 'tell') {
+    return res.status(400).json({ error: 'a message request is approved, edited, put off or dismissed', reason: 'A message request can be approved, sent in your own words, put off or dismissed.' });
   }
   // #756 - a message request types into a session, so whatever types it (Approve, or words put in its place) is the
   // owner's alone, inside its hour: never the credential that asked, which may read text other people wrote.
@@ -10875,7 +10889,7 @@ app.post('/api/supervisor/cards/:id', express.json({ limit: '4kb' }), async (req
   decide(outcome);
   supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: k.cls, text: k.text, outcome, caseId: k.caseId, undo: k.undo });
   res.json({ delivered: Boolean(d.delivered), uncertain: Boolean(d.uncertain) });
-});
+}
 // The app's live switches: pause the dispatcher; a class of action between act and recommend.
 app.post('/api/supervisor/pause', express.json({ limit: '1kb' }), (req, res) => {
   if (supAuthorityOnly(res)) return;
