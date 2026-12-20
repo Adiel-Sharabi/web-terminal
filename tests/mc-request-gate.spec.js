@@ -7,6 +7,8 @@ const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
 const R = require('../lib/mc-start-request');
+const { sleep, until } = require('./supervisor-rig');
+const { bootRig } = require('./mc-request-rig');
 
 const NOW = 1_000_000_000_000;
 const ME = R.askerKey('bearer:owner');
@@ -174,5 +176,138 @@ test.describe('#771 one gate in source (a copy re-added anywhere fails here)', (
     const gate = lib.slice(lib.indexOf('function requestRefusal('));
     expect(gate).toMatch(/canApprove\(/);
     expect(lib.slice(0, lib.indexOf('function requestRefusal('))).toMatch(/function canApprove\(/);
+  });
+});
+
+// --- every class, end to end -------------------------------------------------------------------------------------------------
+// One FIXTURE per class in REQUEST_CLASSES: it files a request with the ASKER's bearer and says whether anything happened
+// (`acted`). A class added to the table without a fixture fails the first test; the walks below then prove, for each class, that
+// the credential that asked never approves and that a request past its hour is refused and retired.
+const ROUTE = { start: 'start-request', message: 'message-request', 'close-request': 'close-request' };
+const TAG = 'walk-the-gate-tag';
+
+/** The fixtures, for rig [X] (with the asking session [X.from]). `file()` -> `{id, acted()}`. */
+function fixtures(X) {
+  const sessionCount = async () => (await X.rows()).length;
+  const filing = async (cls, data, who = 'asker') => {
+    const r = await X.c[who].post(`/api/mc/${ROUTE[cls]}`, { data });
+    expect(r.status(), await r.text()).toBe(202);
+    return (await r.json()).id;
+  };
+  return {
+    start: async () => {
+      const before = await sessionCount();
+      const id = await filing('start', { project: 'widgets', server: 'alpha', task: 'echo hello', from: X.from });
+      return { id, acted: async () => (await sessionCount()) !== before };
+    },
+    message: async () => {
+      const target = await X.finished('walk-message');
+      const id = await filing('message', { session: target, text: TAG, from: X.from });
+      return { id, acted: async () => ((await (await X.c.owner.get(`/api/sessions/${target}/scrollback`)).json()).data || '').includes(TAG) };
+    },
+    'close-request': async () => {
+      const target = await X.finished('walk-close');
+      const id = await filing('close-request', { session: target, from: X.from });
+      return { id, acted: async () => !(await X.rows()).some((s) => s.id === target) };
+    },
+  };
+}
+const statusOf = async (X, cls, id) => (await (await X.c.asker.get(`/api/mc/${ROUTE[cls]}/${id}`)).json()).status;
+
+test.describe('#771 the walk: every request class meets the one gate', () => {
+  test('a request class has a filing fixture here (a new class without one fails)', () => {
+    expect(Object.keys(ROUTE).sort()).toEqual(Object.keys(R.REQUEST_CLASSES).sort());
+    expect(Object.keys(fixtures({})).sort()).toEqual(Object.keys(R.REQUEST_CLASSES).sort());
+  });
+});
+
+test.describe.serial('#771 the walk, end to end: the credential that asked never approves', () => {
+  test.setTimeout(150000);
+  /** @type {any} */ let X;
+  test.beforeAll(async () => {
+    X = await bootRig('c771w', 18900);
+    X.from = await X.open('walk-asker', { agent: false });
+    await X.inScan(X.from);
+  });
+  test.afterAll(async () => { if (X) await X.stop(); });
+
+  for (const cls of Object.keys(ROUTE)) {
+    test(`${cls}: the asker's own Approve is 403 \`asker\`, nothing happens, the card keeps waiting; the owner may still dismiss`, async () => {
+      const { id, acted } = await fixtures(X)[cls]();
+      const key = R.REQUEST_CLASSES[cls].key;
+      const r = await X.decide('asker', id, { decision: 'approve' });
+      expect(r.status(), await r.text()).toBe(403);
+      expect(await r.json()).toMatchObject({ [key]: false, refused: 'asker' });
+      expect(await acted()).toBe(false);
+      expect(await statusOf(X, cls, id)).toBe('pending');
+      // Never through "send" either (the message class takes it; the others refuse it before the gate).
+      const sent = await X.decide('asker', id, { decision: 'send', text: 'my own words' });
+      expect([400, 403], 'send by the asker').toContain(sent.status());
+      expect(await acted()).toBe(false);
+      expect((await X.decide('owner', id, { decision: 'dismiss' })).status()).toBe(200);
+    });
+  }
+
+  test('cases 7, 8: a scoped credential files with no asking session; a full bearer may not', async () => {
+    // Full bearer without `from`: 400 for start and message (close is in tests/mc-close-request.spec.js).
+    const target = await X.finished('walk-scoped-message');
+    for (const [route, data] of [['start-request', { project: 'widgets', server: 'alpha', task: 'x' }], ['message-request', { session: target, text: 'x' }]]) {
+      const r = await X.c.asker.post(`/api/mc/${route}`, { data });
+      expect(r.status(), route).toBe(400);
+      expect((await r.json()).error, route).toContain('from is required');
+    }
+    // A scoped bridge token: the message card hangs on the target, the start card on no session at all.
+    const m = await X.c.bridge.post('/api/mc/message-request', { data: { session: target, text: 'from the bridge alone' } });
+    expect(m.status(), await m.text()).toBe(202);
+    const mid = (await m.json()).id;
+    expect(await X.cardOf(mid)).toMatchObject({ cls: 'message', sessionId: target });
+    const s = await X.c.bridge.post('/api/mc/start-request', { data: { project: 'widgets', server: 'alpha', task: 'echo from the bridge' } });
+    expect(s.status(), await s.text()).toBe(202);
+    const sid = (await s.json()).id;
+    const card = await X.cardOf(sid);
+    expect(card).toMatchObject({ cls: 'start', sessionId: null, server: 'alpha' });
+    expect(card.why).toBe('Asked by credential "scoped:duet-bridge". Nothing starts unless you approve.');
+    // No scan may retire it (there is no session to watch): wait past the orphan window and several scans.
+    await sleep(10000);
+    expect((await X.cardOf(sid)).decision).toBeFalsy();
+    expect(await statusOf(X, 'start', sid)).toBe('pending');
+    // Its push had no session to name: the server did not throw, and answers.
+    expect((await X.c.owner.get('/api/version')).ok()).toBe(true);
+    expect(X.S.log()).not.toMatch(/TypeError|at ownerPush|Cannot read prop/);
+    for (const id of [mid, sid]) expect((await X.decide('owner', id, { decision: 'dismiss' })).status()).toBe(200);
+  });
+});
+
+test.describe.serial('#771 the walk, end to end: a request past its hour is refused and retired', () => {
+  test.setTimeout(150000);
+  /** @type {any} */ let X;
+  // A short hour and a slow scan, so the ROUTE's own check (not the sweep) meets the late Approve.
+  test.beforeAll(async () => {
+    X = await bootRig('c771x', 18860, { env: { WT_START_REQUEST_TTL_MS: '3000', WT_SUPERVISOR_EVERY_MS: '20000' } });
+    X.from = await X.open('walk-asker', { agent: false });
+    await X.inScan(X.from);
+  });
+  test.afterAll(async () => { if (X) await X.stop(); });
+
+  for (const cls of Object.keys(ROUTE)) {
+    test(`${cls}: Approve after the hour is 409 \`expired\`, retired, and nothing happens`, async () => {
+      const { id, acted } = await fixtures(X)[cls]();
+      await until(async () => (await statusOf(X, cls, id)) === 'expired', `the ${cls} request to expire`);
+      const r = await X.decide('owner', id, { decision: 'approve' });
+      expect(r.status(), await r.text()).toBe(409);
+      expect(await r.json()).toMatchObject({ [R.REQUEST_CLASSES[cls].key]: false, refused: 'expired', retired: true });
+      expect(await acted()).toBe(false);
+      expect((await X.decide('owner', id, { decision: 'approve' })).status()).toBe(409);
+    });
+  }
+
+  test('case 8: a start card with no asking session expires too, and Approve is refused', async () => {
+    const s = await X.c.bridge.post('/api/mc/start-request', { data: { project: 'widgets', server: 'alpha', task: 'echo late' } });
+    expect(s.status(), await s.text()).toBe(202);
+    const id = (await s.json()).id;
+    await until(async () => (await statusOf(X, 'start', id)) === 'expired', 'the session-less request to expire');
+    const r = await X.decide('owner', id, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(409);
+    expect(await r.json()).toMatchObject({ started: false, refused: 'expired', retired: true });
   });
 });
