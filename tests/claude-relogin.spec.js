@@ -345,6 +345,18 @@ if (args[0] === 'auth' && args[1] === 'login') {
     spawn(E.BROWSER, [url], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
   });
   setInterval(() => {}, 1 << 30);
+} else if (args.includes('-p')) {
+  // the test request (lib/claude-relogin.js defaultRunTest): record how it was run, answer by FAKE_TEST_MODE
+  let stdin = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (d) => { stdin += d; });
+  process.stdin.on('end', () => {
+    if (E.FAKE_RECORD) fs.writeFileSync(E.FAKE_RECORD, JSON.stringify({ args, stdin, config: E.CLAUDE_CONFIG_DIR, cwd: process.cwd(),
+      claudeKeys: Object.keys(E).filter((k) => /^(CLAUDE|ANTHROPIC|WT_)/i.test(k)) }));
+    if (E.FAKE_TEST_MODE === 'limit') { process.stdout.write('{"is_error":true,"api_error_status":429,"result":"You have hit your usage limit"}'); process.exit(1); }
+    process.stdout.write('{"is_error":false,"result":"OK"}');
+    process.exit(0);
+  });
 } else {
   process.exit(2);
 }
@@ -709,6 +721,48 @@ test.describe('claude-relogin - the factory with a fake claude', () => {
     const w = await reach(t, 'waiting');
     await t.rl.deliver(WANT, approve(w));
     const s = await reach(t, 'installed');
+    expect(s.note).toMatch(/usage limit/);
+    expect(credJson(home).claudeAiOauth.refreshToken).toBe(NEW_REFRESH);
+  });
+
+  // The real test runner (lib/claude-relogin.js defaultRunTest, through lib/model-cli.js) - every other test here
+  // fakes runTest, so these two are the only proof that the request is made under the NEW login.
+  async function renewWithRealRunner(fakeEnv) {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const rec = path.join(os.tmpdir(), `wt-fake-rec-${process.pid}-${Date.now()}.json`);
+    fsLeft.push(rec);
+    const t = make({ home, fakeEnv: { FAKE_RECORD: rec, ...fakeEnv }, deps: { runTest: undefined } });
+    const was = process.env.WT_USAGE_FREEZE_FILE;
+    process.env.WT_USAGE_FREEZE_FILE = path.join(os.tmpdir(), `wt-no-freeze-${process.pid}-${Date.now()}.json`); // never frozen here
+    try {
+      await t.rl.start(WANT);
+      const w = await reach(t, 'waiting');
+      await t.rl.deliver(WANT, approve(w));
+      const s = await reach(t, 'installed');
+      return { t, home, s, seen: JSON.parse(fs.readFileSync(rec, 'utf8')) };
+    } finally {
+      if (was === undefined) delete process.env.WT_USAGE_FREEZE_FILE; else process.env.WT_USAGE_FREEZE_FILE = was;
+    }
+  }
+
+  test('the real test runner asks under the ISOLATED login: its config dir and folder, haiku with tools off, the prompt on stdin, no Claude/Anthropic/WT variable', async () => {
+    const { t, home, s, seen } = await renewWithRealRunner({ ANTHROPIC_API_KEY: 'sk-ant-leak', CLAUDE_CODE_OAUTH_TOKEN: 'oauth-leak' });
+    expect(t.tests).toHaveLength(0); // the fake runTest was never used
+    expect(s.note).toBe('the test request was answered');
+    expect(seen.args.slice(0, 5)).toEqual(['-p', '--model', 'haiku', '--output-format', 'json']);
+    expect(seen.args).toContain('--no-session-persistence');
+    expect(seen.args[seen.args.indexOf('--tools') + 1]).toBe('');
+    expect(seen.stdin).toBe('Reply with the single word OK');
+    const real = (p) => fs.realpathSync.native(p).toLowerCase();
+    expect(seen.config.toLowerCase()).toBe(path.join(dirOf(home, WANT), '.claude').toLowerCase());
+    expect(real(seen.cwd)).toBe(real(dirOf(home, WANT)));
+    // only the isolated config dir (and where Claude finds Git bash) survives: a leaked token would override the login under test
+    expect(seen.claudeKeys.filter((k) => k.toUpperCase() !== 'CLAUDE_CONFIG_DIR' && k.toUpperCase() !== 'CLAUDE_CODE_GIT_BASH_PATH')).toEqual([]);
+  });
+
+  test('the real test runner keeps what a failed run printed: a usage limit (exit 1, JSON on stdout) still proves the login', async () => {
+    const { s, home } = await renewWithRealRunner({ FAKE_TEST_MODE: 'limit' });
     expect(s.note).toMatch(/usage limit/);
     expect(credJson(home).claudeAiOauth.refreshToken).toBe(NEW_REFRESH);
   });
