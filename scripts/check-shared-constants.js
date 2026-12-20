@@ -48,6 +48,14 @@ const SHARED = [
     ],
   },
   {
+    // The server refuses a longer launch command; the companion sends the text as a first prompt instead.
+    what: 'New session: the longest launch command',
+    sites: [
+      { file: 'lib/auto-command.js', re: /const\s+AUTO_COMMAND_MAX\s*=\s*([^;]+);/ },
+      { file: 'ai-terminal/lib/util/launch_command.dart', re: /const\s+int\s+kAutoCommandMax\s*=\s*([^;]+);/ },
+    ],
+  },
+  {
     // #659 - the server refuses a longer firstPrompt; the companion pastes one instead of sending it.
     what: 'New session: the longest first prompt the server types (#659)',
     sites: [
