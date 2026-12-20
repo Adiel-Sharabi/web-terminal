@@ -218,8 +218,9 @@ test.describe.serial('#756 a message request end to end: nothing is typed until 
 
   test('tell is refused: it would type the asker\'s words to the supervisor as the owner\'s note', async () => {
     const other = await filed('words the asker chose');
-    const r = await decide(X.owner, other, { decision: 'tell', note: '' });
+    const r = await decide(X.owner, other, { decision: 'tell', note: 'something to pass on' });
     expect(r.status(), await r.text()).toBe(400);
+    expect((await r.json()).error).toContain('message request');
     expect(await status(other)).toBe('pending');
     expect((await decide(X.owner, other, { decision: 'dismiss' })).status()).toBe(200);
   });
@@ -334,6 +335,18 @@ test.describe.serial('#756 a message for another machine: never typed twice', ()
     expect(await state(id)).toBe('uncertain');
     expect((await decide(id, { decision: 'approve' })).status()).toBe(409);
     expect(peer.prompts).toBe(n + 1);
+  });
+
+  test('any other card stays as it was: a server error refuses it, and it can be approved again', async () => {
+    const a = await X.owner.post('/api/supervisor/act', { data: { session: FAR, verb: 'wake', text: 'push the branch when ready' } });
+    const { card } = await a.json();
+    expect(card, 'a reserved word makes it a card').toBeTruthy();
+    peer.mode = 'error500';
+    const r = await decide(card, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(409);
+    expect(await r.json()).toMatchObject({ delivered: false, refused: 'boom' });
+    Object.assign(peer, { mode: 'ok', delayMs: 0 });
+    expect(await (await decide(card, { decision: 'approve' })).json()).toMatchObject({ delivered: true });
   });
 
   test('while it is being sent: a second Approve, a Dismiss and a Later are busy, and the scan does not expire it', async () => {

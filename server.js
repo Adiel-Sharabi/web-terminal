@@ -10148,8 +10148,9 @@ function supRefusal(status, json) {
 }
 
 /** Type one planned prompt through the gated prompt of the session's own server.
- *  `{delivered}`, `{uncertain}` (the request went out and no plain answer came: it may have
- *  landed, so it is never sent again - lib/mc-start-request.js peerMayHaveActed), or `{why}`. */
+ *  `{delivered}`, `{uncertain}` (the request went out and no answer came: it may have
+ *  landed, so it is never sent again), or `{why}` - with `mayHaveLanded` when a peer's answer
+ *  does not rule out that it typed it (lib/mc-start-request.js peerMayHaveActed). */
 const supervisorDeliver = (a) => deliverGatedPrompt(a, 'supervisor');
 /** The one way a server-built prompt reaches a session on ANY server: gatedPrompt here, POST
  *  /api/sessions/:id/prompt on a peer (with this server's stored token). [by] names the caller
@@ -10175,8 +10176,11 @@ async function deliverGatedPrompt(a, by) {
     let j = {};
     try { j = JSON.parse(r.body); } catch { /* not JSON */ }
     if (r.ok && j.delivered) return { delivered: true };
-    // A server error, or a success that does not say delivered: it may have been typed all the same.
-    return mcStartReq.peerMayHaveActed({ status: r.status }) ? { uncertain: true } : supRefusal(r.status, j);
+    // A server error, or a success that does not say delivered: it may have been typed all the same. Still a
+    // refusal, so what retries one goes on doing so (a machine that is restarting answers 502 having typed
+    // nothing); a message the owner approves does not (#756, supCardDecide).
+    const d = supRefusal(r.status, j);
+    return mcStartReq.peerMayHaveActed({ status: r.status }) ? { ...d, mayHaveLanded: true } : d;
   } catch (e) {
     // Refused at connect: nothing was sent. A timeout or a cut connection: it may have been typed.
     return mcStartReq.peerMayHaveActed({ err: e }) ? { uncertain: true } : { why: 'unreachable' };
@@ -10786,6 +10790,8 @@ async function supCardDecide(k, req, res) {
     casesEvent({ event: 'decided', cardId: k.id, decision, by, outcome });
     supervisorLog({ event: LOG[decision], cardId: k.id, id: k.sessionId, outcome, ...extra });
   };
+  /** #756 - a message request is typed once: an answer that does not rule out it was typed is `uncertain`. */
+  const once = (d) => (k.cls === 'message' && d.mayHaveLanded ? { uncertain: true } : d);
   /** A refusal, in plain words; one proving the session gone retires the card. */
   const refused = (d, key) => {
     const retired = Boolean(d.gone);
@@ -10827,8 +10833,8 @@ async function supCardDecide(k, req, res) {
     const p = safePrompt.promptOf({ text: b.text });
     if (p.error) return res.status(400).json({ error: p.error });
     const text = b.text.trim();
-    const d = await supOwnerDeliver({ id: k.sessionId, server: k.server, text, ui: uiOfReq(req, 'card'), uiSrc: deviceOps.clientSource(req) },
-      k.caseId ? supCaseById(k.caseId) : null);
+    const d = once(await supOwnerDeliver({ id: k.sessionId, server: k.server, text, ui: uiOfReq(req, 'card'), uiSrc: deviceOps.clientSource(req) },
+      k.caseId ? supCaseById(k.caseId) : null));
     if (!(d.delivered || d.uncertain)) return refused(d, 'delivered');
     const outcome = d.delivered ? 'delivered' : 'uncertain';
     decide(outcome, { bytes: Buffer.byteLength(text, 'utf8') });
@@ -10881,7 +10887,7 @@ async function supCardDecide(k, req, res) {
     return res.json({ closed: Boolean(c.closed), uncertain: Boolean(c.uncertain) });
   }
   const ends = supCases.answerEndsWait(k.cls, k.sessionId, k.caseId ? supCaseById(k.caseId) : null);
-  const d = await supervisorDeliver({ id: k.sessionId, server: k.server, text: k.text, ...ends, ui: uiOfReq(req, 'card'), uiSrc: deviceOps.clientSource(req) });
+  const d = once(await supervisorDeliver({ id: k.sessionId, server: k.server, text: k.text, ...ends, ui: uiOfReq(req, 'card'), uiSrc: deviceOps.clientSource(req) }));
   // Refused: the card stays pending, so the owner can approve it again once the session is
   // free - unless its own server says it has no such session (#498): then it retires.
   if (!(d.delivered || d.uncertain)) return refused(d, 'delivered');
