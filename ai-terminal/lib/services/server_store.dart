@@ -217,6 +217,50 @@ class ServerStore {
     return true;
   }
 
+  /// Swaps ONE entry's token and nothing else (#781): the name, URL and origin stay, and a
+  /// `manual` entry stays `manual` - which is the reason this is not [syncDiscovered], whose
+  /// rule is that the user's own entries are never touched. Used where the credential is
+  /// refreshed rather than replaced by the user: a renewal, or a re-mint through a peer.
+  ///
+  /// [expected] is the token the caller made its request with. The swap happens only while
+  /// the entry still holds it: a token typed in meanwhile (the user signed in again) wins,
+  /// and the fresh one is left to expire unused. Returns whether the swap was saved.
+  ///
+  /// **The old token survives a failed save.** The server keeps a renewed token's
+  /// predecessor alive for a week, so a token that could not be written is no loss as long as
+  /// the old one stays what we hold: the next round renews again. Memory is therefore rolled
+  /// back when the write fails or reports failure - never left holding a token the next
+  /// start would not find on disk.
+  Future<bool> replaceToken(
+    String baseUrl,
+    String token, {
+    required String expected,
+  }) async {
+    if (token.isEmpty) return false;
+    final prefs = await _prefsInstance();
+    final key = _normUrl(baseUrl);
+    final i = _servers.indexWhere((s) => s.baseUrl == key);
+    if (i < 0 || _servers[i].bearerToken != expected) return false;
+    final before = _servers;
+    final next = List<ServerConfig>.of(_servers)
+      ..[i] = _servers[i].copyWith(bearerToken: token);
+    _servers = next;
+    _emit();
+    var saved = false;
+    try {
+      saved = await prefs.setString(storageKey, _encode(next));
+    } catch (_) {/* a failed write is handled below, like one that says false */}
+    if (!saved) {
+      // Only when nothing else has been committed since: a later change already built on `next`.
+      if (identical(_servers, next)) {
+        _servers = before;
+        _emit();
+      }
+      return false;
+    }
+    return true;
+  }
+
   static bool _sameList(List<ServerConfig> a, List<ServerConfig> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {

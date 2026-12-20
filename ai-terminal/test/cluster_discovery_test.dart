@@ -16,13 +16,30 @@ import 'package:ai_terminal/services/server_store.dart';
 
 /// A fake client: canned peer lists and minted tokens, no network.
 class _FakeClient implements ApiClient {
-  _FakeClient(this.server, this.peers, this.mint, this.calls);
+  _FakeClient(this.server, this.peers, this.mint, this.calls,
+      {this.tokenStatus = const {}, this.onMint});
 
   @override
   final ServerConfig server;
   final Map<String, List<ClusterPeer>> peers; // baseUrl -> advertised peers
   final Map<String, String?> mint; // peer url -> token, or null to fail
   final List<String> calls;
+
+  /// What `GET /api/cluster/token` answers per server: 401 = the token is dead. Absent = 404, a
+  /// server older than #415, which the renewal leaves alone (#781).
+  final Map<String, int> tokenStatus;
+
+  /// Runs while a mint is in flight - the moment the user may change the entry under it.
+  final Future<void> Function()? onMint;
+
+  @override
+  Future<TokenInfo> tokenInfo() async {
+    calls.add('token:${server.baseUrl}');
+    throw ApiException(tokenStatus[server.baseUrl] ?? 404, 'no token routes');
+  }
+
+  @override
+  void close() {}
 
   @override
   Future<List<ClusterPeer>> listClusterServers() async {
@@ -38,6 +55,7 @@ class _FakeClient implements ApiClient {
     String label = 'companion',
   }) async {
     calls.add('mint:$url via ${server.baseUrl}');
+    await onMint?.call();
     final t = mint[url];
     if (t == null) throw const ApiException(0, 'nope');
     return t;
@@ -385,23 +403,111 @@ void main() {
       );
     });
 
-    test('a refused MANUAL entry is left alone (known, deliberate gap)',
-        () async {
-      // Pins the documented limitation so removing it is a decision rather
-      // than an accident: overwriting a credential the user typed by hand is
-      // not a repair, and `syncDiscovered` refuses to touch a manual entry
-      // anyway. Deleting it and letting discovery re-add it heals it for good.
-      final st = await _store([
-        _home,
-        staleOffice.copyWith(origin: ServerOrigin.manual),
-      ]);
+    // #781: this used to pin a "known, deliberate gap" - a refused MANUAL entry was left dead, and
+    // the tablet stayed locked out of Office (2026-12-20) until the password was typed again. The
+    // gap is closed, but ONLY for the token: everything below pins what must NOT change with it.
+    final manualOffice = staleOffice.copyWith(origin: ServerOrigin.manual, name: 'My Office');
+    ServerConfig office(ServerStore st) =>
+        st.servers.firstWhere((s) => s.baseUrl == 'http://office:7681');
+
+    test('a refused MANUAL entry gets a fresh token and keeps everything else (#781)', () async {
+      final st = await _store([_home, manualOffice]);
       final calls = <String>[];
       await build(st, calls, refused: true).refresh();
-      expect(
-        st.servers.firstWhere((s) => s.baseUrl == 'http://office:7681').bearerToken,
-        'expired-tok',
-      );
+      expect(office(st).bearerToken, 'fresh-tok');
+      expect(office(st).origin, ServerOrigin.manual, reason: 'still the user\'s entry, never converted');
+      expect(office(st).name, 'My Office', reason: 'the name the user gave it is not the cluster\'s to change');
+      expect(office(st).baseUrl, 'http://office:7681');
+      expect(calls, contains('mint:http://office:7681 via http://home:7681'));
+    });
+
+    test('a manual entry that is NOT refused is never re-minted', () async {
+      // The load-bearing negative: without the refusal gating it, every refresh would rotate a
+      // credential the user typed.
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      await build(st, calls, refused: false).refresh();
+      expect(office(st).bearerToken, 'expired-tok');
       expect(calls.any((c) => c.startsWith('mint:')), isFalse);
+    });
+
+    test('a refused manual entry whose re-mint FAILS is left exactly as it was', () async {
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      await build(st, calls, refused: true, mintResult: null).refresh();
+      expect(office(st), manualOffice);
+    });
+
+    test('a refused manual entry the advertiser cannot vouch for is left alone', () async {
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      await build(st, calls, refused: true, hasToken: false).refresh();
+      expect(office(st), manualOffice);
+      expect(calls.any((c) => c.startsWith('mint:')), isFalse);
+    });
+
+    test('with no other server to mint through, a refused manual entry is kept', () async {
+      // Office is the only server held and its token is dead: nobody can vouch for it, and the
+      // row must stay so the app can say "sign in" rather than lose the server.
+      final st = await _store([manualOffice]);
+      final calls = <String>[];
+      await ClusterDiscovery(
+        store: st,
+        staleToken: (_) => true,
+        clientBuilder: (s) => _FakeClient(s, const {}, const {}, calls),
+      ).refresh();
+      expect(office(st), manualOffice);
+    });
+
+    test('the renewal\'s own 401 counts as refused before the repository has polled (#781)', () async {
+      // App start: SessionRepository has no answer yet, so the stale probe says "fine". The
+      // token question the renewal just asked is the evidence that heals the entry this round.
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      await ClusterDiscovery(
+        store: st,
+        staleToken: (_) => false,
+        clientBuilder: (s) => _FakeClient(
+          s,
+          {
+            'http://home:7681': const [
+              ClusterPeer(name: 'Office', url: 'http://office:7681', hasToken: true),
+            ],
+          },
+          {'http://office:7681': 'fresh-tok'},
+          calls,
+          tokenStatus: {'http://office:7681': 401},
+        ),
+      ).refresh();
+      expect(calls, contains('token:http://office:7681'));
+      expect(office(st).bearerToken, 'fresh-tok');
+    });
+
+    test('a re-typed token wins over a heal that was still in flight (#781)', () async {
+      // The user signs in again while the peer is minting: the heal made its request with the
+      // OLD token and must not overwrite the new one.
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      final disco = ClusterDiscovery(
+        store: st,
+        staleToken: (b) => b == 'http://office:7681',
+        clientBuilder: (s) => _FakeClient(
+          s,
+          {
+            'http://home:7681': const [
+              ClusterPeer(name: 'Office', url: 'http://office:7681', hasToken: true),
+            ],
+          },
+          {'http://office:7681': 'fresh-tok'},
+          calls,
+          onMint: () => st.update(
+            st.servers.indexWhere((x) => x.baseUrl == 'http://office:7681'),
+            manualOffice.copyWith(bearerToken: 'typed-by-user'),
+          ),
+        ),
+      );
+      await disco.refresh();
+      expect(office(st).bearerToken, 'typed-by-user');
     });
   });
 }

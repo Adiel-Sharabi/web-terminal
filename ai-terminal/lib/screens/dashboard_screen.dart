@@ -32,6 +32,7 @@ import '../services/favorite_toggle.dart';
 import '../services/favorites_service.dart';
 import '../services/resource_monitor.dart';
 import '../services/session_repository.dart';
+import '../services/token_renewal.dart';
 import '../theme/app_theme.dart';
 import '../theme/status_colors.dart';
 import '../services/supervisor_lookup.dart' show SupervisorFeed;
@@ -45,6 +46,7 @@ import '../widgets/favorites_group.dart';
 import '../widgets/new_session_sheet.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/recap_sheet.dart';
+import '../widgets/token_expiry_banner.dart';
 import '../widgets/notify_bell.dart' show openNotifyLevelAt;
 import '../widgets/session_action_sheet.dart';
 import '../widgets/resource_stats.dart';
@@ -767,6 +769,16 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                           needsAuthServerNames: needsAuthNames,
                         ),
                       ),
+                    // #781: the warning AHEAD of "needs sign-in" - a token with under two weeks left
+                    // that the renewal could not replace.
+                    SliverToBoxAdapter(
+                      child: ListenableBuilder(
+                        listenable: TokenRenewal.instance,
+                        builder: (context, _) => TokenExpiryBanner(
+                          expiring: TokenRenewal.instance.expiringAmong(servers),
+                        ),
+                      ),
+                    ),
                     if (sessions == null)
                       const SliverFillRemaining(
                         hasScrollBody: false,

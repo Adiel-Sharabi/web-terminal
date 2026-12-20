@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.148.0', [
+    'The app now renews its own sign-in to each server before it runs out (under 30 days left), so a server you added by hand no longer locks you out after 90 days. A sign-in the server already refuses is replaced through another server you are signed in to, without asking for the password again; only if no other server can vouch for it do you need to sign in again.',
+    'When a sign-in has under 14 days left and could not be renewed, Settings > Servers shows how many days are left under that server, and a banner on the session list says so before anything stops working.',
+  ]),
   WhatsNewEntry('1.147.0', [
     'The notification bell is now where you look: every Mission Control card that belongs to a session (the questions, decisions and to-dos on Now, and the cards on the sessions page) has a small bell in its top row, and so does each session in the session list. On a desktop a click opens a small menu at the bell, on a phone it opens the same sheet as before. Tapping the bell never opens the card.',
   ]),
