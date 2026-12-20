@@ -312,3 +312,59 @@ test.describe('#498 an escalation says what the owner is asked, and the supervis
     expect(long.error).toMatch(/^The note is too long to send: shorten it by about \d+ characters\. Nothing was sent\.$/);
   });
 });
+
+// #771 - a close REQUEST card: what it says and what retires it (lib/mc-close-request.js, lib/supervisor-cases.js).
+test.describe('#771 a close-request card', () => {
+  const K = require('../lib/mc-close-request');
+  const R = require('../lib/mc-start-request');
+  const req = (over = {}) => ({ id: 'cccc0071', cls: 'close-request', sessionId: id(1), server: 'beta', name: 'parser', text: 'Close "parser" on beta', at: 1, decision: null,
+    askedBy: R.askerKey('scoped:duet-bridge'), why: 'Asked by credential "scoped:duet-bridge". Nothing is closed unless you approve.', ...over });
+  const node = (over = {}) => ({ id: id(1), name: 'parser', server: 'beta', status: 'idle', liveWork: 0, composerDraft: null, children: [],
+    closeout: { askedAt: 1, state: 'clean', at: 5, left: '' }, ...over });
+
+  test('case 21: title, what Approve does as the session stands now, no asker key in the view', () => {
+    const v = cases.cardView(req(), node({ liveWork: 1, children: [id(2), id(3)] }));
+    expect(v.title).toBe('Close it (asked)');
+    expect(v.does).toBe(K.doesOf(req(), node({ liveWork: 1, children: [id(2), id(3)] })));
+    expect(v.does).toContain('1 running job, unsent text in its box: no, 2 live child sessions, close-out clean');
+    expect(v.does).toContain('On beta: if it does not answer, nothing is closed.');
+    expect(v.why).toBe('Asked by credential "scoped:duet-bridge". Nothing is closed unless you approve.');
+    expect(v).not.toHaveProperty('askedBy');
+    expect(JSON.stringify(v)).not.toContain(R.askerKey('scoped:duet-bridge'));
+    // It is recomputed per view: the same card, another state, another sentence.
+    expect(cases.cardView(req(), node({ composerDraft: { since: 1, release: null } })).does).toContain('unsent text in its box: yes');
+    // A session the last scan does not hold: the card says so (Approve refuses until it shows).
+    const gone = cases.cardView(req(), null);
+    expect(gone.does).toContain('not in the last scan');
+    expect(gone.target).toBeNull();
+    expect(cases.cardDoes(req(), null)).toBe(gone.does);
+  });
+
+  test('case 22: retired once the target is proven gone or replaced; never because the ASKER ended', () => {
+    const cards = { a: req() };
+    const servers = (rows) => [{ name: 'alpha', ok: true, sessions: [] }, { name: 'beta', ok: true, sessions: rows }];
+    const other = { id: id(5), name: 'asker', status: 'idle' };
+    const step = (srv, at, prev) => cases.cardRetirements({ cards, graph: buildGraph(srv, at), prev, confirmMs: 1000 });
+    // The asker is NOT the card's session: its absence retires nothing, and the target's presence keeps the card.
+    const s1 = step(servers([{ id: id(1), name: 'parser', status: 'idle' }]), 10000, {});
+    const s2 = step(servers([{ id: id(1), name: 'parser', status: 'idle' }]), 11000, s1.sightings);
+    expect(s2.retire).toEqual([]);
+    // Target gone on two complete scans: "session gone".
+    const g1 = step(servers([other]), 20000, {});
+    expect(g1.retire).toEqual([]);
+    expect(step(servers([other]), 21000, g1.sightings).retire).toEqual([{ cardId: 'cccc0071', reason: 'session gone' }]);
+    // Target replaced (its successor names it): at once, "session replaced".
+    const repl = { id: id(9), name: 'parser', status: 'idle', spawn: { replaces: [id(1)] } };
+    expect(step(servers([repl]), 30000, {}).retire).toEqual([{ cardId: 'cccc0071', reason: 'session replaced' }]);
+  });
+
+  test('a start card with no asking session (sessionId null) is never retired by a scan', () => {
+    const cards = { s: { id: 'cccc0072', cls: 'start', sessionId: null, server: 'alpha', name: null, text: 'Start', at: 1, decision: null } };
+    const graph = (at) => buildGraph([{ name: 'alpha', ok: true, sessions: [] }], at);
+    const a = cases.cardRetirements({ cards, graph: graph(10000), prev: {}, confirmMs: 1000 });
+    const b = cases.cardRetirements({ cards, graph: graph(20000), prev: a.sightings, confirmMs: 1000 });
+    const c = cases.cardRetirements({ cards, graph: graph(30000), prev: b.sightings, confirmMs: 1000 });
+    for (const r of [a, b, c]) expect(r.retire).toEqual([]);
+    expect(cases.cardView(cards.s, null).title).toBeTruthy();
+  });
+});
