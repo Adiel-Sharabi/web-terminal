@@ -1,7 +1,7 @@
 # The web-terminal MCP server (`wt-mcp`)
 
 A Claude Code session can list, read and wait on the sessions of **every machine in the
-cluster** through five MCP tools (four that read, one that ASKS the owner for a new session), at almost no
+cluster** through six MCP tools (four that read, two that ASK the owner: for a new session, or to message one), at almost no
 token cost to a session that never uses them.
 
 ```
@@ -24,43 +24,22 @@ server's own peer proxy (`/cluster/<peer>/api/...`), so no peer credentials leav
 | `wt_session` | One session in about 15 lines: folder, status, reported wait, work items, children, running work, open asks, last prompt and last reply (its TL;DR when it has one). `id` takes a full id, a unique prefix or `me`. |
 | `wt_read` | The last turns of the transcript (default 6, max 16, one line each, page back with `before`), or the end of the terminal output (default 3000 chars) with escapes and spinner redraws removed. |
 | `wt_wait` | Blocks **inside the MCP process** until any of up to 20 sessions changes state (`change`), goes `idle`, `needs-you`, or is `gone`; returns only what changed, or a timeout (default 600 s, max 1800 s). |
+| `wt_start` | **Asks** the owner for a new session; starts nothing. `project` (id), `machine`, `task` (plain words, at most 200 characters, no quotes, backticks or `$`) file a request and wait up to `waitSec` (default 120, max 600) for the answer inside the process; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and STARTED` (with the new session), `DISMISSED`, `EXPIRED` or `WITHDRAWN`. |
+| `wt_send` | **Asks** the owner to send a message to a running session; types nothing. `id` and `text` (one line, at most 480 characters) file a request and wait up to `waitSec` for the answer; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and SENT` (and whether the owner used their own words), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
 
-| `wt_start` | **Asks** the owner for a new session; starts nothing. `project` (id), `machine`, `task` (plain words, at most 200 characters, no quotes, backticks or `# The web-terminal MCP server (`wt-mcp`)
+Nothing here closes a session, or types into one without the owner.
 
-A Claude Code session can list, read and wait on the sessions of **every machine in the
-cluster** through five MCP tools (four that read, one that ASKS the owner for a new session), at almost no
-token cost to a session that never uses them.
+### wt_send (#756): a request, never a send
 
-```
-claude mcp add --scope user wt -- node C:/dev/web-terminal/scripts/wt-mcp.js
-```
-
-Run it once per machine (the path is that machine's checkout). It reads this machine's own
-server (`127.0.0.1:7681`, or `WT_SESSION_PORT`) with a bearer token from `api-tokens.json`:
-one labelled `client:wt-mcp` when there is one, else the newest unexpired token (as every
-`scripts/wt-*.js` does). To give it its own token: `POST /api/cluster/client-token` with
-`{"label":"wt-mcp"}` while logged in. A remote machine's sessions are read through this
-server's own peer proxy (`/cluster/<peer>/api/...`), so no peer credentials leave
-`cluster-tokens.json`.
-
-## Tools
-
-| tool | what it returns |
-|---|---|
-| `wt_sessions` | A header (machines up/down/needs-auth, version, usage freeze), then one line per session: machine, id, status, why it is not working, work items, running work. Filters: `machine`, `status`, `mine` (my children), `limit`. Probe sessions are hidden. Sessions that need the person sort first. |
-| `wt_session` | One session in about 15 lines: folder, status, reported wait, work items, children, running work, open asks, last prompt and last reply (its TL;DR when it has one). `id` takes a full id, a unique prefix or `me`. |
-| `wt_read` | The last turns of the transcript (default 6, max 16, one line each, page back with `before`), or the end of the terminal output (default 3000 chars) with escapes and spinner redraws removed. |
-| `wt_wait` | Blocks **inside the MCP process** until any of up to 20 sessions changes state (`change`), goes `idle`, `needs-you`, or is `gone`; returns only what changed, or a timeout (default 600 s, max 1800 s). |
-
-) file a request and wait up to `waitSec` (default 120, max 600) for the answer inside the process; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and STARTED` (with the new session), `DISMISSED`, `EXPIRED` or `WITHDRAWN`. |
-
-Other writing tools (send a prompt, close a session) are not here. When they come they go
-through the server's existing gated paths (draft guard, usage freeze, permissions).
+`wt_send` sends ONE POST, `/api/mc/message-request`, which the server files as a card on Mission Control's
+Now (`docs/mission-control.md` "Message requests" in web-terminal). Only the owner's Approve types the text,
+through the gated prompt, and never for the credential that asked. A session that is working refuses the
+Approve and the card stays. What the next section says about who asks, the authority and the token holds here too.
 
 ### wt_start (#739): a request, never a start
 
-`wt_start` is the one tool that is not read-only (`readOnlyHint` false, `destructiveHint` false).
-It sends ONE POST, `/api/mc/start-request` (`ALLOWED_POSTS`), and the server files it as a card on
+`wt_start` and `wt_send` are the two tools that are not read-only (`readOnlyHint` false, `destructiveHint` false).
+`wt_start` sends ONE POST, `/api/mc/start-request` (`ALLOWED_POSTS`), and the server files it as a card on
 Mission Control's Now for the owner; **only the owner's Approve in the app runs Start work**, once, and
 never for the credential that asked (`docs/mission-control.md` "Start requests" in web-terminal).
 So this process cannot start a session, and its own word that the owner agreed counts for nothing.
@@ -79,22 +58,22 @@ So this process cannot start a session, and its own word that the owner agreed c
 - A refused project (400) lists the project ids (`GET /api/mc/projects`, first 12).
 - `uncertain`: the owner approved, but the machine did not answer in time and the session may exist
   (the card is closed; a second Approve is refused). The tool says to look with `wt_sessions`.
-- A read-only grant of this server (the #686 gateway's `read`) must not include `wt_start`.
+- A read-only grant of this server (the #686 gateway's `read`) must not include `wt_start` or `wt_send`.
 
 ## Why it is cheap - the token rules, each with its gate
 
 - **Deferred, static tool list.** Claude Code loads only the tool names and the short server
   instructions; a schema is fetched when first used and does not break the prompt cache. The
   list never changes (`listChanged: false`): a changing up-front tool list would bust the cache.
-  The descriptions + instructions stay under 2500 characters (`tests/wt-mcp-tools.spec.js`).
+  The descriptions + instructions stay under 3000 characters (`tests/wt-mcp-tools.spec.js`).
 - **Small results.** Every result is at most 6000 characters; each tool's maximum is derived
   from that one constant and is tested to fit uncut.
 - **No polling in context.** Re-reading the context is most of the spend (88% in the
   2026-08 measurement), so watching a session by asking again and again is the expensive way.
   `wt_wait` polls the server every 15 s itself and costs the agent ONE call.
 - **Nothing that spends.** It sends GETs to the routes `lib/wt-mcp-tools.js` `ALLOWED_GETS` lists
-  (never `/digest`, which starts a model run on a GET) and one POST, the start REQUEST
-  (`ALLOWED_POSTS`), which starts nothing until the owner approves it.
+  (never `/digest`, which starts a model run on a GET) and two POSTs, the start REQUEST
+  and the message REQUEST (`ALLOWED_POSTS`), which start and type nothing until the owner approves them.
 
 ## A wait longer than two minutes
 

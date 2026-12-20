@@ -91,7 +91,7 @@ test.describe('wt-mcp over stdio (stub server)', () => {
     const b = (await mcp.ask('initialize', { protocolVersion: '1999-01-01' }).p).result;
     expect(b.protocolVersion).toBe(require('../lib/wt-mcp-tools').PROTOCOL_VERSIONS[0]);
     const list = (await mcp.ask('tools/list', {}).p).result;
-    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start']);
+    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send']);
   });
 
   test('one version: serverInfo.version and the first line of wt_sessions both read WT_MCP_VERSION', async () => {
@@ -335,6 +335,51 @@ test.describe('wt_start over stdio (stub authority)', () => {
     expect(r.content[0].text).toContain('was filed');
     expect(r.content[0].text).toContain('wt_start request=' + REQ);
     expect(posts()).toHaveLength(1);
+  });
+});
+
+// #756: wt_send files ONE message request (POST) and polls it, as wt_start does; nothing here types into a session.
+test.describe('wt_send over stdio (stub authority)', () => {
+  const REQ = '0a1b2c3d';
+  let stub; let mcp; let statuses; let filing;
+  const posts = () => stub.reqs.filter((q) => q.method === 'POST');
+  const st = (status, extra = {}) => ({ id: REQ, server: 'Office', session: { sessionId: ID_A, name: 'parser' }, status, expiresAt: Date.now() + 3600000, ...extra });
+  test.beforeEach(async () => {
+    statuses = [st('pending')];
+    filing = [202, st('pending')];
+    const row = { id: ID_A, name: 'parser', status: 'idle', server: 'Office' };
+    stub = await startStub({ cluster: () => [row], local: () => [row], http: (req, body, json) => {
+      if (req.method === 'POST' && req.url === '/api/mc/message-request') return json(...filing) || true;
+      if (req.url === '/api/mc/message-request/' + REQ) return json(200, statuses.length > 1 ? statuses.shift() : statuses[0]) || true;
+      return false;
+    } });
+    const tokens = tokenFile({ mine: { label: 'client:wt-mcp', created: new Date().toISOString(), expires: future(24) } });
+    mcp = startMcp({ WT_API_TOKENS_FILE: tokens, WT_SESSION_PORT: String(stub.port), WT_MCP_START_POLL_MS: '40', WT_SESSION_ID: SELF });
+  });
+  test.afterEach(async () => { try { mcp.child.kill(); } catch {} await stub.close(); });
+
+  test('a prefix is resolved to the full id, ONE request is filed, and the answer is waited for', async () => {
+    statuses.push(st('sent', { edited: false }));
+    const r = await mcp.call('wt_send', { id: ID_A.slice(0, 8), text: 'run the tests', waitSec: 20 });
+    expect(r.isError, r.content[0].text).toBeFalsy();
+    expect(r.content[0].text).toMatch(/APPROVED and SENT/);
+    expect(posts().map((q) => q.url)).toEqual(['/api/mc/message-request']);
+    expect(posts()[0].body).toEqual({ session: ID_A, text: 'run the tests', from: SELF });
+  });
+  test('unanswered: WAITING with the id; checking it later files nothing', async () => {
+    const r = await mcp.call('wt_send', { id: ID_A, text: 'run the tests', waitSec: 0 });
+    expect(r.content[0].text).toContain('wt_send request=' + REQ);
+    await mcp.call('wt_send', { request: REQ, waitSec: 0 });
+    expect(posts()).toHaveLength(1);
+  });
+  test('an unknown session is refused before anything is filed, and a refusal of the server is said', async () => {
+    const none = await mcp.call('wt_send', { id: 'ffffffff', text: 'x', waitSec: 0 });
+    expect(none.isError).toBe(true);
+    expect(posts()).toHaveLength(0);
+    filing = [429, { error: '5 message requests already wait for the owner: wait for an answer first' }];
+    const full = await mcp.call('wt_send', { id: ID_A, text: 'x', waitSec: 0 });
+    expect(full.isError).toBe(true);
+    expect(full.content[0].text).toMatch(/message request was NOT filed \(HTTP 429\).*already wait/);
   });
 });
 
