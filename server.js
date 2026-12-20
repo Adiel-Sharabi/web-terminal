@@ -11330,6 +11330,7 @@ function claudeAccountHome() {
 function claudeAccountError(res, e) {
   if (e instanceof claudeAccount.Refusal) return res.status(409).json({ error: e.message });
   if (e instanceof claudeRelogin.BadInput) return res.status(400).json({ error: e.message }); // #764
+  if (e instanceof claudeReloginCluster.NoSuchMachine) return res.status(404).json({ error: e.message }); // #764
   console.error(`[claude-account] ${e.message}`);
   res.status(500).json({ error: e.message });
 }

@@ -6,7 +6,7 @@ const http = require('http');
 const net = require('net');
 const { createRelay } = require('../lib/claude-relogin-relay');
 const {
-  loginsOf, planRenewal, alertDecision, dayKey, createOrchestrator, MAX_RELAY_RESTARTS,
+  loginsOf, planRenewal, alertDecision, dayKey, createOrchestrator, MAX_RELAY_RESTARTS, NoSuchMachine,
 } = require('../lib/claude-relogin-cluster');
 const { createPeerReads } = require('../lib/peer-reads');
 
@@ -589,7 +589,9 @@ test.describe('createOrchestrator', () => {
     const out = await r.orch.cancel({ machine: 'm2', email: 'b@example.com' });
     expect(out).toMatchObject({ state: expect.anything() });
     expect(r.calls).toEqual([{ peer: 'm2', method: 'POST', path: '/api/claude-account/relogin/cancel', body: { email: 'b@example.com' } }]);
-    await expect(r.orch.cancel({ machine: 'nope', email: 'b@example.com' })).rejects.toThrow('no such machine');
+    const unknown = await r.orch.cancel({ machine: 'nope', email: 'b@example.com' }).catch((e) => e);
+    expect(unknown).toBeInstanceOf(NoSuchMachine);
+    expect(unknown.message).toBe('no such machine');
     const fail = rig({ callPeer: async () => ({ ok: false, status: 500, json: { error: 'boom' } }) });
     await expect(fail.orch.cancel({ machine: 'm2', email: 'b@example.com' })).rejects.toThrow('boom');
   });
