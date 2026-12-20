@@ -6274,9 +6274,6 @@ app.get('/api/agents', (req, res) => {
   res.json({ agents: agentsLib.listProviders(), default: agentsLib.DEFAULT_AGENT });
 });
 
-// #131 - the per-command lens policy. Published like /api/agents so adding or
-// reclassifying a command needs no client release. See lib/commands.js for the
-// measurement the classification rests on.
 // #686 - what the presented scoped token may do, and until when. A caller asks here, so grants have one
 // owner: the token's own entry.
 app.get('/api/scoped-token/self', (req, res) => {
@@ -6285,6 +6282,9 @@ app.get('/api/scoped-token/self', (req, res) => {
   res.json({ id: a.tokenId, label: a.tokenLabel, grants: a.grants, expires: a.expires });
 });
 
+// #131 - the per-command lens policy. Published like /api/agents so adding or
+// reclassifying a command needs no client release. See lib/commands.js for the
+// measurement the classification rests on.
 app.get('/api/commands', (req, res) => {
   // `quick` is the BUTTON ROW, already ordered (#188). It is published as its own
   // array rather than left for each client to filter and sort, because the order
@@ -6852,8 +6852,12 @@ async function _computeClusterSessions(reqUser) {
 // Direct-mode (issue #20): look up the current user from the session cookie so
 // minted tokens bind to them. Cluster API calls via Bearer have no cookie —
 // in that case we fall back to the configured server user.
+// #769 - the name is read out of the cookie WITHOUT checking its signature, so it is taken only where the auth
+// gate verified that cookie (mode 'cookie'). Any other caller (a bearer, a scoped token) may still SEND a cookie,
+// and a name of its own choosing would be its own cache key for the cluster view and every peer read behind it.
 function clusterReqUser(req) {
   try {
+    if (!req._wtAuth || req._wtAuth.mode !== 'cookie') return _USER;
     const cookies = parseCookies(req.headers.cookie);
     const tok = cookies[COOKIE_NAME];
     if (!tok) return _USER;
