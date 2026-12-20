@@ -124,6 +124,25 @@ async function bootRig(label, portBase, { config = {}, env = {}, peerUrl = null 
     await X.cleanAt(id);
     return id;
   };
+  /** [id] is the supervisor's dispatcher from now on (the settings file the server reads, at most 2 s old): the scan shows it
+   *  as `role: 'supervisor'`. The rig starts no dispatcher of its own (no case opens), so this is how a spec meets one. */
+  X.dispatcherFile = path.join(dir, 'handoffs', 'supervisor-settings.json');
+  X.markDispatcher = async (id) => {
+    fs.mkdirSync(path.dirname(X.dispatcherFile), { recursive: true });
+    fs.writeFileSync(X.dispatcherFile, JSON.stringify({ dispatcherId: id }));
+    await until(async () => ((await X.node(id)) || {}).role === 'supervisor', 'the dispatcher in the scan');
+  };
+  X.unmarkDispatcher = async (id) => {
+    fs.writeFileSync(X.dispatcherFile, '{}');
+    await until(async () => { const n = await X.node(id); return n && n.role !== 'supervisor'; }, 'the dispatcher mark gone from the scan');
+  };
+  /** Close every session this rig opened except [keep]: a long serial spec keeps no fake agents it no longer needs. */
+  X.sweep = async (keep = []) => {
+    for (const id of X.made.splice(0)) {
+      if (keep.includes(id)) { X.made.push(id); continue; }
+      try { await c.owner.delete(`/api/sessions/${id}`); } catch { /* gone */ }
+    }
+  };
   X.inScan = async (...ids) => until(async () => { const have = ((await X.state()).sessions || []).map((n) => n.id); return ids.every((i) => have.includes(i)); }, 'the sessions in the scan');
   X.stop = async () => {
     for (const id of X.made) { try { await c.owner.delete(`/api/sessions/${id}`); } catch { /* gone */ } }

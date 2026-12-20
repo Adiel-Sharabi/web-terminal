@@ -169,6 +169,8 @@ test.describe.serial('#771 close requests over the route (one isolated authority
     await X.inScan(X.from);
   });
   test.afterAll(async () => { if (X) await X.stop(); });
+  // Every case opens its own sessions: closing them after it keeps the fake agents (and the scan) from piling up.
+  test.afterEach(async () => { if (X) await X.sweep([X.from]); });
 
   test('no token: 401 on both routes', async () => {
     const anon = await pwRequest.newContext({ baseURL: X.S.base });
@@ -263,14 +265,18 @@ test.describe.serial('#771 close requests over the route (one isolated authority
     const r = await file('asker', grandchild, lead);
     expect(r.status(), await r.text()).toBe(202);
     await decide((await r.json()).id, { decision: 'dismiss' });
-    const dispatcher = ((await X.state()).sessions || []).find((n) => n.role === 'supervisor');
-    if (dispatcher) {
-      const d = await file('asker', dispatcher.id, X.from);
+    // The dispatcher: a finished session the supervisor's settings name takes no request; unmarked, the same one does.
+    const disp = await X.finished('w771-dispatcher');
+    await X.inScan(disp);
+    await X.markDispatcher(disp);
+    try {
+      const d = await file('asker', disp, X.from);
       expect(d.status(), await d.text()).toBe(400);
-    } else {
-      // The rig did not start a dispatcher in this run: the pure rule (isDispatcherRow) is the only proof here.
-      test.info().annotations.push({ type: 'note', description: 'no dispatcher in the scan; the 400 for it was not exercised' });
-    }
+      expect((await d.json()).error).toContain('supervisor');
+    } finally { await X.unmarkDispatcher(disp); }
+    const again = await file('asker', disp, X.from);
+    expect(again.status(), await again.text()).toBe(202);
+    await decide((await again.json()).id, { decision: 'dismiss' });
   });
 
   test('case 11: a second filing for the same target answers with the first card, even with the allowance full', async () => {
