@@ -265,6 +265,13 @@ class SessionRepository {
   @visibleForTesting
   void debugApplyNotify(NotifyEvent evt) => _applyNotify(evt);
 
+  /// Test-only: replaces the merged list and emits it, as a refresh would.
+  @visibleForTesting
+  void debugSetSessions(List<Session> sessions) {
+    _current = sessions;
+    _emitSessions();
+  }
+
   /// Broadcast stream of per-server reachability (`baseUrl → online`).
 
   /// Snapshot of per-server reachability (`baseUrl → online`), updated on every
