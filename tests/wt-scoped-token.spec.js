@@ -276,13 +276,17 @@ test.describe('#769 lib/wt-grants: every rule has an example, and the door holds
   test('no rule\'s PATH pattern matches a string with `%`, `.` or `\\` inserted into or substituted for any position of any example', () => {
     // (a query pattern may allow `%` and `.`: a transcript cursor is base64url text; that is the path spec only)
     const rules = allRules().map(({ r }) => r);
+    // Offenders are collected and asserted ONCE: ~140k `expect` calls (each captures its call site) took 26 s on a
+    // fast machine and starved to minutes on a loaded one, against the 30 s test timeout.
     let probes = 0;
+    const matched = [];
     for (const ex of [...EXAMPLES.values()].flat()) {
       for (const probe of probesOf(ex)) {
         probes += 1;
-        for (const r of rules) expect(r.path.test(probe), `${r.path.source} vs ${probe}`).toBe(false);
+        for (const r of rules) if (r.path.test(probe)) matched.push(`${r.path.source} vs ${probe}`);
       }
     }
+    expect(matched).toEqual([]);
     expect(probes).toBeGreaterThan(1000);
     // positive control: a plain example DOES match its own rule, so the loop above is not vacuous
     expect(grants.GRANTS.bridge.some((r) => r.path.test('/api/mc/start-request'))).toBe(true);
