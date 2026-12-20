@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.146.1', [
+    'The Windows app builds again. Since 1.129.1 every Windows build had failed, so desktops stayed on an old version; they now get the current one.',
+  ]),
   WhatsNewEntry('1.146.0', [
     'Notifications per session, from every list: each session in Mission Control (its row, the sessions inside it, a mission page), the session screen header and a card\'s details now has a bell. On a desktop it shows the level (Off, Questions, Finished, Everything) and opens a small menu, with a switch to notify at night too; on a phone tap the bell, or long-press a row, for the same choices. A right-click on a desktop row opens the menu.',
   ]),
