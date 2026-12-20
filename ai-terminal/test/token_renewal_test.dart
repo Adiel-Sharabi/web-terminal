@@ -322,6 +322,47 @@ void main() {
     });
   });
 
+  group('the check schedule (gate review of #781)', () {
+    test('runs at most once per interval, however often the app is brought back', () async {
+      var t = DateTime.utc(2026, 12, 20, 12);
+      final sched = TokenCheckSchedule(clock: () => t);
+      var rounds = 0;
+      Future<void> round() async => rounds++;
+
+      expect(await sched.runIfDue(round), isTrue);
+      for (var i = 0; i < 20; i++) {
+        t = t.add(const Duration(minutes: 5));
+        expect(await sched.runIfDue(round), isFalse);
+      }
+      expect(rounds, 1);
+
+      t = DateTime.utc(2026, 12, 20, 12).add(kTokenCheckEvery);
+      expect(await sched.runIfDue(round), isTrue);
+      expect(rounds, 2);
+    });
+
+    test('two callers at once share the one round', () async {
+      final sched = TokenCheckSchedule(clock: () => DateTime.utc(2026, 12, 20));
+      var rounds = 0;
+      final gate = Completer<void>();
+      Future<void> round() async {
+        rounds++;
+        await gate.future;
+      }
+
+      final a = sched.runIfDue(round);
+      final b = sched.runIfDue(round);
+      gate.complete();
+      expect([await a, await b], [true, false]);
+      expect(rounds, 1);
+    });
+
+    test('a round that throws never throws into the lifecycle callback or the timer', () async {
+      final sched = TokenCheckSchedule(clock: () => DateTime.utc(2026, 12, 20));
+      expect(await sched.runIfDue(() async => throw StateError('boom')), isTrue);
+    });
+  });
+
   group('minting through a peer is paced', () {
     test('mayMint is true until a mint is recorded, then false until the interval has passed', () async {
       final st = await _store([_office]);

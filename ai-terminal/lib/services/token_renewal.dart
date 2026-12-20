@@ -118,6 +118,41 @@ class _Track {
   DateTime? lastMinted;
 }
 
+/// How often the app, left running, asks again whether a token is due or refused.
+///
+/// A cold start and a pull on the session list were the only triggers; a window left open on
+/// Mission Control for weeks (no pull on a desktop with a mouse) or an Android process the OS
+/// keeps alive would hold its token until it died. The app calls [runIfDue] when it comes back
+/// to the foreground and from a timer; the round itself (discovery, which renews first and heals
+/// a refused manual entry) is not repeated within [kTokenCheckEvery], so a window that gains
+/// focus twenty times an hour costs one round.
+class TokenCheckSchedule {
+  TokenCheckSchedule({DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+
+  /// The one the app uses; tests build their own with a clock.
+  static final TokenCheckSchedule instance = TokenCheckSchedule();
+
+  final DateTime Function() _now;
+  DateTime? _last;
+
+  /// Runs [round] unless one started less than [kTokenCheckEvery] ago. Returns whether it ran.
+  /// The start time is taken BEFORE the round, so two callers arriving together share it, and a
+  /// round that fails is not retried at once (the timer asks again).
+  Future<bool> runIfDue(Future<void> Function() round) async {
+    final last = _last;
+    final now = _now();
+    if (last != null && now.difference(last) < kTokenCheckEvery) return false;
+    _last = now;
+    try {
+      await round();
+    } catch (_) {
+      // A round that throws is a bug in the round; the schedule must still never throw into
+      // the lifecycle callback or the timer that called it.
+    }
+    return true;
+  }
+}
+
 class TokenRenewal extends ChangeNotifier {
   TokenRenewal({
     required ServerStore store,
@@ -172,6 +207,12 @@ class TokenRenewal extends ChangeNotifier {
   /// Records that a token was just minted for [server] (see [mayMint]).
   void markMinted(ServerConfig server) {
     _track.putIfAbsent(server.baseUrl, _Track.new).lastMinted = _now();
+  }
+
+  /// Forgets a [markMinted] whose mint produced nothing (no peer could vouch), so the next
+  /// refresh may try again instead of waiting out [kTokenCheckEvery] for a token never made.
+  void unmarkMinted(ServerConfig server) {
+    _track[server.baseUrl]?.lastMinted = null;
   }
 
   /// The tokens among [servers] with fewer than [kTokenWarnBeforeDays] days left, soonest first.

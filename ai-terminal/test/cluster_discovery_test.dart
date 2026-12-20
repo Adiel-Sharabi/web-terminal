@@ -8,6 +8,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:ai_terminal/api/api_client.dart';
@@ -535,6 +536,51 @@ void main() {
       await build(st, calls, refused: true).refresh(); // stale flag up, the server says nothing (404)
       expect(office(st), manualOffice);
       expect(calls.any((c) => c.startsWith('mint:')), isFalse);
+    });
+
+    test('two refreshes at once mint ONE token, not one each (gate review of #781)', () async {
+      // Each pull builds its own ClusterDiscovery, so the in-flight guard of one is blind to the
+      // other. Both would pass the pacing check before either had finished minting, and the one
+      // whose save is refused leaves a live token behind on the server for 90 days.
+      final st = await _store([_home, manualOffice]);
+      final gate = Completer<void>();
+      final calls = <String>[];
+      ApiClient builder(ServerConfig s) => _FakeClient(
+            s,
+            {
+              'http://home:7681': const [
+                ClusterPeer(name: 'Office', url: 'http://office:7681', hasToken: true),
+              ],
+            },
+            {'http://office:7681': 'fresh-tok'},
+            calls,
+            tokenStatus: {'http://office:7681': 401},
+            onMint: () => gate.future,
+          );
+      final renewal = TokenRenewal(store: st, clientBuilder: builder);
+      ClusterDiscovery disco() =>
+          ClusterDiscovery(store: st, renewal: renewal, clientBuilder: builder, staleToken: (_) => false);
+
+      final first = disco().refresh();
+      final second = disco().refresh();
+      for (var i = 0; i < 50; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      gate.complete();
+      await Future.wait([first, second]);
+
+      expect(calls.where((c) => c.startsWith('mint:')).length, 1);
+      expect(office(st).bearerToken, 'fresh-tok');
+    });
+
+    test('a mint that produced nothing may be retried at the next refresh (no token was made)', () async {
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      await build(st, calls, refused: false, renewal401: true, mintResult: null).refresh();
+      await build(st, calls, refused: false, renewal401: true, mintResult: null).refresh();
+      // The shared renewal paces its own questions, so the second refresh asks only the mint again
+      // when the first one left nothing claimed.
+      expect(calls.where((c) => c.startsWith('mint:')).length, 2);
     });
 
     test('a mint whose token cannot be saved is not repeated on every refresh (review of #781)', () async {

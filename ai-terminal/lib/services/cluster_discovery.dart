@@ -161,10 +161,15 @@ class ClusterDiscovery {
         // about the one before it.
         if (existing != null && existing.origin == ServerOrigin.manual) {
           if (refusedToken && peer.hasToken && _renewal.mayMint(existing)) {
+            // Claimed BEFORE the await: a second ClusterDiscovery (each pull builds one) that
+            // arrives while this mint is in flight must find it taken, or each would leave a
+            // live token behind on the server for the one that is saved.
+            _renewal.markMinted(existing);
             final fresh = await _mintVia(known, url);
             if (fresh != null) {
-              _renewal.markMinted(existing);
               await _store.replaceToken(existing.baseUrl, fresh, expected: existing.bearerToken);
+            } else {
+              _renewal.unmarkMinted(existing);
             }
           }
           continue;

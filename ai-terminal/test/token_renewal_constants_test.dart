@@ -12,6 +12,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ai_terminal/services/token_renewal.dart';
 
 void main() {
+  test('the app asks while it is left open: at start, on resume and on a timer (gate review of #781)', () {
+    // Wiring in main.dart cannot be driven by a widget test (it needs the real window lifecycle),
+    // so the gate is on the source: removing any of the three triggers fails here.
+    final src = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
+    expect('TokenCheckSchedule.instance'.allMatches(src).length, 2, reason: 'start-up round + _checkTokens');
+    expect(src.contains('Timer.periodic(kTokenCheckEvery'), isTrue);
+    expect(RegExp(r'case AppLifecycleState\.resumed:\s*\n\s*if \(widget\.detached == null\) _checkTokens\(\);').hasMatch(src), isTrue);
+    expect(src.contains('_tokenTimer?.cancel()'), isTrue);
+  });
+
   late String js;
   late String dart;
 

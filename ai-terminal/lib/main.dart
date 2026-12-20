@@ -20,6 +20,7 @@ import 'services/prefs_file_guard.dart';
 import 'services/push_service.dart';
 import 'services/server_store.dart';
 import 'services/cluster_discovery.dart';
+import 'services/token_renewal.dart';
 import 'services/resource_monitor.dart';
 
 // #380 - moved beside SessionScreen, which now opens sessions on the stack too.
@@ -110,7 +111,8 @@ Future<void> main(List<String> args) async {
     // when the list changes, so the dashboard picks up new servers as they
     // arrive. Safe to fire and forget: a round that reaches nothing changes
     // nothing.
-    unawaited(ClusterDiscovery(store: ServerStore.instance).refresh());
+    unawaited(TokenCheckSchedule.instance
+        .runIfDue(() => ClusterDiscovery(store: ServerStore.instance).refresh()));
   }
   // Push registration needs the loaded server list, so it follows bootApp.
   if (pushSupported) unawaited(PushService.registerCurrentToken());
@@ -136,11 +138,20 @@ class AiTerminalApp extends StatefulWidget {
 class _AiTerminalAppState extends State<AiTerminalApp>
     with WidgetsBindingObserver {
   StreamSubscription<NotificationTap>? _tapSub;
+  Timer? _tokenTimer;
+
+  /// #781: renew a token that is nearly spent, and heal one the server refuses, while the app is
+  /// simply left open (see [TokenCheckSchedule]).
+  void _checkTokens() {
+    unawaited(TokenCheckSchedule.instance
+        .runIfDue(() => ClusterDiscovery(store: ServerStore.instance).refresh()));
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.detached == null) _tokenTimer = Timer.periodic(kTokenCheckEvery, (_) => _checkTokens());
     final notice = widget.startupNotice;
     if (notice != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -208,6 +219,7 @@ class _AiTerminalAppState extends State<AiTerminalApp>
     if (onView != null) UiEvents.instance.setForeground(onView);
     switch (state) {
       case AppLifecycleState.resumed:
+        if (widget.detached == null) _checkTokens();
         SessionRepository.instance.startForeground();
         // #152 — the load view polls a process query out of every server; a
         // backgrounded app has no screen showing it, so it must not keep paying.
@@ -225,6 +237,7 @@ class _AiTerminalAppState extends State<AiTerminalApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _tokenTimer?.cancel();
     _tapSub?.cancel();
     super.dispose();
   }
