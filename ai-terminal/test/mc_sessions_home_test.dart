@@ -782,6 +782,33 @@ void main() {
       expect(_k('mc-sessions-unsupported'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
+
+    // #758 - the notification control on every row: a bell for a session the app knows, none for one it
+    // does not, and a long-press that opens the picker without opening the mission.
+    testWidgets('a row and a live session inside it carry the bell; a long-press opens the picker, a tap still opens the row', (tester) async {
+      addTearDown(() => SessionRepository.instance.debugSetSessions(const []));
+      SessionRepository.instance.debugSetSessions([_session('lead-widgets', 'Widgets module', _office), _session('s-fix', 'parser fixes', _office)]);
+      await pump(tester);
+      await tester.tap(_k('mc-sess-toggle-lead-widgets'));
+      await _settle(tester);
+      expect(_k('notify-bell-lead-widgets'), findsOneWidget);
+      expect(_k('notify-bell-s-fix'), findsOneWidget);
+      expect(_k('notify-bell-s-cache'), findsNothing, reason: 'not in the repository: no bell, no guess');
+      expect(_k('notify-bell-lead-ai'), findsNothing);
+      await tester.longPress(find.descendant(of: _k('mc-sess-kid-s-fix'), matching: find.text('parser fixes')));
+      await tester.pumpAndSettle();
+      expect(find.text('Notify me on this session'), findsOneWidget);
+      expect(opened, isEmpty);
+      await tester.tapAt(const Offset(3, 3));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('notify-bell-s-fix'));
+      await tester.pumpAndSettle();
+      expect(opened, isEmpty, reason: 'the bell is not the row');
+      await tester.tapAt(const Offset(3, 3));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('mc-sess-kid-s-fix'));
+      expect(opened, ['s-fix']);
+    });
   });
 
   group('one mission', () {
@@ -845,6 +872,19 @@ void main() {
     tearDown(() {
       feed.dispose();
       mc.dispose();
+    });
+
+    // #758 - the mission page's session lines carry the bell too, none for a session the app does not know.
+    testWidgets('the mission page lists a bell on each known session and opens the picker on a long-press', (tester) async {
+      addTearDown(() => SessionRepository.instance.debugSetSessions(const []));
+      SessionRepository.instance.debugSetSessions([_session('lead-widgets', 'Widgets module', _office), _session('s-fix', 'parser fixes', _office)]);
+      await pump(tester);
+      expect(_k('notify-bell-lead-widgets'), findsOneWidget);
+      expect(_k('notify-bell-s-fix'), findsOneWidget);
+      expect(_k('notify-bell-s-parser'), findsNothing);
+      await tester.longPress(find.descendant(of: _k('mc-mission-session-s-fix'), matching: find.text('parser fixes')));
+      await tester.pumpAndSettle();
+      expect(find.text('Notify me on this session'), findsOneWidget, reason: 'wide window: a long-press still opens the sheet');
     });
 
     testWidgets('a row opens its page: item, machine, Now, what waits with its chain, progress, sessions by generation', (tester) async {

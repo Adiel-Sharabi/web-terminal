@@ -262,6 +262,13 @@ class SessionRepository {
   /// [submitUnconfirmedAt] / [apiErrorFor] / [compactingFor] without standing
   /// up a fake WebSocket (the way [debugSetCompacting] bypasses the notify
   /// plumbing entirely, this instead exercises it for real).
+  /// Test-only: replaces the merged list and emits it, as a refresh would.
+  @visibleForTesting
+  void debugSetSessions(List<Session> sessions) {
+    _current = sessions;
+    _emitSessions();
+  }
+
   @visibleForTesting
   void debugApplyNotify(NotifyEvent evt) => _applyNotify(evt);
 

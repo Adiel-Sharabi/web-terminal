@@ -22,6 +22,7 @@ import '../../services/mc_sessions_feed.dart';
 import '../../services/ui_events.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
+import '../../widgets/notify_bell.dart';
 import 'question_panel.dart';
 import 'sessions_mission_view.dart';
 import 'sessions_parts.dart';
@@ -205,6 +206,8 @@ class McMissionRowsState extends State<McMissionRows> {
     final main = InkWell(
       key: ValueKey('mc-sess-row-${r.id}'),
       onTap: () => openMission(r.id),
+      onLongPress: () => openNotifyControl(context, sessionId: r.id, serverName: r.server),
+      onSecondaryTapDown: (d) => openNotifyControl(context, sessionId: r.id, serverName: r.server, at: d.globalPosition),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -244,6 +247,7 @@ class McMissionRowsState extends State<McMissionRows> {
           ),
           Expanded(child: main),
           if (wide) Padding(padding: const EdgeInsets.fromLTRB(12, 14, 0, 0), child: SizedBox(width: 280, child: counts)),
+          NotifyBell(sessionId: r.id, serverName: r.server),
           _RowMenu(
             id: r.id,
             hasItem: r.item != null,
@@ -278,6 +282,9 @@ class McMissionRowsState extends State<McMissionRows> {
           child: InkWell(
             key: ValueKey('mc-sess-kid-${k.id}'),
             onTap: () => widget.onOpenSession(k.id),
+            onLongPress: () => openNotifyControl(context, sessionId: k.id, serverName: k.server ?? r.server),
+            onSecondaryTapDown: (d) =>
+                openNotifyControl(context, sessionId: k.id, serverName: k.server ?? r.server, at: d.globalPosition),
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 40),
               child: Row(children: [
@@ -290,6 +297,7 @@ class McMissionRowsState extends State<McMissionRows> {
             ),
           ),
         ),
+        NotifyBell(sessionId: k.id, serverName: k.server ?? r.server),
         IconButton(
           key: ValueKey('mc-sess-kid-move-${k.id}'),
           tooltip: 'Move into a mission',

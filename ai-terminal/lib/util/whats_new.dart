@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.146.0', [
+    'Notifications per session, from every list: each session in Mission Control (its row, the sessions inside it, a mission page), the session screen header and a card\'s details now has a bell. On a desktop it shows the level (Off, Questions, Finished, Everything) and opens a small menu, with a switch to notify at night too; on a phone tap the bell, or long-press a row, for the same choices. A right-click on a desktop row opens the menu.',
+  ]),
   WhatsNewEntry('1.145.0', [
     'Mission Control Now: a close-out the supervisor could not finish, a draft you left unsent in a session (it holds back every prompt the server would type), and a background agent waiting on you are back as ordinary cards on Now, tagged close-out, unsent draft or background agent. Open session takes you to where you answer them.',
   ]),
