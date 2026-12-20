@@ -36,6 +36,7 @@ async function startServer(dir, port, label, extraEnv = {}) {
     WT_IPC_TOKEN: crypto.randomBytes(32).toString('base64'),
     // Every state file of its own: never the suite server's, never production's.
     WT_API_TOKENS_FILE: f('api-tokens.json'), WT_CLUSTER_TOKENS_FILE: f('cluster-tokens.json'),
+    WT_SCOPED_TOKENS_FILE: f('scoped-tokens.json'),
     WT_LEASES_FILE: f('leases.json'), WT_LEASE_RECORDS_FILE: f('lease-records.json'),
     WT_SESSION_BRIEFS_FILE: f('briefs.json'), WT_SPAWNED_SESSIONS_FILE: f('spawned.json'),
     WT_MAINTENANCE_FILE: f('maintenance.json'), WT_DEVICE_OPS_FILE: f('device-ops.jsonl'),

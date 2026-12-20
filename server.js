@@ -8,6 +8,8 @@ const { execFile, spawn } = require('child_process');
 const { performance } = require('perf_hooks');
 const workerClientLib = require('./lib/worker-client');
 const { mintDirectToken, verifyDirectToken } = require('./lib/cluster-token');
+const scopedTokensLib = require('./lib/scoped-tokens');
+const wtGrants = require('./lib/wt-grants');
 const { clusterFetch } = require('./lib/cluster-fetch');
 const { createSettledCache } = require('./lib/settled-cache');
 const { createPeerReads } = require('./lib/peer-reads');
@@ -2031,6 +2033,8 @@ function authenticateWs(ws, req, opts) {
 // they drive, so they honour the same variable — an override read by the server and
 // not by its smoke test would split one setting across the pair.
 const API_TOKENS_FILE = process.env.WT_API_TOKENS_FILE || path.join(__dirname, 'api-tokens.json');
+// #686 - scoped tokens live in a store of their own (lib/scoped-tokens.js says why); the auth gate below is its only reader.
+const scopedTokenStore = scopedTokensLib.createStore(process.env.WT_SCOPED_TOKENS_FILE || path.join(__dirname, 'scoped-tokens.json'));
 
 let _apiTokensCache = null, _apiTokensTime = 0;
 function loadApiTokens() {
@@ -5916,6 +5920,21 @@ app.use((req, res, next) => {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.substring(7);
+    // #686 - a scoped token: its own store, and only what its grants list (lib/wt-grants.js). It is never in
+    // api-tokens.json, so no other check in this file can accept it. A scoped token that does not verify is
+    // refused here, never handed on to the query-string or direct-terminal checks below.
+    if (token.startsWith(scopedTokensLib.PREFIX)) {
+      const st = scopedTokensLib.verify(scopedTokenStore.load(), token);
+      if (!st) return res.status(401).json({ error: 'Unauthorized' });
+      if (!wtGrants.isAllowed(st.grants, req.method, req.originalUrl)) {
+        console.warn(`[${new Date().toISOString()}] scoped token ${st.id} "${st.label}" refused: ${req.method} ${req.path.slice(0, 200)}`);
+        return res.status(403).json({ error: 'This token is not granted that request' });
+      }
+      // `label` is what a card or an audit line shows for the caller: prefixed, so a token labelled like the
+      // owner's own credential never reads as it. `tokenLabel` is the bare label (GET /api/scoped-token/self).
+      req._wtAuth = { mode: 'scoped', identity: `scoped:${st.label}`, label: `scoped:${st.label}`, tokenLabel: st.label, tokenId: st.id, grants: st.grants, expires: st.expires };
+      return next();
+    }
     if (verifyApiToken(token)) {
       const tok = loadApiTokens()[token];
       req._wtAuth = { mode: 'bearer', identity: `bearer:${token}`, label: (tok && tok.label) || 'bearer' };
@@ -6258,6 +6277,14 @@ app.get('/api/agents', (req, res) => {
 // #131 - the per-command lens policy. Published like /api/agents so adding or
 // reclassifying a command needs no client release. See lib/commands.js for the
 // measurement the classification rests on.
+// #686 - what the presented scoped token may do, and until when. A caller asks here, so grants have one
+// owner: the token's own entry.
+app.get('/api/scoped-token/self', (req, res) => {
+  const a = req._wtAuth;
+  if (!a || a.mode !== 'scoped') return res.status(404).json({ error: 'Not a scoped token' });
+  res.json({ id: a.tokenId, label: a.tokenLabel, grants: a.grants, expires: a.expires });
+});
+
 app.get('/api/commands', (req, res) => {
   // `quick` is the BUTTON ROW, already ordered (#188). It is published as its own
   // array rather than left for each client to filter and sort, because the order
@@ -6846,7 +6873,8 @@ function cachedClusterSessions(reqUser) {
 app.get('/api/cluster/sessions', async (req, res) => {
   try {
     const payload = await cachedClusterSessions(clusterReqUser(req));
-    res.json(payload);
+    // #686 - a row can carry a direct-terminal token (#20), which types: never to a scoped caller.
+    res.json(req._wtAuth && req._wtAuth.mode === 'scoped' ? wtGrants.withoutCredentials(payload) : payload);
   } catch (e) {
     console.error('cluster/sessions failed:', e.message);
     res.status(500).json({ error: 'Failed to fetch cluster sessions' });
@@ -6860,7 +6888,9 @@ app.all('/cluster/:serverUrl/api/*', express.raw({ type: '*/*', limit: '10mb' })
   const tokenEntry = clusterTokens[serverUrl];
   if (!tokenEntry) return res.status(401).json({ error: 'Not authenticated to remote server' });
 
-  const remotePath = '/api/' + req.params[0];
+  // The wildcard never holds the query: without it a peer answers its default page (the HEAD of the scrollback)
+  // to a caller that asked for another. `token` and `dt` authenticate a caller HERE and never go on.
+  const remotePath = '/api/' + req.params[0] + peerTokens.proxiedQuery(req.originalUrl, app.get('query parser fn'));
   // #415 - never forward the token routes. Through this proxy the HOLDER is this server:
   // a renewal would exchange OUR token for that peer and hand the fresh one to whoever
   // asked, leaving cluster-tokens.json with the superseded one. Judged on the path that is
