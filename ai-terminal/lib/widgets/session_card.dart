@@ -85,7 +85,7 @@ class SessionCard extends StatelessWidget {
   final VoidCallback? onToggleFavorite;
 
   /// Tapping the bell — opens the notify-level picker. `null` hides the bell.
-  final VoidCallback? onBellTap;
+  final void Function(BuildContext anchor)? onBellTap;
 
   /// Tapping the recap icon — opens the "where was I in this one?" sheet.
   /// `null` hides it. Deliberately NOT wired to [onTap]: the whole point is to
@@ -399,10 +399,12 @@ class SessionCard extends StatelessWidget {
                         onTap: onRecapTap,
                       ),
                     if (onBellTap != null)
-                      _IconTapTarget(
-                        icon: notifyBellIcon(session.notifyLevel),
-                        tooltip: 'Notify: ${notifyLevelName(session.notifyLevel)}',
-                        onTap: onBellTap,
+                      Builder(
+                        builder: (anchor) => _IconTapTarget(
+                          icon: notifyBellIcon(session.notifyLevel),
+                          tooltip: 'Notify: ${notifyLevelName(session.notifyLevel)}',
+                          onTap: () => onBellTap!(anchor),
+                        ),
                       ),
                     if (onToggleFavorite != null)
                       _IconTapTarget(

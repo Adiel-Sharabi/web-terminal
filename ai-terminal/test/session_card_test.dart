@@ -234,7 +234,7 @@ void main() {
     var bellTapped = false;
     final session = _session(status: 'idle');
     await tester.pumpWidget(
-      _wrap(SessionCard(session: session, onBellTap: () => bellTapped = true)),
+      _wrap(SessionCard(session: session, onBellTap: (_) => bellTapped = true)),
     );
 
     expect(find.byIcon(Icons.notifications_outlined), findsOneWidget);
@@ -525,7 +525,7 @@ void main() {
           onLongPress: () {},
           onMoreTap: () {},
           onRecapTap: () {},
-          onBellTap: () {},
+          onBellTap: (_) {},
           onToggleFavorite: () {},
           dragHandle: handle ? buildReorderDragHandle(context, 0) : null,
         ),
@@ -583,7 +583,7 @@ void main() {
               onTap: () => taps++,
               onLongPress: () {},
               onMoreTap: () {},
-              onBellTap: () {},
+              onBellTap: (_) {},
               onToggleFavorite: () {},
               dragHandle: buildReorderDragHandle(context, 0),
             ),
@@ -647,7 +647,7 @@ void main() {
                     onTap: () {},
                     onLongPress: () {},
                     onMoreTap: () {},
-                    onBellTap: () {},
+                    onBellTap: (_) {},
                     onToggleFavorite: () {},
                     dragHandle: buildReorderDragHandle(context, 0),
                   ),

@@ -14,6 +14,7 @@ import '../../services/mc_card_life.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
+import '../../widgets/notify_bell.dart';
 import '../../widgets/timed_snack_bar.dart';
 import 'card_context_sheet.dart' show McCardContextSheet;
 import 'now_view.dart' show McFold, kMcGoneTag, mcCardAge, mcFoldedRow, mcLifeRow, mcOldWords;
@@ -343,6 +344,7 @@ class _McSessionsWaitCardState extends State<McSessionsWaitCard> {
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Padding(padding: EdgeInsets.only(top: 4, right: 8), child: McDot(AppColors.caution, size: 8)),
             Expanded(child: Text(chain, style: McSessText.meta.copyWith(color: AppColors.onSurface))),
+            if (c.sessionId != null) NotifyBell(compact: true, sessionId: c.sessionId!, serverName: c.server),
           ]),
         ),
         if (item != null) ...[
