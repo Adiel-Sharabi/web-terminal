@@ -133,6 +133,10 @@ const recap = require('./lib/recap');
 const inboxDigest = require('./lib/inbox-digest');
 // #389 - this machine's Claude login and the switch between saved accounts. Hot-reload only.
 const claudeAccount = require('./lib/claude-account');
+const claudeRelogin = require('./lib/claude-relogin'); // #764: renew this machine's Claude logins
+const claudeReloginRelay = require('./lib/claude-relogin-relay');
+const claudeReloginCluster = require('./lib/claude-relogin-cluster');
+const modelCli = require('./lib/model-cli');
 const autoSwitchLib = require('./lib/account-autoswitch');
 const { DIRS: SCRATCH_DIRS } = require('./scripts/scratch-dirs');
 const { parseStatusPayload, mergeStatus, hasReading } = require('./lib/metrics-claude');
@@ -7377,6 +7381,10 @@ function serverCapabilities() {
     // #389 - GET /api/claude-account and POST .../switch, .../save: this machine's
     // Claude login. The companion offers "Switch account" only where it is advertised.
     'claude-account',
+    // #764 - GET /api/claude-account/relogin[/overview] and POST .../relogin/{start,deliver,cancel,
+    // renew,alert-check}, and the page /claude-logins: renew this machine's and the cluster's Claude
+    // logins from one browser approval each. A peer without it answers 404 ("update this machine").
+    'claude-relogin',
     // #413 - GET /api/work-items/:ref[/events] (the work-item event log) and
     // `machineCapabilities` on /api/version, /api/machine and the cluster's servers[].
     'work-items',
@@ -11321,6 +11329,7 @@ function claudeAccountHome() {
 }
 function claudeAccountError(res, e) {
   if (e instanceof claudeAccount.Refusal) return res.status(409).json({ error: e.message });
+  if (e instanceof claudeRelogin.BadInput) return res.status(400).json({ error: e.message }); // #764
   console.error(`[claude-account] ${e.message}`);
   res.status(500).json({ error: e.message });
 }
@@ -11353,6 +11362,158 @@ app.post('/api/claude-account/save', express.json({ limit: '4kb' }), (req, res) 
     res.json({ ...result, status: claudeAccount.status(home) });
   } catch (e) { claudeAccountError(res, e); }
 });
+
+// --- #764: renew this machine's - and the cluster's - Claude logins from one browser approval each ---
+// Every login has a FIXED deadline about 30 days out; claude.ai blocks a scripted Authorize
+// click, so ONE click per machine and account stays with the owner. lib/claude-relogin.js is the
+// per-machine owner (the login process, the callback, the test request, the install through
+// lib/claude-account.js); lib/claude-relogin-relay.js listens on THIS PC's loopback for the
+// browser's redirect; lib/claude-relogin-cluster.js plans, orchestrates and decides the daily
+// notice. This is the I/O only. Per-machine routes are called by the orchestrator through the
+// cluster token; the page (claude-logins.html) uses the cluster ones. No response, log or state
+// carries a token; the authorize address leaves only while a login waits for its approval.
+// Config (config.json, read live): "relogin": { "alert": false, "alertDays": 5, "windowDays": 25,
+// "recentDays": 3, "command": ["claude"], "ntfy": { "topic": "...", "server": "..." } }.
+function reloginConfig() {
+  const live = liveConfig('relogin', {});
+  const c = live && typeof live === 'object' && !Array.isArray(live) ? { ...live } : {};
+  // Test seam, under WT_TEST only: the suite points the login at a fake claude.
+  if (process.env.WT_TEST === '1' && process.env.WT_RELOGIN_COMMAND) {
+    try { c.command = JSON.parse(process.env.WT_RELOGIN_COMMAND); } catch { /* ignore a bad override */ }
+  }
+  return c;
+}
+const relogin = claudeRelogin.createRelogin({
+  home: claudeAccountHome,
+  claudeCommand: () => modelCli.resolveCommand(reloginConfig().command),
+});
+// This machine as the orchestrator sees it (and as GET /api/claude-account/relogin answers a peer).
+function reloginView() {
+  let logins = [];
+  let loginsError;
+  try { logins = claudeReloginCluster.loginsOf(claudeAccount.status(claudeAccountHome())); } catch (e) {
+    if (!(e instanceof claudeAccount.Refusal)) throw e;
+    loginsError = e.message;
+  }
+  return { machine: getServerName(), support: relogin.support(), logins, loginsError, relogins: relogin.list(), now: Date.now() };
+}
+const reloginPeers = () => usagePeers(); // every cluster peer but this machine (one rule, lib-side of #715)
+async function reloginCallPeer(peer, method, route, body) {
+  const tok = (loadClusterTokens()[peer.url] || {}).token;
+  if (!tok) return { ok: false, status: 401, json: { error: 'no stored token for this machine' } };
+  const headers = { Authorization: `Bearer ${tok}` };
+  let payload;
+  if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+  // Rejects when the peer cannot be reached: the orchestrator turns that into "not reachable".
+  const r = await clusterFetch(`${peer.url}${route}`, { method, headers, body: payload, timeout: method === 'GET' ? 8000 : 25000 });
+  let json = {};
+  try { json = JSON.parse(r.body); } catch { /* not JSON */ }
+  return { ok: r.ok, status: r.status, json: json && typeof json === 'object' ? json : {} };
+}
+const reloginRelay = claudeReloginRelay.createRelay({ onCallback: (key, cb) => reloginOrchestrator.onCallback(key, cb) });
+const reloginOrchestrator = claudeReloginCluster.createOrchestrator({
+  self: { get name() { return getServerName(); } },
+  local: {
+    view: async () => reloginView(),
+    start: (email, opts) => relogin.start(email, opts),
+    deliver: (email, body) => relogin.deliver(email, body),
+    cancel: (email) => relogin.cancel(email),
+  },
+  peers: reloginPeers,
+  callPeer: reloginCallPeer,
+  relay: reloginRelay,
+  options: () => {
+    const c = reloginConfig();
+    const out = {};
+    for (const k of ['windowDays', 'recentDays', 'alertDays']) if (Number.isFinite(c[k]) && c[k] >= 0) out[k] = c[k];
+    return out;
+  },
+});
+// The day of the last notice survives a restart (one a day), like the account-switch state.
+const RELOGIN_ALERT_FILE = process.env.WT_RELOGIN_ALERT_FILE ||
+  (process.env.WT_TEST ? null : path.join(__dirname, 'relogin-alert.json'));
+let _reloginAlertDay = null;
+function loadReloginAlertDay() {
+  if (!RELOGIN_ALERT_FILE) return _reloginAlertDay;
+  try {
+    const j = JSON.parse(fs.readFileSync(RELOGIN_ALERT_FILE, 'utf8'));
+    return j && typeof j.day === 'string' ? j.day : null;
+  } catch { return null; }
+}
+function saveReloginAlertDay(day) {
+  _reloginAlertDay = day;
+  if (!RELOGIN_ALERT_FILE) return;
+  try {
+    const tmp = `${RELOGIN_ALERT_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ day }));
+    fs.renameSync(tmp, RELOGIN_ALERT_FILE);
+  } catch (e) { console.error(`[claude-relogin] alert day save failed: ${e.message}`); }
+}
+function reloginDailyCheck() {
+  const cfg = reloginConfig();
+  return reloginOrchestrator.dailyCheck({
+    getLastDay: loadReloginAlertDay,
+    setLastDay: saveReloginAlertDay,
+    publicUrl: liveConfig('publicUrl', null),
+    // The ONE ntfy path (postNtfy); a spec reads the captured push from the test sink.
+    notify: (message) => postNtfy(cfg.ntfy ? notifyPush.ntfyTarget(cfg.ntfy) : ntfyConfig(), message, { kind: 'claude-relogin', ...message }),
+  });
+}
+const reloginWrap = (fn) => async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json(await fn(req)); } catch (e) { claudeAccountError(res, e); }
+};
+const reloginJson = express.json({ limit: '4kb' });
+app.get('/api/claude-account/relogin', reloginWrap(() => {
+  const c = reloginConfig();
+  const v = reloginView();
+  return { ...v, config: { alert: c.alert === true, alertDays: c.alertDays, windowDays: c.windowDays, recentDays: c.recentDays } };
+}));
+app.post('/api/claude-account/relogin/start', reloginJson, reloginWrap((req) => {
+  const b = req.body || {};
+  if (b.restart !== undefined && typeof b.restart !== 'boolean') throw new claudeRelogin.BadInput('restart must be true or false');
+  return relogin.start(b.email, { restart: b.restart === true });
+}));
+// Only the two values a browser's redirect carries: the port and the path come from this
+// machine's own record of the login, never from the request (lib/claude-relogin.js deliver).
+app.post('/api/claude-account/relogin/deliver', reloginJson, reloginWrap((req) => {
+  const b = req.body || {};
+  return relogin.deliver(b.email, { code: b.code, state: b.state });
+}));
+app.post('/api/claude-account/relogin/cancel', reloginJson, reloginWrap((req) => {
+  const b = req.body || {};
+  if (b.machine !== undefined && (typeof b.machine !== 'string' || !b.machine)) throw new claudeRelogin.BadInput('machine must be a name');
+  return reloginOrchestrator.cancel({ machine: b.machine || getServerName(), email: b.email });
+}));
+app.get('/api/claude-account/relogin/overview', reloginWrap(() => reloginOrchestrator.overview()));
+app.post('/api/claude-account/relogin/renew', reloginJson, reloginWrap((req) => {
+  const b = req.body || {};
+  const only = b.only;
+  if (only !== undefined && (!Array.isArray(only) || only.length > 50 || !only.every((o) => o && typeof o === 'object' &&
+      (o.machine === undefined || typeof o.machine === 'string') && (o.email === undefined || typeof o.email === 'string')))) {
+    throw new claudeRelogin.BadInput('only must be a list of { machine, email }');
+  }
+  if (b.force !== undefined && typeof b.force !== 'boolean') throw new claudeRelogin.BadInput('force must be true or false');
+  return reloginOrchestrator.renew({ only: only && only.map((o) => ({ machine: o.machine, email: o.email })), force: b.force === true });
+}));
+app.post('/api/claude-account/relogin/alert-check', reloginWrap(() => reloginDailyCheck()));
+app.get('/claude-logins', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(path.join(__dirname, 'claude-logins.html'));
+});
+if (process.env.WT_TEST !== '1') {
+  // A hot reload loses nothing: the state is on disk, and the first sweep resumes it.
+  const sweepRelogin = () => relogin.sweep().catch((e) => console.error(`[claude-relogin] sweep: ${e.message}`));
+  setTimeout(sweepRelogin, 3000).unref();
+  setInterval(sweepRelogin, 10 * 1000).unref();
+  // One machine sends the daily notice (config relogin.alert true); the rule keeps it to one a day.
+  const reloginAlertTick = () => {
+    if (reloginConfig().alert !== true) return;
+    reloginDailyCheck().catch((e) => console.error(`[claude-relogin] daily check: ${e.message}`));
+  };
+  setTimeout(reloginAlertTick, 5 * 60 * 1000).unref();
+  setInterval(reloginAlertTick, 6 * 60 * 60 * 1000).unref();
+}
 
 // #741 - a login changed by hand (Claude Code's own /login) writes no approval of the move,
 // and Claude Code then stops every running session to ask which account to use. So the move
@@ -13649,6 +13810,9 @@ async function gracefulShutdown(signal) {
   try { checkInPrecheckService.shutdown(); } catch {}
   // The weekly retrospective's run (#612).
   try { if (_retroModel) _retroModel.shutdown(); } catch {}
+  // #764: the renewal's test request and its loopback relay (a login process is detached on purpose).
+  try { relogin.shutdown(); } catch {}
+  try { reloginRelay.close(); } catch {}
   console.log(`[${new Date().toISOString()}] Exiting.`);
   process.exit(0);
 }

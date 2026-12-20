@@ -126,6 +126,8 @@ usage-freeze-state.test.json.tmp
 # The Claude account auto-switch state (#483) - per machine: labels and times, no tokens.
 account-autoswitch.json
 account-autoswitch.json.tmp
+relogin-alert.json
+relogin-alert.json.tmp
 # Cluster resource leases (#412): the authority's table and each machine's cleanup ledger.
 leases.json
 leases.json.tmp
