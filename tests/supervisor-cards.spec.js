@@ -366,5 +366,8 @@ test.describe('#771 a close-request card', () => {
     const c = cases.cardRetirements({ cards, graph: graph(30000), prev: b.sightings, confirmMs: 1000 });
     for (const r of [a, b, c]) expect(r.retire).toEqual([]);
     expect(cases.cardView(cards.s, null).title).toBeTruthy();
+    // What the owner reads says who asked even with no session behind it (never `Asked by ""`).
+    expect(cases.cardView(cards.s, null).does).toContain('Asked by a credential, not a session');
+    expect(cases.cardView(cards.s, null).does).not.toContain('Asked by ""');
   });
 });

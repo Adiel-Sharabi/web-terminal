@@ -10322,7 +10322,7 @@ function ownerPush(id, server, name, text, count = undefined) {
   let click;
   if (id == null) {
     // #771: a request that hangs on no session (a start asked by a credential alone): nothing to note attention on, and
-    // no session to open; the tap opens the app, where Mission Control lists the card.
+    // no session to open. The companion drops a push that names no session (notification_service.dart), so only an ntfy tap reaches the old web app: the card is found on Now (known gap, docs/mission-control.md).
     const peer = local ? null : getClusterConfig().find((x) => x && x.name === server && x.url);
     const base = local ? liveConfig('publicUrl', null) : peer && peer.url;
     click = base ? `${String(base).replace(/\/+$/, '')}/app` : undefined;

@@ -85,7 +85,7 @@ session or post one message to a session (nothing runs until the owner approves 
 built to cost almost no tokens: deferred static tools, results capped at 6000 characters, and a
 wait that blocks in the MCP process instead of re-checking in context ([docs/MCP.md](docs/MCP.md)).
 
-**Close requests (#771)** — `POST /api/mc/close-request {session, from}` lets an agent that may not close a session
+**Close requests (#771)** — `POST /api/mc/close-request {session, from}` (a scoped credential may leave `from` out) lets an agent that may not close a session
 itself ask the owner to: a Mission Control card on that session, and only the owner's Approve closes it, through the
 same gated close every close uses (done, closed out clean, idle, no draft, no live work), checked again at Approve.
 One request gate (`requestRefusal`) now covers start, message and close requests: the credential that asked never
