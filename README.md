@@ -837,6 +837,8 @@ switch above, so running sessions keep going. A renewal never installs a login f
 email or organization than the one wanted (the page says "wrong account approved"), and **Restart**
 and **Cancel** sit beside every login in progress. A machine needs the `claude` command and Git for
 Windows (Claude opens its login page through Git bash); any other machine says why it cannot renew.
+A machine that holds one email in several organizations renews only that email's ACTIVE login (the
+others are listed as skipped, with the reason: make one active with the account switch first).
 Config in `config.json`, read live: `"relogin": { "alert": false, "alertDays": 5, "windowDays": 25,
 "recentDays": 3, "command": ["claude"], "ntfy": { "topic": "<your topic>" } }` (`recentDays`: a login
 renewed that recently is not started again; `command`: the claude to run). With `alert` true, set on
