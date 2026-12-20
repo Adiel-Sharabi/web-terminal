@@ -76,4 +76,17 @@ test.describe('#678 cluster proxy: the query string reaches the peer', () => {
     }
     expect(await sent('transcript?token=x')).toEqual(to('transcript'));
   });
+
+  // Express decodes the wildcard: `transcript%3Ftoken%3Dx` is the path `transcript?token=x`, which would be glued onto
+  // the peer URL as a query - with the caller's token in it, past the filter above.
+  test('a ? or # smuggled through the path (encoded) is refused and nothing reaches the peer', async () => {
+    for (const enc of ['%3F', '%3f', '%23']) {
+      seen.length = 0;
+      const p = `/cluster/${encodeURIComponent(peerUrl)}/api/sessions/${SID}/transcript${enc}token%3Dsecret%26limit%3D3`;
+      expect(await get(p, { Authorization: `Bearer ${full}` }), enc).toBe(400);
+      expect(seen.filter((u) => u.startsWith(`/api/sessions/${SID}`)), enc).toEqual([]);
+    }
+    // negative: a plain path and an encoded id segment still go through
+    expect(await sent('transcript?limit=3')).toEqual(to('transcript?limit=3'));
+  });
 });

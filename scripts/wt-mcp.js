@@ -106,7 +106,10 @@ async function wtRead(args, signal) {
   const { total } = await get(`${base}/scrollback?offset=999999999&limit=1`, signal);
   // Raw scrollback is mostly escapes: read 4x, clean, keep the last n characters.
   const raw = Math.min(n * 4, 524288);
-  const page = await get(`${base}/scrollback?offset=${T.tailOffset(total, raw)}&limit=${raw}`, signal);
+  const want = T.tailOffset(total, raw);
+  const page = await get(`${base}/scrollback?offset=${want}&limit=${raw}`, signal);
+  // A server that drops the query (a peer behind a proxy without #678's fix) answers the HEAD of the scrollback: never label it the tail.
+  if (page.offset !== want) throw new Error(`the server answered scrollback offset ${T.line(page.offset, 12)}, not the ${want} asked for (an older server drops the query, or the scrollback shrank between the two reads): the tail was not read, try again`);
   return T.formatTerminal(T.trimSurrogate(page.data), total, n);
 }
 
@@ -164,7 +167,9 @@ async function wtWait(args, signal) {
     }
     if (hits.length) return T.waitResult(hits, `met after ${Math.round((Date.now() - started) / 1000)} s`);
   }
-  const now = watched.map((w) => `${w.id.slice(0, 8)} "${w.name}" ${(w.now || w.key).split('|')[0]}`);
+  // The row of the LAST poll that answered (kept in the loop above), not the key captured at the start: `judge` only
+  // refreshes the key on a change, so for until idle / needs-you the start key said "working" about a session now waiting.
+  const now = watched.map((w) => `${w.id.slice(0, 8)} "${w.name}" ${T.statusOf(w.row)}`);
   const down = [...downSince.entries()].map(([b, t]) => `${b ? 'peer' : 'this server'} unreachable since ${new Date(t).toISOString()}`);
   return T.waitResult(now, `timeout after ${timeoutSec} s: nothing met "${until}"` + (down.length ? `; ${down.join('; ')}` : '') + '. Now:');
 }

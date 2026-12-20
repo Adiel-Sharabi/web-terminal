@@ -136,6 +136,37 @@ test.describe('wt-mcp over stdio (stub server)', () => {
     expect(n).toBeGreaterThanOrEqual(4);
   });
 
+  test('a timeout names where the session is NOW, not where it was at the start (until idle, working -> waiting)', async () => {
+    let n = 0;
+    state.local = () => { n++; return [n <= 2 ? row(ID_A, 'working', 'working') : { ...row(ID_A, 'waiting', 'you'), waitingFor: 'permission' }]; };
+    const r = await mcp.call('wt_wait', { ids: [ID_A], until: 'idle', timeoutSec: 10 });
+    const text = r.content[0].text;
+    expect(text).toContain('timeout after 10 s');
+    expect(text).toContain('aaaaaaaa "n-aaaa" waiting/permission');
+    expect(text).not.toContain('aaaaaaaa "n-aaaa" working');
+  });
+
+  // A server without the #678 proxy fix drops the query: it answers the HEAD of the scrollback (offset 0) to a caller
+  // that asked for the tail, and the old client labelled that page the tail.
+  test('wt_read terminal refuses a page that does not start where it asked, and reads one that does', async () => {
+    let honest = false;
+    state.http = (req, body, json) => {
+      const m = req.url.match(/^\/api\/sessions\/[0-9a-f-]{36}\/scrollback\?offset=(\d+)&limit=(\d+)$/);
+      if (!m) return false;
+      const total = 100000;   // over the 4x read window, so the tail does not start at 0
+      const start = honest ? Math.min(Number(m[1]), total) : 0;
+      return json(200, { data: (honest ? 'NEWEST' : 'OLDEST') + ' terminal line\n', total, offset: start, limit: 20 }) || true;
+    };
+    const refused = await mcp.call('wt_read', { id: ID_B, what: 'terminal' });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/offset/);
+    expect(refused.content[0].text).not.toContain('OLDEST');
+    honest = true;
+    const ok = await mcp.call('wt_read', { id: ID_B, what: 'terminal' });
+    expect(ok.isError).toBeFalsy();
+    expect(ok.content[0].text).toContain('NEWEST terminal line');
+  });
+
   test('an ambiguous or unknown id is a tool error naming the problem', async () => {
     const r = await mcp.call('wt_session', { id: 'ffff' });
     expect(r.isError).toBe(true);
