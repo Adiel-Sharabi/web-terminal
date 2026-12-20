@@ -64,8 +64,9 @@ Future<void> showNotifyLevelPicker(
   BuildContext context,
   Session session, {
   required VoidCallback onChanged,
+  ApiClient? api,
 }) {
-  final api = ApiClient(session.server);
+  final client = api ?? ApiClient(session.server);
   return showAppBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -88,10 +89,12 @@ Future<void> showNotifyLevelPicker(
           _NotifyLevelRadios(
             groupValue: session.notifyLevel,
             onSelected: (level) async {
-              await _runSessionAction(
+              await setSessionNotifyLevel(
                 context,
-                onChanged,
-                () => api.setNotifyLevel(session.id, level),
+                session,
+                level,
+                onChanged: onChanged,
+                api: client,
               );
               if (context.mounted) Navigator.pop(context);
             },
@@ -99,10 +102,12 @@ Future<void> showNotifyLevelPicker(
           _IgnoreQuietSwitch(
             value: session.ignoreQuietHours,
             onChanged: (on) async {
-              await _runSessionAction(
+              await setSessionIgnoreQuietHours(
                 context,
-                onChanged,
-                () => api.setIgnoreQuietHours(session.id, on),
+                session,
+                on,
+                onChanged: onChanged,
+                api: client,
               );
               if (context.mounted) Navigator.pop(context);
             },
@@ -113,6 +118,35 @@ Future<void> showNotifyLevelPicker(
     ),
   );
 }
+
+/// Sets [session]'s push level to [level] (#699) through the one error path: [onChanged] on
+/// success, a "Failed" snackbar if the PATCH threw. The bell menu (#758) and the picker
+/// sheet both call it, so neither keeps a second copy of the write.
+Future<void> setSessionNotifyLevel(
+  BuildContext context,
+  Session session,
+  String level, {
+  required VoidCallback onChanged,
+  ApiClient? api,
+}) => _runSessionAction(
+  context,
+  onChanged,
+  () => (api ?? ApiClient(session.server)).setNotifyLevel(session.id, level),
+);
+
+/// Sets [session]'s "ignore quiet hours" switch (#699); same error path as
+/// [setSessionNotifyLevel].
+Future<void> setSessionIgnoreQuietHours(
+  BuildContext context,
+  Session session,
+  bool on, {
+  required VoidCallback onChanged,
+  ApiClient? api,
+}) => _runSessionAction(
+  context,
+  onChanged,
+  () => (api ?? ApiClient(session.server)).setIgnoreQuietHours(session.id, on),
+);
 
 /// Runs one mutation of a session: [onChanged] after it, a "Failed" snackbar if it
 /// threw. The one place that rule lives for every action in this file.

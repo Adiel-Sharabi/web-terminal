@@ -12,6 +12,7 @@ import '../../api/mc_models.dart';
 import '../../services/mc_hold.dart';
 import '../../services/mc_sessions_actions.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/notify_bell.dart';
 import '../adaptive_home.dart' show AdaptiveHome;
 import 'sessions_home_view.dart' show mcKidsInTreeOrder;
 import 'sessions_parts.dart';
@@ -289,20 +290,22 @@ class _McMissionViewState extends State<McMissionView> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('SESSIONS', style: McSessText.meta.copyWith(fontWeight: FontWeight.w600, letterSpacing: 1.1)),
       const SizedBox(height: 8),
-      _treeLine(id: r.id, name: r.label, meta: 'main session · ${r.status ?? 'idle'}', depth: 0, dot: mcRowDot(r.state), bold: true),
+      _treeLine(id: r.id, server: r.server, name: r.label, meta: 'main session · ${r.status ?? 'idle'}', depth: 0, dot: mcRowDot(r.state), bold: true),
       for (final k in mcKidsInTreeOrder(r))
-        _treeLine(id: k.id, name: k.label, meta: mcKidMeta(k), depth: k.depth, dot: mcKidDot(k), warn: k.asksYou),
+        _treeLine(id: k.id, server: k.server ?? r.server, name: k.label, meta: mcKidMeta(k), depth: k.depth, dot: mcKidDot(k), warn: k.asksYou),
       if (r.closedCount > 0)
         Padding(padding: const EdgeInsets.only(top: 8), child: Text(mcClosedNote(r.closedCount), key: const ValueKey('mc-mission-closed'), style: McSessText.meta)),
     ]);
   }
 
-  Widget _treeLine({required String id, required String name, required String meta, required int depth, required Color dot, bool bold = false, bool warn = false}) {
+  Widget _treeLine({required String id, required String? server, required String name, required String meta, required int depth, required Color dot, bool bold = false, bool warn = false}) {
     return Padding(
       padding: EdgeInsets.only(left: depth.clamp(0, 6) * 22.0),
       child: InkWell(
         key: ValueKey('mc-mission-session-$id'),
         onTap: () => widget.onOpenSession(id),
+        onLongPress: () => openNotifyControl(context, sessionId: id, serverName: server),
+        onSecondaryTapDown: (d) => openNotifyControl(context, sessionId: id, serverName: server, at: d.globalPosition),
         child: Container(
           constraints: const BoxConstraints(minHeight: 44),
           decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.surfaceContainerHigh))),
@@ -315,6 +318,7 @@ class _McMissionViewState extends State<McMissionView> {
                 Text(meta, style: McSessText.meta.copyWith(color: warn ? AppColors.caution : AppColors.onSurfaceVariant)),
               ]),
             ),
+            NotifyBell(sessionId: id, serverName: server),
           ]),
         ),
       ),

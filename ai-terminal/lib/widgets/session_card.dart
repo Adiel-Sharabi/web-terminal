@@ -25,6 +25,7 @@ import '../theme/app_theme.dart';
 import '../theme/status_colors.dart';
 import 'attention_chip.dart';
 import 'format_utils.dart';
+import 'notify_bell.dart' show notifyBellIcon;
 import 'resource_stats.dart';
 import 'reason_chip.dart';
 import 'server_badge.dart';
@@ -399,7 +400,7 @@ class SessionCard extends StatelessWidget {
                       ),
                     if (onBellTap != null)
                       _IconTapTarget(
-                        icon: _bellIcon(session.notifyLevel),
+                        icon: notifyBellIcon(session.notifyLevel),
                         tooltip: 'Notify: ${notifyLevelName(session.notifyLevel)}',
                         onTap: onBellTap,
                       ),
@@ -508,15 +509,6 @@ class SessionCard extends StatelessWidget {
     );
   }
 }
-
-/// The bell icon reflecting the session's per-session push level, mirroring
-/// the web's 🔕/🔔/🔊 `NOTIFY_BELL` set.
-IconData _bellIcon(String level) => switch (level) {
-  'off' => Icons.notifications_off_outlined,
-  'all' => Icons.notifications_active,
-  'finished' => Icons.notifications_active_outlined,
-  _ => Icons.notifications_outlined,
-};
 
 final RegExp _hexColorRe = RegExp(r'^#[0-9a-fA-F]{6}$');
 

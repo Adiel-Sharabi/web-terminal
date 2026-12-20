@@ -53,6 +53,7 @@ import '../util/terminal_tail.dart';
 import '../widgets/attach_source_sheet.dart';
 import '../widgets/compose_bar.dart';
 import '../widgets/dictation_controls.dart';
+import '../widgets/notify_bell.dart';
 import '../widgets/conversation_view.dart';
 import '../widgets/disconnect_hairline.dart';
 import '../widgets/format_utils.dart';
@@ -4440,6 +4441,8 @@ class _SessionScreenState extends State<SessionScreen>
           ],
         ),
         actions: [
+          // #758: the notification level is one tap from the header, not only in the overflow.
+          NotifyBell(sessionId: session.id, serverName: session.server.name),
           PopupMenuButton<String>(
             onSelected: (value) {
               if (value == 'fork') {
