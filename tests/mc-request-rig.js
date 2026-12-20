@@ -116,8 +116,8 @@ async function bootRig(label, portBase, { config = {}, env = {}, peerUrl = null 
   /** The scan shows [id] with a clean close-out newer than [after]: its `at`, which Approve sends. */
   X.cleanAt = async (id, after = 0) => until(async () => { const n = await X.node(id); const co = n && n.closeout; return co && co.state === 'clean' && co.at > after ? co.at : null; }, `${id} clean in the scan`);
   /** An agent-opened session that finished, closed out clean and is idle: what a close request is for. */
-  X.finished = async (name) => {
-    const id = await X.open(name);
+  X.finished = async (name, opts) => {
+    const id = await X.open(name, opts);
     await X.turn(id, DONE);
     const r = X.closeout(id, 'clean');
     expect(r.status, r.stderr + r.stdout).toBe(0);
