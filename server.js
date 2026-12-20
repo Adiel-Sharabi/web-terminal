@@ -87,6 +87,7 @@ const terminalSize = require('./lib/terminal-size');
 const spawnReaper = require('./lib/spawn-reaper');
 const closeoutLib = require('./lib/closeout'); // #469 - R5: close-out, then close or mark ready
 const { createSpawnStore, goalOf: spawnGoalOf } = require('./lib/spawn-store');
+const { isService, serviceOf } = require('./lib/service-session'); // #770 - the ONE owner of "is this a service session"
 const sessionFamily = require('./lib/session-family'); // #558
 // #466 - the supervisor, phase 1: wait targets, the sessions journal, the gated prompt
 // route and the cluster work graph. Hot-reload only: nothing in the worker loads them.
@@ -1295,6 +1296,12 @@ function getFavoriteRank(id) {
 function favoriteFields(id) {
   const rank = getFavoriteRank(id);
   return { favorite: rank !== null, favoriteRank: rank };
+}
+/** #770 - `{service: name}` for a service session, `{}` for an ordinary one: the ONE place the spawn store's flag
+ *  becomes a row field (a key only when there is one, like `agentGone`). What it MEANS is lib/service-session.js. */
+function serviceFields(id) {
+  const name = spawnStore.service(id);
+  return name ? { service: name } : {};
 }
 /** The rank a NEWLY pinned session gets: the NEGATED wall clock, so the newest pin is the FIRST one (#714).
  *
@@ -3149,7 +3156,7 @@ function dashboardHookAnswer(id, event, body) {
 async function selfHandoffNoteFor(id, event, body) {
   if (!agentsLib.isHandoffNoteEvent(event)) return null;
   const blocked = () => handoffLib.selfNoteBlock(getBriefEntry(id), handoffCfg(), {
-    body, parentId: (spawnStore.field(id) || {}).parentId || null, dispatcher: () => isDispatcherSession(id),
+    body, parentId: (spawnStore.field(id) || {}).parentId || null, dispatcher: () => isDispatcherSession(id), service: () => isService(serviceFields(id)),
     hold: () => Boolean(_maint.hold), frozen: () => Boolean(usageFrozen()),
   });
   if (blocked()) return null;
@@ -3373,6 +3380,7 @@ async function handoffRowFor(id, sessions = null) {
     usageLimit: usageLimitFields(s.id, metrics, s),
     backgroundTasks: await sessionRunningWork(s).catch(() => []),
     spawn: spawnStore.field(s.id),
+    ...serviceFields(s.id), // #770 - the rule reads `service`: a service is never handed off
     // #470 - the agent gone from the PTY: the gated prompt never types into the shell left.
     agentGone: sessionAgentGone(s),
   };
@@ -3835,6 +3843,8 @@ async function autoHandoffScan() {
       // #525 - the supervisor's dispatcher is replaced its own way (dispatcherRecycle): a hand-off
       // run that fails or is kept would leave a dispatcher that no case can be typed into.
       if (isDispatcherSession(s.id)) continue;
+      // #770 - a service session is recreated by its keeper: a successor would be a second one.
+      if (isService(serviceFields(s.id))) { logHandoffSkip(s, 'service', 'scan'); continue; }
       if (s.status !== 'idle') { logHandoffSkip(s, 'not-idle', 'scan'); continue; }
       if (checkInInFlight(s.id)) { logHandoffSkip(s, 'check-in', 'scan'); continue; } // #443
       const blocked = handoffLib.autoBlock(getBriefEntry(s.id), cfg, { now: Date.now(), inputAt: lastInputAt(s.id), draft: composerHasDraft(s.id) });
@@ -4119,6 +4129,8 @@ async function checkInScan() {
       // #475 - the supervisor's dispatcher is the fleet's supervisor, not one of its sessions: the server
       // types its cases into it and replaces it (#525), so a check-in is never asked of it.
       if (isDispatcherSession(s.id)) continue;
+      // #770 - a service session (the Duet bridge) is recreated by its keeper and nobody attends it: never asked.
+      if (isService(serviceFields(s.id))) { logCheckInSkip(s, 'service', 'list'); continue; }
       if (!checkInLib.worthReading(getBriefEntry(s.id), { now: Date.now(), cfg, hcfg, listed: s })) continue;
       // One snapshot for both: a child the row counts is a child the walk read.
       const liveKnown = await checkInLiveKnown(s, sessions);
@@ -4338,7 +4350,7 @@ async function spawnReaperSweep({ idleMs, fail } = {}) {
         const cur = await workerClient.rpc('getSession', { id: s.id });
         const m = spawnStore.metaOf(s.id);
         const d = spawnReaper.shouldClose({
-          ...cur, ...favoriteFields(s.id), activeViewers: viewers, openAsks: ((sessionBriefField(cur) || {}).asks || []).length,
+          ...cur, ...favoriteFields(s.id), ...serviceFields(s.id), activeViewers: viewers, openAsks: ((sessionBriefField(cur) || {}).asks || []).length,
           usageLimit: metricsKnown ? usageLimitFields(s.id, metrics, cur) : null, backgroundTasks,
         }, m, Date.now(), cfg);
         if (!d.close) { out.kept[s.id] = d.why; continue; }
@@ -4384,7 +4396,7 @@ function saveMaint() {
 const machineBootAt = () => Date.now() - Math.round(os.uptime() * 1000);
 const maintRowsOf = (sessions) => Object.fromEntries(sessions.map((s) => [s.id, s]));
 // The worker row plus the one server-side fact the rules read (a pending question).
-const maintRowOf = (row) => ({ ...row, waitingFor: sessionWaitingFor(row) });
+const maintRowOf = (row) => ({ ...row, ...serviceFields(row.id), waitingFor: sessionWaitingFor(row) }); // #770: the hold's verdict reads `service`
 // Every change to the hold goes through here: read _maint.hold at the moment of the
 // change (never a copy taken before an await), apply one pure step, save if it moved.
 function maintUpdate(step) {
@@ -4584,7 +4596,7 @@ async function freezeTick() {
     let changed = false;
     if (cur && _freeze.state && _freeze.state.since === null && cur.since) { _freeze.state = { ..._freeze.state, since: cur.since }; changed = true; }
     if (cur && !freezeLib.sameFreeze(_freeze.state, cur)) {
-      _freeze.state = freezeLib.startState(cur, sessions, Date.now());
+      _freeze.state = freezeLib.startState(cur, sessions.map((s) => ({ ...s, ...serviceFields(s.id) })), Date.now()); // #770: a service is never told
       _freeze.lifted = null;
       changed = true;
       console.log(`[usage-freeze] frozen (${cur.reason}, by ${cur.by || 'unknown'}): ${Object.keys(_freeze.state.sessions).length} agent session(s) to tell`);
@@ -4641,6 +4653,7 @@ const HANDOFF_ASK_REFUSALS = Object.freeze({
   declined: 'a person cancelled or dismissed a hand-off of this session',
   tried: 'the last hand-off of this session did not close it',
   dispatcher: 'this session is replaced by the server itself',
+  service: 'this is a service session: its keeper recreates it, it is never handed off',
   'restart-hold': 'a restart is being prepared: no new sessions now',
   'usage-freeze': 'usage is frozen: no new sessions until it is resumed',
 });
@@ -4649,7 +4662,7 @@ app.post('/api/session/:id/handoff-ask', express.json({ limit: '1kb' }), (req, r
   const id = req.params.id;
   if (!_HOOK_UUID_RE.test(id)) return res.status(404).json({ error: 'session not found' });
   const e = getBriefEntry(id);
-  const why = handoffLib.askBlock(e, handoffCfg(), { dispatcher: isDispatcherSession(id), hold: Boolean(_maint.hold), frozen: Boolean(usageFrozen()) });
+  const why = handoffLib.askBlock(e, handoffCfg(), { dispatcher: isDispatcherSession(id), service: isService(serviceFields(id)), hold: Boolean(_maint.hold), frozen: Boolean(usageFrozen()) });
   if (why) return res.status(409).json({ error: HANDOFF_ASK_REFUSALS[why] || why, why });
   setBriefEntry(id, { ...e, handoffAsk: { at: Date.now() } });
   console.log(`[handoff] ${id}: asked for its own hand-off`);
@@ -5306,6 +5319,7 @@ function supervisorRowFields(s) {
   // #479 - a person's unsent draft nobody is typing: the supervisor's Journal lists it under Needs you.
   const draft = gone ? null : composerDraftField(id); // a shell's line is no agent's draft
   return { circling: sessionCircling(id), ...(gone ? { agentGone: gone } : {}), ...(isDispatcherSession(id) ? { role: 'supervisor' } : {}),
+    ...serviceFields(id), // #770 - on every row, so a peer's graph node carries it
     ...(draft ? { composerDraft: draft } : {}) };
 }
 
@@ -9824,7 +9838,7 @@ async function gatedClose(id, closeoutAt, by) {
     cur = await workerClient.rpc('getSession', { id });
     const brief = getBriefEntry(id) || {};
     const why = closeoutLib.closeRefusal({
-      row: cur, brief, by: (spawnStore.metaOf(id) || {}).by || null, viewers: activeViewerCount(id), favorite: favoriteFields(id).favorite,
+      row: cur, brief, by: (spawnStore.metaOf(id) || {}).by || null, viewers: activeViewerCount(id), favorite: favoriteFields(id).favorite, service: isService(serviceFields(id)),
       work, hold: Boolean(_maint.hold), handoff: checkInLib.handoffBlock(brief), closeoutAt,
       typing: checkInLib.typedRecently(lastInputAt(id), CHECKIN_STARTED_AT, Date.now(), checkInCfg().typingQuietMin),
       draft: composerHasDraft(id),
@@ -11137,7 +11151,7 @@ async function replaceSession(id, { note = null, fresh = false, by = null } = {}
     const m = replacementLib.replaceMode({ agent, hold: Boolean(_maint.hold), handoffActive: handoffLib.isActive(entry.handoff),
       handedOff, declined: handoffLib.declinedStanding(entry),
       typing: checkInLib.typedRecently(lastInputAt(id), CHECKIN_STARTED_AT, Date.now(), checkInCfg().typingQuietMin),
-      dispatcher: isDispatcherSession(id) });
+      dispatcher: isDispatcherSession(id), service: isService(serviceFields(id)) });
     if (m.why) return refuse(m.why);
     // R8 - a replacement is a new session on this machine.
     const osPart = await machineProfile.readOsPart().catch(() => null);
@@ -11713,6 +11727,10 @@ async function createSessionFrom(req) {
     }
     // #633 - a session opened to test or measure: its work items stay out of the log. Refused, never guessed.
     if (req.body?.probe !== undefined && typeof req.body.probe !== 'boolean') return answer(400, { error: 'probe must be true or false' });
+    // #770 - a service session (the Duet bridge): a NAME, checked before anything is created (a 400 leaves no session).
+    // Refused, never coerced. Never inherited: a child or a successor of a service session is an ordinary one.
+    const service = serviceOf(req.body?.service);
+    if (!service.ok) return answer(400, { error: service.error });
     // #472 - a session handing ITSELF off (`replaces` = its own id): proven by tracing the
     // request to the session it runs in, BEFORE anything is created. Untraceable is refused.
     const replaces = spawnReaper.replacesOf(req.body?.replaces, req.body?.parentId);
@@ -11760,6 +11778,7 @@ async function createSessionFrom(req) {
         spawnedBy: req.body?.spawnedBy, parentId: parent.id, goal: goal.goal }));
     }
     if (req.body?.probe === true) spawnStore.markProbe(id);
+    if (service.service) spawnStore.markService(id, service.service); // #770 - written at once, like the probe flag
     // The record above is written at once (a person's first look must not be lost); the
     // traced parent joins it when the trace answers. The answer waits at most
     // TRACE_WAIT_MS for it - the caller must stay connected while it is traced, but a
@@ -11796,6 +11815,7 @@ async function createSessionFrom(req) {
       ...(firstPrompt.text ? { firstPrompt: 'queued' } : {}),
       // #595 - always echoed (`favorite`, `favoriteRank`): a client tells an older server (no field) from "not pinned".
       ...favoriteFields(id),
+      ...serviceFields(id), // #770 - a keeper reads the flag it set from the answer
     });
   } catch (e) {
     console.error(`Failed to create session: ${e.message}`);
@@ -12067,6 +12087,20 @@ app.patch('/api/sessions/:id/favorite', express.json({ limit: '1kb' }), (req, re
   setFavorite(id, favorite, rank);
   invalidateClusterSessionsCache(); // the pinned group must re-render on the next poll
   res.json({ id, ...favoriteFields(id) });
+});
+// --- API: a service session (#770) ---
+// The owner (a login or a full token - never the agent's hook token) marks a session a service, by name, or clears it with
+// null. The key must be present: an empty body is not "clear". Only a session this server lists carries the flag.
+app.patch('/api/sessions/:id/service', express.json({ limit: '1kb' }), async (req, res) => {
+  const id = req.params.id;
+  if (!_HOOK_UUID_RE.test(id)) return res.status(404).json({ error: 'session not found' });
+  if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'service')) return res.status(400).json({ error: 'service is required: a name, or null to clear it' });
+  const v = serviceOf(req.body.service);
+  if (!v.ok) return res.status(400).json({ error: v.error });
+  try { await workerClient.rpc('getSession', { id }); } catch { return res.status(404).json({ error: 'session not found' }); }
+  spawnStore.markService(id, v.service);
+  invalidateClusterSessionsCache(); // the flag rides every session row
+  res.json({ id, ...serviceFields(id) });
 });
 // --- API: per-session 5h auto-resume opt-out (#137) -------------------------
 // The cancel behind the sidebar's wait-period badge. Behind the same auth as every

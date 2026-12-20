@@ -148,6 +148,36 @@ test.describe('#359 restart hold - server', () => {
     await until(async () => (await (await ctx.get(`/api/sessions/${agent}/scrollback`)).text()).includes('is called off'), 'the called-off notice');
   });
 
+  test('#770 a service session is never asked: the hold counts it ready ("service session"), types no tag, and still waits out its turn', async () => {
+    const svc = await make(`maint-svc-${Date.now()}`, { agent: 'claude', autoCommand: LAUNCH, service: 'duet-bridge' });
+    const plain = await make(`maint-svcplain-${Date.now()}`, { agent: 'claude', autoCommand: LAUNCH });
+    for (const id of [svc, plain]) {
+      await until(async () => (await rowOf(id))?.agentReady === true, 'the agent to be ready');
+      const conv = crypto.randomUUID();
+      expect(await hook(id, 'UserPromptSubmit', { session_id: conv, prompt: 'work' })).toBe(200);
+      expect(await hook(id, 'Stop', { session_id: conv })).toBe(200);
+      await until(async () => (await rowOf(id))?.status === 'idle', 'the agent to go idle');
+    }
+    expect((await ctx.post('/api/maintenance/prepare', { data: { reason: 'spec service' } })).status()).toBe(200);
+    // The ordinary agent is told - the proof that the hold ran its prompting pass - and is NOT ready until it answers.
+    await until(async () => (await verdictOf(plain))?.promptedAt, 'the ordinary agent to be told');
+    expect((await verdictOf(plain)).state).not.toBe('ready');
+    // The service is counted ready at once, with its reason, and was never prompted.
+    const v = await untilVerdict(svc, (r) => r.state === 'ready', 'the service to be counted ready', 30000);
+    expect(v.why).toBe('service session (duet-bridge): never asked; its keeper recreates it');
+    expect(v.promptedAt).toBeNull();
+    expect(holdEntryOf(svc)).not.toMatchObject({ promptedAt: expect.anything() });
+    expect((await (await ctx.get(`/api/sessions/${svc}/scrollback`)).text())).not.toContain(TAG);
+    // A turn in flight finishes first: the owner sees it as working, not ready.
+    const conv2 = crypto.randomUUID();
+    expect(await hook(svc, 'UserPromptSubmit', { session_id: conv2, prompt: 'a bridge turn' })).toBe(200);
+    const w = await untilVerdict(svc, (r) => r.state === 'working', 'the service mid-turn to read working', 30000);
+    expect(w.why).toContain('service session (duet-bridge): finishing its turn');
+    expect(await hook(svc, 'Stop', { session_id: conv2 })).toBe(200);
+    await untilVerdict(svc, (r) => r.state === 'ready', 'the service to be ready again', 30000);
+    expect((await (await ctx.get(`/api/sessions/${svc}/scrollback`)).text())).not.toContain(TAG);
+  });
+
   test('a WORKING session is not told until its turn ends - never queued behind it', async () => {
     const agent = await make(`maint-busy-${Date.now()}`, { agent: 'claude', autoCommand: LAUNCH });
     await until(async () => (await rowOf(agent))?.agentReady === true, 'the agent to be ready');

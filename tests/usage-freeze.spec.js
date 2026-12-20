@@ -206,8 +206,8 @@ test.describe('usage freeze - server', () => {
     return id;
   }
   /** A fake Claude that is ready and has had a turn: idle at its composer. */
-  async function idleAgent(name) {
-    const id = await make(name, { agent: 'claude', autoCommand: LAUNCH });
+  async function idleAgent(name, extra = {}) {
+    const id = await make(name, { agent: 'claude', autoCommand: LAUNCH, ...extra });
     await until(async () => (await rowOf(id))?.agentReady === true, 'the agent to be ready');
     const conv = crypto.randomUUID();
     expect(await hook(id, 'UserPromptSubmit', { session_id: conv, prompt: 'work' })).toBe(200);
@@ -284,6 +284,23 @@ test.describe('usage freeze - server', () => {
     expect(await scrollback(agent)).not.toContain('freeze on this machine is lifted');
     await make(`freeze-after-${Date.now()}`, {});
     expect((await (await ctx.get('/api/version')).json()).usageFreeze).toBeNull();
+  });
+
+  test('#770 a freeze is never typed into a service session, and the freeze does not count it as "to tell"', async () => {
+    const plain = await idleAgent(`freeze-plain-${Date.now()}`);
+    const svc = await idleAgent(`freeze-svc-${Date.now()}`, { service: 'duet-bridge' });
+    expect((await ctx.post('/api/usage-freeze', { data: { reason: 'spec service' } })).status()).toBe(200);
+    // The ordinary agent is told - the proof that the freeze ran its telling pass.
+    await until(async () => (await scrollback(plain)).includes(TAG), 'the freeze notice in the ordinary agent\'s terminal');
+    await until(async () => (await (await ctx.get('/api/usage-freeze')).json()).usageFreeze.told === 1, 'the one told session to be counted');
+    expect((await (await ctx.get('/api/usage-freeze')).json()).usageFreeze).toMatchObject({ told: 1, pending: 0 });
+    // A few more ticks on, the service has still been told nothing: a running bridge keeps running.
+    await new Promise((r) => setTimeout(r, 4000));
+    expect(await scrollback(svc)).not.toContain(TAG);
+    expect((await (await ctx.get('/api/usage-freeze')).json()).usageFreeze).toMatchObject({ told: 1, pending: 0 });
+    await ctx.delete('/api/usage-freeze');
+    expect(await scrollback(svc)).not.toContain(TAG);
+    expect(await scrollback(svc)).not.toContain('freeze on this machine is lifted');
   });
 
   test('a freeze file written by someone else (the usage monitor) is noticed without any call', async () => {
