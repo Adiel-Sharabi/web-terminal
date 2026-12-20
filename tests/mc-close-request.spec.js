@@ -331,7 +331,7 @@ test.describe.serial('#771 close requests over the route (one isolated authority
   });
 
   test('case 15: Approve re-checks the session as it is now, and the card stays pending', async () => {
-    const [fresh, drafted, parent, newer] = await Promise.all([X.finished('w771-turn'), X.finished('w771-draft'), X.finished('w771-parent'), X.finished('w771-newer')]);
+    const [fresh, drafted, parent] = await Promise.all([X.finished('w771-turn'), X.finished('w771-draft'), X.finished('w771-parent')]);
     const refused = async (id, why) => {
       const r = await decide(id, { decision: 'approve' });
       expect(r.status(), `${why}: ${await r.text()}`).toBe(409);
@@ -364,7 +364,10 @@ test.describe.serial('#771 close requests over the route (one isolated authority
     expect((await r.json()).refused).toBe('live-child');
     expect((await status(idParent)).status).toBe('pending');
     await decide(idParent, { decision: 'dismiss' });
-    // Closed out again after filing: Approve sends the LATEST clean `at` (D13), never the one at filing.
+  });
+
+  test('case 15: closed out again after filing - Approve sends the LATEST clean close-out, never the one at filing (D13)', async () => {
+    const newer = await X.finished('w771-newer');
     const idNewer = await filed(newer);
     const old = (await X.node(newer)).closeout.at;
     await sleep(20);

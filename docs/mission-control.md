@@ -714,6 +714,59 @@ not type into a session itself. Authority only, and only while the supervisor is
   request put off always ends `expired`. The same hold covers every card, start requests included.
 - What confines an asker is as for a start request, and `message` is never an autonomy class either.
 
+## Close requests (#771) - `lib/mc-close-request.js`
+
+A session closed on the owner's word: the start request's shape, for an agent that may not close a session itself
+(the Duet bridge, which reads untrusted text). Authority only, and only while the supervisor is enabled there.
+
+- `POST /api/mc/close-request` `{session, from}` -> **202** `{id, status: 'pending', expiresAt, server, session:
+  {sessionId, name}}`. `session` is a FULL id, the only way to name a target (never a name or a prefix); no other field
+  and no text, so the asker has no words of its own on the owner's screen: every fact the card shows is read by the
+  server from the scan. A session not in the last scan is a 404; one that handed off (`graph.aliases`) is a 404 that
+  names its successor, and the successor is never closed by a card filed for its predecessor. Refused: the session
+  itself (400), the supervisor's own session (400), and an ANCESTOR of `from` through `parentId`/`leadId` (409
+  `family`: closing the session that supervises you escapes that supervision; its own children are fine). Filing also
+  refuses, in the close gate's own words, what cannot mend inside the hour without the session acting: not an agent's
+  session (`owner`), not reporting done (`not-done`), open questions (`open-asks`). It files whether or not the
+  session has closed out yet: Approve checks again. It becomes the supervisor's card of class `close-request` ("Close it
+  (asked)": the machine, name, full id, status, live work, unsent draft yes/no, live children and close-out state, and for a
+  peer "if it does not answer, nothing is closed") on the session it is FOR, so it retires when that session is proven
+  gone or replaced and never when the asker ends, and an `owner-wait` push. **Nothing is closed.** One request per
+  session waits at a time (409 with the waiting card's `id`; checked BEFORE the allowance, so a retry after a lost answer
+  reads the duplicate, never 429); at most 5 wait at once and 20 are filed an hour (429), apart from the other classes.
+- `GET /api/mc/close-request/:id` -> `{id, server, session, status}`: `pending` (with `expiresAt`), `closed`, `ended`
+  (the session was gone or replaced, with `reason`: nothing was closed by this card), `uncertain`, `dismissed`, `expired`,
+  or `withdrawn` (with `reason`). Never the card text; another class's id is a 404.
+- **Approve** is the gated close, no new rule: the server reads the session from the LATEST scan (up to an hour passes
+  after filing) and sends its clean close-out's `at` as it stands now, never one stored at filing, and the session's own
+  server re-checks `closeRefusal` at the kill. A session that is working, holds a draft, has a live child or live work, or
+  has no clean close-out is refused in the gate's words (409, the card stays pending); `owner` (the owner opened it after
+  filing) also retires the card, as that cannot change back. Not in the last scan: 409 `not-in-scan`, pending. Its own
+  server answering that it has no such session: decided `ended` (`{closed: false, ended: true}`), never "closed". A
+  machine that is unreachable or has no stored token: 409, "nothing was closed", pending. A timeout or cut connection:
+  decided `uncertain` ("it may have closed, look before asking again"). A server error: 409, pending. `send` and `tell`
+  are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).
+- **v1 closes only what the gate closes today**: an agent-opened session that reported done and closed out clean. It
+  exists to close one NOW (the supervisor's own R5 `close` card waits `askAfterMs`). Whether the owner's Approve may
+  override `not-done`/`not-clean` is an owner decision, a flag on `closeRefusal`, not built.
+- **What confines an asker.** `from` is the caller's own word, so the family check guards an honest mistake, not a
+  boundary; the boundary is the owner's Approve plus the gate, and the asker key (the caller that filed it never approves).
+  An R5 `close` card may stand on the same session: approving either closes it, and the other retires on the next scans.
+  `close` (R5, #469) is a card with no asker and is NOT a request class.
+
+## The request gate (#771) - `requestRefusal` in `lib/mc-start-request.js`
+
+Start, message and close requests share ONE table (`REQUEST_CLASSES`: allowance, the answer key a refusal reads
+`false` under - `started`, `delivered`, `closed` -, its "nothing was ..." text, the decisions its card takes) and ONE check.
+`supCardDecide` calls `requestRefusal({card, me, now, decision})` once, before any class's own work, for an `approve` or
+`send` on a request card: past the hour -> 409 `refused: 'expired'` and the card retires; the credential that asked,
+or either identity unknown -> 403 `refused: 'asker'`. No class keeps a copy; a class added to the table gets both checks
+(`tests/mc-request-gate.spec.js` walks every class through the route and reads `server.js` for a second copy).
+`from` may be left out only by a scoped credential (#769; a full bearer or the cookie still sends it): a close or message
+card then hangs on its target, a start card on no session (`sessionId: null`, `server` where it would start; only Approve,
+Dismiss, expiry or "no longer valid" retire it, and its push opens Mission Control), and "asked by" names the credential's
+label instead of a session.
+
 ## Lines of work (#523) - `lib/mc-lines.js`
 A project runs several lines of work side by side (a bug hunt, health checks, a feature, a release
 cut, a docket of fixes); the person follows each apart, and the tracker's Area Path does not follow
