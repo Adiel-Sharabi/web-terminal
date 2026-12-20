@@ -126,6 +126,7 @@ test.describe('#240/#272 the start-of-run reset is wired, guarded and refuses pr
     const base = { ...process.env };
     delete base.WT_TEST;
     delete base.WT_API_TOKENS_FILE;
+    delete base.WT_SCOPED_TOKENS_FILE;
     delete base.WT_RESET_ROOT;
     return spawnSync(process.execPath, [SCRIPT], { env: { ...base, ...env }, encoding: 'utf8', windowsHide: true });
   }
@@ -234,11 +235,85 @@ test.describe('#240/#272 the start-of-run reset is wired, guarded and refuses pr
       const fake = path.join(co, 'api-tokens.json');
       fs.writeFileSync(fake, '{"fake":true}');
       const base = { ...process.env };
-      delete base.WT_TEST; delete base.WT_API_TOKENS_FILE; delete base.WT_RESET_ROOT;
+      delete base.WT_TEST; delete base.WT_API_TOKENS_FILE; delete base.WT_SCOPED_TOKENS_FILE; delete base.WT_RESET_ROOT;
       const r = spawnSync(process.execPath, [copy], {
         env: { ...base, WT_TEST: '1', WT_RESET_ROOT: other, WT_API_TOKENS_FILE: fake },
         encoding: 'utf8', windowsHide: true,
       });
+      expect(r.status, r.stderr).not.toBe(0);
+      expect(r.stderr).toContain('REFUSED');
+      expect(fs.readFileSync(fake, 'utf8')).toBe('{"fake":true}');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// #769 - the scoped token store (lib/scoped-tokens.js) holds live credentials too: hashes of tokens that may file a
+// start or a message request. The suite must never mint into the production store, so it gets the same treatment as
+// the full-bearer store above: a redirect, a gitignored per-run file, a reset at the start of a run that refuses
+// the production name. A gate per link: without them a revert of any one is green while the leak reopens.
+test.describe('#769 the scoped token store is redirected, ignored, reset, and never the production file', () => {
+  const SCRIPT = path.join(ROOT, 'scripts', 'reset-test-run-files.js');
+  const PROD_SCOPED = path.resolve(ROOT, 'scoped-tokens.json');
+
+  function scratch() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt769-reset-'));
+    const rel = path.relative(path.resolve(ROOT), path.resolve(dir));
+    expect(rel === '' || !(rel.startsWith('..') || path.isAbsolute(rel)), `scratch dir ${dir} must be outside the checkout`).toBe(false);
+    return dir;
+  }
+  function runReset(env) {
+    const base = { ...process.env };
+    delete base.WT_TEST;
+    delete base.WT_API_TOKENS_FILE;
+    delete base.WT_SCOPED_TOKENS_FILE;
+    delete base.WT_RESET_ROOT;
+    return spawnSync(process.execPath, [SCRIPT], { env: { ...base, ...env }, encoding: 'utf8', windowsHide: true });
+  }
+  const ignored = (rel) => {
+    try { execFileSync('git', ['check-ignore', '-q', rel], { cwd: ROOT, windowsHide: true }); return true; } catch { return false; }
+  };
+
+  test('the run points at scoped-tokens.test.json: not production, git-ignored, and the same path the webServer gets', () => {
+    const store = process.env.WT_SCOPED_TOKENS_FILE;
+    expect(store, 'playwright.config.js must set WT_SCOPED_TOKENS_FILE').toBeTruthy();
+    expect(path.basename(String(store))).toBe('scoped-tokens.test.json');
+    expect(path.resolve(String(store)).toLowerCase()).not.toBe(PROD_SCOPED.toLowerCase());
+    expect(ignored(path.relative(ROOT, path.resolve(String(store)))), 'the per-run scoped store must be gitignored').toBe(true);
+    expect(ignored('scoped-tokens.json'), 'the production scoped store must be gitignored').toBe(true);
+    const cfg = require('../playwright.config.js');
+    expect(cfg.webServer.env.WT_SCOPED_TOKENS_FILE).toBe(process.env.WT_SCOPED_TOKENS_FILE);
+  });
+
+  test('server.js and the isolated-server rig honour the redirect (the env var alone proves nothing)', () => {
+    // Booleans, not toMatch: on failure toMatch prints the whole received string, and server.js is ~700 KB.
+    const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+    expect(/createStore\(process\.env\.WT_SCOPED_TOKENS_FILE\s*\|\|/.test(src), 'server.js must open the scoped store from WT_SCOPED_TOKENS_FILE first').toBe(true);
+    const rig = fs.readFileSync(path.join(__dirname, 'supervisor-rig.js'), 'utf8');
+    expect(/WT_SCOPED_TOKENS_FILE:\s*f\('scoped-tokens\.json'\)/.test(rig), 'an isolated server must get a scoped store of its own').toBe(true);
+  });
+
+  test('positive control: allowed, the reset removes scoped-tokens.test.json beside the other per-run files', () => {
+    const dir = scratch();
+    try {
+      for (const n of ['config.test.json', 'tokens.test.json', 'scoped-tokens.test.json']) fs.writeFileSync(path.join(dir, n), '{}');
+      const r = runReset({ WT_TEST: '1', WT_RESET_ROOT: dir, WT_API_TOKENS_FILE: path.join(dir, 'tokens.test.json'), WT_SCOPED_TOKENS_FILE: path.join(dir, 'scoped-tokens.test.json') });
+      expect(r.status, r.stderr).toBe(0);
+      expect(fs.existsSync(path.join(dir, 'scoped-tokens.test.json'))).toBe(false);
+      expect(fs.existsSync(path.join(dir, 'tokens.test.json'))).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('pointed at a production scoped store it REFUSES: non-zero exit, file intact', () => {
+    const dir = scratch();
+    try {
+      const fake = path.join(dir, 'scoped-tokens.json'); // a FAKE store, in scratch
+      fs.writeFileSync(fake, '{"fake":true}');
+      fs.writeFileSync(path.join(dir, 'tokens.test.json'), '{}');
+      const r = runReset({ WT_TEST: '1', WT_RESET_ROOT: dir, WT_API_TOKENS_FILE: path.join(dir, 'tokens.test.json'), WT_SCOPED_TOKENS_FILE: fake });
       expect(r.status, r.stderr).not.toBe(0);
       expect(r.stderr).toContain('REFUSED');
       expect(fs.readFileSync(fake, 'utf8')).toBe('{"fake":true}');
