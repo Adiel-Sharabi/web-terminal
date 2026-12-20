@@ -25,6 +25,7 @@ import 'package:flutter/material.dart';
 import '../../api/mc_models.dart';
 import '../../services/mc_card_context.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/notify_bell.dart';
 import '../../widgets/question_answer_panel.dart' show leadUpMarkdown;
 import '../adaptive_home.dart' show AdaptiveHome;
 import 'card_decision.dart';
@@ -149,6 +150,7 @@ class _McCardContextSheetState extends State<McCardContextSheet> {
             if (age != null) Text(age, style: muted),
           ]),
           if (session.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(session, style: muted)),
+          if (c.sessionId != null) NotifyLevelRow(sessionId: c.sessionId, serverName: c.server),
           const SizedBox(height: 12),
           McSheetSection(title: _askTitle(c), child: _asking(context)),
           McSheetSection(title: 'Work items it names', child: _itemsBody(context)),

@@ -39,8 +39,16 @@ sed -i \
   -e "\#import 'package:firebase_core/firebase_core.dart';#d" \
   -e "\#import 'services/push_service.dart';#d" \
   -e '/Firebase.initializeApp()/d' \
-  -e '/PushService.init()/d' \
+  -e '/PushService\./d' \
   "$OUT/lib/main.dart"
+# A new PushService call (#728 added registerCurrentToken) made every Windows build fail from
+# 1.129.1 on, because the strip listed the call lines one by one. Every line that calls
+# PushService goes now, and the build stops HERE, naming the line, if a code line in main.dart
+# still mentions Firebase or PushService (comments are fine).
+if grep -nE '^[[:space:]]*[^/[:space:]].*\b(PushService|Firebase)\b' "$OUT/lib/main.dart"; then
+  echo "== firebase strip left a reference in main.dart (above): extend the strip" >&2
+  exit 1
+fi
 sed -i -e '/^  firebase_core:/d' -e '/^  firebase_messaging:/d' "$OUT/pubspec.yaml"
 
 echo "== firebase stripped; building Windows $RELEASE_VERSION"

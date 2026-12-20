@@ -25,6 +25,7 @@ import '../theme/app_theme.dart';
 import '../theme/status_colors.dart';
 import 'attention_chip.dart';
 import 'format_utils.dart';
+import 'notify_bell.dart' show notifyBellIcon;
 import 'resource_stats.dart';
 import 'reason_chip.dart';
 import 'server_badge.dart';
@@ -84,7 +85,7 @@ class SessionCard extends StatelessWidget {
   final VoidCallback? onToggleFavorite;
 
   /// Tapping the bell — opens the notify-level picker. `null` hides the bell.
-  final VoidCallback? onBellTap;
+  final void Function(BuildContext anchor)? onBellTap;
 
   /// Tapping the recap icon — opens the "where was I in this one?" sheet.
   /// `null` hides it. Deliberately NOT wired to [onTap]: the whole point is to
@@ -398,10 +399,12 @@ class SessionCard extends StatelessWidget {
                         onTap: onRecapTap,
                       ),
                     if (onBellTap != null)
-                      _IconTapTarget(
-                        icon: _bellIcon(session.notifyLevel),
-                        tooltip: 'Notify: ${notifyLevelName(session.notifyLevel)}',
-                        onTap: onBellTap,
+                      Builder(
+                        builder: (anchor) => _IconTapTarget(
+                          icon: notifyBellIcon(session.notifyLevel),
+                          tooltip: 'Notify: ${notifyLevelName(session.notifyLevel)}',
+                          onTap: () => onBellTap!(anchor),
+                        ),
                       ),
                     if (onToggleFavorite != null)
                       _IconTapTarget(
@@ -508,15 +511,6 @@ class SessionCard extends StatelessWidget {
     );
   }
 }
-
-/// The bell icon reflecting the session's per-session push level, mirroring
-/// the web's 🔕/🔔/🔊 `NOTIFY_BELL` set.
-IconData _bellIcon(String level) => switch (level) {
-  'off' => Icons.notifications_off_outlined,
-  'all' => Icons.notifications_active,
-  'finished' => Icons.notifications_active_outlined,
-  _ => Icons.notifications_outlined,
-};
 
 final RegExp _hexColorRe = RegExp(r'^#[0-9a-fA-F]{6}$');
 
