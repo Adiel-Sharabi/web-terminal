@@ -820,6 +820,26 @@ test.describe('#769 through the cluster: a peer, as a scoped token sees it', () 
     }
   });
 
+  // clusterReqUser read the user name out of the session cookie WITHOUT checking its signature, and the cluster
+  // view is cached per that name. A scoped caller can send any cookie it likes (a forged one fails the cookie
+  // branch, then the request goes on to the scoped branch), so each new name was a cache miss: a whole fan-out
+  // to every peer and a whole cluster view kept per name. Only a VERIFIED cookie (mode 'cookie') names the user.
+  test('forged cookie names do not choose the cache key: a scoped (or full bearer) caller costs the peer ONE read, not one per name', async () => {
+    const forged = (i) => `wt_session=${Buffer.from(`forged${i}:x`).toString('base64')}.y`;
+    const peerReads = async (headersFor, n) => {
+      await new Promise((res) => setTimeout(res, 2000)); // past the 1.5 s cache, so the next read computes
+      seen.length = 0;
+      for (let i = 0; i < n; i += 1) expect((await rawRequest('GET', '/api/cluster/sessions', headersFor(i))).status).toBe(200);
+      return seen.filter((u) => u === '/api/sessions').length;
+    };
+    // positive control: one request after expiry reaches the peer once, so the counter counts
+    expect(await peerReads(() => ({ Authorization: `Bearer ${readTok}` }), 1)).toBe(1);
+    for (const [who, auth] of [['scoped read', { Authorization: `Bearer ${readTok}` }], ['scoped bridge', { Authorization: `Bearer ${bridgeTok}` }], ['full bearer', fullAuth]]) {
+      const hits = await peerReads((i) => ({ ...auth, Cookie: forged(i) }), 8);
+      expect(hits, `${who}: 8 requests, 8 forged names`).toBeLessThanOrEqual(2); // 1; 2 if the 1.5 s cache rolled over mid-burst
+    }
+  });
+
   test('no granted route answers with a credential', async () => {
     const enc = encodeURIComponent(PEER_URL);
     const secrets = [PEER_TOKEN, full, readTok, bridgeTok, readHookToken()].filter(Boolean);
