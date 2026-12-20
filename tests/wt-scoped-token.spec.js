@@ -192,11 +192,12 @@ const EXAMPLES = new Map([
   [/^\/api\/sessions\/[0-9a-f-]{36}\/scrollback$/, [`/api/sessions/${UUID}/scrollback?offset=0&limit=4000`]],
   [/^\/api\/mc\/start-request$/, ['/api/mc/start-request']],
   [/^\/api\/mc\/message-request$/, ['/api/mc/message-request']],
-  [/^\/api\/mc\/(start|message)-request\/[0-9a-f]{8}$/, [`/api/mc/start-request/${CARD}`, `/api/mc/message-request/${CARD}`]],
+  [/^\/api\/mc\/close-request$/, ['/api/mc/close-request']],
+  [/^\/api\/mc\/(start|message|close)-request\/[0-9a-f]{8}$/, [`/api/mc/start-request/${CARD}`, `/api/mc/message-request/${CARD}`, `/api/mc/close-request/${CARD}`]],
 ].map(([re, ex]) => [re.source, ex]));
 const ruleKey = (r) => `${r.method} ${r.path.source}`;
-const METHOD_OF = new Map([[/^\/api\/mc\/start-request$/.source, 'POST'], [/^\/api\/mc\/message-request$/.source, 'POST']]);
-/** The example's method is the rule's: POST for the two filing rules, GET for every other. */
+const METHOD_OF = new Map([[/^\/api\/mc\/start-request$/.source, 'POST'], [/^\/api\/mc\/message-request$/.source, 'POST'], [/^\/api\/mc\/close-request$/.source, 'POST']]);
+/** The example's method is the rule's: POST for the three filing rules, GET for every other. */
 const methodOfSource = (src) => METHOD_OF.get(src) || 'GET';
 const allRules = () => grants.GRANT_NAMES.flatMap((g) => grants.GRANTS[g].map((r) => ({ g, r })));
 const SEGMENT_MUTATIONS = ['%2e', '%2F', '.', '..', '', '\\'];
@@ -321,16 +322,18 @@ test.describe('#769 lib/wt-grants: every rule has an example, and the door holds
   });
 });
 
-test.describe('#769 the request rules (a start, a message, and the status of either)', () => {
-  const asks = ['/api/mc/start-request', '/api/mc/message-request'];
+test.describe('#769 the request rules (a start, a message, a close, and the status of any)', () => {
+  const asks = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request'];
+  const KINDS = ['start', 'message', 'close'];
 
   test('bridge files a request with a POST and reads its status with a GET; nothing else is added', () => {
     for (const p of asks) expect(allowed('bridge', 'POST', p), p).toBe(true);
-    for (const kind of ['start', 'message']) expect(allowed('bridge', 'GET', `/api/mc/${kind}-request/${CARD}`), kind).toBe(true);
+    for (const kind of KINDS) expect(allowed('bridge', 'GET', `/api/mc/${kind}-request/${CARD}`), kind).toBe(true);
     // the request rules are the ONLY rules bridge has beyond read
     const extra = grants.GRANTS.bridge.map(ruleKey).filter((k) => !grants.GRANTS.read.map(ruleKey).includes(k));
     expect(extra.sort()).toEqual([
-      `GET ${/^\/api\/mc\/(start|message)-request\/[0-9a-f]{8}$/.source}`,
+      `GET ${/^\/api\/mc\/(start|message|close)-request\/[0-9a-f]{8}$/.source}`,
+      `POST ${/^\/api\/mc\/close-request$/.source}`,
       `POST ${/^\/api\/mc\/message-request$/.source}`,
       `POST ${/^\/api\/mc\/start-request$/.source}`,
     ].sort());
@@ -338,12 +341,12 @@ test.describe('#769 the request rules (a start, a message, and the status of eit
 
   test('read files nothing and reads no request: every request route is refused to it', () => {
     for (const p of asks) for (const m of ALL_METHODS) expect(allowed('read', m, p), `${m} ${p}`).toBe(false);
-    for (const kind of ['start', 'message']) expect(allowed('read', 'GET', `/api/mc/${kind}-request/${CARD}`)).toBe(false);
+    for (const kind of KINDS) expect(allowed('read', 'GET', `/api/mc/${kind}-request/${CARD}`), kind).toBe(false);
   });
 
-  test('a request is never relayed: through a peer, both POST rules and both status routes are refused', () => {
+  test('a request is never relayed: through a peer, every POST rule and every status route is refused', () => {
     for (const p of asks) expect(allowed('bridge', 'POST', `${PEER}${p}`), p).toBe(false);
-    for (const kind of ['start', 'message']) expect(allowed('bridge', 'GET', `${PEER}/api/mc/${kind}-request/${CARD}`), kind).toBe(false);
+    for (const kind of KINDS) expect(allowed('bridge', 'GET', `${PEER}/api/mc/${kind}-request/${CARD}`), kind).toBe(false);
   });
 
   test('a query on a POST rule is refused, whatever it holds', () => {
@@ -352,7 +355,7 @@ test.describe('#769 the request rules (a start, a message, and the status of eit
 
   test('the wrong method on a request rule is refused: GET/PUT/PATCH/DELETE/HEAD/OPTIONS on a POST rule, POST/HEAD on a GET rule', () => {
     for (const p of asks) for (const m of ['GET', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) expect(allowed('bridge', m, p), `${m} ${p}`).toBe(false);
-    for (const kind of ['start', 'message']) for (const m of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {
+    for (const kind of KINDS) for (const m of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {
       expect(allowed('bridge', m, `/api/mc/${kind}-request/${CARD}`), `${m} ${kind}`).toBe(false);
     }
   });
@@ -368,9 +371,12 @@ test.describe('#769 the request rules (a start, a message, and the status of eit
     for (const bad of [UUID, 'deadbee', 'deadbeef0', 'DEADBEEF', 'deadbeeg', '', '..', '%2e%2e', 'dead%62eef']) {
       expect(allowed('bridge', 'GET', `/api/mc/start-request/${bad}`), bad).toBe(false);
       expect(allowed('bridge', 'GET', `/api/mc/message-request/${bad}`), bad).toBe(false);
+      expect(allowed('bridge', 'GET', `/api/mc/close-request/${bad}`), bad).toBe(false);
     }
-    expect(allowed('bridge', 'GET', '/api/mc/close-request/deadbeef'), 'no close request yet (#771)').toBe(false);
-    expect(allowed('bridge', 'POST', '/api/mc/close-request'), 'no close request yet (#771)').toBe(false);
+    expect(allowed('bridge', 'GET', '/api/mc/close-request/deadbeef'), 'a close request status is read like the others').toBe(true);
+    expect(allowed('bridge', 'POST', '/api/mc/close-request'), 'a close request is filed like the others').toBe(true);
+    expect(allowed('bridge', 'POST', '/api/mc/close-request/'), 'trailing slash').toBe(false);
+    expect(allowed('bridge', 'POST', '/api/mc/Close-Request'), 'case').toBe(false);
   });
 });
 
@@ -409,7 +415,7 @@ const passes = (g, method, pattern, prefix = '') => concretes(pattern).some((c) 
 /** What each grant may reach, by route pattern: the whole list, local and through a peer. */
 const PEER_READABLE = ['GET /api/sessions', 'GET /api/sessions/:id/recap', 'GET /api/sessions/:id/transcript', 'GET /api/sessions/:id/scrollback'];
 const READ_LOCAL = ['GET /api/cluster/sessions', 'GET /api/usage-freeze', 'GET /api/scoped-token/self', ...PEER_READABLE];
-const REQUEST_ROUTES = ['POST /api/mc/start-request', 'POST /api/mc/message-request', 'GET /api/mc/start-request/:id', 'GET /api/mc/message-request/:id'];
+const REQUEST_ROUTES = ['POST /api/mc/start-request', 'POST /api/mc/message-request', 'POST /api/mc/close-request', 'GET /api/mc/start-request/:id', 'GET /api/mc/message-request/:id', 'GET /api/mc/close-request/:id'];
 const EXPECTED = {
   read: { local: READ_LOCAL, peer: PEER_READABLE },
   bridge: { local: [...READ_LOCAL, ...REQUEST_ROUTES], peer: PEER_READABLE },
@@ -453,7 +459,7 @@ test.describe('#769 no grant reaches further than its list', () => {
   test('the walk sees the server (a broken parser would pass everything vacuously)', () => {
     expect(routes.length).toBeGreaterThan(150);
     for (const [, p] of NEVER) expect(routes.map((r) => r.pattern), p).toContain(p);
-    for (const p of ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/start-request/:id', '/api/mc/message-request/:id', '/api/scoped-token/self']) {
+    for (const p of ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/start-request/:id', '/api/mc/message-request/:id', '/api/mc/close-request/:id', '/api/scoped-token/self']) {
       expect(routes.map((r) => r.pattern), p).toContain(p);
     }
     expect(Object.keys(EXPECTED).sort()).toEqual([...grants.GRANT_NAMES].sort());
@@ -708,7 +714,7 @@ test.describe('#769 the server door, on the real test server', () => {
 
   test('a bridge token passes the door on the request routes (the route answers, not the door); a read token and a peer path do not', async () => {
     const json = { 'Content-Type': 'application/json' };
-    for (const p of ['/api/mc/start-request', '/api/mc/message-request']) {
+    for (const p of ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request']) {
       // an empty body is refused by the route itself (4xx), so no card is filed on the suite server
       const r = await rawRequest('POST', p, { ...bearer(bridgeTok), ...json });
       expect([401, 403], p).not.toContain(r.status);
@@ -720,7 +726,7 @@ test.describe('#769 the server door, on the real test server', () => {
       expect((await rawRequest('PUT', p, { ...bearer(bridgeTok), ...json })).status, `PUT ${p}`).toBe(403);
       expect((await rawRequest('POST', `/cluster/${encodeURIComponent('https://peer.example:8443')}${p}`, { ...bearer(bridgeTok), ...json })).status, `peer ${p}`).toBe(403);
     }
-    for (const kind of ['start', 'message']) {
+    for (const kind of ['start', 'message', 'close']) {
       const ok = await rawRequest('GET', `/api/mc/${kind}-request/${CARD}`, bearer(bridgeTok));
       expect([401, 403], kind).not.toContain(ok.status);
       expect((await rawRequest('GET', `/api/mc/${kind}-request/${CARD}`, bearer(readTok))).status, `read ${kind}`).toBe(403);
@@ -874,11 +880,12 @@ test.describe('#769 through the cluster: a peer, as a scoped token sees it', () 
   test('a request is not relayed: a bridge token through the proxy is refused before the peer sees it', async () => {
     const base = `/cluster/${encodeURIComponent(PEER_URL)}/api/mc`;
     seen.length = 0;
-    for (const p of ['/start-request', '/message-request']) {
+    for (const p of ['/start-request', '/message-request', '/close-request']) {
       const r = await rawRequest('POST', `${base}${p}`, { Authorization: `Bearer ${bridgeTok}`, 'Content-Type': 'application/json' });
       expect(r.status, p).toBe(403);
     }
     expect((await rawRequest('GET', `${base}/start-request/${CARD}`, { Authorization: `Bearer ${bridgeTok}` })).status).toBe(403);
+    expect((await rawRequest('GET', `${base}/close-request/${CARD}`, { Authorization: `Bearer ${bridgeTok}` })).status).toBe(403);
     expect(seen.filter((u) => u.includes('-request'))).toEqual([]);
   });
 });
@@ -1062,7 +1069,7 @@ test.describe('#769 one reader: nothing but the auth gate opens the scoped-token
     expect(server.split('scopedTokenStore.load(').length - 1).toBe(1);
     expect(server.split('scopedTokensLib.verify(').length - 1).toBe(1);
     const allow = new Set(['server.js', 'lib/scoped-tokens.js', 'scripts/wt-scoped-token.js', 'scripts/reset-test-run-files.js', 'playwright.config.js',
-      'tests/supervisor-rig.js', 'tests/wt-scoped-token.spec.js', 'tests/wt-scoped-token-requests.spec.js', 'tests/api-tokens-isolation.spec.js']);
+      'tests/supervisor-rig.js', 'tests/mc-request-rig.js', 'tests/wt-scoped-token.spec.js', 'tests/wt-scoped-token-requests.spec.js', 'tests/api-tokens-isolation.spec.js']);
     const hits = walk(ROOT).map((f) => path.relative(ROOT, f).replace(/\\/g, '/')).filter((rel) => {
       if (allow.has(rel)) return false;
       // code only: a comment may NAME lib/scoped-tokens.js; nothing else may require it or read the store
