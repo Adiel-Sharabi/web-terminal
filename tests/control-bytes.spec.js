@@ -69,7 +69,7 @@ const ROOT = path.join(__dirname, '..');
 const DIRS = ['tests', 'lib', 'scripts', 'docs', 'ai-terminal/lib', 'ai-terminal/test'];
 const FILES = [
   'server.js', 'pty-worker.js', 'monitor.js',
-  'app.html', 'terminal.html', 'lobby.html', 'sw.js', 'eslint.config.js',
+  'app.html', 'terminal.html', 'lobby.html', 'claude-logins.html', 'sw.js', 'eslint.config.js',
   // The two root documents agents rewrite most often, and the place this repo records
   // the escape-normalisation trap in the first place.
   'README.md', 'CLAUDE.md',

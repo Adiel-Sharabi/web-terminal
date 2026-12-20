@@ -244,6 +244,43 @@ test.describe('scanBackgroundTasks — running = launched − finished', () => {
   });
 });
 
+// An MCP call Claude Code moved to the background (measured on claude 2.1.346, interactive:
+// a 200 s call was backgrounded at 120 s, the session read idle with NO live work). Line
+// shapes copied from that probe's transcript.
+test.describe('scanBackgroundTasks - a backgrounded MCP call is live work', () => {
+  const mcpUse = (id, name = 'mcp__wt__wt_wait') => JSON.stringify({ timestamp: '2026-12-13T17:00:00.000Z',
+    message: { content: [{ type: 'tool_use', id, name, input: { ids: ['x'] } }] } });
+  const bgText = (task, tool = 'wt/wt_wait') => `MCP tool "${tool}" is still running after 120s. It was moved to the background as task ${task} and keeps running; you'll receive a notification with the result when it completes. You can keep working in the meantime. To stop it, use TaskStop with task_id "${task}". Note: it does not survive exiting this session.`;
+  const mcpResult = (id, text) => JSON.stringify({ timestamp: '2026-12-13T17:02:00.000Z',
+    message: { content: [{ tool_use_id: id, type: 'tool_result', content: [{ type: 'text', text }] }] } });
+  const done = (task) => JSON.stringify({ timestamp: '2026-12-13T17:05:00.000Z', type: 'user',
+    message: { role: 'user', content: `<task-notification>\n<task-id>${task}</task-id>\n<status>completed</status>\n<summary>MCP task ${task} (wt/wt_wait) completed.</summary>\n<result>\nok\n</result>\n</task-notification>` } });
+
+  test('launched and not finished: one `mcp` entry named after the tool', () => {
+    const running = scanBackgroundTasks([mcpUse('toolu_m1'), mcpResult('toolu_m1', bgText('ksoecwext'))].join('\n'));
+    expect(running).toEqual([{ id: 'ksoecwext', kind: 'mcp', description: 'wt/wt_wait', startedAt: Date.parse('2026-12-13T17:02:00.000Z') }]);
+  });
+
+  test('its task-notification ends it', () => {
+    expect(scanBackgroundTasks([mcpUse('toolu_m1'), mcpResult('toolu_m1', bgText('ksoecwext')), done('ksoecwext')].join('\n'))).toEqual([]);
+  });
+
+  test('TaskStop naming it ends it', () => {
+    const stop = JSON.stringify({ timestamp: '2026-12-13T17:03:00.000Z', message: { content: [{ type: 'tool_use', id: 'toolu_s', name: 'TaskStop', input: { task_id: 'ksoecwext' } }] } });
+    expect(scanBackgroundTasks([mcpUse('toolu_m1'), mcpResult('toolu_m1', bgText('ksoecwext')), stop].join('\n'))).toEqual([]);
+  });
+
+  test('an MCP result that merely QUOTES the sentence (a transcript read) is not a launch', () => {
+    const quoted = 'wt_read transcript (data):\n' + bgText('quoted1');
+    expect(scanBackgroundTasks([mcpUse('toolu_m2', 'mcp__wt__wt_read'), mcpResult('toolu_m2', quoted)].join('\n'))).toEqual([]);
+  });
+
+  test('the sentence in a NON-MCP result (a Read of a transcript) is not a launch', () => {
+    const read = JSON.stringify({ timestamp: '2026-12-13T17:00:00.000Z', message: { content: [{ type: 'tool_use', id: 'toolu_r', name: 'Read', input: { file_path: 'x.jsonl' } }] } });
+    expect(scanBackgroundTasks([read, mcpResult('toolu_r', bgText('quoted2'))].join('\n'))).toEqual([]);
+  });
+});
+
 test.describe('the registry gates who is scanned at all', () => {
   test('only an agent that DECLARES the channel is scanned', () => {
     expect(agents.hasBackgroundTasksInTranscript('claude')).toBe(true);

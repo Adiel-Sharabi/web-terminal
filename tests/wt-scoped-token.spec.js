@@ -855,25 +855,15 @@ test.describe('#769 through the cluster: a peer, as a scoped token sees it', () 
     }
   });
 
-  test('the proxy sends a peer the query it was asked with, never our own token in it', async () => {
+  // The query rules (forwarded byte for byte, a credential in it stops here) are tests/cluster-proxy-query.spec.js
+  // (#678), one owner. What is added here is the CALLER: a scoped token goes through the same proxy.
+  test('a scoped caller\'s query reaches the peer as asked', async () => {
     const base = `/cluster/${encodeURIComponent(PEER_URL)}/api/sessions/${PEER_SID}`;
-    const sent = async (p, headers) => {
-      seen.length = 0;
-      expect((await rawRequest('GET', p, headers)).status, p).toBe(200);
-      return seen.filter((u) => u.startsWith(`/api/sessions/${PEER_SID}`));
-    };
     const read = { Authorization: `Bearer ${readTok}` };
-    expect(await sent(`${base}/scrollback?offset=5&limit=7`, read)).toEqual([`/api/sessions/${PEER_SID}/scrollback?offset=5&limit=7`]);
-    expect(await sent(`${base}/transcript?limit=3&before=ab%3D1`, read)).toEqual([`/api/sessions/${PEER_SID}/transcript?limit=3&before=ab%3D1`]);
-    // a full token in the query string authenticates HERE and stops here
-    expect(await sent(`${base}/transcript?token=${encodeURIComponent(full)}&limit=3&dt=y`)).toEqual([`/api/sessions/${PEER_SID}/transcript?limit=3`]);
-    // the key is judged DECODED, as the peer would read it
-    expect(await sent(`${base}/transcript?%74oken=${encodeURIComponent(full)}&limit=3`, fullAuth)).toEqual([`/api/sessions/${PEER_SID}/transcript?limit=3`]);
-    expect(await sent(`${base}/transcript?token=${encodeURIComponent(full)}`)).toEqual([`/api/sessions/${PEER_SID}/transcript`]);
-    // every spelling the server's own parser reads as `token` or `dt`, not only the plain one
-    expect(await sent(`${base}/transcript?[token]=${encodeURIComponent(full)}&limit=3`)).toEqual([`/api/sessions/${PEER_SID}/transcript?limit=3`]);
-    for (const key of ['%5Btoken%5D', 'token[]', 'token[0]', '[dt]']) {
-      expect(await sent(`${base}/transcript?${key}=x&limit=3`, fullAuth), key).toEqual([`/api/sessions/${PEER_SID}/transcript?limit=3`]);
+    for (const tail of ['scrollback?offset=5&limit=7', 'transcript?limit=3&before=ab%3D1']) {
+      seen.length = 0;
+      expect((await rawRequest('GET', `${base}/${tail}`, read)).status, tail).toBe(200);
+      expect(seen.filter((u) => u.startsWith(`/api/sessions/${PEER_SID}`)), tail).toEqual([`/api/sessions/${PEER_SID}/${tail}`]);
     }
   });
 

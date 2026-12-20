@@ -45,6 +45,7 @@ import '../widgets/favorites_group.dart';
 import '../widgets/new_session_sheet.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/recap_sheet.dart';
+import '../widgets/notify_bell.dart' show openNotifyLevelAt;
 import '../widgets/session_action_sheet.dart';
 import '../widgets/resource_stats.dart';
 import '../widgets/server_badge.dart';
@@ -409,8 +410,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
       onAutoResumeTap: session.usageLimit == null
           ? null
           : () => _toggleAutoResume(context, session),
-      onBellTap: () => showNotifyLevelPicker(
-        context,
+      // #765: on a wide window (the desktop rail) the anchored menu, on a phone the sheet.
+      onBellTap: (anchor) => openNotifyLevelAt(
+        anchor,
         session,
         onChanged: SessionRepository.instance.refresh,
       ),
