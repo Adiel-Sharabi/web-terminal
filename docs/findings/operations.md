@@ -329,3 +329,51 @@ against the defaults: the fast window (10 min, over 10M) fires at 15:15, the 30-
 15:20. The owner set the monitor to run every minute (#620); replayed minute by minute, the first freeze comes at 15:15 (fast window 10.7M), 20 minutes before the old alert at 15:35. A lower
 `maxFastM` would freeze earlier (7.6M at 15:00), but it would also freeze ordinary headless review runs
 (8-9.6M on Dec 2-4). A run every minute cannot re-read the day: the scan is incremental, with per-file offsets and today's deduped rows in `~/.claude/usage-monitor-cache.json`. Measured on ShoshanaNew (5,247 transcripts): a cold run takes 1.1-1.4 s and reads 335 MB; a warm run takes about 0.2 s wall-clock and reads about 10 KB. Walking and stat-ing the tree costs about 150 ms of that. The day total matches the old full scan (127.1M).
+
+## Claude login renewal (#764, 2026-12-20)
+
+**Problem.** Every Claude login has a FIXED deadline about 30 days after it was made (`refreshTokenExpiresAt`);
+using it never extends it. Renewing by hand meant a `/login` in a terminal on each machine and account. The goal
+is one page, one click per machine and account, and nothing installed that was not asked for.
+
+**What cannot be automated, and why one click stays.** claude.ai blocks a scripted click on Authorize, so the
+owner approves each login in a browser. Everything around that click is ours (`lib/claude-relogin.js`, the owner on
+each machine; `lib/claude-relogin-relay.js`, a listener on the PC of the browser; `lib/claude-relogin-cluster.js`,
+the plan, the orchestration and the daily notice; the routes and page in `server.js` and `claude-logins.html`).
+
+**Capture.** `claude auth login --claudeai --email <e>` prints a URL to stdout, but that is the manual-code flow
+and useless here. The URL that returns to `http://localhost:<port>/callback` is the one the login hands to its
+BROWSER, so the login runs with `BROWSER` = Git bash and `BASH_ENV` = a one-line `cap.sh` that writes the bash
+command line (the URL) to a file and exits. The callback port is read out of that URL's `redirect_uri`, never
+from a request; a URL that does not return to a localhost callback ends the renewal as refused.
+
+**Delivery.** The browser's redirect lands on the loopback relay of the PC the owner sits at (it binds the same
+port the login recorded), which forwards `code` and `state` to the machine that owns the login through the
+cluster. That machine requests `/callback?code&state` REBUILT from the validated values (a closed alphabet, length
+bounds), only on 127.0.0.1 or ::1, only on the port it recorded. A request that names a port, host, path or URL
+changes nothing (`tests/claude-relogin-routes.spec.js` drives it with two listeners).
+
+**The login runs alone.** Each renewal has its own folder inside the account store (a name from the email plus a
+hash; a folder that is a link out of the store is never followed) with its own `CLAUDE_CONFIG_DIR`; every
+`CLAUDE_*`, `ANTHROPIC_*` and `WT_*` variable is dropped from its environment, so a leaked
+`CLAUDE_CODE_OAUTH_TOKEN` cannot override the login under test.
+
+**Install.** The new login is tried with one real `claude -p` request first (transient failures are retried three
+times, a minute apart; a login that was held keeps its files for a retry without a new click). Then it goes in
+through `claudeAccount.installRenewed`, the same code as the account switch, and the live-versus-saved decision
+is made AT INSTALL TIME against the login then on disk (a login switched or refreshed meanwhile is never
+overwritten blind). A renewal never installs a login whose email or organization differs from the wanted one:
+that ends as `wrong-account` and the file is untouched. Afterwards the account-move approvals are re-run (#741).
+
+**Why not `claude setup-token`.** Its token is inference-only: no claude.ai connectors, no Remote Control. The
+sessions here use both.
+
+**Not measured against the real `claude auth login` yet** (the specs use a fake claude and the real Git bash
+capture): that it stays alive for minutes after the URL is shown, that `.claude.json` lands in the isolated
+`.claude/` beside `.credentials.json`, that its command line holds `auth login` and the email (the process is
+only ever stopped when those match the record). The first live renewal settles them; fix at the owner
+(`_advance`, `readFresh`) with a regression spec if one differs.
+
+**Notice.** One ntfy notice a day while a login is within `alertDays` (5) of its deadline or past it, on ONE
+machine (`relogin.alert`), through the one ntfy path (`postNtfy`); the day of the last notice survives a restart
+(`relogin-alert.json`, gitignored). A cancel that names a machine outside the cluster is a 404.
