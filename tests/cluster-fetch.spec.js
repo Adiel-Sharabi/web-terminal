@@ -174,7 +174,6 @@ test.describe('#767 clusterFetch refuses a path that is not the plain /api/ path
     '/api/x/...',
     '/api/x%20y/%C3%A9',
     '/api/x%zz',
-    '/api/x y/z',
   ];
   for (const tail of GOOD) {
     test(`still sent as is: ${tail}`, async () => {
@@ -183,6 +182,12 @@ test.describe('#767 clusterFetch refuses a path that is not the plain /api/ path
       expect(seen).toEqual([tail]);
     });
   }
+  // A space inside a segment is data: the parser sends it percent-encoded, nothing stripped or folded.
+  test('still sent, the space encoded: /api/x y/z', async () => {
+    const r = await clusterFetch(`${base}/api/x y/z`, { timeout: 1000 });
+    expect(r.status).toBe(200);
+    expect(seen).toEqual(['/api/x%20y/z']);
+  });
 
   // The rules above are an enumeration of what `new URL` rewrites; this is the proof it is complete. Every URL of up to
   // five atoms after `/api/` that the helper ACCEPTS must parse to the same origin, still under /api/, with the segments
