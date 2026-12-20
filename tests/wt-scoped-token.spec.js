@@ -957,6 +957,64 @@ test.describe('#769 scripts/wt-scoped-token.js', () => {
     expect(left).toEqual([second]);
   });
 
+  // The #264 pattern (CLAUDE.md: a write must first prove it could read): the server's gate reads an
+  // unreadable store as EMPTY (fails closed), but the CLI must never write over it - `create` would
+  // mint into `{}` and `save()` would rename that over the file, losing every other token.
+  const UNREADABLE = {
+    'corrupt JSON (a trailing comma)': (f) => fs.writeFileSync(f, '{"a": {"label": "x",}}'),
+    'a JSON array': (f) => fs.writeFileSync(f, '[]'),
+    'a JSON string': (f) => fs.writeFileSync(f, '"just text"'),
+    'null': (f) => fs.writeFileSync(f, 'null'),
+    'an empty file (a power cut zero-fills)': (f) => fs.writeFileSync(f, ''),
+    'a read error (the path is a folder)': (f) => fs.mkdirSync(f),
+  };
+  const bytesOf = (f) => (fs.statSync(f).isDirectory() ? 'DIR' : fs.readFileSync(f).toString('hex'));
+  for (const [what, make] of Object.entries(UNREADABLE)) {
+    test(`a store that is ${what}: create, revoke and list REFUSE (exit 1, file untouched, "unreadable", no token written, nothing leaked)`, () => {
+      make(file);
+      const before = bytesOf(file);
+      const r = create();
+      expect(r.status, `create\n${r.stdout}\n${r.stderr}`).toBe(1);
+      expect(r.stderr).toMatch(/unreadable/i);
+      expect(fs.existsSync(out)).toBe(false); // no plaintext of a token that was never registered
+      expect(bytesOf(file)).toBe(before);
+      expect(leaks(r)).toBeNull();
+      const rv = cli(['revoke', '--id', '0'.repeat(12)], file);
+      expect(rv.status, `revoke\n${rv.stdout}\n${rv.stderr}`).toBe(1);
+      expect(rv.stderr).toMatch(/unreadable/i);
+      expect(`${rv.stdout}${rv.stderr}`).not.toMatch(/no token with id/);
+      expect(bytesOf(file)).toBe(before);
+      const ls = cli(['list'], file);
+      expect(ls.status, `list\n${ls.stdout}\n${ls.stderr}`).toBe(1);
+      expect(ls.stderr).toMatch(/unreadable/i);
+      expect(`${ls.stdout}${ls.stderr}`).not.toMatch(/no scoped tokens/);
+      expect(bytesOf(file)).toBe(before);
+    });
+  }
+
+  test('a store that is ABSENT is fine: list says none, create makes it, and one that holds {} is fine too', () => {
+    expect(fs.existsSync(file)).toBe(false);
+    const ls = cli(['list'], file);
+    expect(ls.status, ls.stderr).toBe(0);
+    expect(ls.stdout).toContain('no scoped tokens');
+    expect(create().status).toBe(0);
+    expect(fs.existsSync(file)).toBe(true);
+    fs.writeFileSync(file, '{}');
+    expect(cli(['list'], file).status).toBe(0);
+    expect(cli(['create', '--label', 'again', '--grant', 'read', '--out', path.join(dir, 'again.txt')], file).status).toBe(0);
+  });
+
+  test('a store that cannot be WRITTEN: create exits 1, says so, and removes the --out file it just made (a token that was never registered)', () => {
+    const noDir = path.join(dir, 'missing-folder', 'scoped-tokens.json'); // absent reads as empty; the save then fails
+    const r = cli(['create', '--label', 'cli-spec', '--grant', 'read', '--out', out], noDir);
+    expect(r.status, r.stderr).toBe(1);
+    expect(fs.existsSync(out)).toBe(false);
+    expect(r.stderr).toMatch(/removed/i);
+    expect(leaks(r)).toBeNull();
+    // so a retry is not blocked by a leftover file
+    expect(cli(['create', '--label', 'cli-spec', '--grant', 'read', '--out', out], file).status).toBe(0);
+  });
+
   test('--out onto an existing file is refused (exit 1), that file is untouched, and the store is NOT changed', () => {
     fs.writeFileSync(out, 'keep me');
     const r = create();
