@@ -140,8 +140,13 @@ class Session {
   /// Epoch milliseconds of the last activity, or `null` if unknown.
   final int? lastActivity;
 
-  /// Per-session push level: `off`, `important` or `all`.
+  /// Per-session push level (wire value): `off`, `important`, `finished` or `all`
+  /// (shown as Off / Questions / Finished / Everything, `util/notify_levels.dart`).
   final String notifyLevel;
+
+  /// #699: quiet hours do not hold this session's pushes. A server that predates it
+  /// sends nothing, which reads as `false`.
+  final bool ignoreQuietHours;
 
   /// The command this session was launched with (e.g.
   /// `claude --dangerously-skip-permissions`), or `''` for a plain shell. Used
@@ -302,6 +307,7 @@ class Session {
     required this.lastActivity,
     required this.notifyLevel,
     required this.server,
+    this.ignoreQuietHours = false,
     this.autoCommand = '',
     this.metrics,
     this.agent,
@@ -341,6 +347,7 @@ class Session {
     claudeSessionId: claudeSessionId,
     lastActivity: lastActivity,
     notifyLevel: notifyLevel,
+    ignoreQuietHours: ignoreQuietHours,
     server: server,
     autoCommand: autoCommand,
     metrics: metrics,
@@ -378,6 +385,7 @@ class Session {
       agentSessionId: json['agentSessionId']?.toString(),
       lastActivity: _asInt(json['lastActivity']),
       notifyLevel: (json['notifyLevel'] ?? 'important').toString(),
+      ignoreQuietHours: json['ignoreQuietHours'] == true,
       autoCommand: (json['autoCommand'] ?? '').toString(),
       server: server,
       metrics: SessionMetrics.fromJson(json['metrics']),
@@ -828,10 +836,6 @@ class SessionBrief {
   /// The claude.ai artifacts it published, newest first (#329).
   final List<BriefArtifact> artifacts;
 
-  /// The questions-inbox asks a person dismissed (#445), by `inboxDismissSig`, newest
-  /// first. Kept with the session on its server, so every device hides the same ones.
-  final List<String> inboxDismissed;
-
   /// The decision card of a "waiting on you" report (#492 phase B), or null.
   final BriefDecision? decision;
 
@@ -853,7 +857,6 @@ class SessionBrief {
     this.staleReason,
     this.hidden = false,
     this.artifacts = const <BriefArtifact>[],
-    this.inboxDismissed = const <String>[],
     this.decision,
     this.asks = const <BriefAsk>[],
     this.possibleAsk,
@@ -881,9 +884,6 @@ class SessionBrief {
       staleReason: (reason == null || reason.isEmpty) ? null : reason,
       hidden: json['hidden'] == true,
       artifacts: BriefArtifact.listFromJson(json['artifacts']),
-      inboxDismissed: json['inboxDismissed'] is List
-          ? [for (final x in json['inboxDismissed'] as List) if (x is String && x.isNotEmpty) x]
-          : const <String>[],
     );
   }
 
@@ -1722,6 +1722,43 @@ class ServerResources {
 /// A JSON number that might arrive as `int`, `double`, or not at all.
 num? _num(Object? v) => v is num ? v : null;
 
+/// One server's quiet hours as the app edits them (#699): `GET/PUT /api/quiet-hours`.
+/// [nights] is `HH:MM-HH:MM` (start-end, may cross midnight) or null for holy days only;
+/// the server keeps every other setting (zone, place) in its own config file.
+class QuietHours {
+  const QuietHours({required this.enabled, required this.nights, required this.holyDays, this.quietNow = false});
+
+  final bool enabled;
+  final String? nights;
+  final bool holyDays;
+
+  /// Whether this server is holding pushes right now.
+  final bool quietNow;
+
+  factory QuietHours.fromJson(Map<String, dynamic> j) => QuietHours(
+        enabled: j['enabled'] != false,
+        nights: j['nights'] is String ? j['nights'] as String : null,
+        holyDays: j['holyDays'] != false,
+        quietNow: (j['quiet'] is Map) && (j['quiet'] as Map)['quiet'] == true,
+      );
+
+  /// The start and end of [nights] as minutes after midnight, or null.
+  static ({int from, int to})? parseNights(String? nights) {
+    final m = RegExp(r'^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$').firstMatch(nights ?? '');
+    if (m == null) return null;
+    return (
+      from: int.parse(m[1]!) * 60 + int.parse(m[2]!),
+      to: int.parse(m[3]!) * 60 + int.parse(m[4]!),
+    );
+  }
+
+  /// `HH:MM-HH:MM` for two minute-of-day values.
+  static String formatNights(int from, int to) {
+    String hm(int m) => '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
+    return '${hm(from)}-${hm(to)}';
+  }
+}
+
 /// The `GET /api/version` response used for per-server feature gating and the
 /// resolved display name.
 class ServerInfo {
@@ -2340,16 +2377,23 @@ class QuestionOption {
   /// MEANS.
   final String preview;
 
+  /// #662 - the option the agent recommends, as the server marked it (`recommended: true`, from Claude's
+  /// "(Recommended)" in the label: `lib/transcript.js` owns that rule). False from an older server, which
+  /// never sends it: the phone's card then offers no one-tap answer, only the options one expand away.
+  final bool recommended;
+
   const QuestionOption({
     required this.label,
     this.description = '',
     this.preview = '',
+    this.recommended = false,
   });
 
   factory QuestionOption.fromJson(Map<String, dynamic> json) => QuestionOption(
     label: (json['label'] ?? '').toString(),
     description: (json['description'] ?? '').toString(),
     preview: (json['preview'] ?? '').toString(),
+    recommended: json['recommended'] == true,
   );
 }
 
@@ -2711,149 +2755,6 @@ class MachineProfile {
       uptimeSec: _asInt(json['uptimeSec']),
     );
   }
-}
-
-/// One background or dispatched agent the agent CLI lists on a machine (#366), as
-/// `GET /api/dashboard/background-agents` sends it (shaped by
-/// `lib/background-listing.js`). Machine-level: it carries no parent session, only
-/// the conversation id ([sessionId]) it runs.
-class BackgroundAgentRow {
-  const BackgroundAgentRow({
-    required this.server,
-    this.id,
-    this.sessionId,
-    this.name,
-    this.cwdTail,
-    this.state,
-    this.status,
-    this.waitingFor,
-    this.startedAt,
-  });
-
-  /// The machine whose CLI listed it.
-  final ServerConfig server;
-  final String? id;
-
-  /// The conversation it runs (a lowercase UUID), or null.
-  final String? sessionId;
-  final String? name;
-
-  /// The last segment of its working directory.
-  final String? cwdTail;
-  final String? state;
-  final String? status;
-
-  /// What it is waiting on, in the CLI's words, or null when it is not waiting.
-  final String? waitingFor;
-
-  /// Epoch milliseconds, or null.
-  final int? startedAt;
-
-  /// A row with neither an id nor a conversation is dropped, as the server drops it.
-  static BackgroundAgentRow? fromJson(ServerConfig server, dynamic json) {
-    if (json is! Map) return null;
-    String? str(String k) {
-      final v = json[k];
-      if (v is! String) return null;
-      final t = v.trim();
-      return t.isEmpty ? null : t;
-    }
-
-    final id = str('id');
-    final sessionId = str('sessionId');
-    if (id == null && sessionId == null) return null;
-    return BackgroundAgentRow(
-      server: server,
-      id: id,
-      sessionId: sessionId,
-      name: str('name'),
-      cwdTail: str('cwdTail'),
-      state: str('state'),
-      status: str('status'),
-      waitingFor: str('waitingFor'),
-      startedAt: _asInt(json['startedAt']),
-    );
-  }
-}
-
-/// What a digest answer is (#383): the server's `status`. [missing] answers a `peek`
-/// that found nothing cached; [unknown] is any status this client does not know.
-enum InboxDigestStatus { ready, none, missing, unavailable, failed, unknown }
-
-/// A model-written summary of what a session waits on you for
-/// (`GET /api/sessions/:id/digest`, #383): what it is about, what exactly is being
-/// asked, and what is needed to answer. It is CONTEXT only. The question, its options
-/// and a permission's command come from the session itself and never from here.
-class InboxDigest {
-  const InboxDigest({
-    required this.status,
-    this.reason,
-    this.waitKey,
-    this.about = '',
-    this.asking = const [],
-    this.know = const [],
-    this.model,
-    this.generatedAt,
-  });
-
-  final InboxDigestStatus status;
-
-  /// Why it is `unavailable` or `failed` (`disabled`, `no-cli`, `busy`, `timeout`,
-  /// `error`, `bad-output`); null otherwise.
-  final String? reason;
-
-  /// The server's signature of the wait this summary was written for.
-  final String? waitKey;
-
-  /// One to three sentences: what the session is working on and where it got to.
-  final String about;
-
-  /// One self-contained line per question being asked.
-  final List<String> asking;
-
-  /// The facts needed to decide, as bullets.
-  final List<String> know;
-
-  final String? model;
-
-  /// When it was written, in epoch milliseconds (sent as a number or an ISO string).
-  final int? generatedAt;
-
-  /// A summary there is something to show for. A `ready` answer whose fields all came
-  /// back empty is read as nothing to summarise.
-  bool get isReady => status == InboxDigestStatus.ready && (about.isNotEmpty || asking.isNotEmpty || know.isNotEmpty);
-
-  factory InboxDigest.fromJson(Map<String, dynamic> json) {
-    String text(Object? v) => v is String ? v.trim() : '';
-    List<String> lines(Object? v) => v is List
-        ? [
-            for (final e in v)
-              if (text(e).isNotEmpty) text(e),
-          ]
-        : const [];
-    final status = switch (json['status']) {
-      'ready' => InboxDigestStatus.ready,
-      'none' => InboxDigestStatus.none,
-      'missing' => InboxDigestStatus.missing,
-      'unavailable' => InboxDigestStatus.unavailable,
-      'failed' => InboxDigestStatus.failed,
-      _ => InboxDigestStatus.unknown,
-    };
-    final at = json['generatedAt'];
-    return InboxDigest(
-      status: status,
-      reason: json['reason'] is String ? json['reason'] as String : null,
-      waitKey: json['waitKey'] is String ? json['waitKey'] as String : null,
-      about: text(json['about']),
-      asking: lines(json['asking']),
-      know: lines(json['know']),
-      model: json['model'] is String ? json['model'] as String : null,
-      generatedAt: at is num ? at.toInt() : (at is String ? DateTime.tryParse(at)?.millisecondsSinceEpoch : null),
-    );
-  }
-
-  @override
-  String toString() => 'InboxDigest(${status.name}${reason == null ? '' : '/$reason'}, ${asking.length} asking)';
 }
 
 /// One Claude login on a machine (#389): the active one, or a saved copy. Who and

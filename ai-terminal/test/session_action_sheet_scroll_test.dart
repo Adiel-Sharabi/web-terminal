@@ -64,15 +64,16 @@ void main() {
 
     // The body is wrapped in a scroll view (issue #13 fix).
     expect(find.byType(SingleChildScrollView), findsWidgets);
-    // Every action + all three notify levels are built and reachable.
+    // Every action + all four notify levels (#699) are built and reachable.
     expect(find.text('Rename'), findsOneWidget);
     expect(find.text('Kill session'), findsOneWidget);
     expect(find.text('Off'), findsOneWidget);
-    expect(find.text('Important'), findsOneWidget);
-    expect(find.text('All'), findsOneWidget);
+    expect(find.text('Questions'), findsOneWidget);
+    expect(find.text('Finished'), findsOneWidget);
+    expect(find.text('Everything'), findsOneWidget);
 
     // The lowest option can be scrolled into view (proves it isn't clipped).
-    await tester.scrollUntilVisible(find.text('All'), 100);
-    expect(find.text('All'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Everything'), 100);
+    expect(find.text('Everything'), findsOneWidget);
   });
 }

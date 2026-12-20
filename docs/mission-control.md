@@ -247,8 +247,8 @@ project, area and line its items are in (`lib/projects.js` `countWait`), never o
 `GET /api/mc/now` -> `{answerNow: [Card], actions: [Card], todo: [Todo], moving: {working, idle, total}, projects: [Project], generatedAt}`
 ```
 Card = { id,                     // '<server>|<sessionId>|<kind>:<at>' - names the WAIT, not the session (below)
-  kind: 'question'|'permission'|'decision'|'wait'|'action'|'ask'|'possible-ask',
-  blocking: bool,                // false for an `ask` / `possible-ask` (#526): the session is not held up by it
+  kind: 'question'|'permission'|'decision'|'wait'|'action'|'ask'|'possible-ask'|'closeout'|'draft'|'agent',
+  blocking: bool,                // false for an `ask` / `possible-ask` (#526) and a `closeout` / `draft` / `agent` (#732): the session is not held up by it
   askId, replyPrefix, maybeAnswered,  // an `ask` (#526): its short name, what an answer typed from the card begins with, may-be-answered
   answeredIn: {server, serverUrl, sessionId, name, at}|absent,  // #547, a wait/decision card: where it may have been answered instead (below)
   supervisor: bool,              // the card is the supervisor dispatcher's own (#532); a to-do on it parks nothing
@@ -256,7 +256,8 @@ Card = { id,                     // '<server>|<sessionId>|<kind>:<at>' - names t
   what,                          // the reason's text / wait.what
   why: { blocks, blockedSessions: [{server, id, name}], subjects: [key], severity, ageMin, text },
                                  // text e.g. "blocks 3 sessions and 2 work items"
-  rank, askedAt, decision: {...}|null, hasQuestion: bool,
+  rank, askedAt, saidAt, decision: {...}|null, hasQuestion: bool,
+  checks: [{kind: 'pr', provider, repo, number, label}],   // #718, kind 'action' only (below)
   questions: [{header: string|null, text: string}]|null,  // #531, kind 'question' only: the card face
   action: {steps: [string], where: string|null}|null,   // #522, kind 'action' only
   done: {state, refused, reason, at}|null }             // #522, an action card only (My to-do and a subject's
@@ -269,7 +270,19 @@ one line)}`; `null` when the question cannot be read (then the card shows that, 
 per card id (8 s after a failed read) and waited for at most 1.5 s, so a slow peer costs `questions: null`
 on that card and never a slow Now. A subject's `needsYou` question card carries it too.
 ```
+`closeout`, `draft` and `agent` (#732) are what only the removed Questions page listed, now ordinary Now cards on the one card
+lifecycle (Later, To my to-do, Gone; a to-do on one parks nothing: `park.state` `none`, `not-blocking`), ranked after every wait.
+`closeout`: a supervisor owner item that is no reported wait - a close-out blocked, unanswered or asked too often
+(`lib/closeout.js` `needs`; `what` = "Close-out: <what is left>"). `draft`: a person's unsent text in a session's prompt box that
+holds back everything the server would type (#479; `what` says whether it is sent or cleared). Both read the supervisor's own state
+(`stateOf`, only on the authority where it runs), one card per session and none for a session that already has a blocking card.
+`agent`: a background agent (`claude agents`, #366) whose `waitingFor` is set, read from every server's
+`/api/dashboard/background-agents` (a peer's cached 30 s); `sessionId` is the listed session running its conversation, else null
+(nothing to open); `sessionName` = "<agent name> - <folder>", `askedAt` = when the agent started. Ids: `<server>|<session>|closeout:<at>`,
+`<server>|<session>|draft:<since>`, `<server>|agent-<id>|agent:<startedAt>`.
+```
 Todo = { id, cardId, kind, subjectKey, ref, title, project, text, server, sessionId, sessionName, createdAt, doneAt|null,
+  ended: 'session-closed'|absent,   // #713, below
   park: { state: 'sending'|'delivered'|'refused'|'uncertain'|'none', refused: code|null, reason: words|null, at } }
 ```
 Answer now = every LIVE session whose wait is `you` by the subjects' own rule (`sessionWaitOn`:
@@ -285,6 +298,10 @@ authority, so a restart opens new ones and a parked card comes back once; two pr
 computed between them read as one). `askedAt` = when this wait was FIRST reported (`wait.since`, #661: a re-report of the same
 wait - on, kind, what, decision question - keeps the card's id and age; `wait.at` is the latest report and is all an older
 server sends), or the prompt's episode start.
+`saidAt` (#718) = when the session LAST said it waits on this card: the wait's latest report (`wait.at`), the prompt's
+`promptSince`, an ask's `at`. A card the companion answered that a later read lists with a NEWER `saidAt` was not taken
+(the session ended a turn still asking); the same `saidAt` proves nothing, so the card stays folded (the companion's
+card lifecycle, `ai-terminal/DESIGN.md` "Card lifecycle").
 **The item a card is about (#541)** - `subjectKey`, `ref`, `title` are the subject of the item the card is ABOUT, never the
 session's first item (a session works on several; a question about one showed the title of another). ONE rule,
 `lib/mc-needs.js` `subjectFor`, for the wait card, every ask and a possible ask: (1) the item the report NAMED - an optional
@@ -368,8 +385,7 @@ that wait's card, not a second one. Asks rank after every wait on the person (th
 blocks at least its own session) and a `maybeAnswered` one after the open ones, then by the ordinary
 rule, oldest first. A session that only has asks still counts in `moving`. A to-do on an ask records it
 and tells the session nothing (park `none`, refused `not-blocking`: there is no wait to park); a "later"
-works as for any card. The companion answers through the reply dialog (the questions inbox lists only
-what a session waits on) and the existing reply path (`McPickSender`), which re-reads the session first
+works as for any card. The companion answers through the reply dialog and the existing reply path (`McPickSender`), which re-reads the session first
 and refuses once it no longer holds that decision.
 
 **Possible unreported question (#526)** - the backstop for a session that wrote a question in its reply
@@ -426,6 +442,23 @@ none may be sent: `none`) ->
 `{todo, parked?, generatedAt}`; an unknown id is 404, an unknown action 400.
 `POST /api/mc/later {cardId, hours: 1-24 whole}` -> `{cardId, until, generatedAt}`: hidden until
 then, back only if still pending (404 when the card no longer waits). Not the supervisor's later.
+`POST /api/mc/later/cancel {cardId}` -> `{cardId, cancelled, generatedAt}` (#712): ends that later now, so the
+card is listed again; idempotent (`cancelled: false` when none was running). A to-do action on a to-do already
+in the state it asks for (`done` on done, `reopen` on open, `back` on sent back) answers 200 with the to-do and
+changes nothing (#711); a to-do carries `what`, the one line its card asked.
+**`laters` (#724)** on `GET /api/mc/now`: `[{cardId, until, at, card}]`, the Laters still running whose card still
+waits on the person (soonest first, at most 50; `card` is the card as Answer now would list it, `at` when it was put off,
+null if unrecorded), so a device that did not put the card off, or lost its memory with an app restart, draws the
+"Later: hidden for N hours" row and can Bring back. The list's presence, even empty, is also the flag that the server has
+`POST /api/mc/later/cancel`: the companion offers Bring back only on a server that sent it (an older one answers 404).
+**`ended` (#713)** on a to-do: `'session-closed'` when the to-do's own server was read in this view (`servers[].ok`) and
+lists no live session by its `sessionId`. Derived on every read, never stored; an unreadable server says nothing, so its
+to-dos stay (this machine counts as read only when the worker's own list was: `sessionsRead` on its entry in `/api/cluster/sessions``servers`).
+One older than a week (7 days from its creation) is not listed at all. An ended to-do is listed with the finished ones (under Done) and the companion shows the reason and no Reopen.
+The Cards side of #713 needs no field: a card exists only while a live session's wait is on the person, so it goes when
+the session closes, reports a new wait (a new card id) or is answered elsewhere (`answeredIn`); the app shows Gone.
+`POST /api/mc/actions/done` shares the PR lookups of one card id: a second press (a double tap) while the first still
+reads waits for the same lookups instead of starting its own (#724).
 Capability `mc-needs`.
 
 ### Action waits (#522)
@@ -439,7 +472,7 @@ the shape). The per-prompt hook note says when to use it in one line.
 Its card has kind `action` (`needsYouCard`; a prompt on screen still outranks it) and is NEVER in
 `answerNow`: it is in `actions`, the top of My to-do, ranked by the same order (1-based within
 `actions`). Later hides it like any card; `POST /api/mc/todo` refuses it (409: it is on My to-do).
-`POST /api/mc/actions/done {cardId}` -> `{cardId, done: {delivered, refused?, reason?, uncertain?, already?}, generatedAt}`
+`POST /api/mc/actions/done {cardId}` -> `{cardId, done: {delivered, refused?, reason?, uncertain?, already?, unchecked?}, generatedAt}`
 records the Done ON DISK (`mc-state.json` `actionsDone`, `sending`; 500 and nothing sent when the
 write fails), then sends ONE fixed line through the gated prompt of the session's own server (as the
 park does: supervisor tag, never onto an unsent draft, #479; `expectWaitAt` = the card's `askedAt`):
@@ -453,6 +486,15 @@ the session still blocks, its `done` saying so, with no Done (never sent twice: 
 why, and Done may be pressed again. A new wait of the session is a new card. 404 when the card no
 longer waits, 409 for a card that is not an action. Records are kept 7 days (pruned on every read
 and every Done). Capability `mc-actions`.
+**Done checks first (#718, the Done Must Be True Rule):** an action card carries `checks`, at most 5 PRs it names - its
+wait's `target` of kind `pr`, and "PR #N", "PRs #N and #M" or "owner/repo#N" in its `what`, `steps` or `where` (a bare
+`#N` in the session's own GitHub repo) inside a clause that says merge, land or squash ("merge PR #703"; "try the build
+of PR #703" names no outcome Done promises and is not checked); `lib/mc-subjects.js` `actionChecksOf`. Done looks each
+one up (the supervisor's PR lookup, at most 6 s each, a slower one counts as not read) BEFORE anything is recorded: a PR
+still open or closed without merging answers 200
+`{done: {delivered: false, checked: false, reason: "Still open: PR #703"}}`, nothing recorded or sent, and the card
+comes back with that reason. A PR that could not be read is not a verdict: Done goes ahead and the answer's
+`unchecked: ["PR #703"]` names it (`lib/mc-needs.js` `doneCheckVerdict`).
 
 ## Questions context (#510) and Ask (#511) - `lib/mc-analyst.js`, `lib/mc-questions.js`
 `GET /api/mc/questions/:cardId/context?level=ask|context|everything` -> `{level, text, sections: [{title, body}], sources: [Source], ask: Ask, cardId, generatedAt}` (built on demand, never on a poll)
@@ -603,6 +645,74 @@ until the session reports items of its own.
 `configured`), or `lineName` = a new line by name (not both; the rules of `POST /api/mc/lines/move`).
 The binding keeps it as `line: {id?, name}`, the answer echoes it as `line` (null when none), and the
 session and its children are on that line until the session reports a `line` of its own.
+
+
+## Start requests (#739) - `lib/mc-start-request.js`
+
+Start work that waits for the owner: an agent that may not start a session itself (the Duet
+bridge, which reads untrusted text) asks, and only the owner's Approve starts it. Authority only,
+and only while the supervisor is enabled there (the request is one of its cards).
+
+- `POST /api/mc/start-request` `{project, server, task, from}` -> **202**
+  `{id, status: 'pending', expiresAt, server, project}`. No other field is taken (no work items: a
+  tracker title would ride into the new session's prompt and the card could not show it). `task`
+  becomes the start's `brief` without paste (no one is there to paste it), so Start work's own limits
+  hold: nothing a shell would act on, and the task shares one 500-character launch command with the
+  command itself (beside the default command about 200 characters of task fit), so a task that cannot fit is a 400 when it is FILED (never after the owner's
+  Approve). `from` is the asking session; it must be in the supervisor's last scan (else 409), and
+  the card hangs on it (it retires when that session is gone). `from` is the caller's own word, so
+  the card also names the credential that filed it. The body is checked as `POST /api/mc/start`
+  checks it, with the same 400s; **nothing starts**. It becomes the supervisor's card of class
+  `start` ("Start a session", `does` names the machine, the project, the command it runs and the
+  WHOLE task: what the owner reads is the brief Approve runs, never a cut of it) and an
+  `owner-wait` push. At most 3 requests wait at once and 10 are filed an hour (429), for all askers
+  together.
+- `GET /api/mc/start-request/:id` -> `{id, server, project, status}`: `pending` (with
+  `expiresAt`), `started` (with `session: {sessionId, server, name}`), `dismissed`, `expired`,
+  `uncertain` (Approve ran, but the machine did not answer: the session may exist), or `withdrawn`
+  (with `reason`: its asking session went, or the request no longer checks out).
+- **Approve** (`POST /api/supervisor/cards/:id {decision: 'approve'}`) runs Start work once, as
+  `POST /api/mc/start` would, with the project folder and command in force at that moment. A restart
+  hold or a usage freeze refuses it the same way (the card stays pending, to approve again). A
+  machine that does not answer inside its timeout, or answers with a server error or a success that names no session, may have created the session: the card is
+  decided `uncertain` (409, `refused: 'uncertain'`), never left pending for a second Approve. A refused connection or a plain refusal (a 4xx, its restart hold) made nothing: the card stays pending. The
+  credential that asked is refused (403, `refused: 'asker'`; also when either identity is unknown):
+  the card stores a one-way key of the asking identity, never the token. A request that no longer
+  checks out (400) retires. `send` and `tell` are refused (400); `later` and `dismiss` work as
+  on any card. Unanswered for an hour, it expires (retired at the next scan, refused on Approve).
+- **What confines an asker.** The asker key is defence in depth: it refuses only the credential that
+  filed the request, and any other credential of the owner's can approve, as on every card. What keeps
+  the Duet bridge from approving is that its MCP (`docs/MCP.md`) can POST to this one route and
+  has no way to call the supervisor's card route, and that the bridge has no shell or HTTP tool.
+- `start` is never an autonomy class: `supervisor.autonomy` cannot make it act, and the
+  dispatcher has no verb that makes one.
+
+## Message requests (#756) - `lib/mc-message-request.js`
+
+A message to a running session that waits for the owner: the start request's shape, for an agent that may
+not type into a session itself. Authority only, and only while the supervisor is enabled there.
+
+- `POST /api/mc/message-request` `{session, text, from}` -> **202** `{id, status: 'pending', expiresAt,
+  server, session: {sessionId, name}}`. Full ids, no other field. `text` is checked as the gated prompt
+  checks it (one line, at most 511 bytes with its tag), and whatever Unicode draws as nothing, format characters
+  and direction changes are refused, so what the owner reads is what is typed (a single LRM/RLM and whole emoji
+  stay). Both sessions must be in the supervisor's last scan
+  (`from` 409, `session` 404); the supervisor's own session takes none (400). It becomes the supervisor's
+  card of class `message` ("Send a message", `does` holds the WHOLE text) on the session it is FOR, so it
+  retires when that session is gone, and an `owner-wait` push. **Nothing is typed.** At most 5 wait at once
+  and 30 are filed an hour (429), apart from the start requests' own allowance.
+- `GET /api/mc/message-request/:id` -> `{id, server, session, status}`: `pending` (with `expiresAt`), `sent`
+  (`edited: true` when the owner sent words of their own instead), `uncertain` (it went out and no plain answer
+  came back: a timeout, a cut connection, a server error or an answer that does not say delivered; it may have
+  been typed, so it is never sent again), `dismissed`, `expired`, or `withdrawn` (with `reason`).
+- **Approve** and **Edit, then send** are the card route's own typing paths, through the gated prompt on the
+  session's server. A refusal (the session is working, has unsent text, a freeze) leaves the card pending, to
+  approve again. Both are refused to the credential that asked (403, `refused: 'asker'`) and after the hour
+  (409, `refused: 'expired'`). `tell` is refused (400): it would type the asker's words to the supervisor as the
+  owner's. One decision runs at a time: while it does, another on the card is refused `busy` (409), the scan
+  does not retire it, and it reads `pending`. **Later** is at least an hour, the request's whole life, so a
+  request put off always ends `expired`. The same hold covers every card, start requests included.
+- What confines an asker is as for a start request, and `message` is never an autonomy class either.
 
 ## Lines of work (#523) - `lib/mc-lines.js`
 A project runs several lines of work side by side (a bug hunt, health checks, a feature, a release

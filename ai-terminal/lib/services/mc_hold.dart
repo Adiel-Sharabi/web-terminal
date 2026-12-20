@@ -1,10 +1,10 @@
 // #649 - what a Mission Control home SHOWS, held still while the person works through its cards.
 //
 // The feeds keep the server's latest answer and poll on; a home draws the answer this holds. ONE rule,
-// for the home (#589, [McHome]) and the Missions tab (#603, [McSessionsHome]):
+// for the home (#589, [McHome]) and the missions (#603, [McSessionsHome]):
 //
 //  - The latest answer is taken the first time, when the person asks to see it (`epoch` changed: the
-//    Refresh button, a pull to refresh, the "N new" pill, coming back to Mission Control), or while the
+//    Refresh button, a pull to refresh, the "N new" pill), or while the
 //    screen shows no card at all (there is nothing to move under the person).
 //  - Otherwise the screen keeps what it shows: no card leaves (an answered one keeps its row), no card
 //    or row moves, and the cards that arrived since wait behind the pill ([fresh]).
@@ -36,7 +36,7 @@ enum McHeldState {
 
 /// #661 - a held card as it is drawn.
 class McHeld {
-  const McHeld(this.card, {required this.key, this.state = McHeldState.live, this.old, this.reads = 0});
+  const McHeld(this.card, {required this.key, this.state = McHeldState.live, this.old});
 
   /// The card to draw: the successor when the latest answer has one.
   final McCard card;
@@ -47,10 +47,6 @@ class McHeld {
 
   /// The card whose words were replaced ([McHeldState.changed]); struck out beside the new ones.
   final McCard? old;
-
-  /// How many answers the hold has taken in so far ([McHold.reads]): [state] is as of the latest. A card
-  /// judges "not taken" only on a read that came in after its grace ([McSentWatch]), never on an old one.
-  final int reads;
 }
 
 class McHold<T extends Object> {
@@ -69,11 +65,6 @@ class McHold<T extends Object> {
   T? _followed;
   int? _epoch;
   int _changes = 0;
-  int _reads = 0;
-
-  /// How many answers were taken in: each new [take] of an answer not seen before (the feed keeps the
-  /// same object through a failed read, so a read that failed or timed out is not counted).
-  int get reads => _reads;
 
   /// The slots, by the id each card had when its answer was taken.
   final Map<String, McHeld> _slots = {};
@@ -85,7 +76,6 @@ class McHold<T extends Object> {
   /// yet, or lost) keeps what is shown.
   T? take(T? latest, int epoch) {
     if (latest == null) return _shown;
-    if (!identical(latest, _followed)) _reads++;
     final shown = _shown;
     if (shown == null || epoch != _epoch || cards(shown).isEmpty) {
       _shown = latest;
@@ -104,7 +94,7 @@ class McHold<T extends Object> {
   /// How [card] of the shown answer is drawn now.
   McHeld held(McCard card) {
     final h = _slots[card.id];
-    return h == null ? McHeld(card, key: card.id, reads: _reads) : McHeld(h.card, key: h.key, state: h.state, old: h.old, reads: _reads);
+    return h == null ? McHeld(card, key: card.id) : McHeld(h.card, key: h.key, state: h.state, old: h.old);
   }
 
   /// How many cards [latest] lists that no slot holds.
@@ -131,9 +121,10 @@ class McHold<T extends Object> {
       if (c != null) same[e.key] = c;
     }
     for (final e in _slots.entries) {
-      if (same.containsKey(e.key) || spent.contains(e.key)) continue;
+      // #729 - a supervisor card keeps its id for good: it has no successor under another one.
+      if (same.containsKey(e.key) || spent.contains(e.key) || e.value.card.isSupervisor) continue;
       for (final c in open.values) {
-        if (_sameSession(c, e.value.card) && _sameQuestion(c, e.value.card)) {
+        if (!c.isSupervisor && _sameSession(c, e.value.card) && _sameQuestion(c, e.value.card)) {
           same[e.key] = c;
           open.remove(c.id);
           break;
@@ -141,10 +132,13 @@ class McHold<T extends Object> {
       }
     }
     // Then a session's question that changed: only when one vanished and one appeared, so no guess.
-    final left = [for (final e in _slots.entries) if (!same.containsKey(e.key) && !spent.contains(e.key)) e];
+    final left = [
+      for (final e in _slots.entries)
+        if (!same.containsKey(e.key) && !spent.contains(e.key) && !e.value.card.isSupervisor) e
+    ];
     final other = <String, McCard>{};
     for (final e in left) {
-      bool alike(McCard c) => _sameSession(c, e.value.card) && _family(c) == _family(e.value.card);
+      bool alike(McCard c) => !c.isSupervisor && _sameSession(c, e.value.card) && _family(c) == _family(e.value.card);
       final gone = left.where((o) => alike(o.value.card));
       final came = open.values.where(alike);
       if (gone.length == 1 && came.length == 1) other[e.key] = came.single;
@@ -159,7 +153,8 @@ class McHold<T extends Object> {
       } else if (next != null) {
         _slots[id] = McHeld(next, key: '$id~${++_changes}', old: was.card, state: McHeldState.changed);
       } else {
-        final unread = was.card.server != null && quiet.contains(was.card.server!.toLowerCase());
+        // #729 - a supervisor card is the authority's own word: its session's machine not answering is no reason.
+        final unread = !was.card.isSupervisor && was.card.server != null && quiet.contains(was.card.server!.toLowerCase());
         _slots[id] = McHeld(was.card, key: was.key, old: was.old, state: unread ? McHeldState.unread : McHeldState.gone);
       }
     }

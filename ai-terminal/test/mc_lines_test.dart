@@ -25,6 +25,7 @@ import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -147,8 +148,7 @@ Widget _home(McFeed feed) => MaterialApp(
       theme: AppTheme.dark,
       home: MissionControlHome(
         feed: feed,
-        onShowSessionsHome: () {},
-        sessionsBoardBuilder: (open) => const Scaffold(body: Text('the sessions board')),
+        sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
       ),
     );
 
@@ -187,6 +187,8 @@ Map<String, dynamic> _ownerSubjects({int? placed}) {
 }
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   group('#546 a wait shows once', () {
     test('the wire: waits are read when sent, none from an older server, a card without an id is no wait', () {
       final s = McSubjects.fromJson({

@@ -170,8 +170,8 @@ void main() {
     expect(find.text('Ready to close (1)'), findsOneWidget);
     expect(find.text('History (2)'), findsOneWidget);
 
-    // Needs you (#492): ONE row to the inbox, never a per-session list.
-    expect(inRow('journal-open-inbox', '1 need you - open the inbox'), findsOneWidget);
+    // Needs you (#702): only the count and where they are answered, never a per-session list.
+    expect(find.text('Answer them in Mission Control.'), findsOneWidget);
     // Live: headline (or now), the wait with its target kind, the orphan badges.
     expect(inRow('journal-live-$_n2', 'Running the suite'), findsOneWidget);
     expect(inRow('journal-live-$_n2', 'Waits on external (ci): CI run'), findsOneWidget);
@@ -188,50 +188,26 @@ void main() {
     await done(tester);
   });
 
-  testWidgets('#492: Needs you is one "N need you" row, no per-session rows, and it opens the inbox', (tester) async {
+  testWidgets('Needs you is a count and where to answer them, no per-session rows', (tester) async {
     final st = _state(DateTime.now().millisecondsSinceEpoch);
     ((st['sessions'] as List).firstWhere((n) => (n as Map)['id'] == _n2) as Map)['status'] = 'waiting';
     st['needsYou'] = [_n1, _n2];
     answers[_office.baseUrl] = st;
-    var opened = 0;
-    tester.view.physicalSize = const Size(900, 2400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(MaterialApp(
-        theme: AppTheme.dark,
-        home: JournalScreen(
-          onOpenSession: (_) {},
-          servers: () => const [_home, _office],
-          clientFactory: client,
-          refreshFloor: const Duration(hours: 1),
-          onOpenInbox: () => opened++,
-        )));
-    await tester.pump();
-    await tester.pump();
-    expect(find.text('2 need you - open the inbox'), findsOneWidget);
+    await pump(tester);
+    expect(find.text('Needs you (2)'), findsOneWidget);
+    expect(find.text('Answer them in Mission Control.'), findsOneWidget);
     expect(find.byKey(ValueKey('journal-needs-$_n1')), findsNothing);
     expect(find.byKey(ValueKey('journal-needs-$_n2')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('journal-open-inbox')));
-    expect(opened, 1);
     await done(tester);
   });
 
-  testWidgets('#492: with nothing waiting there is no inbox row, and the empty line says so', (tester) async {
+  testWidgets('with nothing waiting the empty line says so', (tester) async {
     final st = _state(DateTime.now().millisecondsSinceEpoch);
     st['needsYou'] = <String>[];
     answers[_office.baseUrl] = st;
     await pump(tester);
-    expect(find.byKey(const ValueKey('journal-open-inbox')), findsNothing);
+    expect(find.text('Answer them in Mission Control.'), findsNothing);
     expect(find.text('Nothing is waiting on you.'), findsOneWidget);
-    await done(tester);
-  });
-
-  testWidgets('#492: on a split the row shows the inbox in the pane (the one open-inbox path)', (tester) async {
-    SessionSelection.instance.splitMounted = true;
-    await pump(tester);
-    await tester.tap(find.byKey(const ValueKey('journal-open-inbox')));
-    expect(SessionSelection.instance.inboxShown, isTrue);
     await done(tester);
   });
 
@@ -271,7 +247,7 @@ void main() {
     expect(await search(''), (true, true));
     // The live sections are not filtered by History's search.
     await search('parser');
-    expect(find.byKey(const ValueKey('journal-open-inbox')), findsOneWidget);
+    expect(find.text('Answer them in Mission Control.'), findsOneWidget);
     await done(tester);
   });
 
@@ -344,7 +320,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(inRow('journal-history-Home|h3', 'Eta'), findsOneWidget);
     expect(find.text('Unknown day'), findsOneWidget);
-    expect(find.byKey(const ValueKey('journal-open-inbox')), findsOneWidget);
+    expect(find.text('Answer them in Mission Control.'), findsOneWidget);
     await done(tester);
   });
 
@@ -452,14 +428,12 @@ void main() {
     });
   });
 
-  test('DetailPane.journal is its own value: not the board, not the inbox', () {
+  test('DetailPane.journal is its own value: not the board', () {
     expect(DetailPane.journal.isBoard, isFalse);
-    expect(DetailPane.journal, isNot(DetailPane.inbox));
     expect(DetailPane.journal, isNot(DetailPane.board));
     expect(DetailPane.journal.sessionId, isNull);
     SessionSelection.instance.showJournal();
     expect(SessionSelection.instance.journalShown, isTrue);
-    expect(SessionSelection.instance.inboxShown, isFalse);
     expect(SessionSelection.instance.boardShown, isFalse);
     SessionSelection.instance.reset();
   });

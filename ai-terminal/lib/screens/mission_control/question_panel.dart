@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import '../../api/mc_ask_models.dart';
 import '../../api/mc_models.dart';
 import '../../services/mc_analyst.dart';
+import '../../services/mc_card_life.dart';
 import '../../services/mc_question_desk.dart';
 import '../../theme/app_theme.dart';
 import 'answer_sheet.dart' show McAnswerPort;
@@ -29,6 +30,7 @@ class McQuestionScope extends InheritedWidget {
       required this.onAnswer,
       this.answerPort,
       this.contextPort,
+      this.lives,
       required super.child});
 
   final McAnalyst analyst;
@@ -43,6 +45,10 @@ class McQuestionScope extends InheritedWidget {
   /// Null: a tap keeps what it did before the sheet (a card that expands folds, others do nothing).
   final McCardContextPort? contextPort;
 
+  /// #718 - THE card lifecycle ([McFeed.lives]): every card below draws its fold and return from it.
+  /// Null: each card keeps one of its own (a test, a screen with no feed).
+  final McCardLives? lives;
+
   /// Sends the person's final pick as the card's answer ([shown]: the ask the panel showed, which
   /// must still be the one asked); true when it went out.
   final Future<bool> Function(McCard card, String text, McQuestionAsk? shown) onSend;
@@ -51,6 +57,12 @@ class McQuestionScope extends InheritedWidget {
   final void Function(McCard card) onAnswer;
 
   static McQuestionScope? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<McQuestionScope>();
+
+  /// #513 - this scope again, over [child]: for a page pushed on a navigator above Mission Control's own
+  /// tree (a mission's page), whose cards would otherwise find no scope and lose the in-place answer, the
+  /// context sheet and the one card lifecycle.
+  McQuestionScope carry(Widget child) => McQuestionScope(
+      analyst: analyst, onSend: onSend, onAnswer: onAnswer, answerPort: answerPort, contextPort: contextPort, lives: lives, child: child);
 
   /// Opens [card]'s panel as a page over the current one; [askFirst] opens it with the box
   /// for a question about the whole card ready (#531's "Ask about this").
@@ -75,7 +87,7 @@ class McQuestionScope extends InheritedWidget {
   }
 
   @override
-  bool updateShouldNotify(McQuestionScope old) => old.analyst != analyst || old.onSend != onSend || old.onAnswer != onAnswer || old.answerPort != answerPort || old.contextPort != contextPort;
+  bool updateShouldNotify(McQuestionScope old) => old.analyst != analyst || old.onSend != onSend || old.onAnswer != onAnswer || old.answerPort != answerPort || old.contextPort != contextPort || old.lives != lives;
 }
 
 class McQuestionPanel extends StatefulWidget {

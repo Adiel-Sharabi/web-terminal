@@ -217,8 +217,6 @@ class SupervisorServer {
   }
 }
 
-/// `GET /api/supervisor/state`. [role] is `authority` (the answer carries the graph),
-/// `peer` (it names the authority in [authorityName]) or `none` (no authority set up).
 /// #492 - a recommendation card (`GET /api/supervisor/state` `cards[]`, lib/supervisor-cases.js):
 /// an action the supervisor would take on a session, held until the owner approves it
 /// (`POST /api/supervisor/cards/:id {decision}`) or dismisses it. The server decides what
@@ -507,6 +505,8 @@ class SupervisorAction {
   }
 }
 
+/// `GET /api/supervisor/state`. [role] is `authority` (the answer carries the graph),
+/// `peer` (it names the authority in [authorityName]) or `none` (no authority set up).
 class SupervisorState {
   final String role;
 

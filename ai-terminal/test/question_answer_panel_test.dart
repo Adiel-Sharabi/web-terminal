@@ -9,7 +9,9 @@ import 'package:ai_terminal/services/question_draft_store.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:ai_terminal/widgets/question_answer_panel.dart';
 import 'package:ai_terminal/widgets/question_overlay.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 PendingQuestionItem _item({bool multi = false, bool preview = false, String question = 'Pick one', String header = 'H'}) =>
@@ -172,6 +174,116 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.text('Send again anyway'), findsOneWidget);
+    });
+  });
+
+  // #722: these two were pinned only by the retired inbox's tests; the panel still does them on
+  // the session screen and on Mission Control's answer sheet.
+  group('number keys and direction in the panel', () {
+    PendingQuestion colours({bool multi = false}) => _pq([
+          PendingQuestionItem(
+            header: 'H',
+            question: 'Which one?',
+            multiSelect: multi,
+            hasPreview: false,
+            options: const [
+              QuestionOption(label: 'Red', preview: ''),
+              QuestionOption(label: 'Green (Recommended)', preview: ''),
+              QuestionOption(label: 'Blue', preview: ''),
+            ],
+          ),
+        ]);
+
+    Future<void> mount(WidgetTester tester, Widget panel) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: Scaffold(body: panel)));
+      await tester.pumpAndSettle();
+    }
+
+    // The platform override must be gone before the test ends (a foundation invariant).
+    Future<void> leave(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
+    }
+
+    List<String> keysOf(List<AnswerFrame> f) => [for (final x in f) x.keys];
+
+    testWidgets('a digit picks that option, the mark shows as a chip, and a focused text field keeps its digits',
+        (tester) async {
+      List<AnswerFrame>? out;
+      await mount(tester,
+          QuestionAnswerPanel(question: colours(), autofocus: true, onSend: (f) => out = f, onDismiss: () {}));
+      expect(find.text('Green'), findsOneWidget);
+      expect(find.text('Green (Recommended)'), findsNothing);
+      expect(find.text('Recommended'), findsOneWidget);
+      expect(find.byKey(const ValueKey('option-digit-2')), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(keysOf(out!), keysOf(buildAnswerFrames(colours().questions, [
+        {2},
+      ])));
+
+      // With the Other field focused, a digit is text and picks nothing.
+      await tester.tap(find.text('Other…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await tester.pump();
+      final red = find.ancestor(of: find.text('Red'), matching: find.byType(InkWell)).first;
+      expect(find.descendant(of: red, matching: find.byIcon(Icons.radio_button_unchecked)), findsOneWidget,
+          reason: 'option 1 was not picked: the digit went to the field');
+      await leave(tester);
+    });
+
+    testWidgets('on a multi-select a digit toggles', (tester) async {
+      List<AnswerFrame>? out;
+      await mount(
+          tester,
+          QuestionAnswerPanel(
+              question: colours(multi: true), autofocus: true, onSend: (f) => out = f, onDismiss: () {}));
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpad3);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(keysOf(out!), keysOf(buildAnswerFrames(colours(multi: true).questions, [
+        {2},
+      ])));
+      await leave(tester);
+    });
+
+    testWidgets('a Hebrew question and option read right to left, an English one left to right (#383)',
+        (tester) async {
+      final he = String.fromCharCodes([0x05D0, 0x05D9, 0x05D6, 0x05D4, 0x0020, 0x05E9, 0x05DD, 0x003F]);
+      final opt = String.fromCharCodes([0x05DB, 0x05DF]);
+      await mount(
+          tester,
+          QuestionAnswerPanel(
+              question: _pq([
+                PendingQuestionItem(
+                  header: 'H',
+                  question: he,
+                  multiSelect: false,
+                  hasPreview: false,
+                  options: [
+                    QuestionOption(label: opt, preview: ''),
+                    const QuestionOption(label: 'English', preview: ''),
+                  ],
+                ),
+              ]),
+              onSend: (_) {},
+              onDismiss: () {}));
+      TextDirection? direction(String s) => tester.widget<Text>(find.text(s)).textDirection;
+      expect(direction(he), TextDirection.rtl);
+      expect(direction(opt), TextDirection.rtl);
+      expect(direction('English'), TextDirection.ltr);
+      await leave(tester);
     });
   });
 }

@@ -23,6 +23,7 @@ import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -71,20 +72,6 @@ class _Cluster {
       if (subjectsStatus != 200) return http.Response(jsonEncode({'error': 'Not found'}), subjectsStatus);
       return http.Response(jsonEncode(_json('mc_subjects.json')), 200);
     }
-    if (req.method == 'POST' && path == '/api/mc/ask') {
-      return http.Response(
-          jsonEncode({
-            'answer': 'It waits on a pick [S1].',
-            'sources': [
-              {'id': 'S1', 'kind': 'session', 'label': 'login-fix', 'server': 'Alpha', 'sessionId': 's-1', 'at': null, 'url': null},
-            ],
-            'dataAge': {'oldestAt': null, 'newestAt': null},
-            'cut': null,
-            'model': 'sonnet',
-            'generatedAt': 0,
-          }),
-          200);
-    }
     if (path.startsWith('/api/mc/subjects/')) {
       if (subjectStatus != 200) return http.Response(jsonEncode({'error': 'unknown subject'}), subjectStatus);
       final body = _json('mc_subject.json');
@@ -104,6 +91,8 @@ class _Cluster {
 }
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   group('wire', () {
     test('subjects: the server order, runs, buckets when sent, junk and repeated keys dropped', () {
       final d = McSubjects.fromJson(_json('mc_subjects.json'));
@@ -428,20 +417,6 @@ void main() {
         'https://example.test/acme/widgets/pull/77',
         'https://example.test/acme/widgets/issues/41',
       ]);
-      // #511: the box opens an Ask page for THIS subject; its sources open the session.
-      await tester.tap(find.byKey(const ValueKey('mc-subject-ask')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('mc-ask-view')), findsOneWidget);
-      expect(find.byKey(const ValueKey('mc-ask-scopes')), findsNothing);
-      await tester.enterText(find.byKey(const ValueKey('mc-ask-input')), 'where is it?');
-      await tester.tap(find.byKey(const ValueKey('mc-ask-send')));
-      await tester.pump();
-      await tester.pump();
-      final ask = cluster.requests.lastWhere((r) => r.url.path == '/api/mc/ask');
-      expect(jsonDecode(ask.body), {'question': 'where is it?', 'scope': {'kind': 'subject', 'id': 'acme/widgets#41'}});
-      expect(find.text('It waits on a pick [S1].'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('mc-ask-source-S1')));
-      expect(opened, contains('s-1'));
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -564,8 +539,7 @@ void main() {
         theme: AppTheme.dark,
         home: MissionControlHome(
           feed: feed,
-          onShowSessionsHome: () {},
-          sessionsBoardBuilder: (open) => const Scaffold(body: Text('the sessions board')),
+          sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
         ),
       ));
       await feed.refresh();
@@ -594,9 +568,7 @@ void main() {
         theme: AppTheme.dark,
         home: MissionControlHome(
           feed: feed,
-          active: ValueNotifier<bool>(true),
-          onShowSessionsHome: () {},
-          sessionsBoardBuilder: (open) => const Scaffold(body: Text('the sessions board')),
+          sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
         ),
       ));
       await feed.refresh();
@@ -619,15 +591,12 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    Future<ValueNotifier<bool>> openSubject(WidgetTester tester, McFeed feed) async {
-      final active = ValueNotifier<bool>(true);
+    Future<void> openSubject(WidgetTester tester, McFeed feed) async {
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
         home: MissionControlHome(
           feed: feed,
-          active: active,
-          onShowSessionsHome: () {},
-          sessionsBoardBuilder: (open) => const Scaffold(body: Text('the sessions board')),
+          sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
         ),
       ));
       await feed.refresh();
@@ -637,7 +606,6 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mc-subject-acme/widgets#41')));
       await tester.pumpAndSettle();
       expect(find.byType(McSubjectScreen), findsOneWidget);
-      return active;
     }
 
     testWidgets('the system Back steps back through the Projects pages', (tester) async {
@@ -655,19 +623,6 @@ void main() {
       // No Lines tab (2026-11-26): the last Back lands on Now, not on a list no tab shows.
       expect(find.byKey(const ValueKey('mc-projects-tab')), findsNothing);
       expect(find.byType(McNowView), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('hidden (the sessions home on screen), its pages leave the system Back alone', (tester) async {
-      await _size(tester, const Size(1400, 2400));
-      final feed = _Cluster().feed();
-      addTearDown(feed.dispose);
-      final active = await openSubject(tester, feed);
-      active.value = false;
-      await tester.pump();
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.byType(McSubjectScreen), findsOneWidget, reason: 'the hidden page is not popped');
       await tester.pumpWidget(const SizedBox());
     });
   });

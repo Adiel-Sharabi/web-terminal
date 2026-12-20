@@ -181,6 +181,17 @@ test.describe('#506 the park message and the to-do actions', () => {
     expect(N.parkBody({ kind: 'wait', ref: null, askedAt: null }).text).toContain('your current wait on them');
   });
 
+  test('#711: a to-do keeps what its card asked, for a card with no title; the cancel input is checked', () => {
+    const t = N.newTodo({ id: 'card', kind: 'possible-ask', ref: null, title: null, sessionId: 's', sessionName: 'My session', what: '  Should I\n  go ahead?  ' }, { id: 't-9', text: null, now: NOW });
+    expect(t.what).toBe('Should I go ahead?');
+    expect(N.publicTodo(t)).toMatchObject({ what: 'Should I go ahead?', sessionName: 'My session', title: null, ref: null });
+    const dec = N.newTodo({ id: 'card', kind: 'decision', decision: { question: 'Merge it?' }, what: 'other' }, { id: 't-8', text: null, now: NOW });
+    expect(dec.what).toBe('Merge it?');
+    expect(N.newTodo({ id: 'card', kind: 'wait' }, { id: 't-7', text: null, now: NOW }).what).toBe(null);
+    expect(N.laterCancelInput({ cardId: 'a|b|wait:1' })).toEqual({ cardId: 'a|b|wait:1' });
+    for (const bad of [null, [], {}, { cardId: '' }, { cardId: 5 }, { cardId: 'x'.repeat(401) }]) expect(N.laterCancelInput(bad).error, JSON.stringify(bad)).toBeTruthy();
+  });
+
   test('actions: done, reopen, back; park retries a REFUSED message only, never one that was or may have been delivered', () => {
     const base = { id: 't-1', cardId: 'c', createdAt: NOW, state: 'open', doneAt: null, park: { state: 'delivered', body: { text: 'x' } } };
     expect(N.applyAction(base, 'nope', NOW)).toMatchObject({ status: 400 });
@@ -188,10 +199,13 @@ test.describe('#506 the park message and the to-do actions', () => {
     expect(N.applyAction({ ...base, state: 'back' }, 'done', NOW)).toMatchObject({ status: 404 });
     const d = N.applyAction(base, 'done', NOW + 1);
     expect(d.todo).toMatchObject({ state: 'done', doneAt: NOW + 1 });
-    expect(N.applyAction(d.todo, 'done', NOW)).toMatchObject({ status: 409 });
     expect(N.applyAction(d.todo, 'reopen', NOW).todo).toMatchObject({ state: 'open', doneAt: null });
-    expect(N.applyAction(base, 'reopen', NOW)).toMatchObject({ status: 409 });
-    expect(N.applyAction(base, 'back', NOW).todo).toMatchObject({ state: 'back', backAt: NOW });
+    const b = N.applyAction(base, 'back', NOW);
+    expect(b.todo).toMatchObject({ state: 'back', backAt: NOW });
+    // #711: an action on a to-do already in the state it asks for succeeds and changes nothing.
+    expect(N.applyAction(d.todo, 'done', NOW + 9)).toEqual({ todo: d.todo, same: true });
+    expect(N.applyAction(base, 'reopen', NOW + 9)).toEqual({ todo: base, same: true });
+    expect(N.applyAction(b.todo, 'back', NOW + 9)).toEqual({ todo: b.todo, same: true });
     for (const s of ['delivered', 'sending', 'uncertain']) {
       expect(N.applyAction({ ...base, park: { state: s } }, 'park', NOW), s).toMatchObject({ status: 409 });
     }
@@ -748,5 +762,81 @@ test.describe('#547 a wait answered in another session is marked "maybe answered
     expect(N.tellAnswer({ delivered: true })).toEqual({ delivered: true });
     expect(N.tellAnswer({ why: 'draft' })).toMatchObject({ delivered: false, refused: 'draft', reason: expect.stringContaining('unsent text') });
     expect(N.tellAnswer({ uncertain: true })).toMatchObject({ delivered: false, uncertain: true });
+  });
+});
+
+test.describe('#713 a to-do whose session closed ends by itself; #724 the Laters running are reported', () => {
+  const live = row('alpha', { id: uid('live'), name: 'open session' });
+  const gone = uid('gone');
+  const todo = (over = {}) => ({ id: 't-1', cardId: 'c', createdAt: NOW, state: 'open', server: 'alpha', sessionId: gone, park: { state: 'none' }, ...over });
+  const view = (servers) => ({ servers });
+  const nodes = M.sessionNodes({ rows: [live], closed: [], now: NOW });
+  const heard = view([{ name: 'alpha', ok: true }, { name: 'beta', ok: false }]);
+
+  test('ends only when its own server was read and lists no live session by that id', () => {
+    expect(N.todoEnded(todo(), nodes, heard)).toBe('session-closed');
+    expect(N.todoEnded(todo({ sessionId: live.id }), nodes, heard)).toBe(null);
+    // A server that could not be read says nothing: its sessions are unheard of, not closed.
+    expect(N.todoEnded(todo({ server: 'beta' }), nodes, heard)).toBe(null);
+    expect(N.todoEnded(todo({ server: 'gamma' }), nodes, heard)).toBe(null);
+    expect(N.todoEnded(todo(), nodes, view(undefined))).toBe(null);
+    // A closed record is no live session; a finished or sent-back to-do is already off the list.
+    const closed = M.sessionNodes({ rows: [], closed: [{ server: 'alpha', serverUrl: null, rec: { id: gone, name: 'x', cwd: 'C:\\x', closedAt: NOW - HOUR }, origin: null }], now: NOW });
+    expect(N.todoEnded(todo(), closed, heard)).toBe('session-closed');
+    expect(N.todoEnded(todo({ state: 'done' }), nodes, heard)).toBe(null);
+    expect(N.todoEnded(todo({ sessionId: null }), nodes, heard)).toBe(null);
+  });
+
+  test('the Now answer lists an ended to-do with its reason, after the open ones', () => {
+    const v = { ...M.buildView({ nodes, metaByKey: {}, projects: [], now: NOW, platform: 'win32' }), servers: heard.servers };
+    const out = N.buildNow({ nodes, view: v, todos: [todo({ id: 't-old', createdAt: NOW }), todo({ id: 't-live', sessionId: live.id, createdAt: NOW - HOUR })], now: NOW });
+    expect(out.todo.map((t) => [t.id, t.ended || null])).toEqual([['t-live', null], ['t-old', 'session-closed']]);
+  });
+
+  test('an ended to-do older than the week finished ones are kept for is not listed (the list does not grow without end)', () => {
+    const v = { ...M.buildView({ nodes, metaByKey: {}, projects: [], now: NOW, platform: 'win32' }), servers: heard.servers };
+    const out = N.buildNow({ nodes, view: v, now: NOW, todos: [todo({ id: 't-new', createdAt: NOW - 6 * 24 * HOUR }), todo({ id: 't-old', createdAt: NOW - 8 * 24 * HOUR })] });
+    expect(out.todo.map((t) => t.id)).toEqual(['t-new']);
+  });
+
+  test('#724 shareInFlight: a second call while one runs shares it; it clears when it settles, a failure too', async () => {
+    const inFlight = new Map();
+    let starts = 0;
+    let release;
+    const start = () => { starts += 1; return new Promise((r) => { release = r; }); };
+    const a = N.shareInFlight(inFlight, 'card', start);
+    const b = N.shareInFlight(inFlight, 'card', start);
+    const other = N.shareInFlight(inFlight, 'other', () => Promise.resolve('x'));
+    expect(b).toBe(a);
+    expect(starts).toBe(1);
+    release(['looked up']);
+    expect(await Promise.all([a, b])).toEqual([['looked up'], ['looked up']]);
+    expect(await other).toBe('x');
+    expect(inFlight.size).toBe(0);
+    // A failure reaches every caller and clears too; a synchronous throw is the same.
+    const bad = () => Promise.reject(new Error('boom'));
+    const f1 = N.shareInFlight(inFlight, 'card', bad);
+    const f2 = N.shareInFlight(inFlight, 'card', bad);
+    await expect(f1).rejects.toThrow('boom');
+    await expect(f2).rejects.toThrow('boom');
+    await expect(N.shareInFlight(inFlight, 'card', () => { throw new Error('sync'); })).rejects.toThrow('sync');
+    expect(inFlight.size).toBe(0);
+    N.shareInFlight(inFlight, 'card', start);
+    expect(starts).toBe(2);
+  });
+
+  test('laters: the running ones whose card still waits, soonest first; none for a card a to-do holds', () => {
+    const a = asking('alpha', 'say go', 4, { items: [{ ref: 'ado:5' }] });
+    const b = asking('alpha', 'say go too', 3, { items: [{ ref: 'ado:6' }] });
+    const idA = `alpha|${a.id}|wait:${NOW - 4 * MIN}`;
+    const idB = `alpha|${b.id}|wait:${NOW - 3 * MIN}`;
+    const run = (over) => now({ rows: [a, b], ...over });
+    const out = run({ later: { [idA]: { until: NOW + 3 * HOUR, at: NOW }, [idB]: { until: NOW + HOUR, at: NOW }, ghost: { until: NOW + HOUR } } });
+    expect(out.laters.map((l) => [l.cardId, l.until, l.at])).toEqual([[idB, NOW + HOUR, NOW], [idA, NOW + 3 * HOUR, NOW]]);
+    expect(out.laters[0].card.id).toBe(idB);
+    expect(out.answerNow).toEqual([]);
+    expect(run({ later: { [idA]: { until: NOW - 1 } } }).laters).toEqual([]);
+    expect(run({ later: { [idA]: { until: NOW + HOUR } }, todos: [{ id: 't', cardId: idA, createdAt: NOW, state: 'open', park: { state: 'none' } }] }).laters).toEqual([]);
+    expect(run({}).laters).toEqual([]);
   });
 });

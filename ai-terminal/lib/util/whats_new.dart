@@ -16,6 +16,93 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.145.0', [
+    'Mission Control Now: a close-out the supervisor could not finish, a draft you left unsent in a session (it holds back every prompt the server would type), and a background agent waiting on you are back as ordinary cards on Now, tagged close-out, unsent draft or background agent. Open session takes you to where you answer them.',
+  ]),
+  WhatsNewEntry('1.144.0', [
+    'Mission Control: a Later you set on another device, or before restarting the app, now shows as its "Later: hidden for N hours" row here too, with Bring back (on a server that supports it). A to-do whose session closed ends by itself and sits under Done saying "Ended: its session closed". A to-do you ticked Done whose card comes back says the session still asks, instead of "Back from your to-do".',
+  ]),
+  WhatsNewEntry('1.143.0', [
+    'A notification leaves your phone once it no longer applies, even if you never opened it: "finished" when the session starts working again, "waits on you" once the wait is answered or dropped, "auto-resumed" when that turn ends, and anything from a session that was closed. A newer notification for the same session is never removed by an older one\'s clear.',
+  ]),
+  WhatsNewEntry('1.142.0', [
+    'Notifications: each session now has four levels - Off, Questions (approvals, questions to you, a session that waits on you, API errors, auto-resume), Finished (only when the task is done) and Everything. Auto-resume now reaches the phone too.',
+    'Settings has a Quiet hours screen: switch it on or off, set the night start and end, and choose whether Shabbat and Yom Tov count. It is saved on every server. Held notifications arrive as one summary that says how many sessions it covers. Desktop alerts are not held.',
+    'A session\'s notification menu has "Ignore quiet hours", so one important session still notifies you at night.',
+  ]),
+  WhatsNewEntry('1.141.1', [
+    'Small card headings, journal and sheet titles are now semi-bold everywhere, as the design file says (some were medium weight). Dialog titles and tab labels are unchanged. A new test keeps the design file and the theme from drifting apart.',
+  ]),
+  WhatsNewEntry('1.140.0', [
+    'Mission Control is now the app\'s only home, with three places: Now, Browse and Machines. Browse holds Sessions - the session list you had as the other home, with its split view on a wide window - and the Board. Settings "Open on" can start the app on Sessions instead of Now.',
+    'Missions is no longer a tab: on Now, switch In progress between "Work items" and "Missions". Your cards stay first either way, and a mission opens as its own page with its cards, its sessions and a box to write to the main session.',
+  ]),
+  WhatsNewEntry('1.139.0', [
+    'Mission Control: when you open the app after a while (30 minutes or more), one strip at the top of Now says what changed since you last looked: new questions, newly stuck work, questions cleared, items finished, merges. Dismiss it with the X; it does not come back. It is worked out on this device from what Now already shows, so nothing new is asked of the server. If you close the app without reading it, it is there the next time.',
+  ]),
+  WhatsNewEntry('1.138.0', [
+    'Mission Control: Now says which machine is old or unreachable. A small chip names it ("XPS 3 min old", "Home unreachable - last heard 3 min ago"); with every machine read fresh there is none. It replaces the line that only said a machine did not answer.',
+  ]),
+  WhatsNewEntry('1.137.0', [
+    'Mission Control on the phone: a card shows the question, why it waits and the recommended option as one button, with Later beside it. A tap on the card or on Show all opens it in place. One tap on the button answers (with the usual few seconds to undo it). Show all opens the full context, every option and the reply box. On the phone, the buttons and option rows on these cards are at least 48 dp tall. The desktop card is unchanged.',
+  ]),
+  WhatsNewEntry('1.136.0', [
+    'Mission Control: Start work is on every tab. On the desktop it is the button at the top of the left rail; on the phone it is a round button that steps aside while you scroll down. Machine load is already in its Machine list.',
+  ]),
+  WhatsNewEntry('1.135.0', [
+    'Mission Control: the supervisor\'s recommendations and the cases it asks you about are on Now again, and you answer them there. Approve or Dismiss (with a moment to take it back), edit and send your own words, tell the supervisor, or put it off with Later; a case takes a reply or "Nothing needed". A refusal says why.',
+  ]),
+  WhatsNewEntry('1.133.0', [
+    'Mission Control: a card now says why it comes first. When a session gives a reason ("the release waits") and what waits on it ("blocks #703"), that is the one reason line on the card, in amber when something is held up. Without one, the card shows the server\'s own line as before.',
+  ]),
+  WhatsNewEntry('1.132.0', [
+    'Removed two screens that were no longer used: the Questions page (Mission Control answers on Now) and Ask (the Ask tab on the phone, the Ask panel on the desktop). "Ask about this" on a card still works.',
+  ]),
+  WhatsNewEntry('1.131.0', [
+    'Mission Control: the same state now has the same colour and the same words on every screen. Needs you is amber, Stuck is red, Working is blue, Waiting is grey - on Now, Missions, Sessions and the Board. The Now pill "Waits on you" is "Needs you", a mission that was "Moving" is "Working", and a suspect wait is red everywhere instead of amber on one screen and red on another. Teal now means only "you can act here".',
+  ]),
+  WhatsNewEntry('1.129.2', [
+    'Mission Control opens at once on a fresh start: it shows its last answer, with how old it is, while it reads again, and asks the server that answered last first. A machine that is switched off no longer holds the first screen back.',
+  ]),
+  WhatsNewEntry('1.129.1', [
+    'Dictation through the phone\'s or tablet\'s own microphone no longer stops listening at every pause. The first word after a pause used to lose its beginning, so "weird" could come out as "beard" and "irrelevant" as "relevant".',
+    'Push: each phone or tablet now registers under its own name (for example "Samsung SM-X306B") instead of every device being listed as "S25".',
+    'Push: the app now registers with your servers on every start. It used to try before its server list had loaded, so it registered with none.',
+  ]),
+  WhatsNewEntry('1.129.0', [
+    'Mission Control: every card folds and comes back the same way, on every screen. A card you answered, put off or moved to your to-do comes back only when there is a reason, and the reason is shown on top of it - "Not taken: ... the session still asks", "Asked again", "Later ended", "Back from your to-do" - never just because some seconds went by.',
+    'Done on a card that asks you to merge or land a pull request checks it first. If one is still open, nothing is sent and the card comes back saying "Still open: PR #...". A PR that cannot be read is named, and the session is told all the same.',
+    'Mission Control: Done and Send back on a to-do act at the tap - the row moves under Done, or leaves the list, at once - instead of staying until the next read, and a second tap no longer says "no such to-do". A to-do with no title shows its session and what it asked.',
+    'Tap the "Later: hidden for N hours" row to see the card and bring it back now.',
+  ]),
+  WhatsNewEntry('1.128.3', [
+    'No change in the app: Mission Control\'s design is now written down in one place, so the coming changes make every screen use the same colours, words and card behaviour.',
+  ]),
+  WhatsNewEntry('1.128.2', [
+    'Missions tab: a question card folds the moment you pick an answer, as the cards on Now do. It shrinks to one line ("Answering: ...") with Take it back right there, then "Sending" and "Answered", instead of staying open with a status line. If the send fails, the card opens again.',
+  ]),
+  WhatsNewEntry('1.128.1', [
+    'A session you start or star now goes to the top of your favorites, not the bottom. Dragging a favorite still puts it exactly where you drop it.',
+  ]),
+  WhatsNewEntry('1.128.0', [
+    'Tapping a notification now opens Mission Control on that session\'s card, outlined for a few seconds - for every kind of notification, whichever home you chose. When the session has no card there (it simply finished, say), or the servers do not answer, the session itself opens.',
+    'The Questions page is hidden: Mission Control answers every question in place. The Questions button, the "need you" rows and "Open to the inbox at launch" are gone with it.',
+  ]),
+  WhatsNewEntry('1.127.2', [
+    'Mission Control: a card folds the moment you act on it. Pick Later and it shrinks to one line ("Later: hidden for 2 hours") at once, instead of staying open until the server answers. Pick an option and it shrinks to "Answering: ..." with Take it back right there, then "Answered". If the Later fails, you take the answer back, or the card comes back later, it opens again.',
+    'When a tall card folds while you are scrolled down to its options, the list follows it, so its one-line row stays in view instead of the cards below jumping past.',
+  ]),
+  WhatsNewEntry('1.127.1', [
+    'Dictating in the New session sheet stops when you leave the app or lock the screen, as it already did in a session.',
+    'Dictation through a headset falls back to the phone\'s microphone, and says so, when the headset fails or your speech service does not accept its sound. With two headsets connected, it listens through the one you hear sound in.',
+  ]),
+  WhatsNewEntry('1.127.0', [
+    'New session: the "What should it do?" box has the same mic as a session\'s message box. Tap it and say what the session should do - no keyboard - then Create. It switches English and Hebrew the same way, and stops when you press Create or close the sheet.',
+  ]),
+  WhatsNewEntry('1.126.0', [
+    'Dictation hears you through your Bluetooth headset: with earbuds or a headset connected, the mic button records from their microphone, so the phone can stay in your pocket. The line above the message box names the microphone in use, for example "Listening · English · AirPods".',
+    'While the mic is open the headset switches to its call link, so music in it sounds like a phone call until you stop. With no headset, or if its link does not come up within a few seconds, the phone\'s own microphone is used as before, and the line says so.',
+  ]),
   WhatsNewEntry('1.125.1', [
     'Mission Control: a card you answered no longer comes back as "Not taken" when the app simply could not reach the server for a while. It says so only when a fresh read shows the session still asks, so you are not asked to answer twice.',
     'The "show the latest" button appears only when a card is new or answered elsewhere. The work in progress under the cards now updates by itself, so the button no longer shows up when nothing new is waiting for you.',

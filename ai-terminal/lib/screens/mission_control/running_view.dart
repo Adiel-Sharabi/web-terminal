@@ -17,26 +17,23 @@ import 'package:flutter/material.dart';
 
 import '../../api/mc_models.dart';
 import '../../services/mc_feed.dart';
+import '../../services/mc_freshness.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/status_vocabulary.dart';
 import '../../widgets/format_utils.dart';
 import 'effort_sheets.dart';
 import 'now_view.dart';
 import '../../services/ui_events.dart';
 
-/// The colour of an effort's state: red needs you, amber is stuck, green moves, grey waits.
-Color mcEffortColor(String state) => switch (state) {
-      'needs-you' => AppColors.error,
-      'stuck' => AppColors.caution,
-      'moving' => AppColors.primary,
-      _ => AppColors.onSurfaceVariant,
-    };
+/// #705 - the colour of an effort's state is its status's colour (one vocabulary).
+Color mcEffortColor(String state) => workStatusOfMissionState(state).color;
 
 /// The words of an effort's state; a state this app does not know is shown as sent.
 String mcEffortStateLabel(String state) => switch (state) {
-      'needs-you' => 'Needs you',
-      'stuck' => 'Stuck',
-      'moving' => 'Moving',
-      'waiting' => 'Waiting',
+      'needs-you' => WorkStatus.you.label,
+      'stuck' => WorkStatus.stuck.label,
+      'moving' => WorkStatus.working.label,
+      'waiting' => WorkStatus.waiting.label,
       _ => state,
     };
 
@@ -124,7 +121,7 @@ class McRunningView extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           // From Now's list, not the efforts': counted by Now's reads.
-                          child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: feed.nowReads, now: now),
+                          child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, now: now),
                         ),
                       const SizedBox(height: 8),
                     ],
@@ -152,7 +149,7 @@ class McRunningView extends StatelessWidget {
                           for (final c in e.needsYou)
                             Padding(
                               padding: const EdgeInsets.only(left: 14, top: 6),
-                              child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: feed.effortsReads, now: now),
+                              child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, now: now),
                             ),
                         ]),
                       ),
@@ -197,6 +194,61 @@ class McMachineChips extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// #708 - the words of one machine's freshness chip: `XPS 3 min old`, `Home unreachable - last heard 3 min ago`.
+String mcFreshnessWords(McMachineFreshness f, {DateTime? now}) {
+  final at = f.heardAt;
+  final d = at == null ? null : (now ?? DateTime.now()).difference(at);
+  final age = d == null ? null : (d.isNegative ? Duration.zero : d);
+  switch (f.state) {
+    case McFreshness.old:
+      if (age == null) return '${f.name} old';
+      return age.inMinutes < 1 ? '${f.name} under 1 min old' : '${f.name} ${mcAge(age)} old';
+    case McFreshness.unreachable:
+      if (age == null) return '${f.name} unreachable';
+      final ago = mcAge(age);
+      return '${f.name} unreachable - last heard ${ago == 'just now' ? ago : '$ago ago'}';
+  }
+}
+
+/// #708 - on Now: one chip per machine whose data is old or missing, saying which and how old. Nothing
+/// when every machine was read fresh. Both are amber, like the stale banner they refine (Fault Red is the
+/// status vocabulary's alone); the cloud icon marks the one that did not answer, whose cards and rows may be
+/// missing (the tooltip says so).
+class McFreshnessChips extends StatelessWidget {
+  const McFreshnessChips({super.key, required this.machines, this.now});
+  final List<McMachineFreshness> machines;
+  final DateTime? now;
+
+  @override
+  Widget build(BuildContext context) {
+    if (machines.isEmpty) return const SizedBox.shrink();
+    final small = Theme.of(context).textTheme.labelMedium;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(
+        key: const ValueKey('mc-freshness-chips'),
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final m in machines)
+            Tooltip(
+              message: m.state == McFreshness.unreachable
+                  ? '${m.name} did not answer: its cards and work may be missing'
+                  : 'What ${m.name} shows was read some time ago',
+              child: Chip(
+                key: ValueKey('mc-freshness-${m.name}'),
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(m.state == McFreshness.unreachable ? Icons.cloud_off : Icons.schedule,
+                    size: 14, color: AppColors.caution),
+                label: Text(mcFreshnessWords(m, now: now), style: small),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -267,11 +319,7 @@ class McEffortCard extends StatelessWidget {
       '$live ${live == 1 ? 'session' : 'sessions'}',
     ].join(' · ');
     final v = e.verdict;
-    final verdictColor = v == null
-        ? null
-        : v.isSuspect
-            ? AppColors.caution
-            : (v.isLegit ? AppColors.onSurfaceVariant : AppColors.onSurfaceDisabled);
+    final verdictColor = v == null ? null : workStatusOfBadge(v.kind).color;
     final shown = e.items.take(_itemChips).toList();
     final more = e.items.length - shown.length;
     return Card(
@@ -641,7 +689,7 @@ class _McEffortScreenState extends State<McEffortScreen> {
             for (final c in e.needsYou)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: feed.effortsReads, now: now),
+                child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, now: now),
               ),
           ],
           if (e.todo.isNotEmpty) ...[
@@ -650,7 +698,7 @@ class _McEffortScreenState extends State<McEffortScreen> {
             for (final c in e.todo)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, reads: feed.effortsReads, now: now),
+                child: mcWaitCard(context, feed, c, onAnswer: onAnswer, onOpenSession: onOpenSession, now: now),
               ),
           ],
           const SizedBox(height: 16),
@@ -733,7 +781,7 @@ class _McEffortScreenState extends State<McEffortScreen> {
               if (v != null)
                 Text(v.line,
                     style: theme.textTheme.bodySmall?.copyWith(
-                        color: v.isSuspect ? AppColors.caution : (v.isLegit ? AppColors.onSurfaceVariant : AppColors.onSurfaceDisabled))),
+                        color: workStatusOfBadge(v.kind).color)),
             ]),
           ),
         ),
@@ -759,7 +807,7 @@ class McProblemStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final v = verdict;
-    final color = v.isSuspect ? AppColors.caution : AppColors.onSurfaceVariant;
+    final color = workStatusOfBadge(v.kind).color;
     McEffortSession? about;
     for (final s in effort.sessions) {
       if (v.sessionId != null && s.id == v.sessionId) about = s;

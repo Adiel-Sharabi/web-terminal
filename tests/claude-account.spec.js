@@ -38,6 +38,13 @@ function login(home, who) {
   fs.writeFileSync(configFile(home), JSON.stringify({ ...config, oauthAccount: who.account }, null, 2) + '\n');
 }
 
+// The approvals for every ordered pair of distinct logins, ids written `account:org`.
+function allMoves(ids) {
+  const moves = {};
+  for (const a of ids) for (const b of ids) if (a !== b) moves[`login:${a}>login:${b}`] = true;
+  return moves;
+}
+
 function run(home, ...args) {
   const r = spawnSync(process.execPath, [SCRIPT, ...args], {
     env: { ...process.env, HOME: home, USERPROFILE: home },
@@ -62,9 +69,9 @@ test.describe('claude-account', () => {
     const cred = JSON.parse(fs.readFileSync(credFile(home), 'utf8'));
     const config = JSON.parse(fs.readFileSync(configFile(home), 'utf8'));
     expect(cred).toEqual({ ...credBefore, claudeAiOauth: ACCOUNT_A.oauth });
-    // The login, plus Claude Code's approval of the move (#657) - nothing else.
+    // The login, plus Claude Code's approval of the move (#657), both ways (#741) - nothing else.
     expect(config).toEqual({ ...configBefore, oauthAccount: ACCOUNT_A.account,
-      approvedAccountMoves: { 'login:uuid-b:org-b>login:uuid-a:org-a': true } });
+      approvedAccountMoves: allMoves(['uuid-a:org-a', 'uuid-b:org-b']) });
     expect(JSON.stringify(cred.mcpOAuth)).toBe(JSON.stringify(MCP));
     // The files keep their own layout.
     expect(fs.readFileSync(credFile(home), 'utf8')).not.toContain('\n');
@@ -98,11 +105,10 @@ test.describe('claude-account', () => {
     const r = run(home, 'switch', 'a@example.com');
     expect(r.code, r.out).toBe(0);
     expect(r.out).not.toContain('WARNING');
-    expect(JSON.parse(fs.readFileSync(configFile(home), 'utf8')).approvedAccountMoves).toEqual({
-      'login:x:y>login:z:w': true,
-      'login:uuid-b:org-b>login:uuid-a:org-a': true, // the account being left
-      'login:uuid-c:org-c>login:uuid-a:org-a': true, // an account a session may have begun on earlier
-    });
+    // #741: every move between every two known logins, both ways - the saved ones, the one
+    // being left, and the ones named in approvals already there (x:y, z:w).
+    expect(JSON.parse(fs.readFileSync(configFile(home), 'utf8')).approvedAccountMoves)
+      .toEqual(allMoves(['uuid-a:org-a', 'uuid-b:org-b', 'uuid-c:org-c', 'x:y', 'z:w']));
     // and back: B is saved now, so the move from A and from C to B is approved too
     expect(run(home, 'switch', 'b@example.com').code).toBe(0);
     const moves = JSON.parse(fs.readFileSync(configFile(home), 'utf8')).approvedAccountMoves;
@@ -281,6 +287,98 @@ test.describe('claude-account', () => {
     const r = run(home, 'save');
     expect(r.code, r.out).toBe(0);
     expect(r.out).toContain('"o_brien@example.com"');
+  });
+});
+
+// #741 - a login changed by hand (Claude Code's /login) writes no approval, so the server
+// approves every move between known logins ahead of any switch.
+test.describe('approveKnownMoves (#741)', () => {
+  const lib = require('../lib/claude-account');
+  const moves = (home) => JSON.parse(fs.readFileSync(configFile(home), 'utf8')).approvedAccountMoves;
+
+  test('approves both ways between the saved logins and the active one, and keeps what was there', () => {
+    const home = makeHome();
+    login(home, ACCOUNT_A); lib.save(null, home);
+    // the active login was never saved: a /login to a new account
+    login(home, ACCOUNT_B);
+    const config0 = JSON.parse(fs.readFileSync(configFile(home), 'utf8'));
+    fs.writeFileSync(configFile(home), JSON.stringify({ ...config0, approvedAccountMoves: { 'login:uuid-a:org-a>login:uuid-b:org-b': true, other: 'kept' } }, null, 2) + '\n');
+    expect(lib.approveKnownMoves(home)).toEqual({ added: 1, problem: null });
+    expect(moves(home)).toEqual({ ...allMoves(['uuid-a:org-a', 'uuid-b:org-b']), other: 'kept' });
+    // the rest of the file is as it was, and so are the credentials
+    const config = JSON.parse(fs.readFileSync(configFile(home), 'utf8'));
+    expect(config.oauthAccount).toEqual(ACCOUNT_B.account);
+    expect(config.projects).toEqual({ 'C:/x': { a: 1 } });
+    expect(JSON.parse(fs.readFileSync(credFile(home), 'utf8')).claudeAiOauth).toEqual(ACCOUNT_B.oauth);
+  });
+
+  test('remembers a login only named in an approval, with no saved copy, after a /login to a third account', () => {
+    const home = makeHome();
+    login(home, ACCOUNT_A);
+    lib.approveKnownMoves(home); // nothing saved, one login: nothing to approve
+    expect(moves(home)).toBeUndefined();
+    login(home, ACCOUNT_B); // /login to B: A is not saved anywhere
+    const config0 = JSON.parse(fs.readFileSync(configFile(home), 'utf8'));
+    // Claude Code's own "don't ask again" choice from A to B
+    fs.writeFileSync(configFile(home), JSON.stringify({ ...config0, approvedAccountMoves: { 'login:uuid-a:org-a>login:uuid-b:org-b': true } }, null, 2) + '\n');
+    login(home, { oauth: ACCOUNT_A.oauth, account: { accountUuid: 'uuid-c', emailAddress: 'c@example.com', organizationUuid: 'org-c' } });
+    expect(lib.approveKnownMoves(home).added).toBe(5);
+    expect(moves(home)).toEqual(allMoves(['uuid-a:org-a', 'uuid-b:org-b', 'uuid-c:org-c']));
+  });
+
+  test('writes nothing when every approval is there', () => {
+    const home = makeHome();
+    login(home, ACCOUNT_A); lib.save(null, home);
+    login(home, ACCOUNT_B);
+    expect(lib.approveKnownMoves(home).added).toBe(2);
+    const text = fs.readFileSync(configFile(home), 'utf8');
+    const mtime = fs.statSync(configFile(home)).mtimeMs;
+    expect(lib.approveKnownMoves(home)).toEqual({ added: 0, problem: null });
+    expect(fs.readFileSync(configFile(home), 'utf8')).toBe(text);
+    expect(fs.statSync(configFile(home)).mtimeMs).toBe(mtime);
+  });
+
+  test('a move held as anything but true is never turned into an approval, and names no known login', () => {
+    const home = makeHome();
+    login(home, ACCOUNT_A); lib.save(null, home);
+    login(home, ACCOUNT_B);
+    const config0 = JSON.parse(fs.readFileSync(configFile(home), 'utf8'));
+    fs.writeFileSync(configFile(home), JSON.stringify({ ...config0, approvedAccountMoves: {
+      'login:uuid-b:org-b>login:uuid-a:org-a': false, // a refusal
+      'login:uuid-x:org-x>login:uuid-y:org-y': false, // logins known only from a refusal
+    } }, null, 2) + '\n');
+    expect(lib.approveKnownMoves(home).added).toBe(1);
+    expect(moves(home)).toEqual({
+      'login:uuid-b:org-b>login:uuid-a:org-a': false,
+      'login:uuid-x:org-x>login:uuid-y:org-y': false,
+      'login:uuid-a:org-a>login:uuid-b:org-b': true,
+    });
+  });
+
+  test('an approvedAccountMoves that is not an object is left alone, and says so', () => {
+    const home = makeHome();
+    login(home, ACCOUNT_A); lib.save(null, home);
+    login(home, ACCOUNT_B);
+    const config0 = JSON.parse(fs.readFileSync(configFile(home), 'utf8'));
+    fs.writeFileSync(configFile(home), JSON.stringify({ ...config0, approvedAccountMoves: ['odd'] }, null, 2) + '\n');
+    const text = fs.readFileSync(configFile(home), 'utf8');
+    expect(lib.approveKnownMoves(home)).toEqual({ added: 0, problem: expect.stringContaining('not an object') });
+    expect(fs.readFileSync(configFile(home), 'utf8')).toBe(text);
+  });
+
+  test('an active login without an organization id gets no key, and says so', () => {
+    const home = makeHome();
+    login(home, ACCOUNT_A); lib.save(null, home);
+    login(home, { oauth: ACCOUNT_B.oauth, account: { accountUuid: 'uuid-n', emailAddress: 'n@example.com' } });
+    expect(lib.approveKnownMoves(home)).toEqual({ added: 0, problem: expect.stringContaining('no account or organization id') });
+    expect(moves(home)).toBeUndefined();
+  });
+
+  test('refuses, changing nothing, when ~/.claude.json is not JSON', () => {
+    const home = makeHome();
+    fs.writeFileSync(configFile(home), '{ not json');
+    expect(() => lib.approveKnownMoves(home)).toThrow(lib.Refusal);
+    expect(fs.readFileSync(configFile(home), 'utf8')).toBe('{ not json');
   });
 });
 

@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 
 import '../api/models.dart';
 import '../api/agent_catalog.dart';
+import '../util/notify_levels.dart';
 import '../services/favorite_toggle.dart';
 import '../services/session_repository.dart';
 import '../theme/app_theme.dart';
@@ -399,7 +400,7 @@ class SessionCard extends StatelessWidget {
                     if (onBellTap != null)
                       _IconTapTarget(
                         icon: _bellIcon(session.notifyLevel),
-                        tooltip: 'Notify level: ${session.notifyLevel}',
+                        tooltip: 'Notify: ${notifyLevelName(session.notifyLevel)}',
                         onTap: onBellTap,
                       ),
                     if (onToggleFavorite != null)
@@ -513,6 +514,7 @@ class SessionCard extends StatelessWidget {
 IconData _bellIcon(String level) => switch (level) {
   'off' => Icons.notifications_off_outlined,
   'all' => Icons.notifications_active,
+  'finished' => Icons.notifications_active_outlined,
   _ => Icons.notifications_outlined,
 };
 

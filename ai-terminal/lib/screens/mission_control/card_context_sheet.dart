@@ -28,7 +28,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/question_answer_panel.dart' show leadUpMarkdown;
 import '../adaptive_home.dart' show AdaptiveHome;
 import 'card_decision.dart';
-import 'now_view.dart' show McTag, mcAge, mcCardAge;
+import 'now_view.dart' show McTag, mcAge, mcCardAge, mcReasonLine;
 
 /// What the sheet reads and may do, every one a callback so Mission Control's home gives it the
 /// real readers and the real answer paths, and a test gives it fakes.
@@ -143,7 +143,7 @@ class _McCardContextSheetState extends State<McCardContextSheet> {
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
           Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
             if (c.project != null) McTag(c.project!),
-            McTag(c.isPossibleAsk ? 'possible unreported question' : c.kind, muted: true),
+            McTag(c.isPossibleAsk ? 'possible unreported question' : c.kindLabel, muted: true),
             if (c.maybeAnswered) McTag('may be answered', muted: true),
             if (c.why.severity != null) McTag('severity ${c.why.severity}', color: AppColors.caution),
             if (age != null) Text(age, style: muted),
@@ -216,9 +216,9 @@ class _McCardContextSheetState extends State<McCardContextSheet> {
       ],
       if (c.isPossibleAsk)
         Text("Its last reply may ask you something it did not report; the reply is below.", style: muted),
-      if (c.why.text != null) ...[
+      if (mcReasonLine(c) != null) ...[
         const SizedBox(height: 6),
-        Text(c.why.text!, key: const ValueKey('mc-ctx-why'), style: muted?.copyWith(color: c.blocking ? AppColors.caution : AppColors.onSurfaceVariant)),
+        Text(mcReasonLine(c)!, key: const ValueKey('mc-ctx-why'), style: muted?.copyWith(color: c.blocking || c.why.saidBlocks != null ? AppColors.caution : AppColors.onSurfaceVariant)),
       ],
     ]);
   }

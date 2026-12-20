@@ -584,7 +584,7 @@ test.describe('#502/#503 Mission Control routes', () => {
       }
       // #506 - and so does every Answer now / My to-do route, reads and writes alike.
       expect((await ctx.get('/api/mc/now')).status()).toBe(409);
-      for (const url of ['/api/mc/todo', '/api/mc/todo/t-0123456789abcdef', '/api/mc/later']) {
+      for (const url of ['/api/mc/todo', '/api/mc/todo/t-0123456789abcdef', '/api/mc/later', '/api/mc/later/cancel']) {
         expect((await ctx.post(url, { data: { cardId: 'x', hours: 1, action: 'done' } })).status(), url).toBe(409);
       }
       // #512 - a start is refused the same way, before anything is created.

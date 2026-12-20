@@ -1,7 +1,7 @@
 // #531 - an Answer-now card answered where it is, inside Mission Control.
 //
-// "Answer" used to leave for the questions inbox. This sheet answers the same waits without
-// leaving: an AskUserQuestion with the answer panel the inbox and the session screen use
+// This sheet answers a wait without leaving Mission Control: an AskUserQuestion with the answer
+// panel the session screen uses
 // ([QuestionAnswerPanel], which builds the keys with buildAnswerFrames - the one copy of the
 // rules), a decision by its options or the person's own words, a reported wait by a reply. The
 // sheet decides nothing about HOW anything is written: every effect goes through
@@ -29,6 +29,8 @@ class McAnswerPort {
     required this.send,
     required this.openSession,
     this.askAbout,
+    this.bringBack,
+    this.offersBringBack,
   });
 
   /// The AskUserQuestion on the card's session's screen; null when none is pending. Throws
@@ -47,6 +49,12 @@ class McAnswerPort {
 
   /// Opens the Analyst's panel for the card with its box ready; null: not offered.
   final void Function(McCard card)? askAbout;
+
+  /// #712/#718 - ends the Later of a card put off from this app ([McFeed.bringBack]); null: not offered.
+  final Future<String> Function(McCard card)? bringBack;
+
+  /// #724 - whether the server has the route [bringBack] needs (an older one answers 404); null: offered.
+  final bool Function()? offersBringBack;
 }
 
 class McAnswerSheet extends StatefulWidget {
@@ -274,10 +282,14 @@ class _McAnswerSheetState extends State<McAnswerSheet> {
   Widget _elsewhereBody(BuildContext context) => _notice(
         context,
         key: const ValueKey('mc-answer-permission'),
-        text: _card.kind == 'permission'
-            ? 'A permission prompt is answered on its session\'s own screen.'
-            : 'This is answered in its session.',
-        action: _openSessionButton(),
+        text: switch (_card.kind) {
+          'permission' => 'A permission prompt is answered on its session\'s own screen.',
+          'closeout' => 'The supervisor could not close this session out by itself. Open it to finish the work or close it.',
+          'draft' => 'Its prompt box holds text nobody sent, so the server types nothing into it. Open it to send the text or clear it.',
+          'agent' => 'A background agent waits on you. Answer it in its session.',
+          _ => 'This is answered in its session.',
+        },
+        action: _card.sessionId == null ? const SizedBox.shrink() : _openSessionButton(),
       );
 
   Widget _openSessionButton() => FilledButton.icon(

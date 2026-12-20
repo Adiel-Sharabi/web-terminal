@@ -81,11 +81,120 @@ void main() {
       expect(kt, contains('SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail(error)'));
     });
 
+    // #683 — the headset's call link (music drops to call quality while it is up)
+    // must come down on EVERY way a dictation ends, and a run's pipe must end
+    // with its run. Proven on the phone; pinned here so an edit cannot quietly
+    // drop one of them.
+    test('#683: every end of a dictation releases the headset', () {
+      expect(body('fun start(lang: String, sessionId: Int)'), contains('releaseHeadset()'));
+      expect(body('fun stop()'), contains('releaseHeadset()'));
+      expect(body('fun cancel()'), contains('releaseHeadset()'));
+      expect(body('private fun fail(error: Int)'), contains('releaseHeadset()'));
+      expect(body('fun destroy()'), contains('cancel()'));
+      expect(body('private fun supersede()'), contains('headset?.detach()'));
+    });
+
+    test('#683: a feed that cannot be used falls back, and never in a loop', () {
+      expect(body('private fun fail(error: Int)'),
+          matches(RegExp(r'if \(fed && !heardSomething\) \{\s*giveUpFeed\(ownMicNext = false\)\s*return')));
+      // A lost headset goes to the own mic, a lost own mic to the service's.
+      expect(body('private fun onHeadsetLost()'), contains('giveUpFeed(ownMicNext = fromHeadset)'));
+      final giveUp = body('private fun giveUpFeed(ownMicNext: Boolean)');
+      expect(giveUp, contains('releaseHeadset()'));
+      expect(giveUp, contains('if (ownMicNext) feedOwnMic()'));
+      // releaseHeadset clears [fed] and [fromHeadset]: each step is taken once.
+      expect(body('private fun releaseHeadset()'), contains('fed = false'));
+      expect(body('private fun releaseHeadset()'), contains('fromHeadset = false'));
+    });
+
+    // #697 - the service's own recording ends at every pause, and the start of the
+    // next word is lost while it restarts. The app must record the device's mic too.
+    test("#697: with no headset the app records the device's own mic and feeds it", () {
+      expect(body('fun start(lang: String, sessionId: Int)'),
+          matches(RegExp(r'feedOwnMic\(\)\s*listen\(\)\s*$')));
+      expect(body('private fun onHeadsetOpened(report: MicReport?)'), contains('feedOwnMic()'));
+      expect(body('private fun feedOwnMic()'), contains('fed = headset?.openOwn() == true'));
+    });
+
+    test('#697: a service that never reads the feed gets its own mic back', () {
+      final next = body('private fun nextRun()');
+      expect(next, contains('headset?.lastRunUnread == true'));
+      expect(next, contains('giveUpFeed(ownMicNext = false)'));
+      // Every way a run ends by itself: no match / silence, a result, the session's end.
+      expect(kt, contains('SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> nextRun()'));
+      expect('if (active) nextRun() else emitState(false)'.allMatches(kt).length, 2);
+      expect(kt, isNot(contains('if (active) relisten()')));
+    });
+
     test('the retry bound resets whenever a session actually opens', () {
       final at = kt.indexOf('override fun onReadyForSpeech(params: Bundle?)');
       expect(at, greaterThanOrEqualTo(0));
       final ready = kt.substring(at, kt.indexOf('override fun onBeginningOfSpeech', at));
       expect(ready, contains('failures = 0'));
+    });
+  });
+
+  // #683 — HeadsetMic.kt: the order AOSP needs, and the release.
+  group('HeadsetMic.kt (#683)', () {
+    final kt = File(
+      'android/app/src/main/kotlin/net/hilashnet/ai_terminal/HeadsetMic.kt',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+
+    test('the call link is asked for only once this app is recording', () {
+      // AOSP honours setCommunicationDevice only while the asker records or
+      // plays (an idle asker is dropped after 6 s).
+      final rec = kt.indexOf('val r = startRecord(input) ?: return false');
+      final ask = kt.indexOf('am.setCommunicationDevice(out)');
+      expect(rec, greaterThan(0));
+      expect(ask, greaterThan(rec));
+      final at = kt.indexOf('private fun startRecord(');
+      expect(kt.substring(at, kt.indexOf('\n    }\n', at)), contains('r.startRecording()'));
+      // A refused start does not throw; reading such a recording never returns.
+      expect(kt.substring(at, kt.indexOf('\n    }\n', at)),
+          contains('r.recordingState != AudioRecord.RECORDSTATE_RECORDING'));
+    });
+
+    test('#697: the own mic is recorded without asking for a call link', () {
+      final at = kt.indexOf('fun openOwn()');
+      expect(at, greaterThan(0));
+      final own = kt.substring(at, kt.indexOf('\n    }\n', at));
+      expect(own, contains('startRecord(null)'));
+      expect(own, isNot(contains('setCommunicationDevice(')));
+    });
+
+    test('close clears the call link it set and stops the recording', () {
+      final at = kt.indexOf('fun close()');
+      final close = kt.substring(at, kt.indexOf('\n    }\n', at));
+      expect(close, contains('am.clearCommunicationDevice()'));
+      expect(close, contains('r.stop()'));
+      // #697 - the own mic adds no communication listener, and Android throws when
+      // asked to remove one it does not know. That left the microphone open after a
+      // dictation, and the next one mixed two recordings (seen on the tablet).
+      expect(close, matches(RegExp(
+          r'if \(commListening\) \{[^}]*am\.removeOnCommunicationDeviceChangedListener\(commListener\)')));
+      expect(close.indexOf('r.release()'),
+          lessThan(close.indexOf('removeOnCommunicationDeviceChangedListener')));
+    });
+
+    test('#697: only the recording in use writes to the recognizer', () {
+      final at = kt.indexOf('private fun startPump(');
+      final pump = kt.substring(at, kt.indexOf('\n    }\n', at));
+      expect(pump, contains('while (record === r)'));
+      expect(pump, contains('if (record !== r) return@synchronized'));
+    });
+
+    test('close releases the recording', () {
+      final at = kt.indexOf('fun close()');
+      final close = kt.substring(at, kt.indexOf('\n    }\n', at));
+      expect(close, contains('r.release()'));
+    });
+
+    test('the bar is told what the recording is ROUTED to, not what was asked', () {
+      expect(kt, contains('record?.routedDevice'));
+    });
+
+    test('the pipe never blocks the recording', () {
+      expect(kt, contains('OsConstants.O_NONBLOCK'));
     });
   });
 }

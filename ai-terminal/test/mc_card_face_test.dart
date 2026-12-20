@@ -70,6 +70,8 @@ class _Server {
 }
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('mcContextLine: the first line a card shows', () {

@@ -183,6 +183,8 @@ Future<void> _size(WidgetTester tester, Size s) async {
 double _top(WidgetTester tester, String key) => tester.getTopLeft(find.byKey(ValueKey(key))).dy;
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     SessionSelection.instance.reset();
@@ -309,7 +311,7 @@ void main() {
       expect(find.byKey(const ValueKey('mc-effort-state-e-ask')), findsOneWidget);
       expect(of('e-ask', find.text('Needs you')), findsOneWidget);
       expect(of('e-stuck', find.text('Stuck')), findsOneWidget);
-      expect(of('e-move', find.text('Moving')), findsOneWidget);
+      expect(of('e-move', find.text('Working')), findsOneWidget);
       expect(of('e-wait', find.text('Waiting')), findsOneWidget);
       expect(of('e-ask', find.text('Alpha · Beta · 2 sessions')), findsOneWidget, reason: 'live sessions: the closed one is not counted');
       expect(of('e-ask', find.text('Waiting for the fix choice')), findsOneWidget);
@@ -323,8 +325,8 @@ void main() {
       expect(verdict('e-ask').data, 'legit: waiting on you: Which fix should ship?');
       expect(verdict('e-stuck').data, 'suspect: its wait was answered; nobody told it');
       expect(verdict('e-wait').data, 'unknown');
-      expect(verdict('e-stuck').style?.color, AppColors.caution, reason: 'a suspect wait stands out');
-      expect(verdict('e-wait').style?.color, AppColors.onSurfaceDisabled, reason: 'unknown is greyed');
+      expect(verdict('e-stuck').style?.color, AppColors.error, reason: 'a suspect wait stands out');
+      expect(verdict('e-wait').style?.color, AppColors.onSurfaceVariant, reason: 'unknown is a waiting status; its words say unknown');
       expect(find.byKey(const ValueKey('mc-effort-verdict-e-move')), findsNothing);
       expect(find.byKey(const ValueKey('mc-effort-verdict-e-part')), findsNothing);
       await tester.pumpWidget(const SizedBox());
@@ -610,7 +612,7 @@ void main() {
       await _size(tester, const Size(1400, 2400));
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
-        home: MissionControlHome(feed: feed, onShowSessionsHome: () {}),
+        home: MissionControlHome(feed: feed),
       ));
       await feed.refresh();
       await tester.pump();
@@ -655,25 +657,18 @@ void main() {
     testWidgets('a failed read keeps the last efforts on screen and says why they are old', (tester) async {
       await pump(tester);
       expect(feed.effortsMessage, isNull);
-      final before = feed.effortsReads;
       server.effortsStatus = 500;
       await feed.refresh();
       await tester.pump();
-      expect(feed.effortsReads, before, reason: '#673: a failed efforts read is not counted');
       expect(feed.efforts, isNotNull, reason: 'older efforts that say they are old beat a blank screen');
       expect(feed.effortsMessage, startsWith('Efforts could not be read'));
       expect(find.byKey(const ValueKey('mc-running-list')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-stale')), findsOneWidget);
-      // #673: the efforts' cards judge "not taken" on the efforts' own reads: a failed one, beside a Now
-      // read that came in, is no new read of them.
-      final reads = feed.effortsReads;
       expect(feed.status, McStatus.ok, reason: 'Now itself was read');
-      expect(reads, greaterThan(0));
       server.effortsStatus = 200;
       await feed.refresh();
       await tester.pump();
       expect(feed.effortsMessage, isNull);
-      expect(feed.effortsReads, reads + 1);
       await tester.pumpWidget(const SizedBox());
     });
 

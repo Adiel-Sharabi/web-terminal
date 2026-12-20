@@ -289,6 +289,22 @@ test.describe('#467 R4 the owner ladder', () => {
     expect(SV.ownerWaitOf({ ...you(1, T0), reason: { kind: 'working', source: 'status' } })).toBe(false); // mid-turn
   });
 
+  test('#748 a pushed wait that leaves the ladder is reported ended, once, so its push is retracted', () => {
+    const s1 = step([you(1, T0), you(2, T0)], {}, T0);
+    expect(s1.ended).toEqual([]);
+    // answered: s1 leaves, s2 still waits
+    const s2 = step([you(2, T0)], s1.ladder, T0 + MIN);
+    expect(s2.ended).toEqual([{ id: ID(1), server: 'Home' }]);
+    expect(step([you(2, T0)], s2.ladder, T0 + 2 * MIN).ended).toEqual([]); // once
+    // a NEW wait on the same session replaces its push: nothing retracted
+    expect(step([you(2, T0 + 5 * MIN)], s2.ladder, T0 + 5 * MIN).ended).toEqual([]);
+    // a scan that missed the server keeps it: not ended
+    expect(step([], s2.ladder, T0 + 3 * MIN, false, false).ended).toEqual([]);
+    // held at night and never pushed: nothing on the phone to retract
+    const q = step([you(3, T0)], {}, T0, true);
+    expect(step([], q.ladder, T0 + MIN, true).ended).toEqual([]);
+  });
+
   test('quiet hours hold what falls due; the first scan after sends ONE summary of everything waiting', () => {
     const q1 = step([you(1, T0)], {}, T0, true);
     expect(q1.pushes).toEqual([]);
@@ -306,6 +322,46 @@ test.describe('#467 R4 the owner ladder', () => {
     const day = step([you(1, T0)], {}, T0);
     expect(step([you(1, T0)], day.ladder, T0 + 30 * MIN, true).ladder[`${ID(1)}|${T0}`].held).toBe(false);
     expect(step([you(1, T0)], step([you(1, T0)], day.ladder, T0 + 30 * MIN, true).ladder, T0 + 60 * MIN).summary).toBe(null);
+  });
+});
+
+// #699 - "Waiting on you" is a Question: it follows the session's push level and its
+// ignore-quiet-hours switch, as the session's own server pushes do.
+test.describe('#699 the owner ladder follows each session\'s push settings', () => {
+  const cfg = SV.supervisorConfig({ remindEveryMin: 120 });
+  const you = (n, at, extra = {}) => ({ id: ID(n), server: 'Home', name: `s${n}`,
+    wait: { on: 'you', what: `pick ${n}`, at }, reason: { kind: 'you', text: '', source: 'reported' }, ...extra });
+  const step = (nodes, ladder, now, quiet = false) => SV.ownerPlan({ graph: { nodes, complete: true }, ladder, quiet, now, cfg });
+
+  test('Off and Finished never push and are not counted; Questions, Everything and no level do', () => {
+    for (const lv of ['off', 'finished']) {
+      const s = step([you(1, T0, { notifyLevel: lv })], {}, T0);
+      expect(s.pushes, lv).toEqual([]);
+      expect(s.ladder, lv).toEqual({});
+    }
+    for (const lv of ['important', 'all', null]) {
+      expect(step([you(1, T0, { notifyLevel: lv })], {}, T0).pushes.map((p) => p.id), String(lv)).toEqual([ID(1)]);
+    }
+    // the morning summary counts only the waits that may push
+    const q = step([you(1, T0), you(2, T0, { notifyLevel: 'off' })], {}, T0, true);
+    expect(step([you(1, T0), you(2, T0, { notifyLevel: 'off' })], q.ladder, T0 + 9 * HOUR).summary).toMatchObject({ count: 1, id: ID(1) });
+  });
+
+  test('a session that ignores quiet hours is pushed at night by the day rule; the rest stay held', () => {
+    const nodes = [you(1, T0), you(2, T0, { ignoreQuietHours: true })];
+    const q1 = step(nodes, {}, T0, true);
+    expect(q1.pushes.map((p) => p.id)).toEqual([ID(2)]);
+    expect(q1.summary).toBe(null);
+    expect(step(nodes, q1.ladder, T0 + 30 * MIN, true).pushes).toEqual([]); // not due again yet
+    expect(step(nodes, q1.ladder, T0 + 120 * MIN, true).pushes.map((p) => [p.id, p.n])).toEqual([[ID(2), 2]]);
+    expect(q1.ladder[`${ID(1)}|${T0}`].held).toBe(true);
+    expect(q1.ladder[`${ID(2)}|${T0}`].held).toBe(false);
+  });
+
+  test('nodeOf carries the level and the switch from the list row', () => {
+    const row = { id: ID(1), name: 's1', status: 'idle', notifyLevel: 'finished', ignoreQuietHours: true };
+    expect(SV.nodeOf(row, 'Home')).toMatchObject({ notifyLevel: 'finished', ignoreQuietHours: true });
+    expect(SV.nodeOf({ id: ID(1) }, 'Home')).toMatchObject({ notifyLevel: null, ignoreQuietHours: false });
   });
 });
 
@@ -385,7 +441,8 @@ test.describe('#467 held pushes and the stale gate', () => {
     const one = { id: ID(1), kind: 'idle', name: 'a', reason: 'finished', at: 1 };
     expect(NP.heldSummary([one])).toEqual({ kind: 'idle', id: ID(1), name: 'a', reason: 'finished' });
     const many = NP.heldSummary([one, { id: ID(2), kind: 'approval', name: 'b', reason: 'x', at: 2 }, { id: ID(3), kind: 'approval', name: 'c', reason: 'y', at: 3 }]);
-    expect(many).toEqual({ kind: 'approval', id: ID(3), name: 'c', reason: '3 sessions while it was quiet: 2 need approval, 1 finished' });
+    expect(many).toEqual({ kind: 'approval', id: ID(3), name: 'c', reason: '3 sessions while it was quiet: 2 need approval, 1 finished', count: 3 }); // #699: the phone counts from this
+    expect(NP.heldSummary([one]).count).toBeUndefined(); // a single held push is not a summary
     expect(NP.QUIET_HOLDABLE).not.toContain('clear');
     expect(NP.buildNtfyMessage('owner-wait', { sessionName: 's', serverName: 'Home', reason: 'Waiting on you: x' })).toMatchObject({ title: 'Home: s', priority: 4 });
   });

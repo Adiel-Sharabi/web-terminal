@@ -39,7 +39,6 @@ class McProjectsNavigator extends StatefulWidget {
     this.onStartMission,
     this.onRemedy,
     this.actions = const [],
-    this.active = true,
     this.now,
     this.onExit,
   });
@@ -61,11 +60,6 @@ class McProjectsNavigator extends StatefulWidget {
   /// #588 - runs the remedy of an effort's verdict, from the effort's page; null: no buttons there.
   final void Function(McVerdict verdict, McVerdictAction action)? onRemedy;
   final List<Widget> actions;
-
-  /// Whether Mission Control is the home on screen. Hidden, it still sits in the tree
-  /// (the shell keeps both homes), and its pages must not take the system Back from the
-  /// sessions home.
-  final bool active;
 
   /// Injectable for tests: the clock ages are read against.
   final DateTime? now;
@@ -174,7 +168,6 @@ class McProjectsNavigatorState extends State<McProjectsNavigator> {
   @override
   Widget build(BuildContext context) {
     return NavigatorPopHandler(
-      enabled: widget.active,
       onPopWithResult: (_) => _nav.currentState?.maybePop(),
       child: Navigator(
         key: _nav,
@@ -266,9 +259,6 @@ class _McProjectScreenState extends State<McProjectScreen> {
   McSubjectFilter _filter = McSubjectFilter.active;
   McSubjects? _data;
 
-  /// How many lists came in: the wait cards judge "not taken" by them ([McSentWatch]); a failed load
-  /// keeps the last list and is not counted.
-  int _loads = 0;
   String? _error;
   bool _unsupported = false;
   DateTime? _feedAt;
@@ -309,7 +299,6 @@ class _McProjectScreenState extends State<McProjectScreen> {
       if (!mounted || seq != _seq) return;
       setState(() {
         _data = data;
-        _loads++;
         _error = null;
         _unsupported = false;
       });
@@ -430,7 +419,7 @@ class _McProjectScreenState extends State<McProjectScreen> {
             // #546: a wait that names no item, once - not on each item it covers.
             if (data != null && widget.onAnswer != null && widget.onOpenSession != null)
               ...mcWaitBanners(context, widget.feed, data,
-                  onAnswer: widget.onAnswer!, onOpenSession: widget.onOpenSession!, reads: _loads, now: widget.now),
+                  onAnswer: widget.onAnswer!, onOpenSession: widget.onOpenSession!, now: widget.now),
             // Filters, each with the server's count.
             Wrap(spacing: 6, runSpacing: 4, children: [
               for (final f in McSubjectFilter.values)

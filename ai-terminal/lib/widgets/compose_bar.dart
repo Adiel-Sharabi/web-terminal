@@ -14,6 +14,7 @@ import '../services/dictation_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/status_colors.dart';
 import '../util/text_direction.dart';
+import 'dictation_controls.dart';
 
 /// Whether the compose field is driven by a soft (on-screen) keyboard (mobile).
 /// Mobile stays a strict single-line field: a multi-line TextField makes Android
@@ -267,7 +268,8 @@ class ComposeBar extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (attachments.isNotEmpty) _attachmentStrip(theme),
-          if (dictation != null) _dictationStatus(theme, dictation!),
+          if (dictation != null)
+            DictationStatusLine(dictation: dictation!, controller: controller, keyPrefix: 'compose'),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -435,7 +437,12 @@ class ComposeBar extends StatelessWidget {
               ),
               if (dictation != null && onDictate != null) ...[
                 const SizedBox(width: 4),
-                _micButton(theme, dictation!),
+                DictationMicButton(
+                  dictation: dictation!,
+                  controller: controller,
+                  onPressed: onDictate,
+                  keyPrefix: 'compose',
+                ),
               ],
               const SizedBox(width: 8),
               AnimatedBuilder(
@@ -472,103 +479,6 @@ class ComposeBar extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-
-  /// The mic (#291): an outlined mic to start, a filled one to stop.
-  Widget _micButton(ThemeData theme, DictationService d) {
-    return AnimatedBuilder(
-      animation: d,
-      builder: (context, _) {
-        final on = d.isListeningTo(controller);
-        return on
-            ? IconButton.filled(
-                key: const ValueKey('compose-mic'),
-                onPressed: onDictate,
-                style: IconButton.styleFrom(
-                  backgroundColor: theme.colorScheme.error,
-                  foregroundColor: theme.colorScheme.onError,
-                ),
-                icon: const Icon(Icons.mic),
-                tooltip: 'Stop dictation',
-              )
-            : IconButton(
-                key: const ValueKey('compose-mic'),
-                onPressed: onDictate,
-                icon: const Icon(Icons.mic_none),
-                tooltip: 'Dictate (${d.language.name})',
-              );
-      },
-    );
-  }
-
-  /// One line above the field while dictating ("Listening · English", with the
-  /// language switch), or after a failure (what went wrong). Nothing otherwise.
-  Widget _dictationStatus(ThemeData theme, DictationService d) {
-    return AnimatedBuilder(
-      animation: d,
-      builder: (context, _) {
-        final listening = d.isListeningTo(controller);
-        final error = d.errorFor(controller);
-        if (!listening && error == null) return const SizedBox.shrink();
-        final small = theme.textTheme.bodySmall;
-        if (!listening) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Row(
-              key: const ValueKey('compose-dictation-error'),
-              children: [
-                Icon(Icons.mic_off, size: 16, color: theme.colorScheme.error),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    error!,
-                    style: small?.copyWith(color: theme.colorScheme.error),
-                  ),
-                ),
-                IconButton(
-                  onPressed: d.clearError,
-                  icon: const Icon(Icons.close, size: 16),
-                  tooltip: 'Dismiss',
-                  visualDensity: VisualDensity.compact,
-                ),
-              ],
-            ),
-          );
-        }
-        final next = kDictationLanguages[
-            (kDictationLanguages.indexOf(d.language) + 1) %
-                kDictationLanguages.length];
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Row(
-            key: const ValueKey('compose-dictation-status'),
-            children: [
-              Icon(Icons.circle, size: 9, color: theme.colorScheme.error),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  d.ready
-                      ? 'Listening · ${d.language.name}'
-                      : 'Starting the mic · ${d.language.name}',
-                  style: small?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              TextButton(
-                key: const ValueKey('compose-dictation-language'),
-                onPressed: d.nextLanguage,
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                ),
-                child: Text('Switch to ${next.label}'),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 

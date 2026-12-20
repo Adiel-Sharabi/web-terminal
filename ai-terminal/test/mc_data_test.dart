@@ -10,6 +10,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -23,6 +24,8 @@ const _c = ServerConfig(name: 'Gamma', baseUrl: 'http://gamma.test:7681', bearer
 http.Response _json(Object body, int status) => http.Response(jsonEncode(body), status);
 
 void main() {
+  // #715: McFeed reads its cold-launch cache from the store before its first ask.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   group('McNow.fromJson', () {
     test('reads the fixture: cards in the server order, why, decision, to-dos, moving, projects', () {
       final now = McNow.fromJson(nowFixture());
@@ -110,6 +113,31 @@ void main() {
         expect(now.projects, isEmpty);
         expect(now.moving.total, 0);
       }
+    });
+
+    test('#724 / #713 - the Laters running and a to-do the server ended read as the server sent them', () {
+      final now = McNow.fromJson({
+        'laters': [
+          {'cardId': 'a|s|wait:1', 'until': 1797500000000 + 3 * 3600000, 'at': 1797500000000, 'card': {'id': 'a|s|wait:1', 'kind': 'wait'}},
+          {'cardId': 'b', 'until': 5},
+          'junk',
+        ],
+        'todo': [
+          {'id': 't-1', 'ended': 'session-closed'},
+          {'id': 't-2'},
+        ],
+      });
+      expect(now.laters, hasLength(1), reason: 'one with no card is no Later');
+      expect(now.laters.single.card.id, 'a|s|wait:1');
+      expect(now.laters.single.hours, 3);
+      expect(now.todo[0].done, isTrue, reason: 'ended by the server: listed under Done');
+      expect(now.todo[0].endedWords, 'Ended: its session closed');
+      expect(now.todo[1].done, isFalse);
+      expect(now.todo[1].endedWords, isNull);
+      expect(now.reportsLaters, isTrue);
+      expect(McNow.fromJson({'answerNow': []}).laters, isEmpty, reason: 'an older server sends none');
+      expect(McNow.fromJson({'answerNow': []}).reportsLaters, isFalse, reason: 'and has no Bring back route either');
+      expect(McNow.fromJson({'laters': []}).reportsLaters, isTrue);
     });
 
     test('a timestamp beyond what a date can hold reads as unknown, never throws', () {
@@ -200,11 +228,13 @@ void main() {
       expect(r.refused, 'the session is busy');
       await api.mcTodoAction('t 9', 'done');
       await api.mcLater('c1', 4);
+      await api.mcLaterCancel('c1');
       expect(seen.map((r) => '${r.method} ${r.url.path}'),
-          ['POST /api/mc/todo', 'POST /api/mc/todo/t%209', 'POST /api/mc/later']);
+          ['POST /api/mc/todo', 'POST /api/mc/todo/t%209', 'POST /api/mc/later', 'POST /api/mc/later/cancel']);
       expect(jsonDecode(seen[0].body), {'cardId': 'c1', 'text': 'do it at the desk'});
       expect(jsonDecode(seen[1].body), {'action': 'done'});
       expect(jsonDecode(seen[2].body), {'cardId': 'c1', 'hours': 4});
+      expect(jsonDecode(seen[3].body), {'cardId': 'c1'});
     });
 
     test('the park answer: the plain words win over the code; already and uncertain are kept (#506)', () async {
@@ -370,10 +400,8 @@ void main() {
           return _json(nowFixture(), 200);
         })),
       );
-      final first = f.refresh();
-      await f.refresh();
-      await f.refresh();
-      await first;
+      // #702: a call made while an ask is out waits for the ask it queued, so the calls are made together.
+      await Future.wait([f.refresh(), f.refresh(), f.refresh()]);
       expect(calls, 2, reason: 'the asks made meanwhile fold into ONE more');
       f.dispose();
     });

@@ -41,7 +41,7 @@ test.describe('#506 Answer now / My to-do routes', () => {
   test('every new route needs auth', async () => {
     const ctx = await noAuthCtx();
     expect((await ctx.get('/api/mc/now', { maxRedirects: 0 })).status()).toBe(401);
-    for (const url of ['/api/mc/todo', '/api/mc/todo/t-0123456789abcdef', '/api/mc/later']) {
+    for (const url of ['/api/mc/todo', '/api/mc/todo/t-0123456789abcdef', '/api/mc/later', '/api/mc/later/cancel']) {
       expect((await ctx.post(url, { data: {}, maxRedirects: 0 })).status(), url).toBe(401);
     }
     await ctx.dispose();
@@ -55,7 +55,7 @@ test.describe('#506 Answer now / My to-do routes', () => {
     try {
       await report(id, { headline: 'h', items: [{ ref: 'ado:4711', title: 'Try the build', state: 'in-progress' }], wait: { on: 'you', what: 'try the build on the desk', ref: 'ado:4711' } });
       let body = await nowUntil(ctx, (b) => b.answerNow.some((c) => c.sessionId === id));
-      expect(Object.keys(body).sort()).toEqual(['actions', 'answerNow', 'generatedAt', 'lines', 'moving', 'projects', 'todo']);
+      expect(Object.keys(body).sort()).toEqual(['actions', 'answerNow', 'generatedAt', 'laters', 'lines', 'moving', 'projects', 'todo']);
       const card = body.answerNow.find((c) => c.sessionId === id);
       // #541: the wait names its item ("ref"), through the real report route and validator.
       expect(card).toMatchObject({ kind: 'wait', subjectKey: 'ado:4711', ref: 'ado:4711', title: 'Try the build', what: 'try the build on the desk', hasQuestion: false, decision: null,
@@ -101,8 +101,12 @@ test.describe('#506 Answer now / My to-do routes', () => {
 
       // Done, reopen; an unknown action is 400.
       expect((await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'nope' } })).status()).toBe(400);
-      expect((await (await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'done' } })).json()).todo.doneAt).toBeGreaterThan(0);
-      expect((await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'done' } })).status()).toBe(409);
+      const firstDoneAt = (await (await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'done' } })).json()).todo.doneAt;
+      expect(firstDoneAt).toBeGreaterThan(0);
+      // #711: a second Done is a success that changes nothing (same doneAt), not "already done".
+      const secondDone = await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'done' } });
+      expect(secondDone.status()).toBe(200);
+      expect((await secondDone.json()).todo.doneAt).toBe(firstDoneAt);
       expect((await (await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'reopen' } })).json()).todo.doneAt).toBe(null);
 
       // Back to Answer now: the card is there again; moving it once more sends nothing new.
@@ -115,6 +119,8 @@ test.describe('#506 Answer now / My to-do routes', () => {
       expect(third.parked.already).toBe(true);
       expect(third.todo.park.at).toBe(retry.todo.park.at);
       expect((await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'back' } })).status()).toBe(200);
+      // #711: and a second Send back is no "no such to-do".
+      expect((await ctx.post(`/api/mc/todo/${todoId}`, { data: { action: 'back' } })).status()).toBe(200);
 
       // Later: hidden for the hours asked.
       const later = await ctx.post('/api/mc/later', { data: { cardId: card.id, hours: 2 } });
@@ -124,6 +130,19 @@ test.describe('#506 Answer now / My to-do routes', () => {
       body = await (await ctx.get('/api/mc/now')).json();
       expect(body.answerNow.some((c) => c.id === card.id)).toBe(false);
       expect(body.todo.some((t) => t.id === todoId)).toBe(false);
+      // #724: the Later running is reported with its card, so any device draws its row.
+      expect(body.laters.map((x) => [x.cardId, x.until, x.card.id])).toEqual([[card.id, l.until, card.id]]);
+
+      // #712: bring it back now; a second cancel is a success that says nothing was running.
+      expect((await ctx.post('/api/mc/later/cancel', { data: {} })).status()).toBe(400);
+      const c1 = await ctx.post('/api/mc/later/cancel', { data: { cardId: card.id } });
+      expect(c1.status()).toBe(200);
+      expect((await c1.json()).cancelled).toBe(true);
+      body = await (await ctx.get('/api/mc/now')).json();
+      expect(body.answerNow.some((c) => c.id === card.id)).toBe(true);
+      expect(body.laters).toEqual([]);
+      expect((await (await ctx.post('/api/mc/later/cancel', { data: { cardId: card.id } })).json()).cancelled).toBe(false);
+      expect((await ctx.post('/api/mc/later', { data: { cardId: card.id, hours: 2 } })).status()).toBe(200);
 
       // A new wait of the same session is a new card: neither the later nor the old to-do hides it.
       await report(id, { headline: 'h', wait: { on: 'you', what: 'and now this' } });

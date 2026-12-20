@@ -79,35 +79,22 @@ and a one-click recap answering *"where was I in this one?"*
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
 that filters out the parts nobody wants spoken.
 
-**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session four tools to
-list, read and wait on the sessions of every cluster machine, built to cost almost no tokens:
-deferred static tools, results capped at 6000 characters, and a wait that blocks in the MCP
-process instead of re-checking in context ([docs/MCP.md](docs/MCP.md)).
+**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session six tools to
+list, read and wait on the sessions of every cluster machine, and to *ask* the owner to start a
+session or post one message to a session (nothing runs until the owner approves on the phone),
+built to cost almost no tokens: deferred static tools, results capped at 6000 characters, and a
+wait that blocks in the MCP process instead of re-checking in context ([docs/MCP.md](docs/MCP.md)).
 
-**Inbox digest** — a waiting session's whole turn is often pages long, so the inbox can ask the
-server for a short, model-written briefing of one wait: what the session is about, what exactly
-is being asked, and what you need to know to answer (`GET /api/sessions/:id/digest`, advertised
-as the `inbox-digest` capability). It is context only: the real question and its options stay
-the authority, and nothing it says answers or changes anything. A run happens only when a client
-asks (never on a poll), is cached per wait, and is shared by concurrent askers; at most two run
-at once. It calls your own `claude -p` login with every tool and setting switched off, from a
-scratch folder, and writes in the language of your last prompt. Configure it with an
-`inboxDigest` block in `config.json` — `enabled` (default true), `model` (default `sonnet`) and
-`command` (the CLI, as a path or `[path, ...args]`; default: `claude.exe` on `PATH`, then
-`~/.local/bin`). It is read live and is **not** settable over HTTP, because `command` is
-something the server runs.
-
-**Inbox card menu** — right-click a card in the companion's questions inbox (long-press on a
-phone or tablet) for what fits that card: **Not a question** for a reply misread as asking,
-**Not waiting** for a reported wait, plus **Open session** and **Copy text**. Nothing in it
-answers, rejects or types into the session, and a real question, a permission prompt or a
-background agent cannot be dismissed at all (a background agent leaves the inbox by itself once
-it stops waiting), so the inbox's count stays the board's Needs-you count. A dismissed ask
-moves to a collapsed **Dismissed** list with Restore (and Undo right after), and comes back by
-itself when the session asks something new. Dismissals are kept with the session on its own
-server (`PATCH /api/sessions/:id/brief` with `inboxDismiss`, the brief's `inboxDismissed`,
-advertised as `inbox-dismiss`), so every device hides the same asks and they survive restarts;
-against an older server they hold on that device only, until the app restarts.
+**Inbox digest and dismissals (older companion builds)** — the companion's questions inbox is
+retired (Mission Control's Now is where waits are answered), but the server still serves the two
+routes older builds use: `GET /api/sessions/:id/digest` (a short model-written briefing of one
+wait, advertised as `inbox-digest`; a run happens only when a client asks, is cached per wait,
+and calls your own `claude -p` with every tool and setting switched off) and
+`PATCH /api/sessions/:id/brief` with `inboxDismiss` (advertised as `inbox-dismiss`). The digest
+is configured with an `inboxDigest` block in `config.json` — `enabled` (default true), `model`
+(default `sonnet`) and `command` (the CLI, as a path or `[path, ...args]`; default:
+`claude.exe` on `PATH`, then `~/.local/bin`). It is read live and is **not** settable over
+HTTP, because `command` is something the server runs.
 
 **Mobile & PWA** — installable, with a compose bar built for soft keyboards, a touch
 toolbar, long-press menus, and reconnect the instant you return to the app. When a phone
@@ -115,8 +102,10 @@ and a desktop watch the same session, the shared terminal is sized to fit the **
 of them, so a full-width agent screen never arrives on the phone already wrapped — and
 backgrounding the phone hands the columns straight back.
 
-**Slash commands from a button** — `/compact`, `/context`, `/usage` and `/clear` are one
-tap in either client, instead of a command typed in full into an agent's TUI on a phone.
+**Slash commands from a button** — `/compact`, `/context`, `/usage`, `/dds-can-i-close` and
+`/clear` are one tap in either client, instead of a command typed in full into an agent's
+TUI on a phone. `/dds-can-i-close` runs the owner's session wrap-up skill, so it needs that
+skill installed; without it Claude answers "unknown command".
 The button row is **published by the server**, so which commands appear, what they are
 called and in what order is one table (`lib/commands.js`) rather than a copy in each
 client. Running one lands you where its result actually is: `/compact` stays in the chat
@@ -245,7 +234,11 @@ session the board would offer it for, with no press. The successor is named like
 session with a number after it, `name (2)`. A **Cancel** or **Dismiss**, or an attempt that ended
 kept or failed, stops it trying that session again until you type into it. The successor of an
 automatic hand-off is not handed off on its own again until its context has grown 50k past its size
-at the end of its first turn, or has reached its budget's own hand-off point. Every start and every
+at the end of its first turn, or has reached its budget's own hand-off point. That successor (the server's own, and a
+session's own, #685) starts on **Sonnet** when the old session's launch command names no model: it takes the work up at a
+task boundary from a brief, and Opus was the main model of 17.5% of the routine sessions' spend (usage report, 2026-12-15).
+A command that names a model keeps it; a hand-off you press, a replacement of a dead agent and a resumed conversation are
+left as they were; `handoff.successorModel` names another model, `""` or `false` runs the command as written. Every start and every
 outcome (closed, kept, failed, cancelled) is appended to `handoffs/handoff-log.jsonl`, with who
 started it, the context size, the verdict and the successor, so the automatic hand-offs can be
 judged afterwards. The briefs are kept for a week.
@@ -282,8 +275,8 @@ The log line says `beforeCompaction: true`.
 **Check-in on an idle session (#443, #458, #461)** — a session that said it would resume on its own
 (`wait: self`) can lose whatever was meant to wake it: a watcher killed by a restart, a timer
 cut off by a compaction, a report another session never posts. Once such a session has been
-stale (nothing alive that could wake it, see `staleSelfMin` above) for another half hour,
-web-terminal types **one** short, tagged question into it: are you finished (report wait
+stale (nothing alive that could wake it, see `staleSelfMin` above) for another hour and a half (so, with the defaults, once
+it has been idle **2 hours**, #685: at an hour 47.5% of the check-ins found nothing changed), web-terminal types **one** short, tagged question into it: are you finished (report wait
 `done`), or was a watcher lost (pick the work back up), or do you need the owner (report wait
 `you`)? The answer is the wait the session reports, not its prose. The session list and the
 dashboard show it: "Checked in 14:02 → done", "→ resumed", "→ needs you", or "→ still nothing
@@ -291,7 +284,8 @@ running" when it reported self again with nothing to wake it. Its answer often s
 watcher, and that one can miss its event too, so a session that answered self or external (or
 reported nothing while work is still listed as running) is asked again once it has been idle
 `repeatMin` (default 60) minutes since that
-answer, then twice that, then four times (1 h, 2 h, 4 h), at most `maxPerPeriod` (default 4)
+answer, then twice that, then four times (1 h, 2 h, 4 h; but never before the session has been idle 2 h since its answer, so the
+first repeat comes at 2 h), at most `maxPerPeriod` (default 4)
 times per idle period (#463). A session that answered "you" or "done", or pressed Esc, is not
 asked again until it has been active again. Never typed into a session that is
 working, compacting, booting, capped or armed to auto-resume, in a menu, asking you a question,
@@ -301,16 +295,16 @@ active since), under a restart hold, or that someone typed into in the last 10 m
 because "nothing running" must be a reading, not a failed read; Claude only. The chat lens shows it as a **Check-in** system turn,
 never as "You". Every check-in and every answer is appended to `handoffs/check-in-log.jsonl`.
 On by default: a `checkIn` block in `config.json` turns it off fleet-wide (`enabled: false`) or
-tunes it (`afterMin`, default 30: minutes after the session became stale, so 60 min idle with
-the default `staleSelfMin`; `everyMs`, default 60000: at most one check-in per scan), and
+tunes it (`afterMin`, default 90: minutes after the session became stale, so 120 min idle with
+the default `staleSelfMin`, which the hand-off keeps at 30; `everyMs`, default 60000: at most one check-in per scan), and
 `PATCH /api/sessions/:id/brief` with `{"checkInOff": true}` turns it off for one session.
 Two more cases are asked even though something is still listed as running (#456), each in its own
 words: a lead whose child sessions have **all** stopped (finished, or waiting on someone - often
-on it), once the last of them and the lead have been idle 60 min, whatever its own watchers say;
-and, as a backstop, any reported self-wait idle `withLiveWorkMin` (default 60) minutes, because
-a running watcher is not proof it will ever fire. So every reported self-wait is asked at an idle
-hour, and raising `afterMin` alone delays nothing: raise `withLiveWorkMin` with it. A session that reported waiting on someone or something else (`external`: CI, a PR, another
-session) is asked too once idle `externalMin` (default 60) minutes (#458): what it waited for may
+on it), once the last of them and the lead have been idle 120 min, whatever its own watchers say;
+and, as a backstop, any reported self-wait idle `withLiveWorkMin` (default 120) minutes, because
+a running watcher is not proof it will ever fire. So every reported self-wait is first asked at 2 h
+idle, and raising `afterMin` alone delays nothing: raise `withLiveWorkMin` with it. A session that reported waiting on someone or something else (`external`: CI, a PR, another
+session) is asked too once idle `externalMin` (default 120) minutes (#458, #685): what it waited for may
 have come without waking it; if it is still pending it reports `external` again, and one that
 reports nothing keeps its standing wait ("→ blocked on others"). A wait on you
 and a session that reported done are never asked. The log line records which case asked (`why`).
@@ -380,8 +374,8 @@ takes no action on any session yet.
 - **Decision cards (#492):** a `you` wait can carry `"decision"`: a `question` (up to 200
   characters), an optional `context` (up to 1200, paragraphs kept), 2-4 `options` of `label`
   (up to 80) and optional `consequence` (up to 240), and an optional `recommended` option index.
-  Only a `you` wait takes one, and it clears with that wait. The companion's inbox shows it as a
-  card; a pick is sent to the session as the reply `Decision: <label>`. A card is read alone,
+  Only a `you` wait takes one, and it clears with that wait. The companion shows it as a card in
+  Mission Control; a pick is sent to the session as the reply `Decision: <label>`. A card is read alone,
   often on a phone (#570), so a decision (and each standing `asks` entry) is refused, with the
   reason, when its question, context, labels or consequences point at a lettered option defined
   only in the agent's chat (`option C`, `B only`, `staged from B`, a label that is a letter); the
@@ -389,12 +383,14 @@ takes no action on any session yet.
 - `POST /api/sessions` takes an optional `goal` (one line, up to 300 characters). A hand-off
   successor inherits it.
 - `POST /api/sessions` also takes an optional `favorite: true` (#595): the new session is pinned to the
-  favorites, with the same timestamp rank a star gets. It is for a session a PERSON starts (the companion's
+  favorites, with the same rank a star gets: every new pin, started or starred, goes to the TOP of the favorites (#714; the rank is the negated wall clock, so no cluster coordination), and a drag-reorder keeps its explicit rank. It is for a session a PERSON starts (the companion's
   New session, Fork and Resume send it); an agent's call sends nothing, so children, hand-off successors and
   workers never fill the favorites group. Any value but the boolean `true` is ignored (the session is still
   created), and a hand-off successor keeps the pin and rank it inherited. The answer always carries
   `favorite` and `favoriteRank`; a client that gets no `favorite` is on an older server and pins with
   `PATCH /api/sessions/:id/favorite`.
+- A launch command (`autoCommand`) is at most 500 characters; `POST` and `PATCH /api/sessions` refuse a longer one with a
+  `400` that says so, and never store it cut (#753). Move long text to a file (`--append-system-prompt-file <path>`).
 - `POST /api/sessions` also takes an optional `model` (#533), a model name such as `sonnet`, `opus` or `claude-sonnet-5-5`: the server puts `--model <name>` inside the command's claude call, right after the `claude` program word (so `claude "go"; exit` still runs on that model), unless that call already names one (its own choice wins), and answers the model of the command it stored as `model`. A name with brackets such as `opus[1m]` is stored quoted. It is a 400, with a reason and nothing created, when the name is malformed, when the command has no claude call (`model` is only for claude sessions) or cannot be read as a plain shell line, or when the flag would push the command past its 500 characters (never cut to fit). The same rule and the same name check (`lib/model-flag.js`) serve the supervisor dispatcher's model (#525). A routine task (fix with a repro, review round, watch/deploy/merge run) names `sonnet`; design, ambiguous or security work and the one final gate stay on the default.
 - Every server appends its sessions' lifecycle (opened, hand-off, closed and why: closed, reaped,
   handed-off, exited, lost) to `logs/sessions-journal.jsonl` and serves it at `GET /api/journal?since=`.
@@ -430,8 +426,27 @@ only on what can be undone, and only through the gated prompt of the session's o
 - **Quiet hours.** Nights (`22:00-08:00`), **Shabbat and every Yom Tov** (Israeli calendar) by
   Jerusalem times, from 1 h before candle-lighting (40 min before sunset) to 1 h after tzeit (8.5°),
   computed on the server with no outside service. Owner-wait, approval, API-error, auto-resume and
-  idle pushes are **held, never dropped**; when quiet hours end, ONE push replaces them (the
-  supervisor's "N things wait on you", and each server's own held pushes that still wait).
+  idle pushes are **held, never dropped**, each only when the session's level lets that kind through;
+  when quiet hours end, ONE push replaces them (the supervisor's "N things wait on you", and each
+  server's own held pushes that still wait). A summary of several carries `data.count` and the phone
+  says "N sessions while it was quiet".
+- **Notification control (#699).** Each session's push level is Off / Questions (`important`: approvals,
+  questions, API errors, auto-resume, and the supervisor's "Waiting on you" push) / Finished (`finished`:
+  only the task-done push; one shared table, `LEVEL_KINDS` in `lib/notify-push.js`, mirrored in
+  the companion and gated by `tests/notify-levels-parity.spec.js`) / Everything (`all`); Off and Finished
+  silence the owner-wait push. The wire values are unchanged, and desktop alerts keep firing in quiet hours. Quiet hours are edited in the companion (Settings > Quiet hours:
+  on/off, night start-end, Shabbat and Yom Tov), saved on every server through `GET/PUT /api/quiet-hours`
+  (`supervisor.quietHours`; behind auth, refused untouched if `config.json` will not parse). A session
+  can **ignore quiet hours** (`PATCH /api/sessions/:id/ignore-quiet-hours`, `ignoreQuietHours` on the
+  session list): its pushes are not held. Held pushes still become one summary when quiet hours end.
+- **Stale notifications leave the phone, seen or not (#748).** A notification is retracted once what it
+  reported is over: "finished" when the session runs again, an approval once answered, an API error once
+  recovered, "auto-resumed" when that turn ends (one rule, `statusEndsAttention` in `lib/notify-push.js`),
+  "waits on you" once the supervisor's ladder drops the wait or case, and anything a closed session
+  still shows. The FCM clear names the kind it retracts (`data.clears`) on its own collapse key, and the
+  companion keeps its own record of what it shows (Android cannot read a notification back) and orders
+  clears and alerts by the server's `ts`: a clear removes only its kind, never a newer alert or a summary,
+  and an alert older than its clear is not shown. A clear naming no kind (opened, closed) removes any kind. ntfy cannot recall a push.
 - Every action shows inline on its session in `GET /api/supervisor/state` (`supervisor`,
   `waitState`), with `quiet` and the recent `actions`; every decision is logged with its inputs.
 - Config `supervisor`: `wake` (false: plan and log only), `ownerPush`, `remindEveryMin`,
@@ -513,8 +528,12 @@ across hand-offs. The #351 reaper and the check-in leave it alone. Its row carri
   owner saying why; one escalated because the dispatcher is off, paused or capped reads
   "Stuck: ..." with what to do. `POST /api/supervisor/cases/:id` also takes `write {text}`
   (through the gated deliver; closes the case), `later {hours}` and `tell {note}` (to the
-  dispatcher; the case is its again), only on a case escalated to the owner (else 409). The companion's badge and its inbox header count
-  the same "need you" list.
+  dispatcher; the case is its again), only on a case escalated to the owner (else 409).
+- **Answered in the companion (#729).** Mission Control's Now shows each pending card and each case
+  escalated to the owner beside the other cards (on the authority, when it serves the home): Approve
+  and Dismiss (both can be taken back for a few seconds), Edit, then send, Tell the supervisor, Later,
+  and for a case a reply typed into its session or "Nothing needed". A refusal shows the server's
+  `reason`.
 - Routes (authority only, behind auth): `POST /api/supervisor/act`, `GET /api/supervisor/cases[/:id]`,
   `POST /api/supervisor/cases/:id {action: resolve|ask-owner}`, `POST /api/supervisor/cards/:id`,
   `POST /api/supervisor/pause {paused}`, `POST /api/supervisor/autonomy {class, mode}`,
@@ -538,8 +557,8 @@ across hand-offs. The #351 reaper and the check-in leave it alone. Its row carri
   with that dispatcher's id; before the first answer the server's `role` decides): with the supervisor
   switched off, or the authority moved, its row is an ordinary session the owner can open and close.
   `app.html` still lists it (its server fields are unchanged). The dispatcher's own wait on the owner
-  (a question, a blocked prompt) shows in the inbox, as the entry's state ("Waiting on a prompt") and, by
-  #532, as an Answer-now card.
+  (a question, a blocked prompt) shows as the entry's state ("Waiting on a prompt") and, by #532, as an
+  Answer-now card.
 
 **The supervisor, phase 4: close-out, then close or mark ready (#469)** — **R5**: a session that
 reported `done`, is idle, has no viewer at all and nothing live under it is asked to **close out**:
@@ -767,9 +786,12 @@ to the other without logging in again. In the companion, the account button on a
 one and the machine switches. Its **running** sessions follow with no restart, because Claude Code
 rereads its login from disk. Only the login changes (`claudeAiOauth` in
 `~/.claude/.credentials.json`, `oauthAccount` in `~/.claude.json`), plus Claude Code's own approval
-of the move (`approvedAccountMoves` in `~/.claude.json`, from every account saved on the machine to
-the new one): without it, Claude Code 2.1.341 and later stops a running session at its next request
-and waits for someone to pick an account. MCP logins and everything else in both files stay as
+of the move (`approvedAccountMoves` in `~/.claude.json`): without it, Claude Code 2.1.341 and later
+stops a running session at its next request and waits for someone to pick an account. The server
+writes that approval **ahead of any switch**, for the move between every two accounts the machine
+knows (the saved ones, the active one, and any already named in an approval), at start, when the
+login changes and every minute. So a switch by hand (`/login` in a Claude session) does not stop
+running sessions either; a first-ever account is approved within seconds of its first login. MCP logins and everything else in both files stay as
 they were. The current login is saved before every switch, so its newest
 refresh token is never lost. Each machine is switched on its own, and each keeps **its own** saved
 copy of each account in `~/.config/web-terminal/claude-accounts/` (readable only by you): never
@@ -876,6 +898,8 @@ themselves** before they expire, each peer shows its token's days left (flagged 
 and `node scripts/cluster-relink.js --apply` re-links any broken link from one machine
 without typing a password — see [docs/CLUSTER.md](docs/CLUSTER.md#peer-tokens-renewal-and-relinking-415).
 
+**A machine that is off never holds the view up (#715)**: a peer that was unreachable on its last read is answered from that record at once while one background read re-checks it, and the companion paints Mission Control's last answer (with its age) from a cache on a cold start.
+
 **Headroom, not percentages** — the memory readout leads with the room actually left
 (*"12.7G free of 31.7G"*), keeping the percentage as context, and colours on the
 absolute figure. A percentage saturates exactly where the choice matters: 92% and 98%
@@ -937,7 +961,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   what it waits on and the runs (an orchestrator and its helper sessions) that group several;
   `GET /api/mc/subjects/:key` answers one. `GET /api/mc/projects` counts them per project and area.
 - **Answer now / My to-do (#506):** `GET /api/mc/now` lists every session stuck on you (a question,
-  a permission prompt, a decision, a reported `you` wait), most blocking first: the sessions waiting
+  a permission prompt, a decision, a reported `you` wait), most blocking first (#732: also, after every wait, the
+  supervisor's owner items that are no wait - a close-out it could not finish, a person's unsent draft holding back
+  the server's prompts - and background agents waiting on you, as ordinary cards on the same lifecycle): the sessions waiting
   above it and the work items they carry, then tracker severity, then age, with the reason in words.
   **Asks (#526):** a session keeps a standing list of decisions it needs from you (`"asks"` in its
   dashboard report, up to 5, each with its context and 2-4 options), whatever else it waits on. Each
@@ -983,42 +1009,61 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   **To my to-do** (`POST /api/mc/todo`) parks one for the desk and tells its session once, through
   the gated prompt, to carry on and report that wait as external; a refusal (unsent text in its
   prompt box, a turn running) is shown and sent again only when you ask. A to-do can be ticked done,
-  reopened or sent back; **Later** (`POST /api/mc/later`) hides a card for 1-24 hours.
+  reopened or sent back (the same action twice is a success, not an error); **Later** (`POST /api/mc/later`) hides a card for 1-24 hours, and `POST /api/mc/later/cancel` brings it back now.
 - **Action waits (#522):** a session that needs you to DO something (try a build on the phone, be
   at home for a drone test, plug in a device) reports `wait: {"on": "you", "kind": "action", "what",
   "steps": [...], "where"}`. It is never shown as a question: it lands at the top of **My to-do**
   with its steps and the device or place, ranked by what it unblocks. **Done**
   (`POST /api/mc/actions/done`) tells the session once, through the gated prompt (never onto unsent
   text in its prompt box), that you did it and it can carry on, and ends that wait, so it no longer
-  pushes or shows in the inbox. If the message may have landed but no answer came, the card stays
+  pushes. If the message may have landed but no answer came, the card stays
   and says so, with no second Done.
 - **Ask (#511):** `POST /api/mc/ask {question, scope}` - a read-only Analyst answers a question
   about every session, a project, a work item or one session, with the sources it used (sessions,
   their reports and recaps, work items, pull requests) and how old that data is. It is a tools-off
   `claude -p` run over what the server already knows (reports, a few recaps, the cached tracker
-  details), capped in size, and it never types into a session. In the companion: the **Ask** tab
-  on a phone, the **Ask** panel beside any tab on desktop; each source opens its session or link.
+  details), capped in size, and it never types into a session. The current companion has no Ask
+  screen (#722); the route stays for older builds.
   Config `mcAnalyst` (`enabled`, `model`, `command`, `timeoutMs`) in `config.json` only.
+- **A card says why it comes first (#706):** a `wt-report` wait or ask may add `why` (one line, at most 160
+  characters: the cost of waiting) and `blocks` (a count 1-99, or up to 5 refs: what waits on it). Both are
+  additive and refused when wrong, never cut; the card carries them as `why.said` and `why.saidBlocks`, and
+  the companion shows ONE reason line - the agent's (amber when it says what waits on it), else the server's
+  own ("blocks this session ..."). They never change the order, and `app.html` reads neither.
 - **Now, a minimal home (#662):** Mission Control opens on "Now": a header (how many cards wait on you,
   how many items are in progress, how many are stuck), then every card that waits on you - flat, in the
   server's order, its question large, its context, options with their consequences and a reply box showing
   without a tap - then ONE row per live work item (what it does now, its session, a pill: waits on you,
   stuck, its stage, working, waiting), and everything else (finished, waiting for test, not started,
   stranded, closed sessions) folded into one line. Server: `now` in `GET /api/mc/home`
-  (`docs/mission-control.md` "Now (#662)").
-- **The homes hold still while you answer (#649, companion):** the Mission Control home and the Missions
-  tab keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
+  (`docs/mission-control.md` "Now (#662)"). On a phone (Mission Control narrower than 900) a card's face
+  is the question, its reason line, the recommended option as ONE tap (Undo still applies) and Later;
+  Show all opens the full context, every option and the reply box, and every target is at least 48 dp.
+  An AskUserQuestion option whose label says "(Recommended)" arrives marked `recommended: true`.
+  **Per-machine freshness (#708, companion):** under the header, one small chip for each machine whose data is
+  old or missing - `XPS 3 min old` (the latest read failed; the age is the read on screen) or `Home unreachable -
+  last heard 3 min ago` (it did not answer; its cards may be missing). Amber, like the stale banner. Every machine read fresh: no chip.
+  Client only: it reads `servers` of `GET /api/mc/home`; the rule is `lib/services/mc_freshness.dart`.
+- **One Now, one home (#513, companion):** Mission Control is the app's only home: Now, Browse and
+  Machines, the same on the desktop rail and the phone's bottom bar. Now's In progress lists one row per
+  work item, or, switched to **Missions** (kept on the device; offered when the server advertises
+  `mc-sessions`), one row per session you started - the cards stay first and flat either way, and a
+  mission opens as its own page. **Browse** holds **Sessions** (the session list, with its split pane on a
+  wide window: what used to be the separate sessions home, built once and kept) and **Board** (the work
+  items' board). Settings "Open on" picks Now or Sessions at launch. Server routes are unchanged.
+- **The homes hold still while you answer (#649, companion):** Now and a mission's page
+  keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
   its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a
   "N new · M done - show the latest" pill floating over the list (only for cards: the counts, the
-  In progress rows and the rest are drawn live); the latest shows on the pill, Refresh, a pull, or
-  switching back to Mission Control (at once when no card is on screen). The Missions tab's session
-  rows stay live under held cards too.
+  In progress rows and the rest are drawn live); the latest shows on the pill, Refresh or a pull
+  (at once when no card is on screen). A mission's page keeps its
+  facts live under held cards too.
   A held card does not go stale under you (#661): the server keeps a re-reported wait's card id, so
   an answer is still taken, and on screen a card follows the same question's newer words (the old
   ones struck out), is dimmed and tagged "no longer asked" once nothing asks it, or says which
   server did not answer - never a dead card that looks answerable.
-- **Start work (#512):** one entry point in the companion's Mission Control (Now, Projects and each
-  project's page): pick a project, then work items (or a bug hunt with no list), then a machine (the
+- **Start work (#512, #707):** one entry point in the companion's Mission Control, on every tab (a button at the top of the rail on the desktop, a floating button on the phone that steps aside while a list scrolls down), and on each
+  project's page: pick a project, then work items (or a bug hunt with no list), then a machine (the
   least-loaded healthy one is suggested by `GET /api/mc/machines`). `POST /api/mc/start` creates the
   session in the project's folder with a name and a brief for its agent, and binds it to the project
   and work items at birth, so it shows under them before its first report; sessions it starts
@@ -1030,6 +1075,8 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   description too). **A mission's + (#593)**, on its
   home card and its page, opens the same sheet with the mission's project and items, and the new session
   joins that mission under its live lead.
+- **Start requests (#739):** an agent that must not start sessions itself (the Duet bridge) can ASK for a start: the request is checked as Start work checks it and becomes a "Start a session" card on Mission Control's Now, with a push. Nothing starts until you approve it there; the caller that asked can never approve its own request, and an unanswered request expires after an hour. Contract: `docs/mission-control.md` "Start requests".
+- **Message requests (#756):** the same for a message to a running session: the agent asks, the "Send a message" card shows the session and the whole text, and nothing is typed until you approve it (or send your own words instead). A session that is working refuses it, and the card waits. Contract: `docs/mission-control.md` "Message requests".
 - **Lines of work (#523):** a project runs several lines of work side by side (a bug hunt, health
   checks, a feature, a release cut), and Mission Control shows each line apart, at the top of Now
   (tap one for its page; the Lines tab was dropped in 2026-11, #561), with its stage bar, what needs you, its sessions and machines; the project is
@@ -1069,6 +1116,17 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   chevron still unfolds a card in place; "More context" still asks a model. A reply the session has
   not written, or a read that failed, is a line saying so. Server: `GET /api/sessions/:id/recap?full=1`
   adds `reply.full` (the default recap is unchanged).
+- **Every card follows one lifecycle (#718, companion + server):** answer, Later, To my to-do and Done fold a
+  Mission Control card the same way on every screen, and a folded card comes back ONLY with the report that
+  brought it back shown on it ("Not taken: ... the session still asks", "Later ended", "Still open: PR #703") -
+  never because a timer ran out. Done on an action card that says to merge or land a PR checks it first: one still open stops
+  it and the card says so; one that cannot be read is named and Done goes ahead. A to-do's Done or Send back,
+  and a Later's Bring back, act at the tap (#711, #712). Every fold and return is logged (`card` UI event).
+  Contract: `docs/mission-control.md` (`saidAt`, `checks`); rules: `ai-terminal/DESIGN.md` "Card lifecycle".
+  **Follow-ups (#724, #713):** `GET /api/mc/now` reports the Laters running (`laters`), so every device, and the app after
+  a restart, shows the Later row and can Bring back (offered only on a server that sends it); a to-do whose session closed
+  ends by itself and sits under Done saying so (`ended`); a to-do ticked Done whose card comes back says the session still
+  asks; Done's PR lookups are shared per card, so a double tap costs no more than one.
 - **One home by project (#589, server):** `GET /api/mc/home` (capability `mc-home`) arranges what runs as
   project > mission > item and places every card that waits on you exactly once: on the item it is about, else on its
   mission, else on its project; `order` lists them in screen order for a "Waiting on you" bar. A card about no work
@@ -1101,10 +1159,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   Above the rows, everything that waits for you, each with the chain it came down (`mission > child > grandchild`) and
   the work item it is about (and the parent it sits under). `POST /api/mc/sessions/:id/attach {ref}` attaches a tracker
   item to a mission (`{ref: null}` detaches); without one, the item the lead reported is offered.
-  **Companion (Missions tab, shown when the server advertises `mc-sessions`):** the header says how many things wait for you; each
-  waiting card shows its chain, the item and "1 of N items under ...", the question and its options (answered through the same
-  Undo path as Now); cards that may already be answered come last and muted. Below, one row per mission with its counts. A row opens
-  its page (sessions by generation, a box to write to the main session); its menu moves a session into a mission or back to "Its own"
+  **Companion (Now's In progress grouped by Missions, offered when the server advertises `mc-sessions`, #513):** one row per mission
+  with its counts (the cards are Now's own, above). A row opens its page: that mission's waiting cards with their chain, the item and
+  "1 of N items under ...", the question and its options (answered through the same Undo path as Now; cards that may already be
+  answered come last and muted), sessions by generation, a box to write to the main session. A row's menu moves a session into a mission or back to "Its own"
   (`PATCH /api/sessions/:id/parent`) and attaches a tracker item. New session takes a description ("What should it do?"), starts
   `claude --dangerously-skip-permissions` with it as ONE bash-quoted argument, and "Part of <mission>" sends `parentId`. A description that does not fit the
   server's 500-character `autoCommand` whole (never cut) starts Claude alone and goes as `firstPrompt` (#659): the server holds it
@@ -1122,9 +1180,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
 - Shapes and rules: [docs/mission-control.md](docs/mission-control.md).
 
 - **Fleet usage ledger (#529):** what every Claude session on every machine cost - tokens and weighted units
-  per day, model and subagent, the cost of wake-ups after an idle hour, cache reads and writes by context
+  per day, model and subagent, the cost of wake-ups after an idle hour (#680: by what prompted each, whether the woken turn changed anything, and the idle time before it), cache reads and writes by context
   size, cold starts and which tools filled the context (#630), active versus waiting-on-you time, who
-  started it (a person, a hand-off, a script such as `claude -p`, a Remote Control session such as the Claude Duet bridge - #671, its own report figure, `usage-report.js --remote`) and what it was for, per project (work or private), plus the bug hunter per work item and a
+  started it (a person, a hand-off, a script such as `claude -p`, a Remote Control session such as the Claude Duet bridge - #671, its own report figure, `usage-report.js --remote`) and what it was for, per project (work or private; #679: a session that started in the folder holding the repositories takes the repository its tool calls named most, and the projects of one Azure DevOps organisation are grouped under it), plus the bug hunter per work item and a
   "quality by context" section (does a smaller context give better results?), and a "Machines" section (#596:
   each machine's last record and its usage alert monitor's state and version). Each machine appends to its own
   file and copies the others' through the cluster, so any machine answers; nothing is ever sent to a model and
@@ -1153,7 +1211,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   their tracker (#629). With `retro.artifact.slug` set, a short visual version with charts is also published to
   your private claude.ai artifact after each build; `node scripts/retro-artifact.js --publish` refreshes it on demand.
   The page opens with "Where the week went" (#675): out of every 100 units, how much went to the sessions you
-  drive, child and scripted sessions, the bug hunter, reviews and watchers, and to which projects, how much ran in
+  drive, child and scripted sessions, the bug hunter, reviews and watchers, and to which projects (an Azure DevOps organisation's projects are named as one, with the biggest parts - #679), how much ran in
   sessions past 200k and 300k, what the week produced and the biggest avoidable costs, in plain sentences; the owner's
   page carries the same section. A total or count is compared with the earlier weeks at this week's level of work
   (per message sent), so a short week no longer reads as a good one.

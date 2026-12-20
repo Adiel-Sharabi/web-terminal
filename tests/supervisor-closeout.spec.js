@@ -367,7 +367,7 @@ test.describe('#469 the close-out prompt, the template, and the journal state', 
     expect(st.readyToClose).toEqual([id(1)]);
     expect(st.needsYou).toEqual([id(3), id(2)]);
     expect(st.live).toEqual([]);
-    expect(st.sessions.find((n) => n.id === id(2)).closeoutState).toEqual({ needs: 'blocked', left: 'a branch' });
+    expect(st.sessions.find((n) => n.id === id(2)).closeoutState).toEqual({ needs: 'blocked', left: 'a branch', at: null });
     // Without a plan (R5 not run yet): phase 1's done-and-idle, so the page never empties.
     const plain = sup.stateOf({ graph: g, verdicts: {}, journal: [], cfg: sup.supervisorConfig(null), now: T0 });
     expect(plain.readyToClose).toEqual([id(1), id(2)]);

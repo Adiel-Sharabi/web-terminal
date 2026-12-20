@@ -9,6 +9,7 @@
 // screen says it does not know.
 
 import 'models.dart' show BriefDecision;
+import 'supervisor_models.dart' show SupervisorCard, SupervisorCase;
 
 String? _str(dynamic v) {
   if (v is! String) return null;
@@ -196,7 +197,36 @@ class McWhy {
   final int? severity;
   final int? ageMin;
   final String? text;
-  const McWhy({this.blocks = 0, this.blockedSessions = const [], this.severity, this.ageMin, this.text});
+
+  /// #706 - what the agent said on its own ask or wait: why now (one line) and what waits on it, as a
+  /// count or as refs. Null / 0 / empty when it said nothing (the server then gives its own [text]).
+  final String? said;
+  final int saidBlocksCount;
+  final List<String> saidBlocksRefs;
+  const McWhy({
+    this.blocks = 0,
+    this.blockedSessions = const [],
+    this.severity,
+    this.ageMin,
+    this.text,
+    this.said,
+    this.saidBlocksCount = 0,
+    this.saidBlocksRefs = const [],
+  });
+
+  /// #706 - "blocks 3" or "blocks #12, #13": what the agent says waits on this, null when it said none.
+  String? get saidBlocks => saidBlocksRefs.isNotEmpty
+      ? 'blocks ${saidBlocksRefs.join(', ')}'
+      : saidBlocksCount > 0
+          ? 'blocks $saidBlocksCount'
+          : null;
+
+  /// #706 - the agent's own reason line ("the release waits; blocks #703"), null when it said nothing.
+  /// It stands in place of the server's [text]: one reason line on a card, the agent's word first.
+  String? get agentLine {
+    final parts = [?said, ?saidBlocks];
+    return parts.isEmpty ? null : parts.join('; ');
+  }
 
   static McWhy fromJson(dynamic json) {
     final m = _map(json);
@@ -206,6 +236,9 @@ class McWhy {
       severity: _int(m['severity']),
       ageMin: _int(m['ageMin']),
       text: _str(m['text']),
+      said: _str(m['said']),
+      saidBlocksCount: m['saidBlocks'] is num ? _count(m['saidBlocks']) : 0,
+      saidBlocksRefs: m['saidBlocks'] is List ? List<String>.unmodifiable((m['saidBlocks'] as List).map(_str).whereType<String>()) : const [],
     );
   }
 }
@@ -299,6 +332,15 @@ class McCard {
   final McWhy why;
   final int? rank;
   final DateTime? askedAt;
+
+  /// #718 - the latest time the session said it waits on this card (a reported wait's latest report, a
+  /// prompt's start); null from an older server. An answered card a later read lists with a NEWER
+  /// saidAt was not taken ([McCardLives]).
+  final DateTime? saidAt;
+
+  /// #718 - what Done on an action card checks first, as the card names them ("PR #703"); empty when
+  /// Done cannot check anything (the session is then the judge).
+  final List<String> checks;
   final BriefDecision? decision;
   final bool hasQuestion;
 
@@ -313,6 +355,12 @@ class McCard {
   /// #522: what became of its Done (refused with the server's words, maybe told, told); null
   /// when Done was never pressed. My to-do never serves a told card; a subject may, briefly.
   final McPark? done;
+
+  /// #729 - a supervisor recommendation card ([proposal]) or escalated case ([supCase]), built by the app
+  /// from `GET /api/supervisor/state` ([supervisorCardsOf]); null on every card of Mission Control's own.
+  /// Answered by the supervisor's routes, never by typing into the session from here.
+  final SupervisorCard? proposal;
+  final SupervisorCase? supCase;
 
   const McCard({
     required this.id,
@@ -334,12 +382,19 @@ class McCard {
     this.why = const McWhy(),
     this.rank,
     this.askedAt,
+    this.saidAt,
+    this.checks = const [],
     this.decision,
     this.hasQuestion = false,
     this.questions = const [],
     this.action,
     this.done,
+    this.proposal,
+    this.supCase,
   });
+
+  /// #729 - a supervisor's card or case, not one of Mission Control's waits.
+  bool get isSupervisor => proposal != null || supCase != null;
 
   /// Null when it has no id: a card that cannot be addressed cannot be parked or answered.
   static McCard? fromJson(dynamic json) {
@@ -367,6 +422,8 @@ class McCard {
       why: McWhy.fromJson(m['why']),
       rank: _int(m['rank']),
       askedAt: _at(m['askedAt']),
+      saidAt: _at(m['saidAt']),
+      checks: _list(m['checks'], (dynamic c) => _str(_map(c)['label'])),
       decision: BriefDecision.fromJson(m['decision']),
       hasQuestion: _bool(m['hasQuestion']),
       questions: _list(m['questions'], McCardQuestion.fromJson),
@@ -378,19 +435,28 @@ class McCard {
   /// #522: a thing to DO, never phrased or answered as a question.
   bool get isAction => kind == 'action';
 
-  /// Answered in the questions inbox, which takes every kind of wait on the person (a
-  /// question, a permission, a decision, a reported wait: #383) - so any card with a session.
+  /// #732 - a close-out the supervisor could not finish, an unsent draft holding back the server's prompts, or a
+  /// background agent waiting on the person: no wait, answered in its session. The kind as a tag says it (a wait's kind is its own word).
+  String get kindLabel => switch (kind) {
+        'closeout' => 'close-out',
+        'draft' => 'unsent draft',
+        'agent' => 'background agent',
+        _ => kind,
+      };
+
+  /// A card with a session can be answered: a question, a permission, a decision or a
+  /// reported wait.
   bool get answerable => sessionId != null;
 
-  /// An ask is no wait: the inbox lists none (its session is moving on), so it is answered by a
-  /// reply typed from the card itself (#526).
+  /// An ask is no wait (its session is moving on), so it is answered by a reply typed from
+  /// the card itself (#526).
   bool get isAsk => kind == 'ask';
 
   /// A question a session's last reply may have put that it never reported (#526): a guess the
   /// server quotes, answered in the person's own words.
   bool get isPossibleAsk => kind == 'possible-ask';
 
-  /// Answered by the reply dialog rather than the questions inbox.
+  /// Answered by the reply dialog rather than the answer sheet.
   bool get usesReplyDialog => isAsk || isPossibleAsk;
 
   /// #661 - the words the card puts to the person; a card whose words changed shows the old ones struck out.
@@ -437,7 +503,14 @@ class McTodo {
   final DateTime? createdAt;
   final DateTime? doneAt;
   final String? sessionName;
+
+  /// #711 - what the card asked (one line); a possible-ask or a decision has no title. Null from an older server.
+  final String? what;
   final McPark park;
+
+  /// #713 - why the server ended this to-do by itself ("session-closed"); null: it is open or finished by the
+  /// person. An ended to-do is listed under Done, with this reason and no Reopen.
+  final String? ended;
 
   const McTodo({
     required this.id,
@@ -452,7 +525,9 @@ class McTodo {
     this.createdAt,
     this.doneAt,
     this.sessionName,
+    this.what,
     this.park = const McPark(),
+    this.ended,
   });
 
   static McTodo? fromJson(dynamic json) {
@@ -472,11 +547,47 @@ class McTodo {
       createdAt: _at(m['createdAt']),
       doneAt: _at(m['doneAt']),
       sessionName: _str(m['sessionName']),
+      what: _str(m['what']),
       park: McPark.fromJson(m['park']),
+      ended: _str(m['ended']),
     );
   }
 
-  bool get done => doneAt != null;
+  bool get done => doneAt != null || ended != null;
+
+  /// The words for [ended] (an unknown reason from a newer server reads as a plain end).
+  String? get endedWords => switch (ended) {
+        null => null,
+        'session-closed' => 'Ended: its session closed',
+        _ => 'Ended: it was no longer needed',
+      };
+}
+
+/// #724 - a Later the server reports as running (`laters` on `GET /api/mc/now`): the card it hides, so a
+/// device that did not start it (or lost it with an app restart) draws its row.
+class McLater {
+  final McCard card;
+  final DateTime until;
+
+  /// When it was put off; null when the server did not record it.
+  final DateTime? at;
+  const McLater({required this.card, required this.until, this.at});
+
+  static McLater? fromJson(dynamic json) {
+    final m = _map(json);
+    final card = McCard.fromJson(m['card']);
+    final until = _at(m['until']);
+    if (card == null || until == null) return null;
+    return McLater(card: card, until: until, at: _at(m['at']));
+  }
+
+  /// The hours it was put off for (at least 1): what its row says.
+  int get hours {
+    final from = at;
+    if (from == null) return 1;
+    final h = (until.difference(from).inMinutes / 60).round();
+    return h < 1 ? 1 : h;
+  }
 }
 
 /// "Moving on its own": sessions working or idle with nothing owed to the person.
@@ -499,6 +610,13 @@ class McNow {
   /// #522: the action cards, ranked; the top of My to-do. Empty from an older server.
   final List<McCard> actions;
   final List<McTodo> todo;
+
+  /// #724 - the Laters running, with their cards. Empty from an older server.
+  final List<McLater> laters;
+
+  /// #724 - the server sent the `laters` list at all (even an empty one): it can report them, and it has the
+  /// Bring back route (`POST /api/mc/later/cancel`); an older one has neither.
+  final bool reportsLaters;
   final McMoving moving;
   final List<McProject> projects;
 
@@ -511,6 +629,8 @@ class McNow {
     this.answerNow = const [],
     this.actions = const [],
     this.todo = const [],
+    this.laters = const [],
+    this.reportsLaters = false,
     this.moving = const McMoving(),
     this.projects = const [],
     this.lines,
@@ -523,6 +643,8 @@ class McNow {
       answerNow: _list(m['answerNow'], McCard.fromJson),
       actions: _list(m['actions'], McCard.fromJson),
       todo: _list(m['todo'], McTodo.fromJson),
+      laters: _list(m['laters'], McLater.fromJson),
+      reportsLaters: m['laters'] is List,
       moving: McMoving.fromJson(m['moving']),
       projects: _list(m['projects'], McProject.fromJson),
       lines: m['lines'] is List ? _list(m['lines'], McLine.fromJson) : null,
@@ -553,7 +675,14 @@ class McTodoResult {
   final String? refused;
   final bool uncertain;
   final bool already;
-  const McTodoResult({this.todo, this.delivered = false, this.refused, this.uncertain = false, this.already = false});
+
+  /// #718 - Done's check of the card's PRs failed ("Still open: PR #703"): nothing was sent.
+  final String? notDone;
+
+  /// #718 - the PRs Done could not read; it told the session all the same.
+  final List<String> unchecked;
+  const McTodoResult({this.todo, this.delivered = false, this.refused, this.uncertain = false, this.already = false,
+      this.notDone, this.unchecked = const []});
 
   static McTodoResult fromJson(dynamic json) {
     final m = _map(json);
@@ -571,9 +700,11 @@ class McTodoResult {
     return McTodoResult(
       todo: todo,
       delivered: _bool(parked['delivered']),
-      refused: _str(parked['reason']) ?? (refused is String ? _str(refused) : (refused == true ? 'refused' : null)),
+      refused: parked['checked'] == false ? null : _str(parked['reason']) ?? (refused is String ? _str(refused) : (refused == true ? 'refused' : null)),
       uncertain: _bool(parked['uncertain']),
       already: _bool(parked['already']),
+      notDone: parked['checked'] == false ? (_str(parked['reason']) ?? 'the outcome is not there yet') : null,
+      unchecked: _strings(parked['unchecked']),
     );
   }
 }
@@ -2010,6 +2141,9 @@ class McHome {
 
   /// #662 - the work in progress, one row per live item; null from a server older than #662.
   final McHomeNow? now;
+  /// #729 - the supervisor's cards and escalated cases that wait on the person, oldest first. Not in
+  /// `/api/mc/home`: the feed adds them from `GET /api/supervisor/state` ([withSupervisor]).
+  final List<McCard> supervisor;
   const McHome(
       {this.projects = const [],
       this.order = const [],
@@ -2017,7 +2151,19 @@ class McHome {
       this.servers = const [],
       this.complete = true,
       this.generatedAt,
-      this.now});
+      this.now,
+      this.supervisor = const []});
+
+  /// This home with the supervisor's cards [cards] in it.
+  McHome withSupervisor(List<McCard> cards) => McHome(
+      projects: projects,
+      order: order,
+      machines: machines,
+      servers: servers,
+      complete: complete,
+      generatedAt: generatedAt,
+      now: now,
+      supervisor: cards);
 
   static McHome fromJson(dynamic json) {
     final m = _map(json);
@@ -2039,16 +2185,34 @@ class McHome {
   /// The servers that did not answer.
   List<String> get silent => [for (final s in servers) if (!s.ok) s.name];
 
-  /// #649 - every card the home places (a project's loose ones, a mission's and its items').
+  /// #649 - every card the home places (a project's loose ones, a mission's and its items'), and #729 the
+  /// supervisor's.
   List<McCard> get allCards => [
         for (final p in projects) ...[
           ...p.cards,
           ...p.todo,
           for (final m in p.missions) ...m.allCards,
         ],
+        ...supervisor,
       ];
 
   Set<String> get cardIds => {for (final c in allCards) c.id};
+
+  /// Every card of the home, flat and each once, in the order Now shows them: the owed ones in the
+  /// server's [order], then the supervisor's (#729), then the rest (possible asks, maybe-answered) in the
+  /// order the home places them.
+  List<McCard> get cardsInOrder {
+    final all = allCards;
+    final byId = <String, McCard>{};
+    for (final c in all) {
+      byId.putIfAbsent(c.id, () => c);
+    }
+    final placed = <String>{};
+    return [
+      for (final c in [for (final id in order) ?byId[id], ...supervisor, ...all])
+        if (placed.add(c.id)) c,
+    ];
+  }
 
   /// The home cut to what [query] names: every word of it must be in the text of a thing or of what
   /// holds it, so a match keeps its project and its mission. A project or a mission that matches is
@@ -2114,7 +2278,8 @@ class McHome {
         generatedAt: generatedAt,
         now: now == null
             ? null
-            : McHomeNow(rows: [for (final r in now!.rows) if (hit(r.searchText)) r], counts: now!.counts, rest: now!.rest));
+            : McHomeNow(rows: [for (final r in now!.rows) if (hit(r.searchText)) r], counts: now!.counts, rest: now!.rest),
+        supervisor: [for (final c in supervisor) if (hit(mcCardSearchText(c))) c]);
   }
 }
 
@@ -2154,12 +2319,12 @@ class McBadge {
   bool get isYou => kind == 'you';
   bool get isSuspect => kind == 'suspect';
 
-  /// What the badge says: "on you", "valid wait", "suspect wait", "unknown wait" (a newer kind: as sent).
+  /// What the badge says: "Needs you", "Valid wait", "Suspect wait", "Unknown wait" (a newer kind: as sent).
   String get label => switch (kind) {
-        'you' => 'on you',
-        'legit' => 'valid wait',
-        'suspect' => 'suspect wait',
-        'unknown' => 'unknown wait',
+        'you' => 'Needs you',
+        'legit' => 'Valid wait',
+        'suspect' => 'Suspect wait',
+        'unknown' => 'Unknown wait',
         'none' => '',
         _ => kind,
       };

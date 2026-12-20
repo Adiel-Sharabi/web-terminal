@@ -52,6 +52,7 @@ import '../util/terminal_links.dart';
 import '../util/terminal_tail.dart';
 import '../widgets/attach_source_sheet.dart';
 import '../widgets/compose_bar.dart';
+import '../widgets/dictation_controls.dart';
 import '../widgets/conversation_view.dart';
 import '../widgets/disconnect_hairline.dart';
 import '../widgets/format_utils.dart';
@@ -1361,8 +1362,7 @@ class _SessionScreenState extends State<SessionScreen>
   String? _dismissedQuestionKey;
   // Other/note text typed into the overlay, kept per SESSION so a resurfaced overlay
   // (an answer that did not land) finds it again instead of starting empty, and so
-  // the questions inbox answering the same session sees the same words and flag
-  // (#383). Looked up, not owned. A question is only fetched once the server is
+  // another screen answering the same session sees the same words and flag (#383). Looked up, not owned. A question is only fetched once the server is
   // known, so the empty fallback is never the key while a card is shown.
   QuestionDrafts get _questionDrafts => QuestionDraftStore.instance.of(
       _api?.server.baseUrl ?? _session?.server.baseUrl ?? '', widget.sessionId);
@@ -1678,8 +1678,7 @@ class _SessionScreenState extends State<SessionScreen>
     }
   }
 
-  /// Reads the agent's whole current turn ([loadAgentTurn], the one rule the
-  /// questions inbox reads too) and stashes it as the pending question's lead-up
+  /// Reads the agent's whole current turn ([loadAgentTurn]) and stashes it as the pending question's lead-up
   /// (shown above the question in the overlay).
   ///
   /// Kept only while the question it was read for is still the one shown: a read for
@@ -2993,12 +2992,7 @@ class _SessionScreenState extends State<SessionScreen>
   void _toggleDictation() {
     final d = _dictation;
     if (d == null) return;
-    if (d.isListeningTo(_composeController)) {
-      d.stop();
-    } else {
-      _composeFocusNode.unfocus();
-      d.start(_composeController);
-    }
+    toggleDictation(d, _composeController, _composeFocusNode);
   }
 
   /// Puts the caret in the compose field — unless the mic is listening there.
@@ -3012,13 +3006,8 @@ class _SessionScreenState extends State<SessionScreen>
 
   /// Tapping the field means "I want to type": the keyboard opens as it always
   /// has, and dictation ends rather than writing into text being edited.
-  void _onComposeFocusForDictation() {
-    if (!_composeFocusNode.hasFocus) return;
-    final d = _dictation;
-    if (d == null) return;
-    d.cancelFor(_composeController);
-    if (d.errorFor(_composeController) != null) d.clearError();
-  }
+  void _onComposeFocusForDictation() =>
+      endDictationOnFocus(_dictation, _composeController, _composeFocusNode);
 
   void _sendCompose() {
     final conn = _connection;
@@ -4316,8 +4305,6 @@ class _SessionScreenState extends State<SessionScreen>
         }
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
-        // #291 — the mic must not stay open behind another app.
-        _dictation?.cancelFor(_composeController);
         _outputSub?.cancel();
         _connectedSub?.cancel();
         _reconnectedSub?.cancel();

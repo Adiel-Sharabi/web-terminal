@@ -2,7 +2,7 @@
 /// around it (#383).
 ///
 /// [QuestionOverlay] mounts it over a session's terminal; a screen with no terminal
-/// beneath it (the questions inbox) mounts it on its own. Either way the answer is
+/// beneath it (Mission Control's answer sheet) mounts it on its own. Either way the answer is
 /// built by [buildAnswerFrames], the one copy of the key rules, and leaves through
 /// [QuestionAnswerPanel.onSend].
 library;
@@ -15,7 +15,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../api/models.dart';
 import '../theme/app_theme.dart';
-import '../util/inbox_queue.dart' show isRecommendedLabel, withoutRecommendedMark;
+import '../util/recommended_mark.dart';
 import 'compose_bar.dart' show composeUsesSoftKeyboard;
 import 'conversation_view.dart' show markdownStyle, openChatLink;
 import 'directional_text.dart';
@@ -48,8 +48,7 @@ bool quickAnswerable(PendingQuestion q) =>
 
 /// The agent's own words as the lead-up panel renders them: markdown on the chat
 /// lens's sheet, each paragraph in its own reading direction (see the comment at
-/// its use in [QuestionAnswerPanel]). Public so a caller building a
-/// [QuestionAnswerPanel.contextBody] shows the same text the same way (#383).
+/// its use in [QuestionAnswerPanel]).
 Widget leadUpMarkdown(ThemeData theme, String text) => directionalBlock(
       text,
       (t) => MarkdownBody(
@@ -74,8 +73,6 @@ class QuestionAnswerPanel extends StatefulWidget {
     required this.onDismiss,
     this.onKey,
     this.contextText,
-    this.contextBody,
-    this.contextAtTop = false,
     this.contextLabel = 'Claude said',
     this.drafts,
     this.draftKey = '',
@@ -94,18 +91,6 @@ class QuestionAnswerPanel extends StatefulWidget {
   /// above the question so the full answer is readable before answering. Null
   /// when unavailable.
   final String? contextText;
-
-  /// Shown in the lead-up panel's place of [contextText], when the caller has more
-  /// than one text to put there (#383: the inbox's AI summary, with the agent's own
-  /// words behind a toggle). The panel's size budget and its collapse are the
-  /// same for both, and so is where it opens: at its end ([contextAtTop] says
-  /// otherwise). Null shows [contextText].
-  final Widget? contextBody;
-
-  /// Opens [contextBody] at its TOP rather than its end: only for a body that
-  /// reads from its head, the inbox's ready summary (About first). The agent's
-  /// own words, in any wrapper, open at their end, next to the question (#108).
-  final bool contextAtTop;
 
   /// The heading over [contextText]: "Claude said" for the agent's own words; the
   /// "You asked / Earlier it said" fallback goes under its own heading, because an
@@ -646,8 +631,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
             // you must interact with — measured at the real mount on a
             // 412x915 phone, a 206px option viewport showing ONE row
             // with the second sliced through its description.
-            final hasContext = widget.contextBody != null ||
-                (widget.contextText ?? '').trim().isNotEmpty;
+            final hasContext = (widget.contextText ?? '').trim().isNotEmpty;
             // In the wide shape the lead-up is beside the options, not
             // above them, so it is not part of this subtraction at all.
             final tabs = questions.length > 1 ? kTabStripH : 0.0;
@@ -895,14 +879,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
                   // scroll up. `reverse` anchors the viewport to the bottom
                   // of the text, so a lead-up that arrives after the card is
                   // up, or grows, still opens at its end.
-                  //
-                  // A [contextBody] the caller marks [contextAtTop] opens at the
-                  // TOP: the inbox's summary reads About -> Asking -> Good to
-                  // know, and opened at its end it showed the last facts with
-                  // About scrolled away (seen on the real app, not in a test).
-                  // Any other body is the agent's words again, and opens at
-                  // its end like them.
-                  reverse: !(widget.contextBody != null && widget.contextAtTop),
+                  reverse: true,
                   // #108 — RENDERED, not raw. This was a plain Text, so the
                   // agent's own formatting arrived as literal syntax: a
                   // screenshot showed `**6 approved and marked Committed, 1
@@ -922,8 +899,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
                   //
                   // Each paragraph reads in its own direction (#383): one block
                   // when they agree, which is the common case and renders as before.
-                  child: widget.contextBody ??
-                      leadUpMarkdown(theme, widget.contextText!.trim()),
+                  child: leadUpMarkdown(theme, widget.contextText!.trim()),
                 ),
               ),
             ),

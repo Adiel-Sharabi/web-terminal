@@ -104,11 +104,22 @@ owns the numbers: `buildReport(...).where` splits the window's units into disjoi
 with the predicates that file already owns: the bug hunter (`bh-worker`, `bh-orchestrator`; its orchestrator's part),
 pull request reviews (`pr-review`), automated checks and watchers (`isAutomation`), work handed to child and
 scripted sessions (`isRoutine`) and the sessions you drive (the rest; the part that ran after a hand-off). Each
-group has its share, sessions and top projects; beside them the share with no project and the shares spent in
+group has its share, sessions and top projects (and, #679, its top three families, each with its top three projects: the
+a group that spent its units in several projects of one organisation is named by the organisation, with its biggest parts, and one that used a single project is named by that project); beside them the share with no project and the shares spent in
 sessions whose peak context passed 200k and 300k. `lib/usage-retro.js` adds what the week produced (items finished,
 bug hunter bugs taken and fixed, usage per finished item against the earlier weeks), the level-of-work line and each
 proposed loss as a share of the week's units (hours stay hours) with its change. The model is given the group
 labels and shares only. A week saved before this has no `summary` and renders without the section.
+
+**Automatic wake-ups (#680).** A session that sat idle for over an hour has lost its cached context, so whatever wakes it makes it read
+the whole context in again. `lib/usage-wake.js` owns the cause, the "changed nothing" test and the idle bands (`docs/USAGE-LEDGER.md`,
+"Wake-ups by cause"); `lib/usage-retro.js` `wakeOf` turns the report's `wake` into the saved week's `summary.wake` and the summary prints one
+plain fact line: how many times automation woke an idle session, their share of the week's units, how many of those whose cause was
+recorded changed nothing (the session only looked and reported), and each cause's share of those units, in words ("check-ins 56, finished
+background tasks 27, ..."), never a million or a token kind. It is left out in a week with no automatic wake-up. The model is given the same
+counts and shares in an "AUTOMATIC WAKE-UPS" section, with a note that "changed nothing" only counts looks and reports, and that a
+check-in which finds nothing to do is the plainest waste. This change adjusts no check-in, supervisor or hand-off setting: the first full
+week of data decides whether one should wait longer or look earlier. A saved week from before this has no `summary.wake` and prints without the line.
 
 ## Step 3: the owner's page (#629)
 

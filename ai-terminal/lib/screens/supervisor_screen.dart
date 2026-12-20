@@ -2,7 +2,7 @@
 // hidden. Its dispatcher (the Claude Code session the authority runs for the cases the rules
 // cannot settle) is not a row among the sessions; this page is where the owner reaches it:
 //   * the dispatcher - what it is doing, Pause / Resume, and Talk to it (opens its session);
-//   * what waits on you - the supervisor's cards and escalations, answered in the inbox (#492);
+//   * what waits on you - the supervisor's escalations, listed here;
 //   * open cases     - what the rules handed it, and whether it took them;
 //   * autonomy       - each class of action: act on its own, or ask you first (a card);
 //   * decisions      - what it did, newest first: the case, what it did, how to undo it.
@@ -22,8 +22,6 @@ import '../api/supervisor_models.dart';
 import '../services/app_config.dart';
 import '../services/session_repository.dart';
 import '../services/supervisor_lookup.dart';
-import '../util/inbox_queue.dart' show supervisorItemsOf;
-import '../util/open_inbox.dart';
 import '../util/supervisor_authority.dart';
 import '../util/supervisor_session.dart';
 import '../widgets/empty_state.dart';
@@ -106,7 +104,6 @@ class SupervisorScreen extends StatefulWidget {
     this.clientFactory,
     this.repository,
     this.refreshFloor = const Duration(seconds: 30),
-    this.onOpenInbox,
   });
 
   /// Opens a session the way a tap on its row in the session list does.
@@ -126,10 +123,6 @@ class SupervisorScreen extends StatefulWidget {
 
   /// The shortest refresh period; the served `everyMs` sets it when longer.
   final Duration refreshFloor;
-
-  /// Test seam: opens the inbox. Defaults to the app's one [openInbox].
-  @visibleForTesting
-  final VoidCallback? onOpenInbox;
 
   @override
   State<SupervisorScreen> createState() => _SupervisorScreenState();
@@ -222,15 +215,6 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
   void _setMode(String cls, String mode) => unawaited(_send('autonomy:$cls', (api) => api.setSupervisorAutonomy(cls, mode),
       'Not changed'));
 
-  void _openInbox() {
-    final open = widget.onOpenInbox;
-    if (open != null) {
-      open();
-      return;
-    }
-    openInbox(Navigator.of(context), openSession: widget.onOpenSession);
-  }
-
   @override
   Widget build(BuildContext context) => UiScreen(name: 'supervisor', child: _buildUiScreen(context));
 
@@ -265,10 +249,8 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
         ]),
       );
     }
-    final theme = Theme.of(context);
     final now = DateTime.now();
     final open = state.cases.where((c) => c.open).toList(growable: false);
-    final yours = supervisorItemsOf(state, find.server, _repo.current).length;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(
@@ -277,20 +259,11 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           _dispatcherCard(context, find, state, open.length, now),
-          if (yours > 0)
-            ListTile(
-              key: const ValueKey('supervisor-open-inbox'),
-              dense: true,
-              leading: Icon(Icons.inbox_outlined, color: theme.colorScheme.primary),
-              title: Text(yours == 1 ? '1 card or question waits on you - open the inbox' : '$yours cards or questions wait on you - open the inbox'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: _openInbox,
-            ),
           _Header('Open cases', open.length, key: const ValueKey('supervisor-section-cases')),
           if (open.isEmpty) const _None('No open case.'),
           for (final c in open) _caseRow(context, state, c, now),
           _Header('Autonomy', null, key: const ValueKey('supervisor-section-autonomy')),
-          const _None('Act: it does it on its own. Ask: it makes a card for you to approve.'),
+          const _None('Act: it does it on its own. Ask: it makes a card to approve, which this app has no screen for.'),
           if (state.autonomy.isEmpty) const _None('This server does not say.'),
           for (final a in state.autonomy) _autonomyRow(context, a),
           _Header('Recent decisions', state.actions.length, key: const ValueKey('supervisor-section-decisions')),

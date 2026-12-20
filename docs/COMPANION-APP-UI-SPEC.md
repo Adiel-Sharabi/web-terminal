@@ -11,6 +11,8 @@
 
 ## 0. Visual Language
 
+> **Superseded for the Flutter companion by [`ai-terminal/DESIGN.md`](../ai-terminal/DESIGN.md)** (#704), the design SSOT: its palette, type scale, status vocabulary and card lifecycle. This section is kept as the Phase 1 record; where the two differ, DESIGN.md wins.
+
 ### 0.1 Palette (`res/values/colors.xml`, no DynamicColorScheme)
 
 | Token | Hex | Role |

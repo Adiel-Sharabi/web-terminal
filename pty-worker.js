@@ -14,6 +14,7 @@ const { performance } = require('perf_hooks');
 const pty = require('node-pty');
 const ipc = require('./lib/ipc');
 const { resolveRestoreRunCommand } = require('./lib/restore-command');
+const { autoCommandOf } = require('./lib/auto-command'); // refused over the limit, never cut
 const { claudeProjectDirName } = require('./lib/transcript');
 const usageFreeze = require('./lib/usage-freeze');
 const { typedTextOf } = require('./lib/user-turn');
@@ -2803,7 +2804,8 @@ const rpcHandlers = {
     const id = params.id ? requireUuid(params.id) : crypto.randomUUID();
     const cwd = String(params.cwd || getDefaultCwd()).substring(0, 260);
     const name = String(params.name || `Session ${sessions.size + 1}`).substring(0, 100).replace(/[\x00-\x1f]/g, '');
-    const autoCommand = String(params.autoCommand || '').substring(0, 500);
+    const { cmd: autoCommand, error: tooLong } = autoCommandOf(params.autoCommand);
+    if (tooLong) throw new Error(tooLong);
     // Explicit agent choice from the new-session picker; unknown/absent → inferred.
     const agent = agents.isKnownAgent(params.agent) ? params.agent : null;
     createSession(id, cwd, name, autoCommand, null, null, undefined, agent);
@@ -2858,7 +2860,9 @@ const rpcHandlers = {
   updateSessionAutoCommand: async (params) => {
     const session = sessions.get(requireUuid(params.id));
     if (!session) throw new Error('session not found');
-    session.autoCommand = String(params.autoCommand || '').substring(0, 500);
+    const launch = autoCommandOf(params.autoCommand);
+    if (launch.error) throw new Error(launch.error);
+    session.autoCommand = launch.cmd;
     saveSessionConfigs();
     return { autoCommand: session.autoCommand };
   },

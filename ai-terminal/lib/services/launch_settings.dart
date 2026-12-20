@@ -1,51 +1,14 @@
-// #492 - "Open to the inbox at launch". One persisted bool, `launch.openInbox`: absent
-// means the platform's default (ON for a phone, OFF for desktop), so nobody is switched
-// by an upgrade who never chose, and a phone's default can differ from a desktop's
-// without a second setting.
-//
-// #507 - "Home on launch": which home the app opens on, the sessions home or Mission
-// Control. One persisted string, `launch.home`; absent (or a value this build does not
-// know) means [AppHome.unchosen] - Mission Control since #513, on every platform. A
-// stored choice is never overridden.
+// #507 / #513 - "Open on": what Mission Control, the app's one home, shows at launch - Now, or the
+// sessions under Browse. One persisted string, `launch.home` (its values are the ones the two homes
+// of #507 stored, so a choice made then still holds); absent (or a value this build does not know)
+// means [AppHome.unchosen], Now. A stored choice is never overridden.
 
-import 'dart:io' show Platform;
-
-import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class LaunchSettings {
   LaunchSettings._();
 
   static final LaunchSettings instance = LaunchSettings._();
-
-  /// The SharedPreferences key.
-  static const String prefsKey = 'launch.openInbox';
-
-  /// Test seam: whether the platform counts as a phone. Null: ask the platform.
-  @visibleForTesting
-  bool? phoneOverride;
-
-  /// ON by default on a phone, OFF on desktop.
-  bool get platformDefault => phoneOverride ?? (!kIsWeb && (Platform.isAndroid || Platform.isIOS));
-
-  /// The stored choice, or [platformDefault] when none was made (or storage fails).
-  Future<bool> restore() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getBool(prefsKey) ?? platformDefault;
-    } catch (_) {
-      return platformDefault;
-    }
-  }
-
-  Future<void> setEnabled(bool value) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(prefsKey, value);
-    } catch (_) {
-      // Unsaved is not a reason to refuse the switch; it holds for this run only.
-    }
-  }
 
   /// The SharedPreferences key of the launch home (#507).
   static const String homePrefsKey = 'launch.home';
@@ -65,20 +28,17 @@ class LaunchSettings {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(homePrefsKey, home.wire);
     } catch (_) {
-      // As [setEnabled]: it holds for this run only.
+      // Unsaved is not a reason to refuse the switch; it holds for this run only.
     }
   }
-
-  @visibleForTesting
-  void reset() => phoneOverride = null;
 }
 
-/// The two homes one build runs side by side (#507).
+/// What the app opens on (#507; one home since #513).
 enum AppHome {
-  /// The session list, the board, the inbox.
+  /// Browse, Sessions: the session list (with its split pane on a wide window).
   sessions('sessions'),
 
-  /// Mission Control: Now, Projects, Sessions/Ask, Machines.
+  /// Now.
   missionControl('mission-control');
 
   const AppHome(this.wire);

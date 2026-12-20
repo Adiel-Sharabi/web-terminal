@@ -14,15 +14,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../api/api_client.dart';
-import '../../api/mc_ask_models.dart';
 import '../../api/mc_models.dart';
-import '../../services/mc_analyst.dart';
 import '../../services/mc_feed.dart';
 import '../../theme/app_theme.dart';
 import '../../util/terminal_links.dart' show isLaunchableHttpUrl;
 import '../../widgets/conversation_view.dart' show openChatLink;
 import '../../widgets/format_utils.dart';
-import 'ask_view.dart';
 import 'lines_view.dart' show showMoveToLineSheet;
 import 'now_view.dart';
 import 'subject_widgets.dart';
@@ -70,9 +67,6 @@ class McSubjectScreen extends StatefulWidget {
 class _McSubjectScreenState extends State<McSubjectScreen> {
   McSubject? _subject;
 
-  /// How many subjects came in: the card on it judges "not taken" by them ([McSentWatch]); a failed
-  /// load keeps the last subject and is not counted.
-  int _loads = 0;
   List<McRun> _runs = const [];
   String? _error;
   bool _gone = false;
@@ -89,32 +83,10 @@ class _McSubjectScreenState extends State<McSubjectScreen> {
     unawaited(_load());
   }
 
-  /// #511 - this subject's conversation with the Analyst, made on the first ask and kept
-  /// while the page lives (asked of the server that answers Mission Control).
-  McAskThread? _ask;
-
   @override
   void dispose() {
     widget.feed.removeListener(_onFeed);
-    _ask?.dispose();
     super.dispose();
-  }
-
-  void _openAsk(McSubject s) {
-    final thread = _ask ??= McAskThread(
-        McAnalyst(servers: widget.feed.servers, client: widget.feed.client, preferred: () => widget.feed.servedBy));
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: Text('Ask about ${s.refLabel}')),
-        body: McAskView(
-          thread: thread,
-          fixedScope: McAskScope.subject(s.key),
-          fixedScopeLabel: s.refLabel,
-          onOpenSession: widget.onOpenSession,
-          onOpenUrl: (u) => _open(u.toString()),
-        ),
-      ),
-    ));
   }
 
   void _onFeed() {
@@ -134,7 +106,6 @@ class _McSubjectScreenState extends State<McSubjectScreen> {
       setState(() {
         if (d.subject != null) {
           _subject = d.subject;
-          _loads++;
         }
         _runs = d.runs;
         _error = d.subject == null ? 'The server sent no subject' : null;
@@ -305,7 +276,7 @@ class _McSubjectScreenState extends State<McSubjectScreen> {
                   if (s.needsYou != null) ...[
                     mcSectionTitle(context, s.needsYou!.isAction ? 'To do' : 'Open question'),
                     mcWaitCard(context, widget.feed, s.needsYou!,
-                        onAnswer: widget.onAnswer, onOpenSession: widget.onOpenSession, reads: _loads, now: widget.now),
+                        onAnswer: widget.onAnswer, onOpenSession: widget.onOpenSession, now: widget.now),
                     const SizedBox(height: 16),
                   ],
                   mcSectionTitle(context, 'Progress'),
@@ -320,19 +291,6 @@ class _McSubjectScreenState extends State<McSubjectScreen> {
                     Text('No session has reported on it.', style: muted)
                   else
                     McSessionTree(sessions: s.sessions, onOpen: widget.onOpenSession, now: widget.now),
-                  const SizedBox(height: 16),
-                  mcSectionTitle(context, 'Ask about this subject'),
-                  // Opens the Ask page for this subject (#511): the answer needs room this list has not.
-                  TextField(
-                    key: const ValueKey('mc-subject-ask'),
-                    readOnly: true,
-                    onTap: () => _openAsk(s),
-                    decoration: const InputDecoration(
-                      hintText: 'Ask a read-only Analyst about this subject',
-                      suffixIcon: Icon(Icons.forum_outlined),
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
                   const SizedBox(height: 16),
                   Align(
                     alignment: Alignment.centerLeft,

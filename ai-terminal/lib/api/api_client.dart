@@ -146,6 +146,11 @@ class ApiClient {
   final http.Client _http;
   static const Duration _timeout = Duration(seconds: 10);
 
+  /// #729 - an answer to the supervisor waits on the server, which waits on the session's own machine
+  /// (20 s a prompt, asked twice for a stale wait; 30 s a replacement): giving up sooner would call a
+  /// decision that lands "not sent".
+  static const Duration _supervisorActTimeout = Duration(seconds: 45);
+
   /// The [ApiException.message] of a call that got no answer in time (status 0, like an
   /// unreachable server - but the server may still be working on it).
   static const String timedOutMessage = 'Request timed out';
@@ -410,7 +415,8 @@ class ApiClient {
       {required String action, String? text, String? note, num? hours, String? how}) async {
     final res = await _send('POST', '/api/supervisor/cases/${Uri.encodeComponent(id)}',
         body: {'action': action, 'text': ?text, 'note': ?note, 'hours': ?hours, 'how': ?how}, alsoAccept: const {400, 409},
-        uiCard: 'supervisor-case');
+        uiCard: 'supervisor-case',
+        timeout: _supervisorActTimeout);
     final m = _asMap(_decode(res));
     if (res.statusCode == 409 || res.statusCode == 400) {
       final why = m['reason'] ?? m['refused'] ?? m['error'];
@@ -437,7 +443,8 @@ class ApiClient {
           'hours': ?hours,
         },
         alsoAccept: const {400, 409},
-        uiCard: 'supervisor-card');
+        uiCard: 'supervisor-card',
+        timeout: _supervisorActTimeout);
     final m = _asMap(_decode(res));
     if (res.statusCode == 409 || res.statusCode == 400) {
       final why = m['reason'] ?? m['refused'] ?? m['error'];
@@ -454,23 +461,30 @@ class ApiClient {
   // thrown like any failure (`status == 404`).
 
   /// What needs the person now (`GET /api/mc/now`).
-  Future<McNow> mcNow() async => McNow.fromJson(await _mcGet('/api/mc/now'));
+  Future<McNow> mcNow() async => McNow.fromJson(await mcNowJson());
+
+  /// #715 - the raw answers, for the cold-launch cache (the feed stores what the server said, never a re-serialised model).
+  Future<Map<String, dynamic>> mcNowJson() => _mcGet('/api/mc/now');
 
   /// #561 - the efforts (one per lead session tree) and the work nobody runs (`GET /api/mc/efforts`).
   /// A server without it answers 404; an answer with no `efforts` list is no efforts answer (status 0).
-  Future<McEfforts> mcEfforts() async {
+  Future<McEfforts> mcEfforts() async => McEfforts.fromJson(await mcEffortsJson());
+
+  Future<Map<String, dynamic>> mcEffortsJson() async {
     final m = await _mcGet('/api/mc/efforts');
     if (m['efforts'] is! List) throw const ApiException(0, 'the answer has no efforts');
-    return McEfforts.fromJson(m);
+    return m;
   }
 
   /// #589 - the one home: project > mission > item, each waiting card placed once (`GET /api/mc/home`).
   /// A server without it answers 404; an answer without its `projects` and `order` lists is no home
   /// (status 0): Now has a `projects` list too.
-  Future<McHome> mcHome() async {
+  Future<McHome> mcHome() async => McHome.fromJson(await mcHomeJson());
+
+  Future<Map<String, dynamic>> mcHomeJson() async {
     final m = await _mcGet('/api/mc/home');
     if (m['projects'] is! List || m['order'] is! List) throw const ApiException(0, 'the answer has no home');
-    return McHome.fromJson(m);
+    return m;
   }
 
   /// #567 - the work board: current work in columns and the next candidates per source
@@ -525,6 +539,9 @@ class ApiClient {
   Future<Map<String, dynamic>> mcLater(String cardId, int hours) =>
       _mcPost('/api/mc/later', {'cardId': cardId, 'hours': hours});
 
+  /// #712 - brings card [cardId] back now, ending its Later (`POST /api/mc/later/cancel`). Idempotent.
+  Future<Map<String, dynamic>> mcLaterCancel(String cardId) => _mcPost('/api/mc/later/cancel', {'cardId': cardId});
+
   /// The subjects of [project] (and of [area], when given), with their runs
   /// (`GET /api/mc/subjects?project=&area=`, #508).
   Future<McSubjects> mcSubjects({String? project, String? area, String? line}) async => McSubjects.fromJson(
@@ -572,12 +589,6 @@ class ApiClient {
     if (r.delivered || r.refused != null || r.error != null) return r;
     return McPromptResult(error: 'no answer (${res.statusCode})');
   }
-
-  /// Asks Mission Control's read-only Analyst a question about [scope]
-  /// (`POST /api/mc/ask`, #511). A model answers, so this can take a minute or two; a
-  /// `502`/`503` is thrown with the server's reason in words ([McAnswer.failureText]).
-  Future<McAnswer> mcAsk(String question, McAskScope scope) async =>
-      McAnswer.fromJson(await _mcModel('/api/mc/ask', {'question': question, 'scope': scope.toJson()}));
 
   /// #510 - a question card ([cardId], an Answer-now card's id) at one [level]: `ask`,
   /// `context` or `everything`. Built by the server from what it holds; no model runs.
@@ -767,24 +778,6 @@ class ApiClient {
     return body.map((e) => e.toString()).toList(growable: false);
   }
 
-  /// How long a digest is waited for. The server runs a model to answer, which takes
-  /// seconds when warm and is cut off by the server at about 90 s, plus any time
-  /// queued behind other runs; a shorter deadline here would abandon a run the server
-  /// then caches for nobody.
-  static const Duration digestTimeout = Duration(seconds: 100);
-
-  /// An AI summary of what [sessionId] waits on you for
-  /// (`GET /api/sessions/:id/digest`, #383). Only for a server that advertises
-  /// `inbox-digest`. A `503 unavailable` or `502 failed` is an ANSWER, returned with
-  /// its reason, not thrown. [peek] returns only a summary the server already has
-  /// (`missing` when it has none) and never starts a run. Throws [ApiException] on
-  /// anything else, a timeout or an unreachable server included.
-  Future<InboxDigest> digest(String sessionId, {bool peek = false}) async {
-    final res = await _send('GET', '/api/sessions/$sessionId/digest',
-        query: peek ? const {'peek': '1'} : null, timeout: digestTimeout, alsoAccept: const {502, 503});
-    return InboxDigest.fromJson(_asMap(_decode(res)));
-  }
-
   /// Reads the structured attention record for [sessionId]
   /// (`GET /api/sessions/:id/attention`).
   Future<AttentionInfo> attention(String sessionId) async {
@@ -839,7 +832,7 @@ class ApiClient {
   }
 
   /// Reads the per-session push level (`GET /api/sessions/:id/notify-level`),
-  /// one of `off` / `important` / `all`.
+  /// one of `off` / `important` / `finished` / `all`.
   Future<String> notifyLevel(String sessionId) async {
     final res = await _send('GET', '/api/sessions/$sessionId/notify-level');
     return (_asMap(_decode(res))['level'] ?? 'important').toString();
@@ -849,6 +842,19 @@ class ApiClient {
   Future<void> setNotifyLevel(String sessionId, String level) async {
     await _send('PATCH', '/api/sessions/$sessionId/notify-level',
         body: {'level': level});
+  }
+
+  /// #699: this server's quiet hours (`GET /api/quiet-hours`).
+  Future<QuietHours> quietHours() async =>
+      QuietHours.fromJson(_asMap(_decode(await _send('GET', '/api/quiet-hours'))));
+
+  /// #699: saves this server's quiet hours (`PUT /api/quiet-hours`); every server keeps its own.
+  Future<QuietHours> setQuietHours(QuietHours q) async => QuietHours.fromJson(_asMap(_decode(
+      await _send('PUT', '/api/quiet-hours', body: {'enabled': q.enabled, 'nights': q.nights, 'holyDays': q.holyDays}))));
+
+  /// #699: one session ignores quiet hours (`PATCH /api/sessions/:id/ignore-quiet-hours`).
+  Future<void> setIgnoreQuietHours(String sessionId, bool ignore) async {
+    await _send('PATCH', '/api/sessions/$sessionId/ignore-quiet-hours', body: {'ignore': ignore});
   }
 
   /// Turns the 5-hour auto-resume off (or back on) for one session
@@ -876,15 +882,12 @@ class ApiClient {
       {List<Map<String, dynamic>>? pinned,
       bool? optOut,
       bool? hidden,
-      bool clearWait = false,
-      Map<String, String>? inboxDismiss}) async {
+      bool clearWait = false}) async {
     final res = await _send('PATCH', '/api/sessions/$sessionId/brief', body: {
       'pinned': ?pinned,
       'optOut': ?optOut,
       'hidden': ?hidden,
       if (clearWait) 'clearWait': true,
-      // #445: {add: sig} or {remove: sig}, a questions-inbox dismissal.
-      'inboxDismiss': ?inboxDismiss,
     });
     return SessionBrief.fromJson(_asMap(_decode(res))['brief']);
   }
@@ -918,29 +921,12 @@ class ApiClient {
         : const <ClosedSession>[];
   }
 
-  /// The background and dispatched agents the agent CLI lists on this machine
-  /// (`GET /api/dashboard/background-agents`, #366), or null when the server says the
-  /// listing is unavailable (no CLI, a failed run). A server too old for the route
-  /// answers 404, which is thrown as an [ApiException] for the caller to remember.
-  Future<List<BackgroundAgentRow>?> backgroundAgents() async {
-    final res = await _send('GET', '/api/dashboard/background-agents');
-    final m = _asMap(_decode(res));
-    if (m['available'] != true) return null;
-    final list = m['agents'];
-    return list is List
-        ? list
-            .map((j) => BackgroundAgentRow.fromJson(server, j))
-            .whereType<BackgroundAgentRow>()
-            .toList(growable: false)
-        : const <BackgroundAgentRow>[];
-  }
-
   /// Sets or clears [sessionId]'s pin (`PATCH /api/sessions/:id/favorite`,
   /// issue #60).
   ///
   /// [rank] is only ever sent for an explicit reorder (this client has none —
   /// it's a web-only affordance today). Omit it to pin: the OWNING server then
-  /// assigns a monotonic wall-clock rank itself (`nextFavoriteRank` there), so
+  /// assigns a monotonic (negated) wall-clock rank itself (`nextFavoriteRank` there), so
   /// no client ever has to guess a position from the partial set of peers it
   /// can currently see. The `rank` key is omitted from the request entirely
   /// when null — sending it as JSON `null` fails the server's validation
@@ -1069,7 +1055,7 @@ class ApiClient {
       agentReady: j['agentReady'] != false,
       // #595 - what the server recorded, so the group shows it before the next poll.
       favorite: pinned,
-      favoriteRank: pinned ? (rank is int ? rank : DateTime.now().millisecondsSinceEpoch) : null,
+      favoriteRank: pinned ? (rank is int ? rank : -DateTime.now().millisecondsSinceEpoch) : null,
     );
     return (session: session, firstPromptHeld: params.containsKey('firstPrompt') && j['firstPrompt'] == 'queued');
   }
@@ -1408,6 +1394,10 @@ class ApiClient {
         case 'POST':
           res = await _http
               .post(uri, headers: headers, body: payload)
+              .timeout(deadline);
+        case 'PUT':
+          res = await _http
+              .put(uri, headers: headers, body: payload)
               .timeout(deadline);
         case 'PATCH':
           res = await _http

@@ -1,7 +1,7 @@
 // #510 - the person's final pick on a question card, sent to the waiting session through the
 // EXISTING answer paths, never a new one:
 //   - a decision card (#492): the reported-wait reply `Decision: <label>`, sent only while the
-//     session still puts THAT decision (the questions inbox's rule);
+//     session still puts THAT decision;
 //   - a reported "you" wait: the reply, while [replyStillWanted];
 //   - an ask (#526), a decision the session holds without stopping for it: the reply, behind the
 //     card's own `replyPrefix` (the server's words, naming WHICH decision it answers: the server

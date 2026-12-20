@@ -896,4 +896,85 @@ void main() {
       expect(Session.fromJson(_server, {'id': 'x', 'handoff': {'suggest': true, 'run': {'state': 'teleporting'}}}).handoff!.run, isNull);
     });
   });
+
+  // #722: moved from the retired inbox's decision-card test; Mission Control reads the same field.
+  group('BriefDecision parsing', () {
+    Map<String, dynamic> decision({Object? recommended = 1, List<Object?>? options}) => {
+          'question': 'Which cache size?',
+          'context': 'First paragraph of context.\nSecond paragraph of context.',
+          'options': options ??
+              [
+                {'label': 'Small (64 MB)', 'consequence': 'Evicts often.'},
+                {'label': 'Large (512 MB)', 'consequence': 'Uses more disk.'},
+                {'label': 'Ask me later'},
+              ],
+          'recommended': ?recommended,
+        };
+    SessionBrief? brief(Object? d, {String on = 'you'}) => SessionBrief.fromJson({
+          'wait': {'on': on, 'what': 'x', 'at': 1, 'decision': d},
+        });
+
+    test('a full decision parses; recommended is the server index', () {
+      final d = brief(decision())!.decision!;
+      expect(d.question, 'Which cache size?');
+      expect(d.context, contains('Second paragraph'));
+      expect(d.options.map((o) => o.label), ['Small (64 MB)', 'Large (512 MB)', 'Ask me later']);
+      expect(d.options[0].consequence, 'Evicts often.');
+      expect(d.options[2].consequence, isNull);
+      expect(d.recommended, 1);
+    });
+
+    test('absent wait, absent decision, or a wait that is not on you: null', () {
+      expect(SessionBrief.fromJson({'items': []})!.decision, isNull);
+      expect(SessionBrief.fromJson({
+        'wait': {'on': 'you', 'what': 'x'}
+      })!.decision, isNull);
+      expect(brief(decision(), on: 'self')!.decision, isNull);
+    });
+
+    test('junk is dropped, never thrown', () {
+      for (final bad in <Object?>[
+        'text',
+        5,
+        [],
+        {'question': 3, 'options': []},
+        {'question': 'q'},
+        {'question': '  ', 'options': []},
+        {'question': 'q', 'options': 'x'},
+        {
+          'question': 'q',
+          'options': [
+            {'label': 'only one'}
+          ]
+        },
+        {
+          'question': 'q',
+          'options': [
+            {'label': 'a'},
+            7,
+            {'label': ''}
+          ]
+        },
+      ]) {
+        expect(brief(bad)!.decision, isNull, reason: '$bad');
+      }
+    });
+
+    test('recommended out of range or not an int: null', () {
+      for (final r in <Object?>[-1, 3, 9, '1', 1.5, null]) {
+        expect(brief(decision(recommended: r))!.decision!.recommended, isNull, reason: '$r');
+      }
+    });
+
+    test('a dropped junk option keeps no (shifted) recommendation', () {
+      final d = brief(decision(recommended: 1, options: [
+        {'label': 'A'},
+        4,
+        {'label': 'B'},
+        {'label': 'C'},
+      ]))!.decision!;
+      expect(d.options.map((o) => o.label), ['A', 'B', 'C']);
+      expect(d.recommended, isNull);
+    });
+  });
 }

@@ -15,7 +15,7 @@ under the Claude home, read by a worker thread so the server never waits on it:
 | `tok`, `units`, `byDay` | Tokens by kind and **weighted units** `in + cacheWrite*1.25 (2 for 1-hour) + cacheRead*0.1 + out*5` (`lib/usage-weights.js`, the same weights as the account's usage meter), per local day |
 | `models`, `sub` | Calls and units per model; subagents' count, units and units by agent type |
 | `time` | Active time (gaps up to `activeGapMin`), time waiting on a person (a longer gap ending in a human prompt after the agent finished), idle time, and each individual wait (minutes, capped at 200) |
-| `wakes` | A **wake-up** is the first main-agent call after more than an hour idle; its cost is the cache re-write it caused |
+| `wakes` | A **wake-up** is the first main-agent call after more than an hour idle; its cost is the cache re-write it caused. `auto` counts those an automation caused; `by` (#680) breaks them down by cause, whether the woken turn changed anything and the idle time before it: see "Wake-ups by cause" below |
 | `prompts`, `compactions`, `peakCtx` | Human and automatic prompts, compactions, the largest context the session reached |
 | `ctxBands` | Calls, cache reads and cache writes by the context each call sent (`under100k`, `to200k`, `over200k`), main and subagent calls alike (#630) |
 | `cold` | Cold starts: the first call of the session and of each subagent, and the cache-write units they paid (#630) |
@@ -92,6 +92,14 @@ question, sessions, peak context, units by day and model, and the tools whose re
 **It is only the machine side of a Duet question:** Duet's own model turns run in Anthropic's cloud and are in no
 transcript on any machine, so no ledger counts them; they show only on the account's usage meter.
 
+**A session recorded with no project is re-read once (#679).** The state entry carries `pv` (`PROJECT_REV`). A session whose
+stored record says `(none)` and whose entry has no `pv` is read again though its transcript did not change
+(`needsProjectRead`; the service leaves it out of `known`, the same pattern as the entrypoint re-class below), and
+every read stamps `pv`. A session recorded with a project is never re-read for this, so one that started inside a
+repository keeps its project. The re-read works from the machine's own transcripts: a machine whose transcripts are
+gone keeps the old record. The inventory is asked for once more when `state.fv` is not `FAMILY_REV` (the families
+below), so a machine writes its families the first time it runs this version.
+
 **Past sessions are re-classed once.** The collector's state remembers per session `{sig, at, hash, cls, ev}`.
 A session recorded under `interactive`, `handoff` or `child` with no `ev` (or an older `ENTRYPOINT_REV`) is
 read again once though its transcript did not change (`needsEntrypointRead`, the same pattern as the
@@ -154,6 +162,30 @@ The project of a session is read from its folder's `.git` (a worktree's `.git` f
 `origin` URL's last segment, lower case) **without starting git**; no origin means the folder's name, no
 repository `(none)`.
 
+**A session that started outside a repository (#679).** The large sessions start in the folder that HOLDS the
+repositories, which is no repository, so the first folder alone gave them `(none)` (counted private: a third of one
+week's units). Rule 1: a session whose first folder is inside a repository keeps that project, whatever its calls
+name. Otherwise its project is the repository its tool calls named most. Per tool call (main transcript and subagents;
+a `tool_use` id counts once) the candidate paths are the `cwd` of its line, the path inputs of the file tools
+(`file_path`, `notebook_path`, `path`, `filePath`; a relative one against that folder) and the absolute paths in a
+Bash/PowerShell `command` (`C:\x`, `C:/x`, Git Bash `/c/x`); a path counts when walking up from it (a file, a missing
+path and a plain folder all walk up) reaches a repository, once per repository per call. The most named wins; no
+repository named, or a tie, stays `(none)`. A network path (`\\host\share`, `//host/share`) is never a candidate: the walk-up reads
+`.git` files with blocking calls, and a dead host would stall the collector's worker for about 20 s while a live one is sent
+the user's credentials; a path over 1024 characters and an MCP tool's `path` (the remote's, not a folder here) are not
+candidates either. `lib/usage-project.js` owns it (`repoOf`, the one walk-up `projectKey`
+shares; `namedProject`); the accumulator only tallies the paths as text (no file system) and a path never reaches a
+record, only the key.
+
+**Families (#679).** A project's family is the **Azure DevOps organisation** of its `origin` (both https forms and
+both ssh forms give the same one: `am8_core` and `am8_testhub` are `amadeus8`). A GitHub repository, a repository
+with no origin and `(none)` are each their own family: grouping by a GitHub owner would lump unrelated personal
+repositories under a person's name. The family is a fact about the project, not the session, so it is not on a session
+record: each machine's `inventory` record carries `families: {project: organisation}` (only when it has any; a
+machine with no organisation repository writes nothing new), and the report reads them from every machine's
+inventory, the work-source machine's first. An inventory from an older server names none: every project is then its
+own family and the report reads as before. Work or private still follows the project.
+
 ## Reports
 
 ```
@@ -163,11 +195,45 @@ node scripts/usage-report.js [--days 7] [--work | --private] [--machine <name>] 
 
 Reads this machine's copy of the ledger directly (read-only, so it works with the server stopped);
 `--server` asks a peer's `GET /api/usage/report` instead. It shows, for the window: units by machine, scope,
-class, project (top 10) and model; the cost of **wake-ups** and how many of them there were; routine work;
+class, project (top 10) and model, with each project's family and the top 10 **families** (the projects of a family
+indented under its total in the text, `byFamily` in the JSON; a family of one prints as a project does); the cost of **wake-ups** and how many of them there were; routine work;
 compactions; where the time goes (active / waiting on you / idle, median and 90th percentile of the waits);
 the most expensive sessions; the **bug hunter** (per item: outcome, attempts, gate failures, worker units,
 the orchestrator's overhead); **quality by context**; and **what a landed fix took, by model** (below).
 `--remote` prints only the Remote Control lines (the Duet bridge), with `--json` only that object.
+
+### Wake-ups by cause (#680)
+
+A cache that has sat unused for an hour has expired, so the first call after a pause re-writes the whole context. The owner
+asked which automation causes these, whether they are worth it, and whether the timing needs adjusting. `lib/usage-wake.js`
+owns the definitions (pure; the accumulator in `lib/usage-session.js` calls it); a session's record gains
+`wakes.by[cause] = { n, units, nothing, tools, idle: [b1, b2, b3, b4] }` - counts only, never a prompt, a command or a path.
+
+**Cause** = what prompted the call after the pause, read from the user line before it: `human` (a prompt you typed, a typed slash command included),
+or an automation: `check-in`, `supervisor`, `hand-off`, `restart` (the restart hold) and `usage-freeze` by the tag their prompt opens with
+(the constants are `lib/user-turn.js`'s - no second copy of a tag), `task-notification` (a finished background task),
+`message` (a message from another session, `classifyUserTurn`'s teammate kind; Claude writes it as a meta line, which is read for this and nothing else),
+`scheduled` (a scheduled wake-up: the line's own `turnOrigin: 'scheduled'`, `wakeupSource` or `scheduledTaskId`, since its text is the loop's prompt and tells nothing) and
+`other` (another automation: a review or pipeline-check script, a mission-control line). A match is always on the **opening** of the turn, so a typed
+prompt that merely quotes a tag is `human`: a typed prompt is never automatic. Known limits: a prompt another session types through the API with no tag
+(a lead's "From your parent (...):") reads as `human`; a usage-freeze notice still counts as a human prompt in `prompts{}` (`promptClass` is untouched, it also feeds the session class).
+
+**Worth it** = did the woken turn (from the wake call to the end of that turn) change anything beyond looking and reporting. It **changed nothing** when,
+leaving out its reports back to web-terminal (`wt-report.js`, `wt-maintenance.js answer`), it made at most 3 main-thread tool calls and none was a
+write-kind tool (`Edit`, `Write`, `NotebookEdit`, `Agent`, `TaskStop`, `ScheduleWakeup`, `Monitor`, `CronCreate`). It judges by the tool's name and a count, never by what a shell
+command does, so a command that changes something counts as a look and a turn that read a lot to answer "still waiting" counts as work. Checked
+against 47 automatic wake-ups on Home read by hand: right on 41 (87%); of 33 held out from choosing the threshold, 29 (88%). One reader, so a rule of thumb, not a measurement.
+
+**Idle time** = the gap between the last model call and the wake call, in four bands: 1-1.5 h, 1.5-3 h, 3-8 h, over 8 h; the upper edge belongs to its own band
+and a gap of exactly one hour is no wake-up.
+
+**Totals do not move**: `wakes.n` and `wakes.units` are what they were (tested). `wakes.auto` **rises**: a finished background task, a usage-freeze notice, a message from
+another session, hook feedback and a scheduled wake-up used to be counted as whatever typed prompt came before them (usually a human one), and now they are automatic; a typed slash command is now human. A record from before the map
+(`wv` below 1; every session is re-read once) has no `by`: the report shows its automatic wake-ups as "cause not recorded" and the rest as `human`, and the rows add up.
+
+The report carries it as `report.wake.byCause[]` (cause, label, plain name, `auto`, n, unitsM, sharePct, nothingN, nothingPct, toolsPerWake, idle bands), `automatic`
+(recorded, changed nothing, not recorded, idle bands) and `idle[]`, with the definitions under `basis` (`wakeCause`, `wakeWorth`, `wakeIdle`); the text prints the same as a table.
+No check-in, supervisor or hand-off setting follows from this: the first full week of data decides, and `docs/WEEKLY-RETRO.md` shows what the retrospective says of it.
 
 ### What a landed fix took, by model (#632)
 
@@ -218,7 +284,7 @@ do not cut them, because the server logs carry no project. `--machine` does.
 | sessions, wait/sess h, median min | Sessions with a typed prompt, the hours each waited for you, and the middle wait |
 | units M, opus %, corr | Units spent; Opus's share of the Opus + Sonnet + Haiku units; corrections |
 | phone / tablet / desktop | Prompts sent, and hours a terminal was watched, per device kind |
-| wakes, auto, wake M | Wake-ups, those caused by automation, and what they cost |
+| wakes, auto, wake M | Wake-ups, those caused by automation (a finished background task and a usage-freeze notice count since #680), and what they cost |
 | hand-offs, failed, compactions | Automatic hand-offs against compactions |
 | check-ins, skipped, answered, sup. sent, refused | Check-ins typed, skipped by the pre-check, answered; supervisor prompts delivered and refused |
 

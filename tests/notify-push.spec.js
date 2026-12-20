@@ -19,6 +19,36 @@ test.describe('notify-push pure logic', () => {
     expect(np.shouldPush('approval', undefined)).toBe(true);
   });
 
+  test('#699 finished level: only the task-done push, nothing else', () => {
+    // Questions (= important) stays as is; Finished is idle ONLY; each gate is pinned alone.
+    expect(np.shouldPush('idle', 'finished')).toBe(true);
+    for (const k of ['approval', 'apierror', 'autoresume']) expect(np.shouldPush(k, 'finished')).toBe(false);
+    for (const k of ['approval', 'apierror', 'autoresume']) expect(np.shouldPush(k, 'important')).toBe(true);
+    expect(np.shouldPush('idle', 'important')).toBe(false);
+    for (const k of ['approval', 'apierror', 'autoresume', 'idle']) expect(np.shouldPush(k, 'all')).toBe(true);
+    expect(np.shouldPush('clear', 'finished')).toBe(true);
+    // wire values stay; the four names are presentation only
+    expect(np.LEVELS).toEqual(['off', 'important', 'finished', 'all']);
+    expect(np.LEVEL_NAMES).toEqual({ off: 'Off', important: 'Questions', finished: 'Finished', all: 'Everything' });
+    expect(np.normalizeLevel('finished')).toBe('finished');
+    expect(np.DEFAULT_LEVEL).toBe('important');
+  });
+
+  test('#699 owner-wait ("Waiting on you") is a Question: it follows the level', () => {
+    // Before #699 the supervisor sent it past every level; now Off and Finished silence it.
+    expect(np.shouldPush('owner-wait', 'important')).toBe(true);
+    expect(np.shouldPush('owner-wait', 'all')).toBe(true);
+    expect(np.shouldPush('owner-wait', undefined)).toBe(true); // an old peer sends no level
+    expect(np.shouldPush('owner-wait', 'off')).toBe(false);
+    expect(np.shouldPush('owner-wait', 'finished')).toBe(false);
+    // the matrix is the one place: every level's list is what shouldPush answers
+    for (const lv of np.LEVELS) {
+      for (const k of ['approval', 'apierror', 'autoresume', 'owner-wait', 'idle']) {
+        expect(np.shouldPush(k, lv)).toBe(np.LEVEL_KINDS[lv].includes(k));
+      }
+    }
+  });
+
   test('shouldPush: clear bypasses the level gate (a dismissal, not an alert)', () => {
     // G3: a 'clear' resolves/auto-dismisses a prior alert, so it must be
     // delivered regardless of the session's level — even 'off' (there may be a
@@ -115,21 +145,29 @@ test.describe('attention record pure logic', () => {
     expect(np.buildAttentionResponse({ id: 'i', serverName: 's', lastAttention: att }).cleared).toBe(true);
   });
 
-  test('statusClearsApproval: only an off-waiting change clears an uncleared approval (G3a)', () => {
-    const approval = np.makeAttention('approval', { at: 1 });
-    // Positive: the user answered → status moved off 'waiting'.
-    expect(np.statusClearsApproval('working', approval)).toBe(true);
-    expect(np.statusClearsApproval('idle', approval)).toBe(true);
-    // Still waiting → not resolved.
-    expect(np.statusClearsApproval('waiting', approval)).toBe(false);
-    // No/blank status → nothing to conclude.
-    expect(np.statusClearsApproval('', approval)).toBe(false);
-    expect(np.statusClearsApproval(undefined, approval)).toBe(false);
-    // Already cleared → don't clear again (prevents duplicate 'clear' pushes).
-    expect(np.statusClearsApproval('working', { ...approval, cleared: true })).toBe(false);
-    // Wrong kind / no record → not an approval resolution.
-    expect(np.statusClearsApproval('working', np.makeAttention('apierror', { at: 1 }))).toBe(false);
-    expect(np.statusClearsApproval('working', null)).toBe(false);
+  test('statusEndsAttention: each alert ends when its session left the state it reported (G3a, #748)', () => {
+    const att = (kind) => np.makeAttention(kind, { at: 1 });
+    // approval: answered = any status but waiting (G3a, unchanged)
+    expect(np.statusEndsAttention('working', att('approval'))).toBe(true);
+    expect(np.statusEndsAttention('idle', att('approval'))).toBe(true);
+    expect(np.statusEndsAttention('waiting', att('approval'))).toBe(false);
+    // idle ("finished"): the session runs again
+    expect(np.statusEndsAttention('working', att('idle'))).toBe(true);
+    expect(np.statusEndsAttention('waiting', att('idle'))).toBe(true);
+    expect(np.statusEndsAttention('idle', att('idle'))).toBe(false);
+    // autoresume: the resumed turn ended
+    expect(np.statusEndsAttention('idle', att('autoresume'))).toBe(true);
+    expect(np.statusEndsAttention('working', att('autoresume'))).toBe(false);
+    // apierror ends on its recovery event, owner-wait on the supervisor's ladder - never a status
+    for (const s of ['idle', 'working', 'waiting']) {
+      expect(np.statusEndsAttention(s, att('apierror'))).toBe(false);
+      expect(np.statusEndsAttention(s, att('owner-wait'))).toBe(false);
+    }
+    // already cleared, no record, no status: nothing to end
+    expect(np.statusEndsAttention('working', { ...att('idle'), cleared: true })).toBe(false);
+    expect(np.statusEndsAttention('working', null)).toBe(false);
+    expect(np.statusEndsAttention('', att('approval'))).toBe(false);
+    expect(np.statusEndsAttention(undefined, att('approval'))).toBe(false);
   });
 
   test('apiRecoveryClearsError: clears only an uncleared apierror (G3b)', () => {
@@ -205,7 +243,7 @@ test.describe('notify-level picker UI', () => {
       await row.locator('.sb-bell').click();
       const menu = page.locator('#nlMenu');
       await expect(menu).toBeVisible();
-      await expect(menu.locator('.nl-opt')).toHaveCount(3);
+      await expect(menu.locator('.nl-opt')).toHaveCount(4);
       await expect(menu.locator('.nl-opt.active')).toHaveAttribute('data-level', 'important');
 
       // Choose "All" → menu closes, level persists server-side.

@@ -718,3 +718,99 @@ test.describe('#675 where the week went', () => {
     expect(html).toContain('&lt;script&gt;');
   });
 });
+
+test.describe('#680 automatic wake-ups in the retro', () => {
+  const NOW = Date.parse('2026-12-14T12:00:00Z');
+  const DAY = '2026-12-08';
+  const by = (n, units, nothing, idle) => ({ n, units, nothing, tools: n * 4, idle });
+  // 100 units in the week; 10 wake-ups of 10: two typed, eight automatic (five check-ins of which three changed nothing, three finished tasks)
+  const woken = (extra = {}) => ({
+    type: 'session', sid: 'w1', origin: 'Home', key: 'Home|w1', at: `${DAY}T12:00:00Z`, start: `${DAY}T10:00:00Z`, project: 'alpha', cls: 'interactive',
+    units: 100e6, byDay: { [DAY]: 100e6 }, models: { 'opus-5-5': { calls: 1, units: 100e6 } }, prompts: { human: 1, auto: 0 },
+    wakes: {
+      n: 10, units: 10e6, auto: { n: 8, units: 8e6 },
+      by: { human: by(2, 2e6, 0, [0, 0, 2, 0]), 'check-in': by(5, 5e6, 3, [4, 1, 0, 0]), 'task-notification': by(3, 3e6, 0, [2, 1, 0, 0]) },
+    },
+    ...extra,
+  });
+  const build = (records) => retro.buildRetro('2026-12-07', { records, now: NOW, gh: null, model: null, waiting: null, limit: null });
+  const factOf = (data) => retro.summaryText(data.summary).facts.find((f) => f.startsWith('Automation woke'));
+
+  test('the summary says how many, their share of the week, how many changed nothing, and by cause', async () => {
+    const data = await build([woken()]);
+    expect(data.summary.wake).toEqual({
+      n: 8, share: 8, nothing: { n: 3, of: 8 },
+      causes: [{ id: 'check-in', plain: 'check-ins', share: 63 }, { id: 'task-notification', plain: 'finished background tasks', share: 37 }],
+      idle: [{ label: '1-1.5 h', n: 6 }, { label: '1.5-3 h', n: 2 }],
+    });
+    expect(factOf(data)).toBe('Automation woke an idle session 8 times after a pause of over an hour, so each read its whole context in again; together they took 8 of every 100 units. '
+      + 'Of the 8 whose cause was recorded, 3 changed nothing: the session only looked and reported. By cause, out of every 100 of those units: check-ins 63 and finished background tasks 37.');
+  });
+
+  test('in plain words: no millions, no cache or token, whole shares that add up to 100', async () => {
+    const t = retro.summaryText((await build([woken()])).summary);
+    const line = t.facts.find((f) => f.startsWith('Automation woke'));
+    expect(line).not.toMatch(/M\b|cache|token/i);
+    expect(retro.wakeOf({ autoN: 3, autoUnitsM: 3, byCause: [
+      { cause: 'a', plain: 'a', auto: true, unitsM: 1 }, { cause: 'b', plain: 'b', auto: true, unitsM: 1 }, { cause: 'c', plain: 'c', auto: true, unitsM: 1 }], automatic: {} }, 100).causes.map((c) => c.share)).toEqual([34, 33, 33]);
+  });
+
+  test('a record from before the cause map shows its automatic wake-ups as "cause not recorded" and claims nothing about them', async () => {
+    const old = woken({ wakes: { n: 10, units: 10e6, auto: { n: 8, units: 8e6 } } });
+    const data = await build([old]);
+    expect(data.summary.wake).toMatchObject({ n: 8, share: 8, nothing: null, causes: [{ id: 'not-recorded', share: 100 }] });
+    const line = factOf(data);
+    expect(line).toContain('wake-ups from records that do not say why 100');
+    expect(line).not.toContain('changed nothing');
+  });
+
+  test('a week where automation woke nothing has no line, and an older saved week renders without one', async () => {
+    const quiet = woken({ wakes: { n: 2, units: 2e6, auto: { n: 0, units: 0 }, by: { human: by(2, 2e6, 0, [0, 0, 2, 0]) } } });
+    const data = await build([quiet]);
+    expect(data.summary.wake).toBeNull();
+    expect(retro.summaryText(data.summary).facts.some((f) => f.startsWith('Automation woke'))).toBe(false);
+    const saved = { ...data.summary };
+    delete saved.wake;
+    expect(retro.summaryText(saved).facts.some((f) => f.startsWith('Automation woke'))).toBe(false);
+    // a damaged block is skipped, not thrown on
+    expect(() => retro.summaryText({ ...saved, wake: { n: 1, causes: 'x' } })).not.toThrow();
+    expect(retro.wakeOf(null, 100)).toBeNull();
+    expect(retro.wakeOf({ autoN: 0 }, 100)).toBeNull();
+  });
+
+  test('under one share of the week reads "under 1", and an unknown share is left out', () => {
+    const w = { n: 1, share: 0.4, nothing: null, causes: [], idle: [] };
+    const text = (x) => retro.summaryText({ groups: [{ id: 'd', label: 'x', share: 100, sessions: 1, projects: [], part: null }], produced: {}, wake: x }).facts.find((f) => f.startsWith('Automation woke'));
+    expect(text(w)).toBe('Automation woke an idle session 1 time after a pause of over an hour, so each read its whole context in again; together they took under 1 of every 100 units.');
+    expect(text({ ...w, share: null })).toBe('Automation woke an idle session 1 time after a pause of over an hour, so each read its whole context in again.');
+  });
+
+  test('the model is told the counts and shares, never a title or a session', async () => {
+    const data = await build([woken()]);
+    const lines = retro.wakeLines(data.summary.wake);
+    expect(lines).toEqual([
+      'automatic wake-ups: 8, 8% of all units',
+      '3 of the 8 with a recorded cause changed nothing (the woken session only looked and reported)',
+      'by cause, share of those units: check-ins 63%, finished background tasks 37%',
+      'pause before the wake-up: 1-1.5 h 6, 1.5-3 h 2',
+    ]);
+    const prompt = retro.buildPrompt({ week: '2026-12-07', card: [], losses: [], lastWeek: [], wake: lines });
+    expect(prompt).toContain('AUTOMATIC WAKE-UPS (an idle session woken by automation after more than an hour):\n- automatic wake-ups: 8, 8% of all units');
+    expect(retro.buildPrompt({ week: '2026-12-07', card: [], losses: [], lastWeek: [] })).not.toContain('AUTOMATIC WAKE-UPS');
+    expect(retro.buildPrompt({ week: '2026-12-07', card: [], losses: [], lastWeek: [], wake: [] })).not.toContain('AUTOMATIC WAKE-UPS');
+    // the note the model reads says what "changed nothing" means
+    expect(prompt).toContain('"changed nothing" only looked and reported');
+  });
+
+  test('a saved week with a damaged wake-up summary prints without the line and does not throw', async () => {
+    const data = await build([woken()]);
+    const damaged = { ...data.summary, wake: { n: 1, causes: [null] } };
+    expect(() => retro.summaryText(damaged)).not.toThrow();
+    expect(JSON.stringify(retro.summaryText(damaged))).not.toContain('Automation woke');
+  });
+
+  test('the retro page carries the line (the summary is the one place it is written; the owner\'s page reads the same summaryText)', async () => {
+    const data = await build([woken()]);
+    expect(retro.renderHtml(data)).toContain('Automation woke an idle session 8 times');
+  });
+});

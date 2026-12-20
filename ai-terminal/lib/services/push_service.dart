@@ -10,10 +10,12 @@ library;
 
 import 'dart:async';
 
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 
 import '../api/api_client.dart';
+import '../util/device_name.dart';
 import 'app_config.dart';
 import 'notification_service.dart';
 import 'session_repository.dart';
@@ -37,6 +39,15 @@ class PushService {
   PushService._();
 
   static bool _initialized = false;
+  static String? _token;
+
+  /// Registers this device's FCM token with every configured server. Call it
+  /// AFTER the server store has loaded (see [init]); a no-op when push is off
+  /// or no token was issued.
+  static Future<void> registerCurrentToken() async {
+    final token = _token;
+    if (token != null) await registerOnAllServers(token);
+  }
 
   /// Requests notification permission, registers the FCM token with every
   /// configured server, and wires token-refresh + foreground handlers.
@@ -53,8 +64,10 @@ class PushService {
     final messaging = FirebaseMessaging.instance;
     await messaging.requestPermission();
 
-    final token = await messaging.getToken();
-    if (token != null) await registerOnAllServers(token);
+    // NOT registered here: at this point (before bootApp) ServerStore has not
+    // loaded its servers, so AppConfig.servers is empty and nothing would be
+    // registered. main() calls [registerCurrentToken] once the store is ready.
+    _token = await messaging.getToken();
 
     messaging.onTokenRefresh.listen((t) {
       unawaited(registerOnAllServers(t));
@@ -78,16 +91,27 @@ class PushService {
   /// Registers [token] with `POST /api/push/devices` on every configured
   /// server, tolerating (and skipping) any server that is unreachable.
   static Future<void> registerOnAllServers(String token) async {
+    final name = await _deviceName();
     await Future.wait(AppConfig.servers.map((server) async {
       final client = ApiClient(server);
       try {
-        await client.registerDevice(token, deviceName: 'S25');
+        await client.registerDevice(token, deviceName: name);
       } catch (_) {
         // A server may be offline at registration time; a later call covers it.
       } finally {
         client.close();
       }
     }));
+  }
+}
+
+/// This device's label for the server's push list (see [pushDeviceName]).
+Future<String> _deviceName() async {
+  try {
+    final info = await DeviceInfoPlugin().androidInfo;
+    return pushDeviceName(info.manufacturer, info.model);
+  } catch (_) {
+    return pushDeviceName(null, null);
   }
 }
 
