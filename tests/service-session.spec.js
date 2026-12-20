@@ -13,6 +13,9 @@ const reaper = require('../lib/spawn-reaper');
 const freeze = require('../lib/usage-freeze');
 const mc = require('../lib/mc-subjects');
 const mcNeeds = require('../lib/mc-needs');
+const efforts = require('../lib/mc-efforts');
+const mcHome = require('../lib/mc-home');
+const projectsLib = require('../lib/projects');
 
 const T0 = Date.parse('2026-12-20T10:00:00Z');
 const MIN = 60 * 1000;
@@ -173,5 +176,55 @@ test.describe('#770 Mission Control: a service never counts as needing you', () 
   test('no Now card for a service that waits on "you"; the ordinary session gets one', () => {
     expect(nowOf([row()]).now.answerNow.map((c) => c.kind)).toEqual(['wait']);
     expect(nowOf([row({ service: 'duet-bridge' })]).now.answerNow).toEqual([]);
+  });
+});
+
+test.describe('#770 the supervisor\'s own typing: R2 (a lead that is gone) never reaches a service session', () => {
+  const orphan = (over = {}) => ({ id: id(1), server: 'alpha', name: 's1', wait: { on: 'external', what: 'x', at: T0 - HOUR }, ...over });
+  const plan = (node) => sup.planActions({ graph: { nodes: [node] }, verdicts: { [id(1)]: { state: 'orphan', parentId: id(9) } },
+    resolutions: {}, done: new Set(), acts: {}, now: T0, cfg: sup.supervisorConfig(null) });
+
+  test('an ordinary orphan is told its lead is gone; the same one flagged a service is not', () => {
+    expect(plan(orphan()).map((a) => a.rule)).toEqual(['R2']);
+    expect(plan(orphan({ service: 'duet-bridge' }))).toEqual([]);
+  });
+
+  test('R1 (its own reported wait came true) still wakes a service: only the lead-gone tell is gated', () => {
+    const node = orphan({ service: 'duet-bridge', wait: { on: 'external', what: 'the timer', at: T0 - HOUR, target: { kind: 'time', until: new Date(T0).toISOString() } } });
+    const woken = sup.planActions({ graph: { nodes: [node] }, verdicts: {}, resolutions: { [id(1)]: { state: 'resolved', fact: 'the time has passed' } },
+      done: new Set(), acts: {}, now: T0, cfg: sup.supervisorConfig(null) });
+    expect(woken.map((a) => a.rule)).toEqual(['R1']);
+  });
+});
+
+test.describe('#770 Mission Control\'s effort and home views: a service never shows a "you" pill', () => {
+  const rows = (over = {}) => [{ id: id(9), name: 'Duet bridge', status: 'waiting', server: 'alpha', serverUrl: null, cwd: 'C:\\dev\\widgets', waitingFor: null,
+    lastActivity: T0 - 10 * MIN, reason: { kind: 'you', text: 'pick one', since: T0 - 5 * MIN, source: 'reported' },
+    brief: { items: [{ ref: 'acme/widgets#1', title: '', state: 'in-progress', note: '', stage: null, source: 'agent', url: null, key: 'acme/widgets#1' }],
+      headline: null, reportAt: T0 - 5 * MIN, turnAt: T0 - 6 * MIN, wait: { on: 'you', what: 'pick one', at: T0 - 5 * MIN } },
+    spawn: { parentId: null, replaces: [], createdAt: T0 - 120 * MIN }, ...over }];
+  const homeOf = (r, items = true) => {
+    const projects = projectsLib.validateProjects([{ id: 'widgets', name: 'Widgets', match: { paths: ['C:\\dev\\widgets'] } }]).projects;
+    if (!items) r[0].brief.items = [];
+    const nodes = mc.sessionNodes({ rows: r, closed: [], now: T0 });
+    const view = mc.buildView({ nodes, metaByKey: {}, projects, now: T0, platform: 'win32' });
+    const now = mcNeeds.buildNow({ nodes, view, now: T0 });
+    const ev = efforts.buildEfforts({ nodes, subjects: view.subjects, cards: now.answerNow, actions: now.actions, servers: [{ name: 'alpha', ok: true }], now: T0 });
+    const projectsOut = projectsLib.projectsView({ projects, sessions: [], subjects: view.subjects, waits: view.waits }, { platform: 'win32' });
+    return mcHome.buildHome({ efforts: ev, cards: now.answerNow, actions: now.actions, projects: projectsOut, sessionProjects: view.sessionProjects });
+  };
+
+  test('a live item held by a service: the Now row is not "you", the same ordinary session is', () => {
+    expect(homeOf(rows()).now.rows.map((r) => r.pill)).toEqual(['you']);
+    const svc = homeOf(rows({ service: 'duet-bridge' }));
+    expect(svc.now.rows.map((r) => r.pill)).not.toContain('you');
+    expect(svc.now.rows).toHaveLength(1);
+  });
+
+  test('a mission whose lead is a service and that holds no live item: its row is not "you" either', () => {
+    expect(homeOf(rows(), false).now.rows.map((r) => r.pill)).toEqual(['you']);
+    const svc = homeOf(rows({ service: 'duet-bridge' }), false);
+    expect(svc.now.rows).toHaveLength(1);
+    expect(svc.now.rows.map((r) => r.pill)).not.toContain('you');
   });
 });

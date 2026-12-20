@@ -12097,7 +12097,7 @@ app.patch('/api/sessions/:id/service', express.json({ limit: '1kb' }), async (re
   if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'service')) return res.status(400).json({ error: 'service is required: a name, or null to clear it' });
   const v = serviceOf(req.body.service);
   if (!v.ok) return res.status(400).json({ error: v.error });
-  try { await workerClient.rpc('getSession', { id }); } catch { return res.status(404).json({ error: 'session not found' }); }
+  try { await workerClient.rpc('getSession', { id }); } catch (e) { return /not found/i.test(e.message) ? res.status(404).json({ error: 'session not found' }) : res.status(503).json({ error: 'worker unavailable' }); } // an outage is not a verdict
   spawnStore.markService(id, v.service);
   invalidateClusterSessionsCache(); // the flag rides every session row
   res.json({ id, ...serviceFields(id) });
