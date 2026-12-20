@@ -145,7 +145,7 @@ class SettingsScreen extends StatelessWidget {
                             listenable: _renewal,
                             builder: (context, _) {
                               final st = _renewal.statusOf(server);
-                              final now = DateTime.now();
+                              final now = _renewal.now();
                               if (st == null || !st.expiring(now)) return const SizedBox.shrink();
                               return Text(
                                 key: ValueKey('token-days-${server.baseUrl}'),

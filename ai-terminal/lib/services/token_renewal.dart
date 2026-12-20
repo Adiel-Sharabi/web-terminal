@@ -51,6 +51,12 @@ const int kTokenWarnBeforeDays = 14;
 /// dashboard's pull-to-refresh and the app start never become a request storm.
 const Duration kTokenCheckEvery = Duration(hours: 3);
 
+/// After a renewal that was saved, the same server is not renewed again for this long. The
+/// server's answer is a token with ~90 days left, so under a correct clock nothing is due for
+/// two months; a device clock that disagrees with the server's by more than 60 days would find
+/// every fresh token "due" and renew on every pass, leaving a week of live tokens behind each.
+const Duration kTokenRenewedQuiet = Duration(days: 1);
+
 const Duration _day = Duration(days: 1);
 
 /// What the app knows of one held token's life, as last reported by the server.
@@ -104,6 +110,12 @@ class _Track {
 
   /// The server has no token routes (404): older than #415.
   bool unsupported = false;
+
+  /// When a renewal was last SAVED (a failed save does not count: that is the retry case).
+  DateTime? lastRenewed;
+
+  /// When a token was last minted through a peer for this server's refused entry.
+  DateTime? lastMinted;
 }
 
 class TokenRenewal extends ChangeNotifier {
@@ -144,6 +156,22 @@ class TokenRenewal extends ChangeNotifier {
   bool refused(ServerConfig server) {
     final t = _track[server.baseUrl];
     return t != null && server.bearerToken.isNotEmpty && t.refusedToken == server.bearerToken;
+  }
+
+  /// The clock the renewal reads, so a screen that shows days left agrees with it.
+  DateTime now() => _now();
+
+  /// Whether a token may be minted through a peer to replace [server]'s refused one: not twice
+  /// within [kTokenCheckEvery]. A mint whose token then could not be saved is a token nobody
+  /// holds, and without this every refresh would leave another behind.
+  bool mayMint(ServerConfig server) {
+    final last = _track[server.baseUrl]?.lastMinted;
+    return last == null || _now().difference(last) >= kTokenCheckEvery;
+  }
+
+  /// Records that a token was just minted for [server] (see [mayMint]).
+  void markMinted(ServerConfig server) {
+    _track.putIfAbsent(server.baseUrl, _Track.new).lastMinted = _now();
   }
 
   /// The tokens among [servers] with fewer than [kTokenWarnBeforeDays] days left, soonest first.
@@ -194,12 +222,15 @@ class TokenRenewal extends ChangeNotifier {
       t.statusToken = token;
       final st = t.status;
       if (st == null || !st.dueForRenewal(_now())) return;
+      final renewed = t.lastRenewed;
+      if (renewed != null && _now().difference(renewed) < kTokenRenewedQuiet) return;
 
       final fresh = await client.renewToken();
       // The new token is written first; the old one is dropped only by being overwritten, and
       // not at all when the write fails.
       final saved = await _store.replaceToken(s.baseUrl, fresh.token, expected: token);
       if (saved) {
+        t.lastRenewed = _now();
         t.status = TokenStatus.expiresAt(fresh.expires);
         t.statusToken = fresh.token;
       }

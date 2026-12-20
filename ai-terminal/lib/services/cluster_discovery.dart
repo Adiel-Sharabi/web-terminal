@@ -144,9 +144,11 @@ class ClusterDiscovery {
         final peer = entry.value;
         final existing = byUrl[url];
 
-        // #781: whether the server REFUSED the token we hold - the repository's last poll
-        // (a 401), or the renewal's own question just now.
-        final refused = existing != null && (_stale(existing.baseUrl) || _renewal.refused(existing));
+        // #781: whether the server REFUSED the token we hold. The renewal's question is about
+        // exactly this token; the repository's poll is keyed by URL, so it can still be
+        // reporting the token a user has since replaced.
+        final refusedToken = existing != null && _renewal.refused(existing);
+        final refused = existing != null && (_stale(existing.baseUrl) || refusedToken);
 
         // Already ours by hand: `syncDiscovered` never touches it and neither do we, with ONE
         // exception. A token the server refuses is a dead credential, not a decision the user
@@ -154,11 +156,14 @@ class ClusterDiscovery {
         // tablet, 2026-12-20) until the password was typed again. Replace ONLY the token,
         // through a peer that can vouch for the server; the name, the URL and the origin
         // stay, so it is still the user's entry. No peer able to mint (or none reachable)
-        // leaves the entry exactly as it was.
+        // leaves the entry exactly as it was. Only the token-exact refusal counts here: a
+        // credential the user has just typed must never be replaced on a flag that was raised
+        // about the one before it.
         if (existing != null && existing.origin == ServerOrigin.manual) {
-          if (refused && peer.hasToken) {
+          if (refusedToken && peer.hasToken && _renewal.mayMint(existing)) {
             final fresh = await _mintVia(known, url);
             if (fresh != null) {
+              _renewal.markMinted(existing);
               await _store.replaceToken(existing.baseUrl, fresh, expected: existing.bearerToken);
             }
           }

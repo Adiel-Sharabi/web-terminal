@@ -284,6 +284,58 @@ void main() {
     });
   });
 
+  group('a clock that disagrees with the server', () {
+    test('a token just renewed is not renewed again within a day, whatever the clock says (review of #781)', () async {
+      // The server keeps reporting a due expiry, as it would to a device whose clock runs months
+      // ahead: every fresh token looks about to expire. Without the quiet period each pass would
+      // renew again and leave a week of live tokens behind it.
+      final st = await _store([_office]);
+      final s = script(_office.baseUrl)..expires = now.add(const Duration(days: 5));
+      final r = renewalFor(st);
+
+      await r.run();
+      expect(s.renewals, 1);
+      for (var i = 0; i < 7; i++) {
+        now = now.add(kTokenCheckEvery);
+        await r.run();
+      }
+      expect(s.renewals, 1, reason: 'seven passes in 21 hours renewed nothing more');
+
+      now = now.add(kTokenRenewedQuiet);
+      await r.run();
+      expect(s.renewals, 2, reason: 'a day later it is allowed again');
+    });
+
+    test('a renewal that was not saved does not start the quiet period (it is the retry case)', () async {
+      final flaky = _FlakyStore({});
+      final st = await _store([_office], flaky: flaky);
+      final s = script(_office.baseUrl)..expires = now.add(const Duration(days: 5));
+      final r = renewalFor(st);
+
+      flaky.reportFailure = true;
+      await r.run();
+      flaky.reportFailure = false;
+      now = now.add(kTokenCheckEvery + const Duration(minutes: 1));
+      await r.run();
+
+      expect(s.renewals, 2, reason: 'the next pass renewed again, not held back by a renewal nobody saved');
+    });
+  });
+
+  group('minting through a peer is paced', () {
+    test('mayMint is true until a mint is recorded, then false until the interval has passed', () async {
+      final st = await _store([_office]);
+      final r = renewalFor(st);
+      expect(r.mayMint(_office), isTrue);
+      r.markMinted(_office);
+      expect(r.mayMint(_office), isFalse);
+      now = now.add(kTokenCheckEvery - const Duration(minutes: 1));
+      expect(r.mayMint(_office), isFalse);
+      now = now.add(const Duration(minutes: 2));
+      expect(r.mayMint(_office), isTrue);
+    });
+  });
+
   group('a dead token', () {
     test('401 on the expiry question: the token stays in the store, the entry is reported refused', () async {
       final st = await _store([_office, _home]);
