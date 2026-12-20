@@ -277,3 +277,41 @@ test.describe('/api/claude-account/relogin on an isolated server', () => {
     }
   });
 });
+
+// ---- an isolated server with NO push path: a notice nobody received is not "sent" (review S5) ----
+
+test.describe('/api/claude-account/relogin/alert-check with nowhere to send', () => {
+  test.setTimeout(120000);
+  let dir; let srv; let ctx;
+
+  test.beforeAll(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-764n-'));
+    const home = path.join(dir, 'home');
+    seedHome(home);
+    const token = crypto.randomBytes(32).toString('hex');
+    // No `ntfy` key and no push sink: postNtfy has no target, so the notice cannot be delivered.
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ serverName: 'rig-764n', relogin: { alert: true } }));
+    fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token]: { label: '764-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
+    srv = await startServer(dir, 17960 + Math.floor(Math.random() * 30), '764n', {
+      WT_CLAUDE_ACCOUNT_HOME: home,
+      WT_NTFY_TEST: '', // an inherited sink would capture the push and report it delivered
+      WT_RELOGIN_COMMAND: JSON.stringify([path.join(dir, 'no-such-dir', 'claude.exe')]),
+    });
+    ctx = await bearer(srv.base, token);
+  });
+  test.afterAll(async () => {
+    if (ctx) await ctx.dispose();
+    if (srv) await srv.stop();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('a notice that could not be delivered is a 500, and the day is not recorded', async () => {
+    const first = await ctx.post('/api/claude-account/relogin/alert-check');
+    expect(first.status(), await first.text()).toBe(500);
+    expect((await first.json()).error).toMatch(/could not be sent/);
+    // Not recorded as sent: the next tick tries again (a recorded day would answer 200 { sent: false }).
+    const second = await ctx.post('/api/claude-account/relogin/alert-check');
+    expect(second.status(), await second.text()).toBe(500);
+    expect((await second.json()).error).toMatch(/could not be sent/);
+  });
+});
