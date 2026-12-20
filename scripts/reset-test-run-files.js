@@ -40,7 +40,7 @@ const ROOT = process.env.WT_RESET_ROOT ? path.resolve(process.env.WT_RESET_ROOT)
 // protected but never narrow it: setting WT_RESET_ROOT elsewhere does not make the real
 // checkout's store deletable.
 const PRODUCTION = new Set([CHECKOUT, ROOT].flatMap((dir) =>
-  ['api-tokens.json', 'config.json', 'cluster-tokens.json', 'push-devices.json', path.join('logs', 'work-items.jsonl'), path.join('logs', 'work-items.jsonl.1'), 'mc-tracker-cache.json', path.join('logs', 'test-runs.jsonl'), path.join('logs', 'reviews.jsonl')].map((f) => path.resolve(dir, f).toLowerCase())));
+  ['api-tokens.json', 'scoped-tokens.json', 'config.json', 'cluster-tokens.json', 'push-devices.json', path.join('logs', 'work-items.jsonl'), path.join('logs', 'work-items.jsonl.1'), 'mc-tracker-cache.json', path.join('logs', 'test-runs.jsonl'), path.join('logs', 'reviews.jsonl')].map((f) => path.resolve(dir, f).toLowerCase())));
 
 function reset(file, issue) {
   const abs = path.resolve(ROOT, file);
@@ -116,6 +116,8 @@ if (process.env.WT_MAINTENANCE_FILE) reset(process.env.WT_MAINTENANCE_FILE, '#35
 // Usage freeze - a freeze an interrupted run left on would refuse every session the next run creates.
 if (process.env.WT_USAGE_FREEZE_FILE) reset(process.env.WT_USAGE_FREEZE_FILE, 'usage-freeze');
 if (process.env.WT_USAGE_FREEZE_STATE_FILE) reset(process.env.WT_USAGE_FREEZE_STATE_FILE, 'usage-freeze');
+// #686/#769 - a scoped token minted by one run must not still authenticate in the next.
+if (process.env.WT_SCOPED_TOKENS_FILE) reset(process.env.WT_SCOPED_TOKENS_FILE, '#686');
 // #467 - the push device registry: a run starts with no devices but its own.
 if (process.env.WT_PUSH_DEVICES_FILE) reset(process.env.WT_PUSH_DEVICES_FILE, '#467');
 // #502 - the tracker-details cache: a run starts from no cached work items.

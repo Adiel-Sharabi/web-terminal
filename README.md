@@ -781,6 +781,22 @@ Routes: `POST /api/leases`, `GET /api/leases[/:id]`, `POST /api/leases/:id/heart
 `DELETE /api/leases/:id`, `POST /api/leases/:id/record`, `GET /api/admission`. The companion's
 dashboard shows the table (Leases section, above).
 
+**Scoped tokens: a credential for one job (#769).** A full API token can do everything the owner can,
+so an agent that only has to LOOK at the cluster, or only has to ASK for work, gets a token that can do
+that and nothing else. A scoped token (`wts_...`) lives in its own store (`scoped-tokens.json`, git-ignored;
+`WT_SCOPED_TOKENS_FILE` moves it), never in `api-tokens.json`, and only the auth gate reads it. Two grants:
+`read` (the cluster's sessions, a session's recap, transcript and scrollback, the usage freeze, and the
+token's own `GET /api/scoped-token/self`) and `bridge` (`read`, plus filing a start or a message request
+that waits for the owner's Approve, and reading that request's status). Any other route answers `403`; an
+unknown, expired or revoked token answers `401`, and is never retried as another kind of credential. It is
+never accepted as a WebSocket login or as the key of a direct-terminal token. Mint, list and revoke with the
+CLI on the machine that holds the store, no restart needed: `node scripts/wt-scoped-token.js create --label
+duet-bridge --grant bridge [--days N] --out token.txt` (90 days by default, 180 at most; the token goes to
+the file, only its id is printed), `list`, and `revoke --id <12 hex>`. A renewal is `create` a new one,
+then `revoke --id` the old; two tokens may share a label and are revoked one at a time. On a card, a request
+filed with one names its credential as `scoped:<label>`. The rules are one table, `lib/wt-grants.js`;
+`tests/wt-scoped-token.spec.js` walks every route of `server.js` under every grant.
+
 **Switch a machine's Claude account** — with two Claude subscriptions, move a machine from one
 to the other without logging in again. In the companion, the account button on a machine's card
 (dashboard → Machines) shows who that machine is logged in to and the accounts saved on it; pick
