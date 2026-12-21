@@ -212,12 +212,12 @@ class McFeed extends ChangeNotifier {
   /// Why [home] is old (its last read failed), or null.
   String? get homeMessage => _homeMessage;
 
-  /// #708 - the machines whose data on Now is old or missing, by [mcFreshness]'s one rule.
+  /// #708 - the machines that did not answer, by [mcFreshness]'s one rule (#793: an old read of the
+  /// whole home is the stale banner's to say, never a chip per machine).
   List<McMachineFreshness> get freshness {
     final home = _shownHome;
     if (home == null) return const [];
-    return mcFreshness(
-        servers: home.servers, heard: _heard, stale: _message != null || _homeMessage != null, homeAt: _homeAt);
+    return mcFreshness(servers: home.servers, heard: _heard);
   }
 
   /// The server that answered [now]; actions on a card go to it.
@@ -228,6 +228,10 @@ class McFeed extends ChangeNotifier {
 
   /// When [now] was received.
   DateTime? get receivedAt => _at;
+
+  /// #793 - when [home] was read: the age its stale banner shows. Not [receivedAt]: Now can keep answering
+  /// while the home read fails, and the home on screen is then older than Now.
+  DateTime? get homeReceivedAt => _homeAt;
 
 
   /// #550 - changes whenever the person asks to see what is there NOW: pull-to-refresh, the Refresh
@@ -438,16 +442,29 @@ class McFeed extends ChangeNotifier {
         final home = _readOptional(sv, _noHome, c.mcHomeJson);
         final nowJson = await c.mcNowJson();
         final now = McNow.fromJson(nowJson);
+        // #729 - the supervisor runs on the same server and its cards are drawn only in the home, so it is
+        // asked once a home is read; its state is heavy, so less often than Now.
+        // Another server's supervisor cards are never kept under this one's home, read this round or not.
+        if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _forgetSupervisor();
+        final supGen = _supervisorGen;
+        // #793 - from a server that sent a home last time it is asked now, beside the home and efforts still
+        // arriving, not after them: a refresh waited one more round trip for it. Only once Now has answered,
+        // so a server that is not Mission Control's is never asked. It never throws: unused (the home failed
+        // this time) it is harmless.
+        final early = _rawServer == sv.baseUrl && _rawHome != null && _supervisorDue()
+            ? _readOptional(sv, _noSupervisor, c.supervisorState)
+            : null;
         final effortsJson = await efforts;
         final homeJson = await home;
         final effortsRead = _parsed(effortsJson, McEfforts.fromJson);
         final homeRead = _parsed(homeJson, McHome.fromJson);
-        // #729 - the supervisor runs on the same server and its cards are drawn only in the home, so it is
-        // asked once a home was read; its state is heavy, so less often than Now.
-        // Another server's supervisor cards are never kept under this one's home, read this round or not.
-        if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _forgetSupervisor();
-        final supGen = _supervisorGen;
-        final supRead = homeRead.$1 != null && _supervisorDue() ? await _readOptional(sv, _noSupervisor, c.supervisorState) : null;
+        final supRead = homeRead.$1 == null
+            ? null
+            : early != null
+                ? await early
+                : _supervisorDue()
+                    ? await _readOptional(sv, _noSupervisor, c.supervisorState)
+                    : null;
         _applyEfforts(sv, effortsRead);
         _applyHome(sv, homeRead);
         if (supRead != null) _applySupervisor(sv, supRead, supGen);

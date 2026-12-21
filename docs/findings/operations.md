@@ -66,7 +66,7 @@ If new user-facing features were added, update `README.md`:
 
 Three supervised Node.js processes. See `docs/ARCHITECTURE.md` for the full walkthrough.
 
-- `monitor.js` — supervisor. Mints the IPC handshake token (`WT_IPC_TOKEN`), spawns worker + web, restarts on crash with exponential backoff, rotates logs
+- `monitor.js` — supervisor. Mints the IPC handshake token (`WT_IPC_TOKEN`), spawns worker + web, restarts on crash with exponential backoff (#793: reset after a run of at least `WT_MONITOR_HEALTHY_RUN_MS`, default 60 s - it never reset before, so every hot reload of a long-lived server.js waited the 30 s maximum and answered 502 meanwhile; `lib/restart-backoff.js`), rotates logs
 - `pty-worker.js` — owns all `node-pty` sessions (binary mode), scrollback buffers, session persistence, Claude hook state. Survives `server.js` restarts
 - `server.js` — Express + WebSocket, auth, cluster proxy, REST API. Stateless with respect to PTYs — all session state goes through IPC
 - `lib/ipc.js` — framing + named-pipe / unix-socket transport for worker <-> web IPC (JSON control + binary PTY frames), handshake auth, backpressure (`WT_IPC_MAX_INFLIGHT`)
@@ -209,6 +209,8 @@ Three supervised Node.js processes. See `docs/ARCHITECTURE.md` for the full walk
 Outage: a session rolled out a change with `POST /api/restart` on all six machines. The route predated `monitor.js`: it ran `pm2 restart web-terminal` (failing, but leaving a PM2 daemon) and then spawned a detached `server.js` before exiting 0. The monitor restarts a clean exit too, so two webs raced for the worker's pipe, which takes ONE client (`lib/ipc.js` `_onSocket` destroys a second). The orphan won; each monitor-started web crashed on an unhandled `EPIPE` writing its handshake, and after 5 in 300 s the monitor stopped the web for good. Every box still answered, served by an unsupervised orphan with `stdio: 'ignore'` (no logs). 85 minutes later `hot-reload.ps1` on the five peers killed the orphans; nothing respawned them: 502 everywhere, and `/api/exec` gone with them, so recovery needed hands on each machine.
 
 Rules since: `/api/restart` exits through `gracefulShutdown` and lets the monitor restart it (`tests/issue579-restart-no-orphan.spec.js`). `hot-reload.ps1` refuses a server.js whose parent is not a running `monitor.js` (exit 3, nothing killed; `tests/hot-reload-guard.spec.js`) and runs the same `check-deps.js` gate as `cold-restart.ps1`. A spent web crash budget is a pause of `WT_MONITOR_WEB_COOLDOWN` (default 5 min) with a fresh budget after it, not a permanent stop (`tests/hot-reload.spec.js` #579). Still a stop: the worker's own crash budget, and a web exiting 2 (port in use), which is the dual-monitor guard.
+
+**JSON answers are gzipped when asked (#793, `lib/json-gzip.js`).** A JSON body of 1 KB or more goes out with `Content-Encoding: gzip` only to a client whose `Accept-Encoding` takes gzip (the companion, browsers, Node fetch); node:http scripts, curl without `--compressed` and the cluster proxy's own peer reads (`lib/cluster-fetch.js` sends no Accept-Encoding) get plain JSON. Measured 2026-12-21 on Office: a Mission Control refresh (now, home, efforts, supervisor state, sessions) 852 KB -> 145 KB for ~15 ms of CPU. Pages, files and streams are never touched.
 ### Windows Console Flashing Prevention
 
 Three layers prevent console window flashing on Windows:

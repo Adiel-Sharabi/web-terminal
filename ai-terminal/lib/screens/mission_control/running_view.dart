@@ -198,26 +198,20 @@ class McMachineChips extends StatelessWidget {
   }
 }
 
-/// #708 - the words of one machine's freshness chip: `XPS 3 min old`, `Home unreachable - last heard 3 min ago`.
+/// #708 - the words of one machine's chip: `Home unreachable - last heard 3 min ago`.
 String mcFreshnessWords(McMachineFreshness f, {DateTime? now}) {
   final at = f.heardAt;
   final d = at == null ? null : (now ?? DateTime.now()).difference(at);
   final age = d == null ? null : (d.isNegative ? Duration.zero : d);
-  switch (f.state) {
-    case McFreshness.old:
-      if (age == null) return '${f.name} old';
-      return age.inMinutes < 1 ? '${f.name} under 1 min old' : '${f.name} ${mcAge(age)} old';
-    case McFreshness.unreachable:
-      if (age == null) return '${f.name} unreachable';
-      final ago = mcAge(age);
-      return '${f.name} unreachable - last heard ${ago == 'just now' ? ago : '$ago ago'}';
-  }
+  if (age == null) return '${f.name} unreachable';
+  final ago = mcAge(age);
+  return '${f.name} unreachable - last heard ${ago == 'just now' ? ago : '$ago ago'}';
 }
 
-/// #708 - on Now: one chip per machine whose data is old or missing, saying which and how old. Nothing
-/// when every machine was read fresh. Both are amber, like the stale banner they refine (Fault Red is the
-/// status vocabulary's alone); the cloud icon marks the one that did not answer, whose cards and rows may be
-/// missing (the tooltip says so).
+/// #708 - on Now: one chip per machine that did not answer, saying when it was last heard. Nothing when
+/// every machine answered; an old read of the whole home is the stale banner's to say (#793, mc_freshness.dart).
+/// Amber, like the stale banner (Fault Red is the status vocabulary's alone); the tooltip says its cards and
+/// rows may be missing.
 class McFreshnessChips extends StatelessWidget {
   const McFreshnessChips({super.key, required this.machines, this.now});
   final List<McMachineFreshness> machines;
@@ -236,14 +230,11 @@ class McFreshnessChips extends StatelessWidget {
         children: [
           for (final m in machines)
             Tooltip(
-              message: m.state == McFreshness.unreachable
-                  ? '${m.name} did not answer: its cards and work may be missing'
-                  : 'What ${m.name} shows was read some time ago',
+              message: '${m.name} did not answer: its cards and work may be missing',
               child: Chip(
                 key: ValueKey('mc-freshness-${m.name}'),
                 visualDensity: VisualDensity.compact,
-                avatar: Icon(m.state == McFreshness.unreachable ? Icons.cloud_off : Icons.schedule,
-                    size: 14, color: AppColors.caution),
+                avatar: const Icon(Icons.cloud_off, size: 14, color: AppColors.caution),
                 label: Text(mcFreshnessWords(m, now: now), style: small),
               ),
             ),
