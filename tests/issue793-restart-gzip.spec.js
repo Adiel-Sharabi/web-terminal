@@ -7,7 +7,7 @@
 //    half a minute). lib/restart-backoff.js resets it after a healthy run; both exit handlers use it.
 // 2. server.js: a JSON answer of 1 KB or more goes out gzipped to a client that asks (lib/json-gzip.js),
 //    plain to one that does not (the cluster proxy's peer reads, node:http scripts, curl).
-const { test, expect, request: pwRequest } = require('@playwright/test');
+const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
@@ -15,7 +15,6 @@ const zlib = require('zlib');
 const { nextRestartDelay } = require('../lib/restart-backoff');
 const { acceptsGzip, MIN_BYTES } = require('../lib/json-gzip');
 
-const BASE = 'http://127.0.0.1:17681';
 const P = { initial: 2000, max: 30000, mult: 2, healthyMs: 60000 };
 
 test.describe('#793 restart backoff', () => {
@@ -57,12 +56,12 @@ test.describe('#793 gzip JSON', () => {
     expect(acceptsGzip(undefined)).toBe(false);
   });
 
-  /** A raw GET (node:http adds no Accept-Encoding of its own) with the session cookie. */
-  function rawGet(p, cookie, acceptEncoding) {
+  /** A raw GET (node:http adds no Accept-Encoding of its own). */
+  function rawGet(base, p, acceptEncoding) {
     return new Promise((resolve, reject) => {
-      const headers = { Cookie: cookie };
+      const headers = {};
       if (acceptEncoding) headers['Accept-Encoding'] = acceptEncoding;
-      http.get(BASE + p, { headers }, (res) => {
+      http.get(base + p, { headers }, (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
@@ -70,32 +69,52 @@ test.describe('#793 gzip JSON', () => {
     });
   }
 
-  test('a JSON answer goes out gzipped only to a client that asks, and says so', async () => {
-    const ctx = await pwRequest.newContext({ baseURL: BASE });
-    const login = await ctx.post('/login', { form: { user: 'testuser', password: 'testpass:colon' }, maxRedirects: 0 });
-    const cookie = String(login.headers()['set-cookie']).split(';')[0];
-    await ctx.dispose();
+  test('a JSON answer goes out gzipped only to a client that asks, and says so; small ones and pages never', async () => {
+    const express = require('express');
+    const { gzipJson } = require('../lib/json-gzip');
+    const app = express();
+    app.use(gzipJson);
+    const big = { rows: Array.from({ length: 200 }, (_, i) => ({ id: i, name: `session ${i}` })) };
+    app.get('/big', (req, res) => res.json(big));
+    app.get('/small', (req, res) => res.json({ ok: true }));
+    app.get('/page', (req, res) => res.send('<html>' + 'x'.repeat(4000) + '</html>'));
+    app.get('/gone', (req, res) => res.status(404).json(big));
+    const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const plain = await rawGet(base, '/big', null);
+      expect(plain.status).toBe(200);
+      // The predicate needs a body over the threshold, or "not gzipped" would pass for the wrong reason.
+      expect(plain.body.length).toBeGreaterThanOrEqual(MIN_BYTES);
+      expect(plain.headers['content-encoding']).toBeUndefined();
+      expect(JSON.parse(plain.body.toString('utf8'))).toEqual(big);
 
-    const plain = await rawGet('/api/agents', cookie, null);
-    expect(plain.status).toBe(200);
-    // The predicate needs a body over the threshold, or "not gzipped" would pass for the wrong reason.
-    expect(plain.body.length).toBeGreaterThanOrEqual(MIN_BYTES);
-    expect(plain.headers['content-encoding']).toBeUndefined();
-    const json = JSON.parse(plain.body.toString('utf8'));
+      const gz = await rawGet(base, '/big', 'gzip, deflate');
+      expect(gz.headers['content-encoding']).toBe('gzip');
+      expect(gz.headers['content-type']).toMatch(/^application\/json/);
+      expect(gz.headers['vary']).toMatch(/Accept-Encoding/i);
+      expect(Number(gz.headers['content-length'])).toBe(gz.body.length);
+      expect(gz.body.length).toBeLessThan(plain.body.length);
+      expect(JSON.parse(zlib.gunzipSync(gz.body).toString('utf8'))).toEqual(big);
 
-    const gz = await rawGet('/api/agents', cookie, 'gzip, deflate');
-    expect(gz.status).toBe(200);
-    expect(gz.headers['content-encoding']).toBe('gzip');
-    expect(gz.headers['content-type']).toMatch(/^application\/json/);
-    expect(gz.headers['vary']).toMatch(/Accept-Encoding/i);
-    expect(gz.body.length).toBeLessThan(plain.body.length);
-    expect(JSON.parse(zlib.gunzipSync(gz.body).toString('utf8'))).toEqual(json);
+      // An error answer is JSON too: same rule.
+      const gone = await rawGet(base, '/gone', 'gzip');
+      expect(gone.status).toBe(404);
+      expect(JSON.parse(zlib.gunzipSync(gone.body).toString('utf8'))).toEqual(big);
 
-    const refused = await rawGet('/api/agents', cookie, 'gzip;q=0');
-    expect(refused.headers['content-encoding']).toBeUndefined();
+      expect((await rawGet(base, '/big', 'gzip;q=0')).headers['content-encoding']).toBeUndefined();
+      expect((await rawGet(base, '/small', 'gzip')).headers['content-encoding']).toBeUndefined();
+      expect((await rawGet(base, '/page', 'gzip')).headers['content-encoding']).toBeUndefined();
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  });
 
-    // A page is not JSON: never touched.
-    const page = await rawGet('/login', '', 'gzip');
-    expect(page.headers['content-encoding']).toBeUndefined();
+  test('server.js mounts it before its API routes', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    const mount = src.indexOf('app.use(gzipJson);');
+    expect(mount).toBeGreaterThan(-1);
+    const firstRoute = src.search(/\napp\.(get|post|all|put|delete|patch|ws)\('\/(api|cluster)\//);
+    expect(mount).toBeLessThan(firstRoute);
   });
 });

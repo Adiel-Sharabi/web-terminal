@@ -435,21 +435,31 @@ class McFeed extends ChangeNotifier {
         // Read beside Now: it never throws, so a failed Now leaves nothing unawaited.
         final efforts = _readOptional(sv, _noEfforts, c.mcEffortsJson);
         final home = _readOptional(sv, _noHome, c.mcHomeJson);
-        // #729 - the supervisor runs on the same server and its cards are drawn only in the home; its state is
-        // heavy, so it is read less often than Now. Another server's supervisor cards are never kept under this
-        // one's home, read this round or not.
-        if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _forgetSupervisor();
-        final supGen = _supervisorGen;
-        // #793 - asked beside the others, not after them: a refresh waited one more round trip for it. Used
-        // only when a home came back (below); it never throws, so one left unused is harmless.
-        final supAsk = _supervisorDue() ? _readOptional(sv, _noSupervisor, c.supervisorState) : null;
         final nowJson = await c.mcNowJson();
         final now = McNow.fromJson(nowJson);
+        // #729 - the supervisor runs on the same server and its cards are drawn only in the home, so it is
+        // asked once a home is read; its state is heavy, so less often than Now.
+        // Another server's supervisor cards are never kept under this one's home, read this round or not.
+        if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _forgetSupervisor();
+        final supGen = _supervisorGen;
+        // #793 - from a server that sent a home last time it is asked now, beside the home and efforts still
+        // arriving, not after them: a refresh waited one more round trip for it. Only once Now has answered,
+        // so a server that is not Mission Control's is never asked. It never throws: unused (the home failed
+        // this time) it is harmless.
+        final early = _rawServer == sv.baseUrl && _rawHome != null && _supervisorDue()
+            ? _readOptional(sv, _noSupervisor, c.supervisorState)
+            : null;
         final effortsJson = await efforts;
         final homeJson = await home;
         final effortsRead = _parsed(effortsJson, McEfforts.fromJson);
         final homeRead = _parsed(homeJson, McHome.fromJson);
-        final supRead = homeRead.$1 != null && supAsk != null ? await supAsk : null;
+        final supRead = homeRead.$1 == null
+            ? null
+            : early != null
+                ? await early
+                : _supervisorDue()
+                    ? await _readOptional(sv, _noSupervisor, c.supervisorState)
+                    : null;
         _applyEfforts(sv, effortsRead);
         _applyHome(sv, homeRead);
         if (supRead != null) _applySupervisor(sv, supRead, supGen);
