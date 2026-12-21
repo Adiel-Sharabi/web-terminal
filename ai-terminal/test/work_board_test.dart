@@ -1336,7 +1336,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('...but under a screen reader it stays, so Undo can be reached (#322)', (tester) async {
+    testWidgets('...also when Android reports accessible navigation, which any accessibility service raises (#815)', (tester) async {
       tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(accessibleNavigation: true);
       addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
       rows = [_row('v', 'Visible one', brief: _briefJson())];
@@ -1348,10 +1348,10 @@ void main() {
       await tester.pump();
       await settle(tester);
       await tester.pumpAndSettle();
+      expect(find.text('Undo'), findsOneWidget);
       await tester.pump(const Duration(seconds: 6));
       await tester.pumpAndSettle();
-      expect(find.text('Undo'), findsOneWidget);
-      ScaffoldMessenger.of(tester.element(find.byType(ListView))).clearSnackBars();
+      expect(find.text('Undo'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 
