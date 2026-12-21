@@ -27,6 +27,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:xterm/xterm.dart';
 
+import 'mission_control/question_panel.dart' show McQuestionScope;
+import 'mission_control/session_cards_chip.dart';
 import '../api/agent_catalog.dart';
 import '../api/api_client.dart';
 import '../api/models.dart';
@@ -1244,7 +1246,10 @@ String? _standaloneRootId;
 /// ([resolveNotificationStack] is the model). A notification tap (#45) and a jump
 /// between relatives (#380) both come here, so neither can pile up live copies of
 /// a session, each holding its own socket.
-void openSessionOnStack(NavigatorState nav, String sessionId, {Session? initialSession}) {
+///
+/// [wrap] (#792) puts the screen under what the caller has above it (Mission Control's card scope), so the
+/// pushed route, which sits above that tree, still finds it; null (a notification tap): nothing is carried.
+void openSessionOnStack(NavigatorState nav, String sessionId, {Session? initialSession, Widget Function(Widget child)? wrap}) {
   if (sessionId == _standaloneRootId) {
     nav.popUntil((route) => route.isFirst);
     return;
@@ -1262,7 +1267,10 @@ void openSessionOnStack(NavigatorState nav, String sessionId, {Session? initialS
   FocusManager.instance.primaryFocus?.unfocus();
   nav.push(MaterialPageRoute(
     settings: RouteSettings(name: name),
-    builder: (_) => SessionScreen(sessionId: sessionId, initialSession: initialSession),
+    builder: (_) {
+      final screen = SessionScreen(sessionId: sessionId, initialSession: initialSession);
+      return wrap == null ? screen : wrap(screen);
+    },
   ));
 }
 
@@ -2820,7 +2828,8 @@ class _SessionScreenState extends State<SessionScreen>
       SessionSelection.instance.select(s.id);
       return;
     }
-    openSessionOnStack(Navigator.of(context), s.id, initialSession: s);
+    // #792: a relative opened from Mission Control keeps the card scope, so it shows its own cards too.
+    openSessionOnStack(Navigator.of(context), s.id, initialSession: s, wrap: McQuestionScope.maybeOf(context)?.carry);
   }
 
   // --- Compose bar: text changes, live '/' streaming, history -------------
@@ -4699,6 +4708,18 @@ class _SessionScreenState extends State<SessionScreen>
                   : 'API error — Claude stopped responding',
               onTap: _scrollToBottom,
             ),
+          // #792: the Mission Control cards of THIS session (none outside Mission Control).
+          McSessionCardsChip(
+            sessionId: session.id,
+            server: session.server,
+            ownQuestion: _pendingQuestion != null,
+            bannerBuilder: (text, onTap) => _AttentionBanner(
+              color: StatusColor.waiting,
+              icon: Icons.inbox_outlined,
+              text: text,
+              onTap: onTap,
+            ),
+          ),
           // #79: a question is pending but its overlay was dismissed. Without
           // this the session can sit idle/green with an unanswered question and
           // the chat lens shows nothing — the reported "looks like it went
