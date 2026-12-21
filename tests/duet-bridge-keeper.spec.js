@@ -55,7 +55,7 @@ test.describe('#774 keeper machine', () => {
   });
 
   test('3. a recycled pid is not the bridge: start times compare within 1 ms (the 2^53 rounding), 2 ms is another process', () => {
-    const file = { pid: 4242, sessionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', cwd: 'C:/x/bridge', procStart: 134421647248963999 };
+    const file = { pid: 4242, sessionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', cwd: 'C:/x/bridge', procStart: JSON.parse('134421647248963999') };
     const ms = K.filetimeMs(file.procStart);
     expect(Math.round(ms)).toBe(1797691124896); // the pair measured on Home, 2026-12-21
     const verdict = (startMs) => K.claudeVerdict({ files: [file], procs: { 4242: { alive: true, known: true, startMs } }, lastSession: file.sessionId, cwd: 'C:/x/bridge', platform: 'win32' });
@@ -77,7 +77,7 @@ test.describe('#774 keeper machine', () => {
   });
 
   test('5. a file of another sessionId never counts; with no last-session a file of the bridge cwd does', () => {
-    const other = { pid: 11, sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', cwd: 'C:/x/bridge', procStart: 134421647248963999 };
+    const other = { pid: 11, sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', cwd: 'C:/x/bridge', procStart: JSON.parse('134421647248963999') };
     const procs = { 11: { alive: true, known: true, startMs: Math.round(K.filetimeMs(other.procStart)) } };
     expect(K.claudeVerdict({ files: [other], procs, lastSession: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', cwd: 'C:/x/bridge', platform: 'win32' })).toBe('dead');
     expect(K.claudeVerdict({ files: [other], procs, lastSession: '', cwd: 'C:\\X\\bridge\\', platform: 'win32' })).toBe('alive');

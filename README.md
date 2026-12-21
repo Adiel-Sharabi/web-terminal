@@ -124,6 +124,24 @@ A Linux runner is a design note only: the verbs go through one runner object, so
 touching the rules (`lib/duet-bridge.js`: pure; `scripts/duet-bridge.js`: I/O).
 Gates: `tests/duet-bridge-kit.spec.js` (the rules and the kit files) and `tests/duet-bridge-cli.spec.js` (every verb against stub servers).
 
+**Duet bridge keeper (#774)** — `node scripts/duet-bridge.js keeper-install` (Windows; run it as the account that owns `~/.wt-bridge`)
+registers the boot task `WebTerminal-DuetBridgeKeeper` (S4U: no window, no stored password, no time limit, one instance; boot + logon),
+starts it, and says "started" only when the keeper shows a fresh heartbeat. `keeper-uninstall` removes the task and the keeper's
+heartbeat and lock, nothing else. The keeper (`duet-bridge.js keep`; rules in `lib/duet-bridge-keeper.js`, I/O in
+`scripts/duet-bridge-keeper.js`) polls once a minute. It restarts the bridge, through the kit's own `restart`, only when its claude
+**process** is gone (a registry file whose pid is alive with the same start time is alive; a recycled pid is another process) for three
+polls in a row, never while the stop marker exists or the usage freeze holds, never while another host runs the bridge, at most 5 times
+per local day with a 1, 2, 5 minute backoff; three failed starts in a row and it stops trying until midnight or until a live bridge is
+seen. It **never types** into the bridge (its composer may hold a draft). **Quitting claude inside the bridge (Ctrl-C twice, `/exit`)
+brings it back in about 3 minutes: `duet-bridge.js stop` is the way to stop it.** A Remote Control link that dropped while claude is
+alive is not restarted (claude reconnects itself, and an idle lost link leaves no file signal; no screen text is read to guess). Alerts
+go to the `claudeAccountAutoSwitch.ntfy` target, in generic words: one push per outage the keeper cannot fix, one "running again",
+and a warning before the bridge login (7 and 2 days) or a bridge token (14 and 3 days) runs out; with no target the heartbeat says
+`alerts: "not configured"`. `status` prints a `keeper:` line from `keeper.json` ("not running" once it is older than three polls);
+`keeper.lock` keeps one keeper per host and `logs/keeper.log` (1 MB, three files) holds its one-line events. A Linux keeper is a design
+note (a systemd user unit with `Restart=always`). Gates: `tests/duet-bridge-keeper.spec.js` (the rules), `tests/duet-bridge-keeper-cli.spec.js`
+(the loop against stub servers and a stub relay) and `tests/duet-bridge-keeper-install.spec.js` (the boot task, including the real scheduler).
+
 **Inbox digest and dismissals (older companion builds)** — the companion's questions inbox is
 retired (Mission Control's Now is where waits are answered), but the server still serves the two
 routes older builds use: `GET /api/sessions/:id/digest` (a short model-written briefing of one
