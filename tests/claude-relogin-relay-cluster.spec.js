@@ -673,8 +673,24 @@ test.describe('#817: the bridge target in the cluster rules', () => {
     expect(all.starts).toHaveLength(2);
   });
 
+  test('a peer that reports no bridge lists is never asked to start or cancel a bridge login (it would act on its host\'s)', async () => {
+    const r = rig({ peers: ['m2'], peerViews: { m2: view([L(EMAIL, 3)]) } });
+    await expect(r.orch.cancel({ machine: 'm2', email: EMAIL, target: 'bridge' })).rejects.toThrow(/update this machine/);
+    expect(r.calls.filter((c) => c.method === 'POST')).toEqual([]);
+    // rolled back between the read and the start
+    let reads = 0;
+    const calls = [];
+    const rolled = rig({ peers: ['m2'], callPeer: async (peer, method, path, body) => {
+      if (method !== 'GET') { calls.push(body); return ok({}); }
+      return ok(reads++ === 0 ? bridgeView() : view([L(EMAIL, 3, { active: true })]));
+    } });
+    const out = await rolled.orch.renew({ only: [{ machine: 'm2', email: EMAIL, target: 'bridge' }] });
+    expect(out.started).toEqual([expect.objectContaining({ ok: false, error: expect.stringMatching(/update this machine/) })]);
+    expect(calls).toEqual([]);
+  });
+
   test('cancel carries the target, local and peer', async () => {
-    const r = rig({ peers: ['m2'] });
+    const r = rig({ peers: ['m2'], peerViews: { m2: bridgeView() } });
     await r.orch.cancel({ machine: 'm1', email: EMAIL, target: 'bridge' });
     await r.orch.cancel({ machine: 'm1', email: EMAIL });
     expect(r.cancels).toEqual([[EMAIL, 'bridge'], EMAIL]);

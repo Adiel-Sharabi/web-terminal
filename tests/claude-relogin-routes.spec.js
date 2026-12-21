@@ -347,8 +347,10 @@ test.describe('/api/claude-account/relogin with a Duet bridge login', () => {
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token]: { label: '817-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
     srv = await startServer(dir, 17850 + Math.floor(Math.random() * 40), '817', {
       WT_CLAUDE_ACCOUNT_HOME: home, WT_BRIDGE_HOME: bridge,
-      WT_RELOGIN_COMMAND: JSON.stringify([path.join(dir, 'no-such-dir', 'claude.exe')]),
+      // a claude that only waits: a login starts, shows no page, and is cancelled by the test that started it
+      WT_RELOGIN_COMMAND: JSON.stringify([process.execPath, path.join(dir, 'waiting-claude.js')]),
     });
+    fs.writeFileSync(path.join(dir, 'waiting-claude.js'), 'setTimeout(() => {}, 60000);\n');
     ctx = await bearer(srv.base, token);
   });
   test.afterAll(async () => {
@@ -383,6 +385,23 @@ test.describe('/api/claude-account/relogin with a Duet bridge login', () => {
     for (const [route, data] of bad) {
       const r = await ctx.post(`/api/claude-account/relogin/${route}`, { data });
       expect(r.status(), `${route} ${await r.text()}`).toBe(400);
+    }
+  });
+
+  test('start and renew for the bridge open the bridge\'s login folder, never the host\'s', async () => {
+    const view = await (await ctx.get('/api/claude-account/relogin')).json();
+    test.skip(!view.support.ok, `this machine cannot renew: ${view.support.reason}`);
+    const folder = (t) => path.join(store, slugFor(EMAIL, t));
+    for (const [route, data] of [['start', { email: EMAIL, target: 'bridge' }], ['renew', { only: [{ email: EMAIL, target: 'bridge' }], force: true }]]) {
+      fs.rmSync(folder('bridge'), { recursive: true, force: true });
+      try {
+        const r = await ctx.post(`/api/claude-account/relogin/${route}`, { data });
+        expect(r.status(), await r.text()).toBe(200);
+        expect(JSON.parse(fs.readFileSync(path.join(folder('bridge'), 'state.json'), 'utf8')).target).toBe('bridge');
+        expect(fs.existsSync(folder('host')), route).toBe(false);
+      } finally {
+        await ctx.post('/api/claude-account/relogin/cancel', { data: { email: EMAIL, target: 'bridge' } });
+      }
     }
   });
 

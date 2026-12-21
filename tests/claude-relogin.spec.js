@@ -1406,6 +1406,21 @@ test.describe('claude-relogin - the bridge target with a fake claude', () => {
     expect(same(bridgeBytes(dir), before)).toBe(true);
   });
 
+  test('the bridge files unreadable for a moment at finalize: the approved login is kept and can be tried again', async () => {
+    const { t, dir } = both();
+    await t.rl.start(WANT, BRIDGE);
+    const w = await reachBridge(t, 'waiting');
+    const good = fs.readFileSync(bridgeCfg(dir));
+    fs.writeFileSync(bridgeCfg(dir), ''); // the running bridge session is rewriting it
+    await t.rl.deliver(WANT, { ...approve(w), ...BRIDGE });
+    const s = await reachBridge(t, 'failed');
+    expect(s.retryable).toBe(true);
+    expect(s.error).toContain('could not read');
+    fs.writeFileSync(bridgeCfg(dir), good);
+    await t.rl.start(WANT, BRIDGE); // no new click: the login is held
+    await reachBridge(t, 'installed');
+  });
+
   test('a target that is neither host nor bridge is BadInput', async () => {
     const t = make({ deps: { bridgeHome: () => null } });
     for (const target of ['../x', 'Bridge', 1]) await expect(t.rl.start(WANT, { target })).rejects.toThrow(R.BadInput);
