@@ -724,7 +724,7 @@ A session closed on the owner's word: the start request's shape, for an agent th
   and no text, so the asker has no words of its own on the owner's screen: every fact the card shows is read by the
   server from the scan. A session not in the last scan is a 404; one that handed off (`graph.aliases`) is a 404 that
   names its successor, and the successor is never closed by a card filed for its predecessor. Refused: the session
-  itself (400), the supervisor's own session (400), and an ANCESTOR of `from` through `parentId`/`leadId` (409
+  itself (400), the supervisor's own session (400), a service session (#770, the node's `service` field: 400 `service`), and an ANCESTOR of `from` through `parentId`/`leadId` (409
   `family`: closing the session that supervises you escapes that supervision; its own children are fine). Filing also
   refuses, in the close gate's own words, what cannot mend inside the hour without the session acting: not an agent's
   session (`owner`), not reporting done (`not-done`), open questions (`open-asks`). It files whether or not the
@@ -741,7 +741,7 @@ A session closed on the owner's word: the start request's shape, for an agent th
   after filing) and sends its clean close-out's `at` as it stands now, never one stored at filing, and the session's own
   server re-checks `closeRefusal` at the kill. A session that is working, holds a draft, has a live child or live work, or
   has no clean close-out is refused in the gate's words (409, the card stays pending); `owner` (the owner opened it after
-  filing) also retires the card, as that cannot change back. Not in the last scan: 409 `not-in-scan`, pending. Its own
+  filing) and `service` (#770: it was flagged a service after filing) also retire the card, as that cannot change back. Not in the last scan: 409 `not-in-scan`, pending. Its own
   server answering that it has no such session: decided `ended` (`{closed: false, ended: true}`), never "closed". A
   machine that is unreachable or has no stored token: 409, "nothing was closed", pending. A timeout or cut connection:
   decided `uncertain` ("it may have closed, look before asking again"). A server error: 409, pending. `send` and `tell`

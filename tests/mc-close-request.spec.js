@@ -454,7 +454,7 @@ async function closePeer(rows) {
     const url = req.url.split('?')[0];
     const json = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (req.method === 'GET' && url === '/api/sessions') {
-      return json(200, rows.map((r) => ({ id: r.id, name: r.name, status: 'idle', agent: 'claude', clients: 0, spawn: { by: 'agent', ...(r.replaces ? { replaces: r.replaces } : {}) },
+      return json(200, rows.map((r) => ({ id: r.id, name: r.name, status: 'idle', agent: 'claude', clients: 0, ...(r.service ? { service: r.service } : {}), spawn: { by: 'agent', ...(r.replaces ? { replaces: r.replaces } : {}) },
         brief: { wait: { on: 'done', what: 'finished', at: T }, closeout: { askedAt: T - 1000, state: 'clean', left: '', at: T } } })));
     }
     const m = /^\/api\/sessions\/([0-9a-f-]{36})\/close$/.exec(url);
@@ -482,7 +482,7 @@ async function closePeer(rows) {
 
 test.describe.serial('#771 a close request for a session on another machine: closed at most once, never claimed', () => {
   test.setTimeout(120000);
-  const NAMES = ['ok', 'notidle', 'owner', 'gone', 'error500', 'cut', 'slow', 'view', 'successor', 'unreachable'];
+  const NAMES = ['ok', 'notidle', 'owner', 'gone', 'error500', 'cut', 'slow', 'view', 'successor', 'unreachable', 'svc', 'svcgate'];
   const ID = Object.fromEntries(NAMES.map((n) => [n, uuid()]));
   const OLD = uuid();
   /** @type {any} */ let X; /** @type {any} */ let peer;
@@ -496,7 +496,7 @@ test.describe.serial('#771 a close request for a session on another machine: clo
   const cardCount = async () => (await X.cards()).filter((k) => k.cls === 'close-request').length;
 
   test.beforeAll(async () => {
-    peer = await closePeer([...NAMES.map((n) => ({ id: ID[n], name: `far-${n}`, ...(n === 'successor' ? { replaces: [OLD] } : {}) }))]);
+    peer = await closePeer([...NAMES.map((n) => ({ id: ID[n], name: `far-${n}`, ...(n === 'successor' ? { replaces: [OLD] } : {}), ...(n === 'svc' ? { service: 'duet-bridge' } : {}) }))]);
     // ONE scan holds these rows for the whole run (its next is a minute away), so no scan races an Approve.
     X = await bootRig('c771p', 18800, { peerUrl: peer.url, env: { WT_SUPERVISOR_EVERY_MS: '60000' } });
     X.from = await X.open('w771p-asker', { agent: false });
@@ -539,6 +539,22 @@ test.describe.serial('#771 a close request for a session on another machine: clo
     expect(b.status(), await b.text()).toBe(409);
     expect(await b.json()).toMatchObject({ closed: false, refused: 'owner', retired: true });
     expect(await status(owner)).toMatchObject({ status: 'withdrawn', reason: 'no longer valid' });
+  });
+
+  test('D12 (#770): a service session takes no request, and the gate\'s `service` at Approve retires the card', async () => {
+    // The scan node's own `service` field (a peer's row carries it): refused at filing, no card made.
+    const before = await cardCount();
+    const r = await X.c.asker.post('/api/mc/close-request', { data: { session: ID.svc, from: X.from } });
+    expect(r.status(), await r.text()).toBe(400);
+    expect(await r.json()).toMatchObject({ refused: 'service' });
+    expect(await cardCount()).toBe(before);
+    // A session flagged a service AFTER filing: its own server's gate says `service`; that cannot change back.
+    const gate = await filed(ID.svcgate);
+    peer.mode[ID.svcgate] = 'refuse:service';
+    const b = await decide(gate, { decision: 'approve' });
+    expect(b.status(), await b.text()).toBe(409);
+    expect(await b.json()).toMatchObject({ closed: false, refused: 'service', retired: true });
+    expect(await status(gate)).toMatchObject({ status: 'withdrawn', reason: 'no longer valid' });
   });
 
   test('already gone on its own machine: `ended`, nothing claimed closed, and a second Approve is refused', async () => {

@@ -8936,6 +8936,9 @@ app.post('/api/mc/close-request', express.json({ limit: '1kb' }), (req, res) => 
     return res.status(404).json({ error: 'no such session in the supervisor\'s last scan (it is closed, its machine is down, or it started less than a minute ago)' });
   }
   if (isDispatcherRow(n)) return res.status(400).json({ error: 'the supervisor\'s own session takes no close requests' });
+  // #770: a service session is recreated by its keeper. The node's field decides (a peer's session is judged by what its own
+  // server published); the close gate on the session's own server refuses it too, and Approve retires the card on that.
+  if (isService(n)) return res.status(400).json({ error: supCases.refusalText('service', n.server), refused: 'service' });
   if (mcCloseReq.familyRefusal(nodes, asker, n.id, graph.aliases)) {
     return res.status(409).json({ error: 'the session that asks is supervised by that session: ask the owner in words, not by closing it', refused: 'family' });
   }
@@ -9008,10 +9011,10 @@ async function mcCloseApprove(k, decide, res) {
   }
   // Its own server has no such session: gone before Approve, so this card closed nothing.
   if (c.gone) { decide('ended'); note('ended'); return res.json({ closed: false, ended: true, reason: 'That session was already gone: nothing was closed by this card.' }); }
-  // Not an agent's session any more (its owner opened it): that cannot change back, so the card can never apply.
-  if (c.why === 'owner') {
+  // Not an agent's session any more (its owner opened it), or a service (#770): that cannot change back, so the card can never apply.
+  if (c.why === 'owner' || c.why === 'service') {
     supRetireCard(k, 'no longer valid');
-    return pending('owner', `${supCases.refusalText('owner', n.server)} The card was retired.`, { retired: true });
+    return pending(c.why, `${supCases.refusalText(c.why, n.server)} The card was retired.`, { retired: true });
   }
   return pending(c.why, mcCloseReq.nothingClosedText(c.why, n.server) || supCases.refusalText(c.why, n.server));
 }
