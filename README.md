@@ -101,6 +101,29 @@ only if the item has not changed since (otherwise a fresh card shows the new sta
 `["Amadeus8Core"]`, `[]` = off), `states` (default In Progress, Committed, Ready for test; Done and Removed are never set) and
 `createTypes` (default Task, Bug).
 
+**Duet bridge (#773)** — the owner's Duet app reaches web-terminal through ONE Claude Code session, "the bridge"
+(Remote Control on), that can run on any machine of the cluster and be moved between them. `scripts/duet-bridge.js`
+installs and drives it; the kit it starts from is `bridge/` (a system prompt, a guide, `bridge.example.json` and its schema):
+
+```
+node scripts/duet-bridge.js install --server Name=https://host.example   # once per machine: folder, ACLs, bridge.json, token commands
+node scripts/duet-bridge.js login                                         # the owner signs the bridge in (its own login, never copied)
+node scripts/duet-bridge.js start | stop | restart | status [--host Name]
+node scripts/duet-bridge.js move --to Name                                # stop here, start there
+```
+
+Per machine everything lives in `~/.wt-bridge/` (owner-only; `WT_BRIDGE_HOME` redirects it): `bridge.json`, the bridge's own
+`claude-home/` login, one scoped `bridge` token per entry server and the stop marker. **Tokens are minted by the owner**
+(`install` prints the command to run on each entry server) and are never printed, logged or copied. `start` checks
+everything first (usage freeze, ACLs, login, server versions, and that no other bridge runs anywhere: a server that does
+not answer blocks unless `--ignore-down <Name>` overrides it), takes a per-host lock, creates the session as a service
+session and then removes itself if another host won the race. `stop` writes the stop marker before it deletes, so
+a restore cannot bring the bridge back; `status` proves each token against its server. A `restart` resumes the bridge's conversation on the same machine; a `move` is always a NEW Duet
+thread (the conversation and the login never leave the old machine), and it says so.
+A Linux runner is a design note only: the verbs go through one runner object, so a second runner can be added without
+touching the rules (`lib/duet-bridge.js`: pure; `scripts/duet-bridge.js`: I/O).
+Gates: `tests/duet-bridge-kit.spec.js` (the rules and the kit files) and `tests/duet-bridge-cli.spec.js` (every verb against stub servers).
+
 **Inbox digest and dismissals (older companion builds)** — the companion's questions inbox is
 retired (Mission Control's Now is where waits are answered), but the server still serves the two
 routes older builds use: `GET /api/sessions/:id/digest` (a short model-written briefing of one

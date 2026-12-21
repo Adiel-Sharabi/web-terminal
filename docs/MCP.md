@@ -163,6 +163,12 @@ check-in, the hand-off and the reaper see the session as waiting on something, n
 - A `notifications/cancelled` stops the poll and gets no answer. When stdin closes, every wait stops, a read already running still answers, and the process then ends on its own (never `process.exit()`: on Windows it aborts with a libuv assertion right after a fetch).
 - `idle` and `needs-you` already true at the start answer at once.
 
+## The Duet bridge (#773)
+
+The owner's Duet app reaches the cluster through ONE Claude Code session that uses this MCP server in remote mode: its
+`WT_MCP_CONFIG` file and system prompt are written by `scripts/duet-bridge.js` and its scoped `bridge` tokens are read from the
+per-machine bridge folder (`install | login | start | stop | status | restart | move`); see the README section "Duet bridge" and `bridge/`.
+
 ## Safety
 
 Everything another session wrote (names, reasons, prompts, replies, transcript, terminal) is
