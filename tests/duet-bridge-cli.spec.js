@@ -76,7 +76,10 @@ class Fake {
     this.deleteStatus = 200;
     this.keepOnDelete = false; // DELETE answers ok but the row stays
     this.resurrect = false; // a deleted row comes back when anyone creates a session
-    this.scoped = 'ok'; // what /api/scoped-token/self does: ok | 401 | drop
+    this.scoped = 'ok'; // what /api/scoped-token/self does: ok | 401 | drop | redirect (to `redirectTo`)
+    this.refusesPeer = false; // the OTHER servers' cluster graphs show this one as {online, needsAuth, no sessions}: it refused their cluster token
+    this.hideOwnRows = false; // this server's own cluster graph leaves out its own rows (a read that missed the new session)
+    this.redirectTo = null;
     this.scopedTokens = new Map();
     this.execStatus = 200;
     this.screen = '';
@@ -102,8 +105,8 @@ class Fake {
 
   graph() {
     const sessions = [];
-    for (const f of this.world.fakes) if (f === this || f.up) for (const r of f.rows) sessions.push({ ...r, server: f.name, serverUrl: f === this ? null : f.url });
-    const servers = this.world.fakes.map((f) => ({ name: f.name, url: f === this ? null : f.url, online: f === this || f.up, needsAuth: false, version: f.version, sessionsRead: f === this ? true : (f.up ? null : false) }));
+    for (const f of this.world.fakes) if ((f === this || f.up) && !(f !== this && f.refusesPeer) && !(f === this && this.hideOwnRows)) for (const r of f.rows) sessions.push({ ...r, server: f.name, serverUrl: f === this ? null : f.url });
+    const servers = this.world.fakes.map((f) => ({ name: f.name, url: f === this ? null : f.url, online: f === this || f.up, needsAuth: f !== this && f.refusesPeer, version: f.version, sessionsRead: f === this ? true : (f.up ? null : false) }));
     return { sessions, servers };
   }
 
@@ -129,6 +132,7 @@ class Fake {
     if (p === '/api/scoped-token/self') {
       if (!auth.startsWith('wts_')) return send(404, { error: 'Not a scoped token' });
       if (this.scoped === 'drop') return req.socket.destroy();
+      if (this.scoped === 'redirect') { res.writeHead(302, { Location: `${this.redirectTo}/api/scoped-token/self` }); return res.end(); }
       const exp = this.scopedTokens.get(auth);
       if (this.scoped === '401' || exp === undefined) return send(401, { error: 'invalid token' });
       return send(200, { id: 'abc123abc123', label: 'client:duet-bridge', grants: ['bridge'], expires: exp });
@@ -185,7 +189,7 @@ function tighten() {
   LOOSE.clear();
 }
 const rmChildren = (dir) => { for (const e of fs.existsSync(dir) ? fs.readdirSync(dir) : []) fs.rmSync(path.join(dir, e), { recursive: true, force: true }); };
-const wtsToken = () => `wts_${hex(20)}`;
+const wtsToken = () => `wts_${crypto.randomBytes(32).toString('base64url')}`; // the real shape: wts_ + 43 base64url characters (lib/wt-grants.js)
 
 function writeLogin(home, { expiresIn = 25 * DAY } = {}) {
   const ch = path.join(home, 'claude-home');
@@ -261,7 +265,7 @@ test.beforeAll(async () => {
   TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-bridge-cli-'));
   fs.writeFileSync(path.join(TMP, 'stub-claude.js'), STUB_CLAUDE);
   // A folder with a space in its path, made by the script's own install: every later verb then passes the REAL ACL check.
-  for (const [name, dir] of [['Home', 'host a'], ['Xps', 'host b']]) {
+  for (const [name, dir] of [['Home', 'host a'], ['Xps', 'host b'], ['Third', 'host c']]) {
     HOMES[name] = path.join(TMP, dir, 'bridge home');
     const r = await script(['install', '--server', 'Seed=http://127.0.0.1:9'], { ...process.env, WT_BRIDGE_HOME: HOMES[name] });
     expect(r.code, r.stdout + r.stderr).toBe(0);
@@ -357,6 +361,34 @@ test.describe('start', () => {
     expect(w.home.posts()).toHaveLength(0);
     expect(w.xps.posts()).toHaveLength(0);
     expect(fs.existsSync(w.lay().lock)).toBe(false);
+  });
+
+  test('S2: a peer that refused our cluster token (online, needsAuth, no rows) is DOWN: start refuses and creates nothing, is never recorded as "no bridge", and the override names it', async () => {
+    const w = await makeWorld(['Home', 'Xps']);
+    w.xps.refusesPeer = true;
+    w.xps.add({}); // a bridge Home's graph cannot show
+    refused(await w.cli(['start']), /Xps does not answer and nothing is known about it/);
+    expect(w.home.posts()).toHaveLength(0);
+    expect(JSON.parse(fs.readFileSync(w.lay().seen, 'utf8')).Xps).toBeUndefined();
+    const over = await w.cli(['start', '--ignore-down', 'Xps']);
+    expect(over.code, over.text).toBe(0);
+    expect(over.text).toMatch(/warning: Xps does not answer: ignored by your request/);
+  });
+
+  test('N2: when this host\'s own new row is missing from the cluster list, the duplicate check says it did not run', async () => {
+    const w = await makeWorld(['Home']);
+    w.home.hideOwnRows = true;
+    const r = await w.cli(['start']);
+    expect(r.code, r.text).toBe(0);
+    expect(r.text).toMatch(/warning: this bridge \([0-9a-f]{8}\) was not in the cluster list when the duplicate check ran, so the check did not run/);
+    expect(w.home.posts()).toHaveLength(1);
+  });
+
+  test('N4: a token file holds the real token shape (wts_ + 43): a shorter run with the right prefix is refused', async () => {
+    const w = await makeWorld(['Home']);
+    fs.writeFileSync(path.join(w.home.bridgeHome, 'tokens', 'Home.token'), `wts_${'a'.repeat(30)}\n`);
+    refused(await w.cli(['start']), /the token file for Home does not hold a bridge token/);
+    expect(w.home.posts()).toHaveLength(0);
   });
 
   test('23: a listed bridge whose claude has ended still blocks, and names the stop command', async () => {
@@ -676,6 +708,15 @@ test.describe('restart', () => {
     expect(w.home.deletes()).toHaveLength(1);
   });
 
+  test('S3: restart proves the stop by the list: a DELETE answered ok while the row stays is a failed stop - nothing is created, the marker is as it was', async () => {
+    const w = await makeWorld(['Home']);
+    w.home.add({});
+    w.home.keepOnDelete = true;
+    refused(await w.cli(['restart']), /could not stop the old bridge session [0-9a-f]{8} \(the server said it was removed, but the session is still listed\): nothing new was started/);
+    expect(w.home.posts()).toHaveLength(0);
+    expect(fs.existsSync(w.lay().stopped)).toBe(false);
+  });
+
   test('a failed stop starts nothing and leaves the marker as it was; a failed create leaves the marker set', async () => {
     const w = await makeWorld(['Home']);
     w.home.add({});
@@ -723,6 +764,48 @@ test.describe('move', () => {
     refused(await w.cli(['move', '--to', 'Xps']), /usage freeze/);
     expect(w.home.deletes()).toHaveLength(0);
     expect(w.home.rows).toHaveLength(1);
+  });
+
+  test('M1: a THIRD server that does not answer, or a B whose own server is too old, is found by B\'s check before A is stopped: zero DELETE on A', async () => {
+    const w = await makeWorld(['Home', 'Xps', 'Third']);
+    w.home.add({});
+    w.fake('Third').up = false;
+    const r = await w.cli(['move', '--to', 'Xps']);
+    refused(r, /Xps is not ready, so Home is left running/);
+    expect(r.text).toMatch(/problem: Third does not answer and nothing is known about it/);
+    expect(w.home.deletes()).toHaveLength(0);
+    expect(w.xps.posts()).toHaveLength(0);
+    expect(fs.existsSync(w.lay().stopped)).toBe(false);
+    const ok = await w.cli(['move', '--to', 'Xps', '--ignore-down', 'Third']); // the owner's override reaches B's check AND B's start
+    expect(ok.code, ok.text).toBe(0);
+    expect(w.home.deletes()).toHaveLength(1);
+    const w2 = await makeWorld(['Home', 'Xps']);
+    w2.home.add({});
+    w2.xps.version = '1.150.0 (abc1234)'; // B's own server does not know service sessions
+    const old = await w2.cli(['move', '--to', 'Xps']);
+    refused(old, /Xps is not ready, so Home is left running/);
+    expect(old.text).toMatch(/problem: .*Xps runs 1\.150\.0: the host's server needs 1\.187\.0/);
+    expect(w2.home.deletes()).toHaveLength(0);
+  });
+
+  test('S1: move forwards to each verb only the options that verb takes (--ignore-down to check and start, --ready-ms to start, --reason to stop)', async () => {
+    const w = await makeWorld(['Home', 'Xps', 'Third']);
+    const old = w.xps.add({});
+    const r = await w.cli(['move', '--to', 'Third', '--host', 'Xps', '--ignore-down', 'Ghost', '--ready-ms', '3000']);
+    expect(r.code, r.text).toBe(0);
+    expect(w.xps.rows).toHaveLength(0);
+    expect(w.fake('Third').rows).toHaveLength(1);
+    const cmds = (fake, verb) => fake.calls.filter((c) => c.path === '/api/exec' && new RegExp(`duet-bridge\\.js' ${verb} `).test(c.body.command)).map((c) => c.body.command);
+    const [stop] = cmds(w.xps, 'stop');
+    expect(stop).toContain("'--reason' 'moved to Third'");
+    expect(stop).not.toMatch(/--ignore-down|--ready-ms/);
+    const [check] = cmds(w.fake('Third'), 'check');
+    expect(check).toContain("'--ignore-down' 'Ghost'");
+    expect(check).toContain(`'--except' '${old.id}'`);
+    expect(check).not.toMatch(/--ready-ms|--reason/);
+    const [start] = cmds(w.fake('Third'), 'start');
+    expect(start).toContain("'--ignore-down' 'Ghost'");
+    expect(start).toContain("'--ready-ms' '3000'");
   });
 
   test('28: an A that cannot be stopped means B is not started; B that cannot start says A is stopped too', async () => {
@@ -818,6 +901,29 @@ test.describe('status', () => {
     expect(r.text).toMatch(/token for Xps: Xps did not answer/);
     expect(r.text).toMatch(/reads: ok/);
     expect(r.text).toMatch(/requests: authority unreachable \(Xps\)/);
+  });
+
+  test('N8: the token probe never follows a redirect: the line says so and the server it pointed to is never asked', async () => {
+    const w = await makeWorld(['Home', 'Xps']);
+    w.home.scoped = 'redirect';
+    w.home.redirectTo = w.xps.url;
+    const r = await w.cli(['status']);
+    expect(r.text).toMatch(/token for Home: Home answered with a redirect, which is refused/);
+    expect(w.xps.calls.filter((c) => c.path === '/api/scoped-token/self')).toHaveLength(0);
+  });
+
+  test('N10: a stop marker whose time is not a date is still read: status and the wrapper say "stopped on purpose" and do not crash', async () => {
+    const w = await makeWorld(['Home']);
+    fs.writeFileSync(w.lay().stopped, `${JSON.stringify({ at: 'garbage', by: 'someone' })}\n`);
+    const st = await w.cli(['status']);
+    expect(st.code, st.text).toBe(0);
+    expect(st.text).toMatch(/stopped on purpose by someone: it stays down/);
+    const run = await w.run([]);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toMatch(/stopped on purpose: not starting claude/);
+    fs.writeFileSync(w.lay().stopped, `${JSON.stringify({ at: 1e20, by: 'x' })}\n`); // a number outside the range of a date
+    expect((await w.cli(['status'])).code).toBe(0);
+    expect((await w.run([])).stderr).toMatch(/stopped on purpose: not starting claude/);
   });
 
   test('26: status while frozen says a running bridge keeps running', async () => {

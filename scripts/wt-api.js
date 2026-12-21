@@ -45,9 +45,10 @@ function target(want, opts = {}) {
 }
 
 /** One call. -> { status, json } (json is {} when the body was not JSON). [timeoutMs]: how long to wait (default 60 s; a remote
- *  `duet-bridge.js start` through /api/exec runs longer than that). */
-async function call(t, method, route, body, timeoutMs = 60000) {
+ *  `duet-bridge.js start` through /api/exec runs longer than that). [redirect]: `'manual'` answers a 3xx as it is instead of following it. */
+async function call(t, method, route, body, timeoutMs = 60000, { redirect = 'follow' } = {}) {
   const r = await fetch(t.url + route, {
+    redirect,
     method,
     headers: { Authorization: `Bearer ${t.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,

@@ -155,6 +155,35 @@ test.describe('tools and the generated files', () => {
     expect(D.adoReadViolations(['wit_update_work_item', 'pipelines_run_pipeline', 'repo_create_pull_request', 'wit_get_work_item'])).toEqual(['wit_update_work_item', 'pipelines_run_pipeline', 'repo_create_pull_request']);
   });
 
+  test('N6: the write words catch every mutating Azure DevOps tool of the real server and the verbs a later one might add; no read tool is caught', () => {
+    // the mutating tools of the Azure DevOps MCP server as listed to this session (names without the `mcp__azure-devops__` prefix)
+    const REAL_WRITES = ['pipelines_create_pipeline', 'pipelines_run_pipeline', 'pipelines_update_build_stage', 'pipelines_download_artifact', 'repo_create_branch', 'repo_create_pull_request',
+      'repo_create_pull_request_thread', 'repo_reply_to_comment', 'repo_update_pull_request', 'repo_update_pull_request_reviewers', 'repo_update_pull_request_thread', 'repo_vote_pull_request',
+      'testplan_add_test_cases_to_suite', 'testplan_create_test_case', 'testplan_create_test_plan', 'testplan_create_test_suite', 'testplan_update_test_case_steps',
+      'wiki_create_or_update_page', 'wit_add_artifact_link', 'wit_add_child_work_items', 'wit_add_work_item_comment', 'wit_create_work_item', 'wit_link_work_item_to_pull_request',
+      'wit_update_work_item', 'wit_update_work_item_comment', 'wit_update_work_items_batch', 'wit_work_item_unlink', 'wit_work_items_link', 'work_assign_iterations', 'work_create_iterations',
+      'work_update_team_capacity'];
+    for (const n of REAL_WRITES) expect(D.adoWriteLike(n), n).toBe(true);
+    // verbs the old word list missed (the review's N6): each would have reached a read-only list unflagged
+    for (const n of ['repo_resolve_thread', 'wit_set_state', 'wit_remove_link', 'wit_close_work_item', 'pipelines_queue_build', 'wiki_publish_page', 'wit_move_work_item', 'pipelines_cancel_build', 'repo_complete_pull_request', 'wit_restore_work_item']) {
+      expect(D.adoWriteLike(n), n).toBe(true);
+      expect(D.adoReadViolations([n])).toEqual([n]);
+    }
+    for (const n of D.READ_ONLY_ADO_TOOLS) expect(D.adoWriteLike(n), n).toBe(false);
+  });
+
+  test('N4: a token-looking run is found and scrubbed from any text; ordinary words are not', () => {
+    const tok = `wts_${'A1b2-_C3'.repeat(5)}`;
+    expect(D.holdsToken(`x ${tok} y`)).toBe(true);
+    expect(D.holdsToken('wts_short')).toBe(false);
+    expect(D.holdsToken('nothing here')).toBe(false);
+    expect(D.scrubTokens(`a ${tok} b ${tok}`)).toBe('a wts_*** b wts_***');
+    const env = D.buildEnv({ PATH: 'p', HAS: `before-${tok}`, KEEP: 'x', WT_MCP_CONFIG: 'other' }, { claudeHome: 'C:/h', wtMcpConfigFile: 'C:/w.json' });
+    expect(env.HAS).toBeUndefined();
+    expect(env.KEEP).toBe('x');
+    expect(env.WT_MCP_CONFIG).toBe('C:/w.json');
+  });
+
   test('9: ado.mode card has no Azure DevOps write name but wt_ado; full has the writes by name; a wildcard is refused in every mode', () => {
     const card = D.allowedTools(withAdo('card'));
     expect(card).toContain('mcp__wt__wt_ado');
@@ -175,6 +204,22 @@ test.describe('tools and the generated files', () => {
     for (const a of allow) expect(a, a).not.toMatch(/\*/);
     for (const b of ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch']) expect(D.disallowedTools()).toContain(b);
     for (const a of allow) expect(D.disallowedTools(), a).not.toContain(a);
+  });
+
+  // M2 (Opus gate): claude 2.1.353's default built-in tools, read from its stream-json init message (`--tools default`). PowerShell and Monitor
+  // were missing from the deny list; `--tools ToolSearch` is what keeps ANY built-in (named here or added by a later claude) away.
+  const CLAUDE_2_1_353_BUILTINS = ['Task', 'Bash', 'CronCreate', 'CronDelete', 'CronList', 'Edit', 'EnterWorktree', 'ExitWorktree', 'Glob', 'Grep', 'ListAgents', 'LSP', 'McpTaskCheck',
+    'Monitor', 'NotebookEdit', 'PowerShell', 'PushNotification', 'Read', 'RemoteTrigger', 'ReportFindings', 'SavePlugin', 'ScheduleWakeup', 'SendMessage', 'Skill', 'TaskStop',
+    'ToolSearch', 'WebSearch', 'Workflow', 'Write'];
+  test('M2: every built-in tool claude 2.1.353 offers is removed by name except ToolSearch, and the argv names ToolSearch as the ONLY built-in', () => {
+    for (const b of CLAUDE_2_1_353_BUILTINS.filter((x) => !D.BUILTIN_TOOLS.includes(x))) expect(D.disallowedTools(), b).toContain(b);
+    for (const b of D.BUILTIN_TOOLS) expect(D.disallowedTools(), b).not.toContain(b);
+    expect(D.BUILTIN_TOOLS).toEqual(['ToolSearch']);
+    const cfg = parse({ ...BASE, ado: { mode: 'card', command: 'npx', args: ['-y', 'x'] } });
+    const argv = D.buildArgv(cfg, { session: { mode: 'new', id: NEW_ID }, files });
+    expect(argv[argv.indexOf('--tools') + 1]).toBe('ToolSearch');
+    for (const a of D.allowedTools(cfg)) expect(a, a).toMatch(/^mcp__/); // the allow list names no built-in
+    expect(D.derivedSettings(cfg, { hooks }).permissions.deny).toEqual(D.disallowedTools());
   });
 
   test('10: the generated wt-mcp.json parses with #772\'s own parser and holds token FILE paths only', () => {
@@ -250,6 +295,8 @@ test.describe('launch', () => {
     expect(flag(fresh, '--settings')).toBe(files.settings);
     expect(flag(fresh, '--permission-mode')).toBe('dontAsk');
     expect(flag(fresh, '--append-system-prompt-file')).toBe(files.systemPrompt);
+    expect(flag(fresh, '--tools')).toBe('ToolSearch');
+    expect(flag(fresh, '--system-prompt-snapshot')).toBe('off'); // S5: a resume replays the RECORDED prompt unless this is off (measured on 2.1.353)
     expect(flag(fresh, '--disallowedTools').split(',')).toContain('Bash');
     expect(flag(fresh, '--allowedTools').split(',')).toContain('mcp__wt__wt_sessions');
     for (const f of ['--remote-control', '--no-chrome', '--strict-mcp-config']) expect(fresh, f).toContain(f);
@@ -258,6 +305,8 @@ test.describe('launch', () => {
     const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     const resumed = D.buildArgv(cfg, { session: D.chooseSession({ lastSessionText: `${id.toUpperCase()}\n`, hasTranscript: true, newId: NEW_ID }), files });
     expect(flag(resumed, '--resume')).toBe(id);
+    expect(flag(resumed, '--system-prompt-snapshot')).toBe('off');
+    expect(flag(resumed, '--tools')).toBe('ToolSearch');
     expect(resumed).not.toContain('--session-id');
     for (const argv of [fresh, resumed]) for (const f of ['--continue', '-c', '--dangerously-skip-permissions']) expect(argv, f).not.toContain(f);
     // a saved id whose conversation is gone starts a NEW conversation under the SAME id (never resume into nothing)
@@ -316,6 +365,14 @@ test.describe('the claude registry', () => {
     expect(D.registryUpdate({ pid: 42, pinned: null, file: { pid: 42, procStart: 'T1', sessionId: 'nope' }, current: id1 }).sessionId).toBeNull();
     expect(D.registryUpdate({ pid: 42, pinned: null, file: null, current: id1 }).sessionId).toBeNull();
   });
+
+  test('N1: a registry file last written BEFORE the spawn is a leftover of an earlier process with the same pid: never pinned, never taken', () => {
+    const file = { pid: 42, procStart: 'OLD', sessionId: id2 };
+    expect(D.registryUpdate({ pid: 42, pinned: null, file, current: id1, mtime: 1000, spawnedAt: 5000 })).toEqual({ pin: null, sessionId: null });
+    // the real file claude writes after the spawn is taken, and a pin once made is never undone by an older mtime
+    expect(D.registryUpdate({ pid: 42, pinned: null, file: { ...file, procStart: 'NEW' }, current: id1, mtime: 6000, spawnedAt: 5000 })).toEqual({ pin: { procStart: 'NEW' }, sessionId: id2 });
+    expect(D.registryUpdate({ pid: 42, pinned: { procStart: 'OLD' }, file, current: id1, mtime: 1000, spawnedAt: 5000 }).sessionId).toBe(id2);
+  });
 });
 
 test.describe('ACLs', () => {
@@ -351,6 +408,19 @@ test.describe('ACLs', () => {
     expect(D.aclVerdictPosix({ mode: 0o40755, uid: 1000 }, 1000).why).toMatch(/mode 755/);
     expect(D.aclVerdictPosix({ mode: 0o100640, uid: 1000 }, 1000).ok).toBe(false);
     expect(D.aclVerdictPosix({ mode: 0o40700, uid: 0 }, 1000).why).toMatch(/not owned/);
+  });
+
+  test('S4: the members are read from `net localgroup Administrators` WITHOUT its closing status line, in any language', () => {
+    const out = (members, footer) => ['Alias name     Administrators', 'Comment        Administrators have complete and unrestricted access to the computer/domain', '', 'Members', '',
+      '-------------------------------------------------------------------------------', ...members, footer, ''].join('\r\n');
+    expect(D.adminMembersOf(out(['Administrator', 'alice'], 'The command completed successfully.'))).toEqual(['Administrator', 'alice']);
+    expect(D.adminMembersOf(out(['Administrator', 'alice'], 'Der Befehl wurde erfolgreich ausgef\u00fchrt.'))).toEqual(['Administrator', 'alice']); // localized footer
+    expect(D.adminMembersOf(out(['CORP\\Domain Admins', 'PC\\bob'], 'The command completed successfully.'))).toEqual(['CORP\\Domain Admins', 'PC\\bob']);
+    expect(D.adminMembersOf(out([], 'The command completed successfully.'))).toEqual([]);
+    expect(D.adminMembersOf('')).toEqual([]);
+    expect(D.adminMembersOf('no rule here\r\nat all')).toEqual([]);
+    // the consequence the review found: with the footer read as a member EVERY host warned
+    expect(D.sharedAdminMembers(D.adminMembersOf(out(['Administrator', 'PC\\me'], 'The command completed successfully.')), 'PC\\me')).toEqual([]);
   });
 
   test('36: an Administrators group with another member is a shared host; the built-in Administrator account and the user are not', () => {
@@ -395,6 +465,15 @@ test.describe('servers and rows', () => {
     expect(D.startBlockers(graph([], [{ name: 'Gamma', sessionsRead: false }]), { ignoreDown: ['Beta'] }).blockers).toHaveLength(1);
   });
 
+  test('S2: a peer that refused this server\'s cluster token (online, needsAuth, no sessions) is DOWN: it blocks, and it is never recorded as "no bridge"', () => {
+    const refused = graph([], [{ name: 'Alpha', online: true, sessionsRead: true }, { name: 'Beta', online: true, needsAuth: true }]);
+    expect(D.startBlockers(refused, {}).blockers[0]).toMatch(/Beta does not answer and nothing is known about it/);
+    expect(D.startBlockers(refused, { seen: { Beta: { at: 1, bridges: 1 } } }).blockers[0]).toMatch(/last reading showed a bridge/);
+    expect(D.startBlockers(refused, { ignoreDown: ['Beta'] }).blockers).toEqual([]);
+    expect(D.updateSeen({}, refused, 50)).toEqual({ Alpha: { at: 50, bridges: 0 } }); // Beta is not recorded
+    expect(D.startBlockers(graph([], [{ name: 'Beta', online: true, needsAuth: false, sessionsRead: true }]), {}).blockers).toEqual([]);
+  });
+
   test('versionBlockers: an old host or entry server blocks; any other old peer only warns (a peer nobody reloads must not block `start` for ever)', () => {
     const servers = [
       { name: 'Host', url: null, online: true, version: '1.190.0 (37a96fc)' },
@@ -428,16 +507,18 @@ test.describe('servers and rows', () => {
 
   test('25 (rule): of two live bridges the LATER (createdAt, id) is the one that deletes itself, whichever host asks', () => {
     const a = D.bridgeRows(graph([row({ id: 'aaa', spawn: { createdAt: 100 } }), row({ id: 'bbb', server: 'Beta', spawn: { createdAt: 200 } })]));
-    expect(D.duplicateLoser(a, 'bbb')).toBe('bbb');
-    expect(D.duplicateLoser(a, 'aaa')).toBeNull();
+    expect(D.duplicateLoser(a, 'bbb')).toEqual({ loser: 'bbb', known: true });
+    expect(D.duplicateLoser(a, 'aaa')).toEqual({ loser: null, known: true });
     const tie = D.bridgeRows(graph([row({ id: 'aaa', spawn: { createdAt: 5 } }), row({ id: 'bbb', spawn: { createdAt: 5 } })]));
-    expect(D.duplicateLoser(tie, 'bbb')).toBe('bbb');
-    expect(D.duplicateLoser(tie, 'aaa')).toBeNull();
-    expect(D.duplicateLoser(a.slice(0, 1), 'aaa')).toBeNull();
-    expect(D.duplicateLoser(a, 'missing')).toBeNull();
+    expect(D.duplicateLoser(tie, 'bbb').loser).toBe('bbb');
+    expect(D.duplicateLoser(tie, 'aaa').loser).toBeNull();
+    expect(D.duplicateLoser(a.slice(0, 1), 'aaa')).toEqual({ loser: null, known: true });
+    // N2: this host's own row missing from the list is "cannot tell", never "no duplicate"
+    expect(D.duplicateLoser(a, 'missing')).toEqual({ loser: null, known: false });
+    expect(D.duplicateLoser([], 'aaa').known).toBe(false);
     // a dead row or one excepted (the old bridge of a move) is no duplicate
-    expect(D.duplicateLoser(D.bridgeRows(graph([row({ id: 'aaa', spawn: { createdAt: 100 }, agentGone: true }), row({ id: 'bbb', spawn: { createdAt: 200 } })])), 'bbb')).toBeNull();
-    expect(D.duplicateLoser(a, 'bbb', ['aaa'])).toBeNull();
+    expect(D.duplicateLoser(D.bridgeRows(graph([row({ id: 'aaa', spawn: { createdAt: 100 }, agentGone: true }), row({ id: 'bbb', spawn: { createdAt: 200 } })])), 'bbb').loser).toBeNull();
+    expect(D.duplicateLoser(a, 'bbb', ['aaa']).loser).toBeNull();
   });
 
   test('29 (rule): --host/--to must be a known cluster name, and inside `hosts` when that is a list', () => {
