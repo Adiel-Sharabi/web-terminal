@@ -184,7 +184,9 @@ test.describe('Mobile compose input bar', () => {
     await page.locator('#composeInput').fill('line1');
     await page.locator('#composeInput').press('Control+Enter');
     await page.locator('#composeInput').pressSequentially('line2');
-    expect((await drainSends(page)).join('')).toBe('');           // newline sends nothing
+    // Newline sends nothing. Compared as JSON so a failure prints the frames escaped: a stray
+    // terminal reply (ESC...) is invisible in a raw "Expected: '' Received: ''" (#774 CI).
+    expect(JSON.stringify(await drainSends(page))).toBe('[]');
     await expect(page.locator('#composeInput')).toHaveValue('line1\nline2');
 
     await page.locator('#composeInput').press('Enter');           // ...and Enter submits it
