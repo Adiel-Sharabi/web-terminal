@@ -50,6 +50,7 @@ import '../widgets/session_action_sheet.dart';
 import '../widgets/resource_stats.dart';
 import '../widgets/server_badge.dart';
 import '../widgets/session_card.dart';
+import 'mission_control/session_cards_chip.dart' show McSessionCardsBadge;
 import '../widgets/session_family.dart';
 import '../widgets/status_dot.dart';
 import 'journal_screen.dart';
@@ -416,6 +417,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
           ? null
           : () => showFamilySheet(context, sessionId: session.id, onOpen: _openSession),
       dragHandle: buildReorderDragHandle(context, reorderIndex),
+      // #805 - the Mission Control cards count: from the same filter as the session header's chip.
+      cardsBadge: McSessionCardsBadge(sessionId: session.id, server: session.server),
     );
   }
 

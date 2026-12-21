@@ -59,13 +59,8 @@ class McSessionCardsChip extends StatelessWidget {
     );
   }
 
-  void _open(BuildContext context, McQuestionScope scope) {
-    showAppBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheet) => scope.carry(McSessionCardsSheet(sessionId: sessionId, server: server, ownQuestion: ownQuestion, clock: clock)),
-    );
-  }
+  void _open(BuildContext context, McQuestionScope scope) =>
+      openMcSessionCardsSheet(context, scope, sessionId: sessionId, server: server, ownQuestion: ownQuestion, clock: clock);
 }
 
 /// The sheet: this session's cards, the same widgets Now uses. Reads the feed itself, so an answered card
@@ -188,4 +183,78 @@ class _CurrentCardsState extends State<_CurrentCards> {
                   sessionId: widget.sessionId, server: widget.server, ownQuestion: widget.ownQuestion, clock: widget.clock));
         },
       );
+}
+
+/// #805 - the count badge on a session's row in the list (Browse > Sessions on a phone, the rail on a wide
+/// window). It reads [mcCurrentCardsForSession] through the same [_CurrentCards] as the header chip and
+/// the sheet, so the three can never disagree: matched by id AND server, nothing on a stale or failed
+/// read, an answered card gone at once, only this session's own cards (a child's are on the child's row).
+/// What holds the session up (blocking) is amber, apart from asks and to-dos. A row outside Mission
+/// Control's scope has no feed and shows nothing. A tap opens this session's cards sheet.
+class McSessionCardsBadge extends StatelessWidget {
+  const McSessionCardsBadge({super.key, required this.sessionId, required this.server, this.clock = DateTime.now});
+
+  final String sessionId;
+  final ServerConfig server;
+  final DateTime Function() clock;
+
+  /// Amber: something waits on the person. Distinct from the neutral count of asks and to-dos.
+  static const Color blockingColor = Color(0xFFFFB300);
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = McQuestionScope.maybeOf(context);
+    final feed = scope?.feed;
+    if (scope == null || feed == null) return const SizedBox.shrink();
+    return _CurrentCards(
+      feed: feed,
+      sessionId: sessionId,
+      server: server,
+      ownQuestion: false,
+      clock: clock,
+      builder: (context, cards) {
+        if (cards == null || cards.isEmpty) return const SizedBox.shrink();
+        final theme = Theme.of(context);
+        final waiting = cards.blocking.isNotEmpty;
+        final color = waiting ? blockingColor : theme.colorScheme.onSurfaceVariant;
+        return Padding(
+          padding: const EdgeInsetsDirectional.only(start: 6),
+          child: Semantics(
+            label: cards.label,
+            button: true,
+            child: InkWell(
+              key: const ValueKey('mc-session-cards-badge'),
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => openMcSessionCardsSheet(context, scope, sessionId: sessionId, server: server, clock: clock),
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: waiting ? 0.22 : 0.14),
+                  border: Border.all(color: color.withValues(alpha: 0.7)),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  cards.total > 99 ? '99+' : '${cards.total}',
+                  style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Opens [sessionId]'s cards sheet over [context], under [scope] (the header chip and the row badge both
+/// come here).
+void openMcSessionCardsSheet(BuildContext context, McQuestionScope scope,
+    {required String sessionId, required ServerConfig server, bool ownQuestion = false, DateTime Function() clock = DateTime.now}) {
+  showAppBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheet) => scope.carry(McSessionCardsSheet(sessionId: sessionId, server: server, ownQuestion: ownQuestion, clock: clock)),
+  );
 }
