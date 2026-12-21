@@ -241,7 +241,7 @@ test.describe('#777 case 11: the card text', () => {
     expect(t).not.toMatch(/now:/);
     expect(t).toContain('  after: "T"');
     const c = K.cardText({ op: 'comment', org: 'acme', project: 'Amadeus8Core', workItem: 42, type: 'Bug', rev: 7, fields: [], state: null, comment: 'hello' }, item());
-    expect(c).toMatch(/Comment, added to the history:\n  > hello/);
+    expect(c).toMatch(/Comment, added to the history:\n {2}> hello/);
     expect(c).not.toMatch(/now:/);
   });
   test('the before values come from the item: assignedTo shows the name and the sign-in, tags as read', () => {
