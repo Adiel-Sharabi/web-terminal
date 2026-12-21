@@ -1077,6 +1077,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   20 seconds still lists comes back as "not taken - answer again". A read that fails or times out
   proves nothing, so the answer stands until a fresh read decides. The Mission Control server is unchanged:
   from the send to its list the card took about 2 s, the rest was the Undo window and the 10 s poll.
+  **A session shows its own cards (#792, companion):** a session opened from Mission Control carries its scope and shows a line under the header ("2 waiting on you, 1 ask, 1 to-do", blocking waits counted apart); a tap lists them with the Now card widgets, answered through the same paths, so an answered card leaves at once and a poll does not bring it back. A card belongs by session id and server url, an AskUserQuestion the screen already shows is not listed twice, a lead's children's cards are not shown, and an old or failed read shows no count. A session opened by a notification tap or in a detached window has no feed and shows nothing. No server change.
   **Which item a card is about (#541):** a wait or an ask may name its work item (`"ref"`, one of the
   session's own items; a wrong one is refused with the list). A card shows that item's title; with no
   `ref` it takes a session's one bound item before it reports, the one item reported blocked (a wait)

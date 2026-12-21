@@ -27,6 +27,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:xterm/xterm.dart';
 
+import 'mission_control/session_cards_chip.dart';
 import '../api/agent_catalog.dart';
 import '../api/api_client.dart';
 import '../api/models.dart';
@@ -1244,7 +1245,10 @@ String? _standaloneRootId;
 /// ([resolveNotificationStack] is the model). A notification tap (#45) and a jump
 /// between relatives (#380) both come here, so neither can pile up live copies of
 /// a session, each holding its own socket.
-void openSessionOnStack(NavigatorState nav, String sessionId, {Session? initialSession}) {
+///
+/// [wrap] (#792) puts the screen under what the caller has above it (Mission Control's card scope), so the
+/// pushed route, which sits above that tree, still finds it; null (a notification tap): nothing is carried.
+void openSessionOnStack(NavigatorState nav, String sessionId, {Session? initialSession, Widget Function(Widget child)? wrap}) {
   if (sessionId == _standaloneRootId) {
     nav.popUntil((route) => route.isFirst);
     return;
@@ -1262,7 +1266,10 @@ void openSessionOnStack(NavigatorState nav, String sessionId, {Session? initialS
   FocusManager.instance.primaryFocus?.unfocus();
   nav.push(MaterialPageRoute(
     settings: RouteSettings(name: name),
-    builder: (_) => SessionScreen(sessionId: sessionId, initialSession: initialSession),
+    builder: (_) {
+      final screen = SessionScreen(sessionId: sessionId, initialSession: initialSession);
+      return wrap == null ? screen : wrap(screen);
+    },
   ));
 }
 
@@ -4706,6 +4713,18 @@ class _SessionScreenState extends State<SessionScreen>
           // which one is up); tapping re-opens the native overlay. Driven off
           // the pending question, never the status colour — see
           // pendingQuestionChipVisible.
+          // #792: the Mission Control cards of THIS session (none outside Mission Control).
+          McSessionCardsChip(
+            sessionId: session.id,
+            server: session.server,
+            ownQuestion: _pendingQuestion != null,
+            bannerBuilder: (text, onTap) => _AttentionBanner(
+              color: StatusColor.waiting,
+              icon: Icons.inbox_outlined,
+              text: text,
+              onTap: onTap,
+            ),
+          ),
           if (pendingQuestionChipVisible(_pendingQuestion, _dismissedQuestionKey))
             _AttentionBanner(
               color: StatusColor.waiting,
