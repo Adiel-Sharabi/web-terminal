@@ -366,7 +366,15 @@ if (args[0] === 'auth' && args[1] === 'login') {
     const q = [['code', 'true'], ['client_id', 'x'], ['response_type', 'code'], ['state', 'st' + Math.random().toString(36).slice(2, 12)], ['login_hint', email]];
     if (E.FAKE_MODE !== 'no-redirect') q.push(['redirect_uri', redirect]);
     const url = 'https://claude.example/cai/oauth/authorize?' + q.map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
-    spawn(E.BROWSER, [url], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
+    const browser = (a) => spawn(E.BROWSER, a, { stdio: 'ignore', windowsHide: true }).on('error', () => {});
+    // a capture script that fails: what it wrote to its stderr file must reach the failed start
+    if (E.FAKE_MODE === 'cap-broken') fs.writeFileSync(E.BASH_ENV, 'exec 2>>"' + path.join(path.dirname(E.BASH_ENV), 'cap.err').split('\\\\').join('/') + '"\\nno-such-command-xyz\\nexit 0\\n');
+    // a bash error that names a file (a redirect into a folder that is not there)
+    if (E.FAKE_MODE === 'cap-path') fs.writeFileSync(E.BASH_ENV, 'exec 2>>"' + path.join(path.dirname(E.BASH_ENV), 'cap.err').split('\\\\').join('/') + '"\\n: < "' + path.join(path.dirname(E.BASH_ENV), 'nodir', 'x').split('\\\\').join('/') + '"\\nexit 0\\n');
+    // Git bash runs the capture script, but the call carries no login address
+    const first = browser(E.FAKE_MODE === 'bash-no-url' ? ['-c', 'true'] : [url]);
+    // Claude's own shell runs the inherited BASH_ENV too: a LATER bash call must not erase the address
+    if (E.FAKE_MODE === 'second-bash') first.on('exit', () => browser(['-c', 'true']).on('exit', () => fs.writeFileSync(E.FAKE_MARK, 'done')));
   });
   setInterval(() => {}, 1 << 30);
 } else if (args.includes('-p')) {
@@ -425,6 +433,13 @@ function make(over = {}) {
   if (over.deps && over.deps.callback === undefined) delete deps.callback;
   t.rl = R.createRelogin(deps);
   return t;
+}
+/** The PATH of a service session (the live server's): no directory that holds `tr`, which is where Git's usr/bin is. */
+function servicePath() {
+  const key = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+  const dirs = String(process.env[key] || '').split(path.delimiter).filter(Boolean)
+    .filter((d) => !['tr', 'tr.exe'].some((n) => fs.existsSync(path.join(d, n))));
+  return { [key]: dirs.join(path.delimiter) };
 }
 const needBash = () => test.skip(!BASH, 'Git bash was not found: the login capture (BROWSER + BASH_ENV) cannot be exercised here');
 
@@ -786,8 +801,87 @@ test.describe('claude-relogin - the factory with a fake claude', () => {
     await new Promise((r) => setTimeout(r, 600));
     const s = await t.rl.advance(WANT);
     expect(s.phase).toBe('failed');
-    expect(s.error).toMatch(/did not open a login page/);
+    expect(s.error).toMatch(/did not open a login page in time \(Git bash never ran the capture script\)/);
     expect(t.killed).toHaveLength(1);
+  });
+
+  // The first live proof (2026-12-21): the server runs in a service session whose PATH has no Git
+  // usr/bin, so the capture script's `tr` was "command not found" and auto.txt stayed empty. Every
+  // other run inherited a PATH that held `tr`, so only a PATH without it can fail this.
+  test('the login page is captured, and the login renewed, where `tr` is not on PATH (a service session, the live proof)', async () => {
+    const env = { ...process.env, ...servicePath() };
+    const premise = cp.spawnSync(BASH, ['-c', 'command -v tr'], { env, encoding: 'utf8' });
+    expect(premise.status, 'the premise: Git bash on this PATH must not find `tr`, or this test proves nothing').not.toBe(0);
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home, fakeEnv: servicePath() });
+    await t.rl.start(WANT);
+    const waiting = await reach(t, 'waiting');
+    expect(waiting.url).toMatch(/^https:\/\/claude\.example\/cai\/oauth\/authorize\?/);
+    expect((await t.rl.deliver(WANT, approve(waiting))).ok).toBe(true);
+    expect((await reach(t, 'installed')).result).toMatchObject({ action: 'install-live' });
+  });
+
+  test('a later bash call (Claude\'s own shell runs the inherited BASH_ENV too) does not erase the captured address', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const mark = path.join(track(fs.mkdtempSync(path.join(os.tmpdir(), 'wt-mark-'))), 'second-bash-done');
+    const t = make({ home, fakeEnv: { FAKE_MODE: 'second-bash', FAKE_MARK: mark } });
+    await t.rl.start(WANT);
+    await until(() => fs.existsSync(mark), 'the second bash call to finish');
+    expect(fs.readFileSync(path.join(dirOf(home, WANT), 'auto.txt'), 'utf8')).toMatch(/\n-c\ntrue\n/); // the second call did append
+    const waiting = await reach(t, 'waiting');
+    expect(waiting.url).toMatch(/^https:\/\/claude\.example\/cai\/oauth\/authorize\?/);
+  });
+
+  test('a capture that failed says why: the capture script\'s own error reaches the failed start, without a path, and the files are scrubbed', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home, fakeEnv: { FAKE_MODE: 'cap-broken' }, deps: { startWaitMs: 1500 } });
+    await t.rl.start(WANT);
+    await new Promise((r) => setTimeout(r, 2000));
+    const s = await t.rl.advance(WANT);
+    expect(s.phase).toBe('failed');
+    expect(s.error).toMatch(/did not open a login page in time \(Git bash said: line 2: no-such-command-xyz: command not found\)$/);
+    expect(s.error).not.toContain(os.tmpdir());
+    for (const f of ['cap.sh', 'cap.err', 'auto.txt']) expect(fs.existsSync(path.join(dirOf(home, WANT), f))).toBe(false);
+  });
+
+  test('a bash error that names a file does not put a path in the failed start', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home, fakeEnv: { FAKE_MODE: 'cap-path' }, deps: { startWaitMs: 1500 } });
+    await t.rl.start(WANT);
+    await new Promise((r) => setTimeout(r, 2000));
+    const s = await t.rl.advance(WANT);
+    expect(s.phase).toBe('failed');
+    expect(s.error).toMatch(/did not open a login page in time \(Git bash said: line 2: <path>: No such file or directory\)$/);
+    expect(s.error).not.toContain(os.tmpdir());
+    expect(s.error).not.toContain('nodir');
+  });
+
+  test('Git bash ran the capture script but the call carried no login address: the failed start says so', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home, fakeEnv: { FAKE_MODE: 'bash-no-url' }, deps: { startWaitMs: 1500 } });
+    await t.rl.start(WANT);
+    await new Promise((r) => setTimeout(r, 2000));
+    const s = await t.rl.advance(WANT);
+    expect(s.phase).toBe('failed');
+    expect(s.error).toMatch(/did not open a login page in time \(Git bash ran the capture script but it saw no login address\)$/);
+  });
+
+  test('claude that ends before it showed a login page says what the capture reported', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home, fakeEnv: { FAKE_MODE: 'no-browser' } });
+    await t.rl.start(WANT);
+    const pid = pidOf(t);
+    process.kill(pid);
+    await dead(pid);
+    const s = await t.rl.advance(WANT);
+    expect(s.phase).toBe('failed');
+    expect(s.error).toBe('claude ended before it showed a login page (Git bash never ran the capture script)');
   });
 
   test('edge 10: a rejected login fails, nothing is installed, the live files are unchanged', async () => {
