@@ -249,7 +249,8 @@ test.afterEach(async () => {
     await w.stub.close();
     await w.relay.close();
   }
-  for (const k of ENV_KEYS) { if (!savedEnv || savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+  // Restore only what a test of ours changed: a test that built no world saved nothing, and the suite's own values for these keys (the config sets WT_USAGE_FREEZE_FILE, WT_CONFIG_FILE, ... in every worker) must survive it.
+  if (savedEnv) for (const k of ENV_KEYS) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
   savedEnv = null;
 });
 test.afterAll(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
@@ -840,5 +841,18 @@ test.describe('final gate', () => {
     await w.run(3, { clock });
     expect(fs.existsSync(w.lay.stopped)).toBe(true);
     expect(w.stub.posts()).toEqual([]);
+  });
+});
+
+// The suite's config sets these keys in every worker and the specs that run after this file read them (usage-freeze, handoff-routes, maintenance-routes):
+// a test of ours that builds no world must leave them as it found them.
+test.describe.serial('the environment the suite set survives a test that builds no world', () => {
+  let before;
+  test('a test that builds no world sets a key the cleanup knows', () => {
+    before = process.env.WT_USAGE_FREEZE_FILE;
+    process.env.WT_USAGE_FREEZE_FILE = 'set-by-the-suite-config';
+  });
+  test('the cleanup after it left the key alone', () => {
+    try { expect(process.env.WT_USAGE_FREEZE_FILE).toBe('set-by-the-suite-config'); } finally { if (before === undefined) delete process.env.WT_USAGE_FREEZE_FILE; else process.env.WT_USAGE_FREEZE_FILE = before; }
   });
 });
