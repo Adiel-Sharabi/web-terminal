@@ -4,6 +4,7 @@
 // an old read, and only the session's own cards. Each one is a test that FAILS when its gate is removed
 // (the gate is named in the test); the widget tests run the chip and the sheet over a real [McFeed].
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/mc_models.dart';
@@ -273,6 +274,16 @@ void main() {
 // #792 edge 3 (the other half): a session pushed from Mission Control carries its scope; one pushed
 // without (a notification tap) carries nothing.
 void wiringTests() {
+  // The Mission Control half of edge 3 is wiring in two big State classes; a source gate keeps it from
+  // being dropped (removing any of these three lines fails here).
+  test('wiring: Mission Control hands its scope to the session it opens; the session screen draws the chip', () {
+    final home = File('lib/screens/mission_control/mc_home.dart').readAsStringSync();
+    final screen = File('lib/screens/session_screen.dart').readAsStringSync();
+    expect(home, contains('wrap: _scope(const SizedBox.shrink()).carry'));
+    expect(screen, contains('McSessionCardsChip('));
+    expect(screen, contains('wrap: McQuestionScope.maybeOf(context)?.carry'));
+  });
+
   testWidgets('openSessionOnStack hands the screen to [wrap] and pushes it; no wrap pushes it bare', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final wrapped = <Widget>[];

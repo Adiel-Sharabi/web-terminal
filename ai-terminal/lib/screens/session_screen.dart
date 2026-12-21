@@ -27,6 +27,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:xterm/xterm.dart';
 
+import 'mission_control/question_panel.dart' show McQuestionScope;
 import 'mission_control/session_cards_chip.dart';
 import '../api/agent_catalog.dart';
 import '../api/api_client.dart';
@@ -2827,7 +2828,8 @@ class _SessionScreenState extends State<SessionScreen>
       SessionSelection.instance.select(s.id);
       return;
     }
-    openSessionOnStack(Navigator.of(context), s.id, initialSession: s);
+    // #792: a relative opened from Mission Control keeps the card scope, so it shows its own cards too.
+    openSessionOnStack(Navigator.of(context), s.id, initialSession: s, wrap: McQuestionScope.maybeOf(context)?.carry);
   }
 
   // --- Compose bar: text changes, live '/' streaming, history -------------
@@ -4706,13 +4708,6 @@ class _SessionScreenState extends State<SessionScreen>
                   : 'API error — Claude stopped responding',
               onTap: _scrollToBottom,
             ),
-          // #79: a question is pending but its overlay was dismissed. Without
-          // this the session can sit idle/green with an unanswered question and
-          // the chat lens shows nothing — the reported "looks like it went
-          // quiet". Shown in both lenses (the question is pending regardless of
-          // which one is up); tapping re-opens the native overlay. Driven off
-          // the pending question, never the status colour — see
-          // pendingQuestionChipVisible.
           // #792: the Mission Control cards of THIS session (none outside Mission Control).
           McSessionCardsChip(
             sessionId: session.id,
@@ -4725,6 +4720,13 @@ class _SessionScreenState extends State<SessionScreen>
               onTap: onTap,
             ),
           ),
+          // #79: a question is pending but its overlay was dismissed. Without
+          // this the session can sit idle/green with an unanswered question and
+          // the chat lens shows nothing — the reported "looks like it went
+          // quiet". Shown in both lenses (the question is pending regardless of
+          // which one is up); tapping re-opens the native overlay. Driven off
+          // the pending question, never the status colour — see
+          // pendingQuestionChipVisible.
           if (pendingQuestionChipVisible(_pendingQuestion, _dismissedQuestionKey))
             _AttentionBanner(
               color: StatusColor.waiting,
