@@ -78,6 +78,18 @@ async function armFocusReports(page) {
   await page.waitForTimeout(200);
 }
 
+/** The INPUT in `frames`: everything except xterm's own focus reports. A focus report (`ESC[I` /
+ *  `ESC[O`) is the terminal answering a focus change once the program asked for it (?1004), not
+ *  typing. The page coalesces what it sends (two reports arrive as ONE frame), so those two
+ *  sequences are cut out of each frame wherever they sit and a frame left empty goes. Anything
+ *  else (a typed character, CR, a bare ESC, an arrow, a paste) stays and fails a check. */
+function inputFrames(frames) {
+  const ESC = String.fromCharCode(0x1b);
+  return frames
+    .map((f) => f.split(`${ESC}[I`).join('').split(`${ESC}[O`).join(''))
+    .filter((f) => f !== '');
+}
+
 async function drainSends(page, waitMs = 350) {
   await page.waitForTimeout(waitMs);
   return page.evaluate(() => {
@@ -190,19 +202,19 @@ test.describe('Mobile compose input bar', () => {
     // A desktop browser in a narrow window: the bar is shown (isMobile ORs in innerWidth <
     // 600) but the keyboard is hardware, so the desktop half of the contract applies.
     const { context, page } = await openNarrowDesktop(browser);
+    // Focus reporting armed and xterm focused: fill() below takes focus from the terminal and
+    // xterm answers with its focus-out report, on every machine (#774). CI hit that report
+    // 4 runs in 4 and it landed after a drain each time, so the check below does not depend on
+    // when it leaves.
     await armFocusReports(page);
-    // The bar takes focus from the terminal FIRST and xterm's focus-out report (ESC[O, see the
-    // #774 test below) is drained before the check starts: it is a report, not typing, and when
-    // it left was a race between xterm's focus and fill() (CI lost it 3 times in 3).
-    await page.locator('#composeInput').focus();
-    await drainSends(page);
-
     await page.locator('#composeInput').fill('line1');
     await page.locator('#composeInput').press('Control+Enter');
     await page.locator('#composeInput').pressSequentially('line2');
-    // Newline sends nothing. Compared as JSON so a failure prints the frames escaped: a stray
-    // terminal reply (ESC...) is invisible in a raw "Expected: '' Received: ''" (#774 CI).
-    expect(JSON.stringify(await drainSends(page))).toBe('[]');
+    // Newline sends no INPUT. xterm's focus reports (ESC[I / ESC[O) are the terminal answering
+    // a focus change, not typing, so those two sequences are left out; everything else still
+    // fails this check (see the inputFrames test below). Compared as JSON so a failure prints
+    // the frames escaped: a stray ESC... is invisible in a raw "Expected: '' Received: ''".
+    expect(JSON.stringify(inputFrames(await drainSends(page)))).toBe('[]');
     await expect(page.locator('#composeInput')).toHaveValue('line1\nline2');
 
     await page.locator('#composeInput').press('Enter');           // ...and Enter submits it
@@ -222,6 +234,18 @@ test.describe('Mobile compose input bar', () => {
     await page.locator('#composeInput').focus();
     expect(JSON.stringify(await drainSends(page))).toBe('["\\u001b[O"]');
     await context.close();
+  });
+
+  test('#774: inputFrames drops exactly the two focus reports and nothing else', () => {
+    const ESC = String.fromCharCode(0x1b);
+    // Alone or coalesced into one frame (CI and the rig both send `ESC[I ESC[I` as one).
+    expect(inputFrames([`${ESC}[O`, `${ESC}[I`, `${ESC}[I${ESC}[I`, `${ESC}[I${ESC}[O`])).toEqual([]);
+    // A real stray frame still fails the check it guards: typing, CR, an Esc key, an arrow, a
+    // paste and a lone `ESC[` are all kept, in order, whatever report sits around them.
+    const stray = ['x', '\r', ESC, `${ESC}[A`, `${ESC}[200~hi${ESC}[201~`, `${ESC}[`];
+    expect(inputFrames([`${ESC}[O`, ...stray, `${ESC}[I`])).toEqual(stray);
+    // A report glued to input leaves the input.
+    expect(inputFrames([`${ESC}[Ox`, `${ESC}[I\r${ESC}[O`, `${ESC}${ESC}[O`])).toEqual(['x', '\r', ESC]);
   });
 
   test('#55 §4: a trailing newline is stripped — one line stays a plain text+CR', async ({ browser }) => {
