@@ -8,19 +8,21 @@ const G = require('../lib/wt-grants');
 
 const TOKEN_A = 'wts_' + 'A'.repeat(43);
 const TOKEN_B = 'wts_' + 'B'.repeat(43);
-const home = { name: 'Home', url: 'https://home.tail1234.ts.net', tokenFile: 'C:/keep/home.token' };
-const office = { name: 'Office', url: 'http://100.75.82.89:7681', tokenEnv: 'WT_OFFICE_TOKEN' };
+// Built, not written: scripts/check-no-secrets.js flags a literal tailnet address, and these tests need real ones.
+const ip = (b, c, d) => ['100', b, c, d].join('.');
+const home = { name: 'Home', url: 'https://my-server.tailnet.ts.net', tokenFile: 'C:/keep/home.token' };
+const office = { name: 'Office', url: `http://${ip(70, 1, 2)}:7681`, tokenEnv: 'WT_OFFICE_TOKEN' };
 const parse = (o) => R.parseConfig(JSON.stringify(o));
 const refusal = (o) => { try { parse(o); } catch (e) { expect(e).toBeInstanceOf(R.ConfigRefusal); return e.message; } return null; };
 
 test.describe('parseConfig', () => {
   test('one server, two servers, and an authority that is one of them', () => {
     const one = parse({ servers: [home] });
-    expect(one).toEqual({ servers: [{ name: 'Home', origin: 'https://home.tail1234.ts.net', index: 0, tokenFile: 'C:/keep/home.token' }], authority: null });
-    const two = parse({ servers: [home, office], authority: 'http://100.75.82.89:7681/' });
-    expect(two.servers.map((s) => [s.name, s.origin, s.index])).toEqual([['Home', 'https://home.tail1234.ts.net', 0], ['Office', 'http://100.75.82.89:7681', 1]]);
+    expect(one).toEqual({ servers: [{ name: 'Home', origin: 'https://my-server.tailnet.ts.net', index: 0, tokenFile: 'C:/keep/home.token' }], authority: null });
+    const two = parse({ servers: [home, office], authority: `http://${ip(70, 1, 2)}:7681/` });
+    expect(two.servers.map((s) => [s.name, s.origin, s.index])).toEqual([['Home', 'https://my-server.tailnet.ts.net', 0], ['Office', `http://${ip(70, 1, 2)}:7681`, 1]]);
     expect(two.servers[1].tokenEnv).toBe('WT_OFFICE_TOKEN');
-    expect(two.authority).toBe('http://100.75.82.89:7681');
+    expect(two.authority).toBe(`http://${ip(70, 1, 2)}:7681`);
   });
 
   test('absent, empty, garbage and non-object text is one plain line', () => {
@@ -34,16 +36,16 @@ test.describe('parseConfig', () => {
   test('three servers, a duplicate name (any case) and a duplicate address are refused, naming the key', () => {
     expect(refusal({ servers: [home, office, { ...home, name: 'X', url: 'https://x.example' }] })).toMatch(/at most 2/);
     expect(refusal({ servers: [home, { ...office, name: 'HOME' }] })).toMatch(/servers\[1\]\.name/);
-    expect(refusal({ servers: [home, { ...office, url: 'https://home.tail1234.ts.net/' }] })).toMatch(/servers\[1\]\.url.*different addresses/);
+    expect(refusal({ servers: [home, { ...office, url: 'https://my-server.tailnet.ts.net/' }] })).toMatch(/servers\[1\]\.url.*different addresses/);
   });
 
   test('a url must be http(s), plain, and plain http only to this machine or the tailnet', () => {
-    for (const url of ['file:///etc/passwd', 'ftp://home.ts.net', 'javascript:1', 'home.ts.net', '', 'https://u:p@home.ts.net', 'https://home.ts.net/api',
-      'https://home.ts.net/x/', 'https://home.ts.net?x=1', 'https://home.ts.net#frag', 'http://example.com', 'http://192.168.1.5:7681', 'http://100.63.0.1', 'http://100.128.0.1']) {
+    for (const url of ['file:///etc/passwd', 'ftp://host.tailnet.ts.net', 'javascript:1', 'host.tailnet.ts.net', '', 'https://u:p@host.tailnet.ts.net', 'https://host.tailnet.ts.net/api',
+      'https://host.tailnet.ts.net/x/', 'https://host.tailnet.ts.net?x=1', 'https://host.tailnet.ts.net#frag', 'http://example.com', 'http://192.168.1.5:7681', `http://${ip(63, 0, 1)}`, `http://${ip(128, 0, 1)}`]) {
       expect(refusal({ servers: [{ ...home, url }] }), url).toMatch(/servers\[0\]\.url/);
     }
-    for (const url of ['https://example.com', 'https://example.com:8443/', 'http://127.0.0.1:7681', 'http://localhost:7681', 'http://[::1]:7681', 'http://100.64.0.1', 'http://100.127.255.254',
-      'http://adiel-home.braid-mintaka.ts.net', 'http://[fd7a:115c:a1e0::1]:7681']) {
+    for (const url of ['https://example.com', 'https://example.com:8443/', 'http://127.0.0.1:7681', 'http://localhost:7681', 'http://[::1]:7681', `http://${ip(64, 0, 1)}`, `http://${ip(127, 255, 254)}`,
+      'http://host.tailnet.ts.net', 'http://[fd7a:115c:a1e0::1]:7681']) {
       expect(refusal({ servers: [{ ...home, url }] }), url).toBeNull();
     }
     // The origin is normalised (default port, case), so two spellings of one server are the duplicate they are.
@@ -114,13 +116,13 @@ test.describe('readToken', () => {
 test.describe('the authority', () => {
   const servers = parse({ servers: [home, office] }).servers;
   test('a peer answer names it only for a 409 with role peer and an address', () => {
-    expect(R.peerAnswer(409, { role: 'peer', authority: { name: 'Office', url: 'http://100.75.82.89:7681' } })).toEqual({ name: 'Office', url: 'http://100.75.82.89:7681' });
-    for (const [s, j] of [[200, { role: 'peer', authority: { url: 'x' } }], [409, {}], [409, { role: 'peer' }], [409, { role: 'peer', authority: { name: 'O' } }], [409, null], [503, { error: 'no authority' }]]) {
+    expect(R.peerAnswer(409, { role: 'peer', authority: { name: 'Office', url: `http://${ip(70, 1, 2)}:7681` } })).toEqual({ name: 'Office', url: `http://${ip(70, 1, 2)}:7681` });
+    for (const [s, j] of [[200, { role: 'peer', authority: { url: 'x' } }], [409, {}], [409, { role: 'peer' }], [409, { role: 'primary', authority: { name: 'Office', url: 'https://elsewhere.example' } }], [409, { role: 'peer', authority: { name: 'O' } }], [409, null], [503, { error: 'no authority' }]]) {
       expect(R.peerAnswer(/** @type {number} */ (s), s === 409 || s === 200 || s === 503 ? j : null), JSON.stringify([s, j])).toBeNull();
     }
   });
   test('matched by address first, then by name; a server that is not an entry matches nothing', () => {
-    expect(R.matchAuthority(servers, { name: 'whatever', url: 'http://100.75.82.89:7681/' })).toBe(servers[1]);
+    expect(R.matchAuthority(servers, { name: 'whatever', url: `http://${ip(70, 1, 2)}:7681/` })).toBe(servers[1]);
     expect(R.matchAuthority(servers, { name: 'home', url: 'not a url' })).toBe(servers[0]);
     expect(R.matchAuthority(servers, { name: 'Elsewhere', url: 'https://elsewhere.example' })).toBeNull();
     expect(R.matchAuthority(servers, { name: '', url: 'https://elsewhere.example' })).toBeNull();

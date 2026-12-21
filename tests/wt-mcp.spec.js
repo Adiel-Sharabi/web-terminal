@@ -507,6 +507,7 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
       WT_MCP_CONFIG: file, WT_SESSION_PORT: String(L.port), WT_MCP_POLL_MS: '40', WT_MCP_START_POLL_MS: '40', WT_SESSION_ID: SELF,
       WT_API_TOKENS_FILE: tokenFile({ localtok: { label: 'client:wt-mcp', created: new Date().toISOString(), expires: future(24) } }), ...env,
     });
+    return file;
   };
   /** The owner's inbox on a door: files one [kind] request (202 {id}, its body kept in [posted]) and answers its status from [statuses] (the last repeats). */
   const inbox = (kind, statuses, posted = []) => (req, body, json) => {
@@ -684,6 +685,71 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
     expect(r.isError).toBeFalsy();
     expect(posted).toHaveLength(1);
     expect('from' in posted[0]).toBe(false);
+  });
+
+  test('the authority that answered for itself is remembered too: once Alpha is back, the next call still asks Beta first', async () => {
+    const posted = [];
+    sa.hook = peerOf(B, 'Beta');
+    sb.hook = inbox('start', [STARTED], posted);
+    const file = spawnRemote({ entries: [{ name: 'Alpha', port: await deadPort(), token: TOK_A }, { name: 'Beta', port: B.port, token: TOK_B }] });
+    expect((await mcp.call('wt_start', ASK)).isError).toBeFalsy();   // Alpha refused the connection: Beta answered, as the authority itself
+    expect(posts(B)).toHaveLength(1);
+    fs.copyFileSync(remoteConfig([{ name: 'Alpha', port: A.port, token: TOK_A }, { name: 'Beta', port: B.port, token: TOK_B }]), file);   // the file is re-read on every call: Alpha is back
+    expect((await mcp.call('wt_start', { ...ASK, task: 'Second task' })).isError).toBeFalsy();
+    expect(A.reqs, 'remembered: Alpha is never asked').toHaveLength(0);
+    expect(posts(B)).toHaveLength(2);
+  });
+
+  test('wt_send and wt_close without WT_SESSION_ID file with no `from` either', async () => {
+    const sent = [];
+    const closed = [];
+    const pending = () => [{ id: REQ, status: 'pending', server: 'Home', expiresAt: Date.now() + 3600000 }];
+    sa.hook = (req, body, json) => inbox('message', pending(), sent)(req, body, json) || inbox('close', pending(), closed)(req, body, json);
+    spawnRemote({ env: { WT_SESSION_ID: '' } });
+    expect((await mcp.call('wt_send', { id: ID_B.slice(0, 8), text: 'hello', waitSec: 0 })).isError).toBeFalsy();
+    expect((await mcp.call('wt_close', { id: ID_B.slice(0, 8), waitSec: 0 })).isError).toBeFalsy();
+    expect(sent).toEqual([{ session: ID_B, text: 'hello' }]);
+    expect(closed).toEqual([{ session: ID_B }]);
+    expect('from' in sent[0] || 'from' in closed[0]).toBe(false);
+  });
+
+  test('a 2xx answer that cannot be read never says "NOT filed": it may have been', async () => {
+    let mode = 'text';
+    sa.hook = (req, body, json, res) => {
+      if (req.method !== 'POST') return false;
+      if (mode === 'text') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('thanks'); } else json(202, { status: 'pending' });
+      return true;
+    };
+    spawnRemote();
+    for (const m of ['text', 'noid']) {
+      mode = m;
+      const r = await mcp.call('wt_start', ASK);
+      expect(r.isError, m).toBe(true);
+      expect(r.content[0].text, m).toContain('may or may not have been filed; ask the owner before filing again');
+      expect(r.content[0].text, m).not.toContain('NOT filed');
+    }
+    expect(posts(A)).toHaveLength(2);
+  });
+
+  test('a server that names ITSELF as the authority while saying it is a peer is a disagreement: refused, asked once, nothing filed', async () => {
+    sa.hook = peerOf(A, 'Alpha');
+    spawnRemote();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('the servers do not agree on where the owner\'s inbox is: refused. Nothing was filed');
+    expect(posts(A)).toHaveLength(1);
+    expect(posts(B)).toHaveLength(0);
+  });
+
+  test('two servers that each say the OTHER is the authority are a disagreement: refused, each asked once, nothing filed', async () => {
+    sa.hook = peerOf(B, 'Beta');
+    sb.hook = peerOf(A, 'Alpha');
+    spawnRemote();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('the servers do not agree on where the owner\'s inbox is: refused. Nothing was filed');
+    expect(posts(A)).toHaveLength(1);
+    expect(posts(B)).toHaveLength(1);
   });
 
   test('a pinned authority that says "not me" is a disagreement: refused, nothing filed, the named server is not asked', async () => {
