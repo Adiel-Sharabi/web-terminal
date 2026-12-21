@@ -17,6 +17,7 @@
 //   { status: 302, location }         a redirect
 //   { hold: true }                    never answers (the client's timeout fires); { holdMs } answers late
 //   { apply: true, hold: true }       applies the patch, THEN never answers: "it took effect but we timed out"
+//   { applyAfterMs: n, hold: true }   never answers, and applies the patch n ms LATER: "we timed out, it landed after"
 const http = require('http');
 
 const DEFAULT_TYPES = {
@@ -162,6 +163,7 @@ async function startFakeAdo({ org = 'acme', pat = 'fake-pat-777-never-leaves', p
 
     if (!scripted) { const o = real(); return finish(o.status, o.json); }
     if (scripted.apply) real();
+    if (scripted.applyAfterMs) setTimeout(real, scripted.applyAfterMs);
     if (scripted.hold) return; // never answers: the client's timeout fires (stop() drops the socket)
     const answer = () => {
       if (scripted.html) return writeJson(res, 203, SIGN_IN);

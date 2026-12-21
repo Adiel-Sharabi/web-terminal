@@ -9,7 +9,7 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
-const { sleep } = require('./supervisor-rig');
+const { sleep, until } = require('./supervisor-rig');
 const { bootRig } = require('./mc-request-rig');
 const { startFakeAdo, startSink } = require('./mc-ado-fake');
 
@@ -326,7 +326,11 @@ test.describe.serial('#777 Approve: the one write, per op, and what a moved item
     ado.reset();
     const f = await K.filed({ op: 'comment', id: 19, comment: 'race of approves' });
     ado.script('PATCH', { holdMs: 800 });
-    const [x, y] = await Promise.all([K.approve(f.id), K.approve(f.id)]);
+    const pair = Promise.all([K.approve(f.id), K.approve(f.id)]);
+    await until(async () => ado.writes().length === 1, 'the held PATCH reached Azure DevOps');
+    // D13: at the moment the request is IN FLIGHT the write-ahead is already journalled and the decision is not.
+    expect(caseLines(X, f.id).map((l) => l.event).filter((e) => e === 'applying' || e === 'decided')).toEqual(['applying']);
+    const [x, y] = await pair;
     const codes = [x.status, y.status].sort();
     expect(codes).toEqual([200, 409]);
     const loser = x.status === 409 ? x : y;
@@ -335,6 +339,25 @@ test.describe.serial('#777 Approve: the one write, per op, and what a moved item
     // D13: the write-ahead is journalled ONCE, before the decision (the busy loser wrote none).
     const events = caseLines(X, f.id).map((l) => l.event).filter((e) => e === 'applying' || e === 'decided');
     expect(events).toEqual(['applying', 'decided']);
+  });
+
+  test('case 29: the approval cannot be journalled - nothing is sent, the card stays pending, and a later Approve applies', async () => {
+    ado.reset();
+    const f = await K.filed({ op: 'comment', id: 20, comment: 'journal down' });
+    // The cases journal cannot be appended to: a folder where the file was (EISDIR), put back below.
+    const file = path.join(X.dir, 'handoffs', 'supervisor-cases.jsonl');
+    fs.renameSync(file, `${file}.keep`);
+    fs.mkdirSync(file);
+    let a;
+    try { a = await K.approve(f.id); } finally { fs.rmdirSync(file); fs.renameSync(`${file}.keep`, file); }
+    expect(a.status, a.text).toBe(409);
+    expect(a.json).toMatchObject({ applied: false, refused: 'journal' });
+    expect(ado.writes(), 'no request without a write-ahead').toEqual([]);
+    expect((await K.status(f.id)).json.status).toBe('pending');
+    const b = await K.approve(f.id);
+    expect(b.json).toMatchObject({ applied: true, workItem: 20 });
+    expect(ado.writes().length).toBe(1);
+    expect(caseLines(X, f.id).map((l) => l.event).filter((e) => e === 'applying' || e === 'decided')).toEqual(['applying', 'decided']);
   });
 
   test('case 22: the token never left the fake', async () => { await K.sweep(); });
@@ -420,7 +443,8 @@ test.describe.serial('#777 Approve outcomes: what Azure DevOps answered decides,
     const a = await K.approve(f.id);
     expect(a.status).toBe(409);
     expect(a.json).toMatchObject({ applied: false, refused: 'down' });
-    expect(a.json.reason).toContain('has not changed');
+    expect(a.json.reason).toContain('had not changed when read back');
+    expect(a.json.reason).toContain('may still land late');
     expect((await K.status(f.id)).json.status).toBe('pending');
     const b = await K.approve(f.id);
     expect(b.json).toEqual({ applied: true, workItem: 45, rev: 3 });
@@ -432,6 +456,23 @@ test.describe.serial('#777 Approve outcomes: what Azure DevOps answered decides,
     expect(c.json).toEqual({ applied: true, workItem: 46, rev: 3 });
     expect((await K.status(g.id)).json).toMatchObject({ status: 'applied', rev: 3 });
     expect(ado.writes().length, 'the write itself was sent once').toBe(1);
+  });
+
+  test('case 16: an update that timed out, read back unchanged, and LANDED late - a second Approve re-checks first: "already holds", ONE write', async () => {
+    ado.reset();
+    const f = await K.filed({ op: 'update', id: 60, fields: { title: 'Lands late' } });
+    ado.script('PATCH', { applyAfterMs: 1500, hold: true });
+    const a = await K.approve(f.id);
+    expect(a.status).toBe(409);
+    expect(a.json).toMatchObject({ applied: false, refused: 'down' });
+    expect(a.json.reason).toContain('may still land late');
+    expect((await K.status(f.id)).json.status).toBe('pending');
+    await until(async () => (ado.item(60).rev === 3), 'the late write landed');
+    const b = await K.approve(f.id);
+    expect(b.status, b.text).toBe(409);
+    expect(b.json).toMatchObject({ applied: false, refused: 'changed', retired: true });
+    expect(ado.writes().length, 'the second Approve sent nothing: the revision moved, the title is held').toBe(1);
+    expect((await K.status(f.id)).json).toMatchObject({ status: 'changed' });
   });
 
   for (const op of ['create', 'comment']) {
@@ -528,6 +569,27 @@ test.describe.serial('#777 no token on this server', () => {
     expect((await r.json()).error).toMatch(/holds no Azure DevOps token; nothing was filed/);
     expect((await pendingCards(X)).length).toBe(0);
     expect(ado.seen).toEqual([]);
+  });
+});
+
+test.describe.serial('#777 a restart between the write-ahead and the answer', () => {
+  test.setTimeout(120000);
+  /** @type {any} */ let X; /** @type {any} */ let ado; /** @type {any} */ let K;
+  test.beforeAll(async () => { ({ X, ado, K } = await boot('e777r', 19300, { items: bugs(80, 90) })); });
+  test.afterAll(async () => { if (X) await X.stop(); if (ado) await ado.stop(); });
+
+  test('case 17: a card with `applying` and no decision reads `uncertain` after the restart; a second Approve sends nothing', async () => {
+    ado.reset();
+    const f = await K.filed({ op: 'comment', id: 80, comment: 'the server died in the call' });
+    const file = path.join(X.dir, 'handoffs', 'supervisor-cases.jsonl');
+    // The server dies after the write-ahead and before any answer: exactly the two lines a crash would leave.
+    await X.restart(async () => { fs.appendFileSync(file, `${JSON.stringify({ at: Date.now(), event: 'applying', cardId: f.id })}\n`); });
+    expect((await K.status(f.id)).json).toMatchObject({ status: 'uncertain' });
+    expect((await pendingCards(X)).map((k) => k.id)).not.toContain(f.id);
+    const again = await K.approve(f.id);
+    expect(again.status).toBe(409);
+    expect(again.text).toMatch(/already/i);
+    expect(ado.writes(), 'nothing was sent by the restarted server').toEqual([]);
   });
 });
 

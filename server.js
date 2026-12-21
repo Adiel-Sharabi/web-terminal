@@ -9174,7 +9174,12 @@ async function mcAdoApprove(k, req, res) {
     if (!same(r.item.project, a.project)) return retire('work item gone', 'gone', 'The work item is no longer in that project, so nothing was changed.');
     if (a.op === 'update' && r.item.rev !== a.rev) return moved(r.item);
   }
-  casesEvent({ event: 'applying', cardId: k.id });
+  // The write-ahead is what a restart settles from: with no line on disk a crash mid-call would leave a pending card whose comment
+  // or item may exist, and a second Approve would add it again. So no line, no request (memory is put back: nothing was sent).
+  if (!casesEvent({ event: 'applying', cardId: k.id })) {
+    supCases.foldCases([{ event: 'unapplied', cardId: k.id, at: Date.now() }], _disp.state);
+    return pending('journal', 'This server could not record the approval, so nothing was sent. Approve again later.');
+  }
   // A throw is a request that may have gone out: it reads like a cut connection, never "nothing was changed".
   const w = await adoIo.write({ kind: a.op, project: a.project, id: a.workItem, type: a.type, patch: mcAdoReq.patchOf(a) })
     .catch((e) => { console.error(`[mc] ado write: ${e && e.message}`); return { status: 0, json: null, reason: 'Error' }; });
@@ -9195,7 +9200,7 @@ async function mcAdoApprove(k, req, res) {
   if (a.op !== 'update') return uncertain(LOOK);
   const r = await adoIo.readItem(a.workItem, a.project, refs);
   if (!r.ok) return uncertain(LOOK);
-  if (r.item.rev === a.rev) return unsent('down', 'Azure DevOps did not answer in time, but the item has not changed, so nothing was changed. Approve again later.');
+  if (r.item.rev === a.rev) return unsent('down', 'Azure DevOps did not answer in time and the item had not changed when read back. The write may still land late: look at the item before approving again (a second Approve re-checks it first and never writes twice).');
   if (r.item.rev !== a.rev + 1) return uncertain(LOOK);
   const rv = await adoIo.readRevision(a.workItem, a.rev + 1, a.project);
   return rv.ok && mcAdoReq.revisionHolds(a, rv.item) ? applied(a.rev + 1, null) : uncertain(LOOK);
@@ -10620,11 +10625,13 @@ function casesLoad() {
   // #777: an Azure DevOps write begun and never decided is one the server died in: settled ONCE here, never per live event.
   supCases.settleApplying(_disp.state);
 }
-/** Append one case event and apply it to what is held. */
+/** Append one case event and apply it to what is held. True when the line reached the journal (#777: the write-ahead must). */
 function casesEvent(e) {
   const line = { at: Date.now(), ...e };
-  try { workItemLog.appendLines(SUPERVISOR_CASES_FILE, [line], { maxBytes: journalLib.MAX_BYTES }); } catch (err) { console.error(`[supervisor] cases write: ${err.message}`); }
+  let written = true;
+  try { workItemLog.appendLines(SUPERVISOR_CASES_FILE, [line], { maxBytes: journalLib.MAX_BYTES }); } catch (err) { written = false; console.error(`[supervisor] cases write: ${err.message}`); }
   supCases.foldCases([line], _disp.state);
+  return written;
 }
 /** The live switches the app writes (pause, a class's autonomy), and the dispatcher's id. */
 // Read at most every 2 s: GET /api/sessions asks it once per row (isDispatcherSession).

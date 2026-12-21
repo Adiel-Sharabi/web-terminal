@@ -800,9 +800,10 @@ The server holds ONE Azure DevOps account (the supervisor's token, `mc.ado.org` 
   -> 409 `down`, "nothing was changed", the card stays pending. A sign-in page, 401/403 or a redirect (never followed) -> 409 `token`,
   pending. 404 -> retired (`work item gone`). A refusal that left the item alone (400/409/412 with the revision unmoved) -> retired,
   `refused by Azure DevOps`, with its words cleaned (one line, 300 characters, no escape sequence, never a header or the token). A
-  timeout or a cut connection: an `update` is read back (unchanged: pending; revision +1 holding our values: applied; anything else:
+  timeout or a cut connection: an `update` is read back (unchanged: pending, "may still land late", a second Approve re-checks the revision first and never writes twice; revision +1 holding our values: applied; anything else:
   `uncertain`); a `comment` or `create` is decided `uncertain` ("it may have been written: look at the item before asking again"), a
   second Approve reads "already approved" and sends nothing. `send` and `tell` are refused (400). One decision runs at a time (`busy`).
+- A write-ahead that cannot be journalled (the disk refuses the line) sends nothing: 409 `journal`, the card stays pending.
 - **Audit:** one supervisor-log line per applied, refused or uncertain change, `{event: 'ado-applied'|'ado-refused'|'ado-uncertain',
   cardId, op, project, workItem, rev, fields: [names]}`: ids and names, never a value or Azure DevOps' words.
 - **What confines an asker.** The boundary is the owner's Approve, the allow-lists, and the account's own rights; `from` is the

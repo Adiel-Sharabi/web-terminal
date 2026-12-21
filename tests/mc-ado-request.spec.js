@@ -376,6 +376,8 @@ test.describe('#777 case 28: the write goes through ONE function', () => {
     expect(holders).toEqual(['mc-ado-io.js']);
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8').split('\n').filter((l) => l.length < 2000).join('\n');
     expect(server.match(/adoIo\.write\(/g) || []).toHaveLength(1);
+    // no work-item PATCH or create written inline in the route layer, whatever client it would go through
+    expect(server).not.toMatch(/method:\s*['"](?:PATCH|POST)['"][^\n]*workitems|workitems\/\$(?:\$|[A-Za-z])/);
     const at = server.indexOf('adoIo.write(');
     const fn = server.lastIndexOf('async function mcAdoApprove', at);
     expect(fn).toBeGreaterThan(-1);
