@@ -120,7 +120,7 @@ class Fake {
 
   async handle(req, res, raw) {
     let body = null;
-    try { body = raw ? JSON.parse(raw) : null; } catch { body = null; }
+    try { body = raw ? JSON.parse(raw) : null; } catch { /* not JSON: body stays null */ }
     const u = new URL(req.url, 'http://x');
     const p = u.pathname;
     const auth = String(req.headers.authorization || '').replace(/^Bearer /, '');
