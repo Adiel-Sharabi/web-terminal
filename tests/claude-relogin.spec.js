@@ -811,7 +811,9 @@ test.describe('claude-relogin - the factory with a fake claude', () => {
   test('the login page is captured, and the login renewed, where `tr` is not on PATH (a service session, the live proof)', async () => {
     const env = { ...process.env, ...servicePath() };
     const premise = cp.spawnSync(BASH, ['-c', 'command -v tr'], { env, encoding: 'utf8' });
-    expect(premise.status, 'the premise: Git bash on this PATH must not find `tr`, or this test proves nothing').not.toBe(0);
+    // CI run 50853879575: the runner's Git 2.56.1 finds `tr` on a PATH that has no `tr` directory (Home's 2.34.1 does
+    // not), so a PATH without `tr` is no service session there; the trace test below covers every PATH.
+    test.skip(premise.status === 0, 'this Git bash finds `tr` even on a PATH that lacks it: it cannot stand in for the service session');
     const home = track(makeHome());
     login(home, ACCOUNT_A);
     const t = make({ home, fakeEnv: servicePath() });
@@ -820,6 +822,31 @@ test.describe('claude-relogin - the factory with a fake claude', () => {
     expect(waiting.url).toMatch(/^https:\/\/claude\.example\/cai\/oauth\/authorize\?/);
     expect((await t.rl.deliver(WANT, approve(waiting))).ok).toBe(true);
     expect((await reach(t, 'installed')).result).toMatchObject({ action: 'install-live' });
+  });
+
+  // The same fault, gated on any machine and any Git version: no PATH is needed when every command the script
+  // runs is a builtin. Traces the script under `bash -x` and asks bash what each command word is.
+  test('the capture script runs Git bash builtins only: no external command, so no PATH can break it', () => {
+    needBash();
+    const dir = track(fs.mkdtempSync(path.join(os.tmpdir(), 'wt-cap-')));
+    const sh = path.join(dir, 'cap.sh');
+    fs.writeFileSync(sh, R.captureScript(path.join(dir, 'auto.txt'), path.join(dir, 'cap.err')));
+    const env = { ...process.env };
+    delete env.BASH_ENV;
+    const ran = cp.spawnSync(BASH, ['-x', sh.replace(/\\/g, '/')], { env, encoding: 'utf8' });
+    expect(ran.status).toBe(0);
+    // xtrace writes to fd 2, which the script's first line redirects into cap.err: read both
+    const trace = (ran.stderr || '') + fs.readFileSync(path.join(dir, 'cap.err'), 'utf8');
+    const words = new Set();
+    for (const line of trace.split(/\r?\n/).filter((l) => l.startsWith('+'))) {
+      const word = line.replace(/^\++ /, '').split(/\s+/).find((tk) => tk && !/^\w+=/.test(tk));
+      if (word) words.add(word.replace(/^'(.*)'$/, '$1'));
+    }
+    expect([...words], 'the trace must show the commands the script ran, or this test proves nothing').toEqual(expect.arrayContaining(['exec', 'read', 'printf', 'exit']));
+    const kinds = cp.spawnSync(BASH, ['-c', 'for w; do printf "%s=%s\\n" "$w" "$(type -t "$w")"; done', 'kinds', ...words], { env, encoding: 'utf8' }).stdout;
+    const notBuiltin = String(kinds).split(/\r?\n/).filter((l) => l && !/=builtin$/.test(l));
+    expect(notBuiltin, 'every command word the capture script runs is a Git bash builtin').toEqual([]);
+    expect(fs.readFileSync(path.join(dir, 'auto.txt'), 'utf8')).toContain('-x\n'); // and it did capture its own command line
   });
 
   test('a later bash call (Claude\'s own shell runs the inherited BASH_ENV too) does not erase the captured address', async () => {

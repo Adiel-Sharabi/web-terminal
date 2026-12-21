@@ -369,7 +369,10 @@ Measured in an S4U task started like the boot task: the module's own `start()` c
 claude with a builtins-only script captured 550. It appends (`>>`), so a second bash call (claude's own shell
 sources the inherited `BASH_ENV` too) cannot erase the address, and its stderr goes to `cap.err`, which a failed
 start reports in its error text (`captureNote`). `tests/claude-relogin.spec.js` runs a whole renewal on a PATH
-without `tr` and checks its own premise first; a test that inherits the runner's PATH cannot see this fault.
+without `tr` and checks its own premise first; a test that inherits the runner's PATH cannot see this fault. The
+premise does not hold everywhere: CI's Git 2.56.1 finds `tr` even on a PATH with no `tr` directory (Home's 2.34.1
+does not), so that test skips there, and a second test traces the script under `bash -x` and asserts every command it
+runs is a builtin, which holds on any PATH and any Git version.
 
 **Delivery.** The browser's redirect lands on the loopback relay of the PC the owner sits at (it binds the same
 port the login recorded), which forwards `code` and `state` to the machine that owns the login through the
