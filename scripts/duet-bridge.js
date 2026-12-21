@@ -652,12 +652,15 @@ async function runWrapper() {
   const env = D.buildEnv(process.env, { claudeHome: lay.claudeHome, wtMcpConfigFile: lay.wtMcp });
   const c = claudeCommand(pre.claude, argv);
   process.on('SIGINT', () => { /* Ctrl-C belongs to claude; the wrapper only outlives it */ });
+  const spawnedAt = Date.now() - 2000; // a registry file last written before this is a leftover of an earlier process with the same pid (file times are coarse)
   const child = cp.spawn(c.file, c.args, { stdio: 'inherit', shell: false, env, cwd: lay.home });
   let pinned = null;
   let current = session.id;
   const regFile = path.join(lay.claudeHome, 'sessions', `${child.pid}.json`);
   const poll = () => {
-    const r = D.registryUpdate({ pid: child.pid, pinned, file: readJson(regFile), current });
+    let mtime = null;
+    try { mtime = fs.statSync(regFile).mtimeMs; } catch { /* no file yet */ }
+    const r = D.registryUpdate({ pid: child.pid, pinned, file: readJson(regFile), current, mtime, spawnedAt });
     pinned = r.pin;
     if (r.sessionId) { current = r.sessionId; writeAtomic(lay.lastSession, `${current}\n`); }
   };

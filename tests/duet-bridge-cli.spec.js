@@ -37,7 +37,7 @@ if (i >= 0) { const d = path.join(home, 'projects', 'p'); fs.mkdirSync(d, { recu
 (async () => {
   for (const s of JSON.parse(process.env.STUB_STEPS || '[]')) {
     if (s.wait) await new Promise((r) => setTimeout(r, s.wait));
-    if (s.write) { fs.mkdirSync(path.join(home, 'sessions'), { recursive: true }); fs.writeFileSync(path.join(home, 'sessions', process.pid + '.json'), JSON.stringify({ pid: s.pid || process.pid, sessionId: s.sessionId, procStart: s.procStart })); }
+    if (s.write) { fs.mkdirSync(path.join(home, 'sessions'), { recursive: true }); fs.writeFileSync(path.join(home, 'sessions', process.pid + '.json'), JSON.stringify({ pid: s.pid || process.pid, sessionId: s.sessionId, procStart: s.procStart })); if (s.age) { const t = new Date(Date.now() - s.age); fs.utimesSync(path.join(home, 'sessions', process.pid + '.json'), t, t); } }
     if (s.observe) fs.appendFileSync(path.join(dir, 'observed.jsonl'), JSON.stringify({ tag: s.observe, lastSession: read(lastFile) }) + '\\n');
   }
   process.exit(Number(process.env.STUB_EXIT || 0));
@@ -637,6 +637,20 @@ test.describe('run: the session wrapper', () => {
     const seen = Object.fromEntries(fs.readFileSync(path.join(w.home.stubDir, 'observed.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((o) => [o.tag, o.lastSession]));
     expect(seen).toEqual({ start: fresh, 'after-S1': S1, 'after-S2': S2, 'another-start-time': S2, 'another-pid': S2 });
     expect(fs.readFileSync(w.lay().lastSession, 'utf8').trim()).toBe(S2);
+  });
+
+  test('N1: a registry file for this pid that is OLDER than the spawn is a leftover: never pinned, never recorded', async () => {
+    const w = await makeWorld(['Home']);
+    const [LEFT, REAL] = [uuid(), uuid()];
+    const r = await w.run([
+      { write: true, sessionId: LEFT, procStart: 'OLD', age: 60000 }, { wait: 400 }, { observe: 'leftover' },
+      { write: true, sessionId: REAL, procStart: 'NEW' }, { wait: 400 }, { observe: 'real' }, // the file claude writes after the spawn is taken
+    ]);
+    expect(r.code, r.stderr).toBe(0);
+    const [c] = calls(w);
+    const fresh = c.argv[c.argv.indexOf('--session-id') + 1];
+    const seen = Object.fromEntries(fs.readFileSync(path.join(w.home.stubDir, 'observed.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((o) => [o.tag, o.lastSession]));
+    expect(seen).toEqual({ leftover: fresh, real: REAL });
   });
 
   test('38: a restore re-runs the wrapper: --session-id the first time, --resume <the same id> every time after, never --continue', async () => {
