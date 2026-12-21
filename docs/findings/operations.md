@@ -347,6 +347,8 @@ against the defaults: the fast window (10 min, over 10M) fires at 15:15, the 30-
 
 ## Claude login renewal (#764, 2026-12-20)
 
+**The Duet bridge is a second target (#817).** A login is keyed by (machine, target `host`|`bridge`, email): the bridge usually holds the host's email. No target in a request or relay key means the host. A bridge renewal installs only into the bridge's `claude-home`. Bridge logins travel as `bridgeLogins`/`bridgeRelogins`, which an older orchestrator ignores; an older PEER ignores `target` in a request and would act on its host login, so its view is re-read before any bridge start or cancel. A bridge file that is present but unreadable at install time keeps the approved login (retryable).
+
 **Problem.** Every Claude login has a FIXED deadline about 30 days after it was made (`refreshTokenExpiresAt`);
 using it never extends it. Renewing by hand meant a `/login` in a terminal on each machine and account. The goal
 is one page, one click per machine and account, and nothing installed that was not asked for.

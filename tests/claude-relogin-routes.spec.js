@@ -87,6 +87,8 @@ test.describe('/api/claude-account/relogin on the suite server', () => {
     expect(typeof v.machine).toBe('string');
     expect(typeof v.support.ok).toBe('boolean');
     expect(v.relogins).toEqual([]);
+    // #817: under WT_TEST only WT_BRIDGE_HOME names a bridge - never this machine's real one.
+    expect(v.bridgeLogins).toEqual([]);
     expect(v.config).toHaveProperty('alert', false);
     expect(v.logins.map((l) => [l.email, l.active])).toEqual([['a@example.com', true], ['b@example.com', false]]);
     const b = v.logins.find((l) => l.email === 'b@example.com');
@@ -174,11 +176,17 @@ test.describe('/api/claude-account/relogin on an isolated server', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-764-'));
     home = path.join(dir, 'home');
     store = seedHome(home);
+    // #817: a user profile that HOLDS a bridge login at the default place, which a test server must not read.
+    const profile = path.join(dir, 'profile');
+    const realLike = path.join(profile, '.wt-bridge', 'claude-home');
+    fs.mkdirSync(realLike, { recursive: true });
+    fs.writeFileSync(path.join(realLike, '.credentials.json'), JSON.stringify({ claudeAiOauth: A.oauth }));
+    fs.writeFileSync(path.join(realLike, '.claude.json'), JSON.stringify({ oauthAccount: A.account }));
     const token = crypto.randomBytes(32).toString('hex');
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ serverName: 'rig-764', relogin: { alert: true } }));
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token]: { label: '764-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
     srv = await startServer(dir, 17900 + Math.floor(Math.random() * 50), '764', {
-      WT_CLAUDE_ACCOUNT_HOME: home, WT_NTFY_TEST: '1',
+      WT_CLAUDE_ACCOUNT_HOME: home, WT_NTFY_TEST: '1', USERPROFILE: profile, HOME: profile, WT_BRIDGE_HOME: '',
       // A path that does not exist: the machine "has no claude", so no login can ever start here.
       WT_RELOGIN_COMMAND: JSON.stringify([path.join(dir, 'no-such-dir', 'claude.exe')]),
     });
@@ -196,6 +204,7 @@ test.describe('/api/claude-account/relogin on an isolated server', () => {
     expect(view.support.ok).toBe(false);
     expect(view.support.reason).toEqual(expect.any(String));
     expect(view.config.alert).toBe(true);
+    expect(view.bridgeLogins).toEqual([]); // no WT_BRIDGE_HOME under WT_TEST = no bridge, whatever the profile holds
 
     const start = await ctx.post('/api/claude-account/relogin/start', { data: { email: 'b@example.com' } });
     expect(start.status()).toBe(409);
@@ -313,5 +322,124 @@ test.describe('/api/claude-account/relogin/alert-check with nowhere to send', ()
     const second = await ctx.post('/api/claude-account/relogin/alert-check');
     expect(second.status(), await second.text()).toBe(500);
     expect((await second.json()).error).toMatch(/could not be sent/);
+  });
+});
+
+// ---- #817: the Duet bridge as a second target ------------------------------------------------
+
+test.describe('/api/claude-account/relogin with a Duet bridge login', () => {
+  test.setTimeout(120000);
+  const EMAIL = 'a@example.com'; // the host's own email: the two logins differ only by target
+  let dir; let home; let store; let srv; let ctx; let claudeHome;
+
+  test.beforeAll(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-817-'));
+    home = path.join(dir, 'home');
+    store = seedHome(home);
+    const bridge = path.join(dir, 'bridge');
+    claudeHome = path.join(bridge, 'claude-home');
+    fs.mkdirSync(claudeHome, { recursive: true });
+    const own = ACCOUNT('a', 9);
+    fs.writeFileSync(path.join(claudeHome, '.credentials.json'), JSON.stringify({ claudeAiOauth: { ...own.oauth, accessToken: 'bridge-access-secret', refreshToken: 'bridge-refresh-secret' } }));
+    fs.writeFileSync(path.join(claudeHome, '.claude.json'), JSON.stringify({ oauthAccount: own.account }));
+    const token = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ serverName: 'rig-817' }));
+    fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token]: { label: '817-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
+    srv = await startServer(dir, 17850 + Math.floor(Math.random() * 40), '817', {
+      WT_CLAUDE_ACCOUNT_HOME: home, WT_BRIDGE_HOME: bridge,
+      // a claude that only waits: a login starts, shows no page, and is cancelled by the test that started it
+      WT_RELOGIN_COMMAND: JSON.stringify([process.execPath, path.join(dir, 'waiting-claude.js')]),
+    });
+    fs.writeFileSync(path.join(dir, 'waiting-claude.js'), 'setTimeout(() => {}, 60000);\n');
+    ctx = await bearer(srv.base, token);
+  });
+  test.afterAll(async () => {
+    if (ctx) await ctx.dispose();
+    if (srv) await srv.stop();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('the bridge login is listed apart from the host\'s, with its own deadline and no token', async () => {
+    const r = await ctx.get('/api/claude-account/relogin');
+    const text = await r.text();
+    const v = JSON.parse(text);
+    expect(v.logins.map((l) => l.email)).toEqual(['a@example.com', 'b@example.com']);
+    expect(v.logins.every((l) => !l.target)).toBe(true);
+    expect(v.bridgeLogins).toHaveLength(1);
+    expect(v.bridgeLogins[0]).toMatchObject({ email: EMAIL, active: true });
+    expect(Math.round(v.bridgeLogins[0].daysLeft)).toBe(9);
+    expect(text).not.toMatch(/secret/);
+    const over = await (await ctx.get('/api/claude-account/relogin/overview')).json();
+    const self = over.machines.find((m) => m.self);
+    expect(self.logins.filter((l) => l.email === EMAIL).map((l) => l.target || 'host')).toEqual(['host', 'bridge']);
+  });
+
+  test('a target that is neither host nor bridge is a 400 on every route', async () => {
+    const bad = [
+      ['start', { email: EMAIL, target: 'both' }],
+      ['deliver', { email: EMAIL, code: CODE, state: STATE, target: 'both' }],
+      ['cancel', { email: EMAIL, target: 'both' }],
+      ['cancel', { machine: 'nowhere', email: EMAIL, target: 'both' }],
+      ['renew', { only: [{ email: EMAIL, target: 'both' }] }],
+    ];
+    for (const [route, data] of bad) {
+      const r = await ctx.post(`/api/claude-account/relogin/${route}`, { data });
+      expect(r.status(), `${route} ${await r.text()}`).toBe(400);
+    }
+  });
+
+  test('start and renew for the bridge open the bridge\'s login folder, never the host\'s', async () => {
+    const view = await (await ctx.get('/api/claude-account/relogin')).json();
+    test.skip(!view.support.ok, `this machine cannot renew: ${view.support.reason}`);
+    const folder = (t) => path.join(store, slugFor(EMAIL, t));
+    for (const [route, data] of [['start', { email: EMAIL, target: 'bridge' }], ['renew', { only: [{ email: EMAIL, target: 'bridge' }], force: true }]]) {
+      fs.rmSync(folder('bridge'), { recursive: true, force: true });
+      try {
+        const r = await ctx.post(`/api/claude-account/relogin/${route}`, { data });
+        expect(r.status(), await r.text()).toBe(200);
+        expect(JSON.parse(fs.readFileSync(path.join(folder('bridge'), 'state.json'), 'utf8')).target).toBe('bridge');
+        expect(fs.existsSync(folder('host')), route).toBe(false);
+      } finally {
+        await ctx.post('/api/claude-account/relogin/cancel', { data: { email: EMAIL, target: 'bridge' } });
+      }
+    }
+  });
+
+  test('a delivery and a cancel reach the login of their own target only', async () => {
+    const got = { host: [], bridge: [] };
+    const listen = (bucket) => new Promise((res) => {
+      const s = http.createServer((q, a) => { bucket.push(q.url); a.end('ok'); });
+      s.listen(0, '127.0.0.1', () => res(s));
+    });
+    const servers = { host: await listen(got.host), bridge: await listen(got.bridge) };
+    const folder = (t) => path.join(store, slugFor(EMAIL, t));
+    const phase = (t) => JSON.parse(fs.readFileSync(path.join(folder(t), 'state.json'), 'utf8')).phase;
+    try {
+      for (const t of ['host', 'bridge']) {
+        const { port } = servers[t].address();
+        fs.mkdirSync(path.join(folder(t), '.claude'), { recursive: true });
+        fs.writeFileSync(path.join(folder(t), 'state.json'), JSON.stringify({
+          v: 1, email: EMAIL, target: t, phase: 'waiting', createdAt: Date.now(), ceilingAt: Date.now() + 3600e3, attempt: 1,
+          url: `https://claude.example/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A${port}%2Fcallback&state=${STATE}`,
+          port, verify: { tries: 0, note: null },
+        }));
+      }
+      const view = await (await ctx.get('/api/claude-account/relogin')).json();
+      expect(view.relogins.map((x) => x.target || 'host')).toEqual(['host']);
+      expect(view.bridgeRelogins.map((x) => x.target)).toEqual(['bridge']);
+
+      const r = await ctx.post('/api/claude-account/relogin/deliver', { data: { email: EMAIL, code: CODE, state: STATE, target: 'bridge' } });
+      expect(r.status(), await r.text()).toBe(200);
+      expect(got.bridge).toHaveLength(1);
+      expect(got.host).toEqual([]);
+      expect(phase('host')).toBe('waiting');
+
+      const c = await ctx.post('/api/claude-account/relogin/cancel', { data: { email: EMAIL, target: 'bridge' } });
+      expect(c.status(), await c.text()).toBe(200);
+      expect(phase('bridge')).toBe('cancelled');
+      expect(phase('host')).toBe('waiting');
+    } finally {
+      servers.host.close(); servers.bridge.close();
+    }
   });
 });

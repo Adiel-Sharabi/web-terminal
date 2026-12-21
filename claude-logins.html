@@ -135,7 +135,11 @@
 
   function addRow(parent, machine, login, r, relayFailed) {
     var row = el('div', 'row');
+    var bridge = !!((r && r.target === 'bridge') || (login && login.target === 'bridge'));
+    // a request and a relay key name the target only for the bridge; without it they mean the host
+    var who = function (o) { if (bridge) o.target = 'bridge'; return o; };
     row.appendChild(el('span', 'mname', machine.name));
+    if (bridge) row.appendChild(el('span', 'muted', 'Duet bridge'));
     row.appendChild(daysCell(login));
     if (r) {
       row.appendChild(el('span', '', phaseText(r)));
@@ -154,15 +158,15 @@
       }
       if (r.error) row.appendChild(el('span', 'err', r.error));
       if (r.phase === 'wrong-account' || r.code === 'wrong-account' || r.code === 'wrong-org') {
-        row.appendChild(actionButton('Restart', 'renew', { only: [{ machine: machine.name, email: r.email }], force: true }));
+        row.appendChild(actionButton('Restart', 'renew', { only: [who({ machine: machine.name, email: r.email })], force: true }));
       }
       if (['starting', 'waiting', 'delivered'].indexOf(r.phase) >= 0) {
-        row.appendChild(actionButton('Cancel', 'cancel', { machine: machine.name, email: r.email }));
+        row.appendChild(actionButton('Cancel', 'cancel', who({ machine: machine.name, email: r.email })));
       }
       var notes = [r.result && r.result.warning, r.movesProblem, r.cleanupNote, r.verify && r.verify.note];
       notes.forEach(function (n) { if (n) row.appendChild(el('span', 'note', n)); });
     }
-    var rf = relayFailed[machine.name + '|' + String((r && r.email) || (login && login.email) || '').toLowerCase()];
+    var rf = relayFailed[machine.name + '|' + (bridge ? 'bridge|' : '') + String((r && r.email) || (login && login.email) || '').toLowerCase()];
     if (rf) row.appendChild(el('span', 'err', 'this PC cannot listen for the approval: ' + rf));
     parent.appendChild(row);
   }
@@ -203,15 +207,15 @@
         if (!byAcct[k]) { byAcct[k] = { email: l.email, label: l.label, org: l.organization, rows: [] }; order.push(k); }
         if (!byAcct[k].label && l.label) byAcct[k].label = l.label;
         if (!byAcct[k].org && l.organization) byAcct[k].org = l.organization;
-        seen[k] = true;
-        byAcct[k].rows.push({ m: m, login: l, r: latest(m, k) });
+        seen[rowKey(l, k)] = true;
+        byAcct[k].rows.push({ m: m, login: l, r: latest(m, k, l.target) });
       });
       (m.relogins || []).forEach(function (r) {
         var k = String(r.email || '').toLowerCase();
-        if (!k || seen[k]) return;
-        seen[k] = true;
+        if (!k || seen[rowKey(r, k)]) return;
+        seen[rowKey(r, k)] = true;
         if (!byAcct[k]) { byAcct[k] = { email: r.email, label: '', org: r.organization, rows: [] }; order.push(k); }
-        byAcct[k].rows.push({ m: m, login: null, r: latest(m, k) });
+        byAcct[k].rows.push({ m: m, login: null, r: latest(m, k, r.target) });
       });
     });
     order.forEach(function (k) {
@@ -228,10 +232,13 @@
     $('stamp').textContent = data.at ? 'Updated ' + rel(data.at) : '';
   }
 
-  function latest(m, k) {
+  // one row per (machine, target, email): the Duet bridge usually holds the host's email
+  function rowKey(x, k) { return (x.target === 'bridge' ? 'bridge|' : '') + k; }
+
+  function latest(m, k, target) {
     var best = null;
     (m.relogins || []).forEach(function (r) {
-      if (String(r.email || '').toLowerCase() !== k) return;
+      if (String(r.email || '').toLowerCase() !== k || (r.target === 'bridge') !== (target === 'bridge')) return;
       if (!best || (toMs(r.createdAt) || 0) >= (toMs(best.createdAt) || 0)) best = r;
     });
     return best;
