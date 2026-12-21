@@ -1,0 +1,625 @@
+// @ts-check
+// #771 - a close REQUEST: an agent (the Duet bridge) asks the owner to close a session it has finished with. It is filed as
+// the supervisor's `close-request` card on the session it is FOR, closes NOTHING, and only the owner's Approve closes it, once,
+// through the gated close every close goes through (lib/closeout.js closeRefusal, re-checked at Approve). Pure rules first,
+// then isolated servers that are their own supervisor authority (tests/mc-request-rig.js; never a real claude).
+//
+// What these specs do NOT prove: `not-idle` and `live-work` at Approve are the gate's own (lib/closeout.js closeRefusal, pinned
+// by tests/supervisor-closeout*.spec.js); a NEW TURN after filing clears the close-out first, so over the route it reads
+// `not-clean` (the gate checks the close-out before the status).
+const { test, expect, request: pwRequest } = require('@playwright/test');
+const http = require('http');
+const crypto = require('crypto');
+const K = require('../lib/mc-close-request');
+const R = require('../lib/mc-start-request');
+const C = require('../lib/supervisor-cases');
+const { sleep, until } = require('./supervisor-rig');
+const { bootRig, DONE } = require('./mc-request-rig');
+
+const A = '0b0e1d2c-3a4b-4c5d-8e6f-7a8b9c0d1e2f';
+const B = '1b0e1d2c-3a4b-4c5d-8e6f-7a8b9c0d1e2f';
+const NOW = 1_800_000_000_000;
+const uuid = () => crypto.randomUUID();
+
+test.describe('#771 close request rules (lib/mc-close-request.js, pure)', () => {
+  test('case 6: the request takes `session` and `from`, nothing else; a session is a full id', () => {
+    expect(K.parseRequest({ session: A.toUpperCase(), from: B.toUpperCase() })).toEqual({ value: { session: A, from: B } });
+    for (const field of ['text', 'reason', 'closeoutAt']) {
+      expect(K.parseRequest({ session: A, from: B, [field]: 'x' }).error, field).toContain(`unknown field "${field}"`);
+    }
+    for (const bad of [A.slice(0, 8), 'not-an-id', 5, null, undefined]) {
+      expect(K.parseRequest({ session: bad, from: B }).error, String(bad)).toContain('session is required');
+    }
+    expect(K.parseRequest({ from: B }).error).toContain('session is required');
+    expect(K.parseRequest({ session: A }, { scoped: false }).error).toContain('from is required');
+    expect(K.parseRequest({ session: A }, { scoped: true })).toEqual({ value: { session: A, from: null } });
+    expect(K.parseRequest({ session: A, from: A }).error).toContain('cannot ask to close itself');
+    expect(K.parseRequest(null).error).toBeTruthy();
+    expect(K.parseRequest([A]).error).toBeTruthy();
+  });
+
+  test('case 9: familyRefusal - an ancestor of the asker is refused, its own child and a stranger are not', () => {
+    const chain = [{ id: 'L' }, { id: 'M', parentId: 'L' }, { id: 'K', parentId: 'M' }];
+    expect(K.familyRefusal(chain, 'K', 'M')).toBe('family');
+    expect(K.familyRefusal(chain, 'K', 'L')).toBe('family');
+    expect(K.familyRefusal(chain, 'L', 'K')).toBeNull();
+    expect(K.familyRefusal(chain, 'M', 'K')).toBeNull();
+    expect(K.familyRefusal(chain, 'K', 'stranger')).toBeNull();
+    // A lead link alone counts as a family link.
+    expect(K.familyRefusal([{ id: 'L' }, { id: 'X', leadId: 'L' }], 'X', 'L')).toBe('family');
+    // A cycle (a -> b -> a) ends: null for a stranger, family for the other end.
+    const loop = [{ id: 'a', parentId: 'b' }, { id: 'b', parentId: 'a' }];
+    expect(K.familyRefusal(loop, 'a', 'zzz')).toBeNull();
+    expect(K.familyRefusal(loop, 'a', 'b')).toBe('family');
+    // A lead that handed off is still the lead: the alias maps the old id to the new one, and both read as family.
+    const aliased = [{ id: 'L' }, { id: 'C', parentId: 'OLDL' }];
+    expect(K.familyRefusal(aliased, 'C', 'L', { OLDL: 'L' })).toBe('family');
+    expect(K.familyRefusal(aliased, 'C', 'OLDL', { OLDL: 'L' })).toBe('family');
+    // No asker, or one the scan does not hold: nothing to compare.
+    expect(K.familyRefusal(chain, null, 'L')).toBeNull();
+    expect(K.familyRefusal(chain, 'unknown', 'L')).toBeNull();
+    expect(K.familyRefusal(null, 'K', 'L')).toBeNull();
+  });
+
+  test('case 10: filingRefusal - what the scan shows will fail, in the gate\'s own terms', () => {
+    const ok = { by: 'agent', wait: { on: 'done' }, openAsks: 0 };
+    expect(K.filingRefusal(ok)).toBeNull();
+    expect(K.filingRefusal({ ...ok, by: 'human' })).toBe('owner');
+    expect(K.filingRefusal({ ...ok, by: null })).toBe('owner');
+    expect(K.filingRefusal({ ...ok, wait: { on: 'self' } })).toBe('not-done');
+    expect(K.filingRefusal({ ...ok, wait: null })).toBe('not-done');
+    expect(K.filingRefusal({ ...ok, openAsks: 2 })).toBe('open-asks');
+    // No close-out yet is NOT a filing refusal: R5 may get a clean answer within minutes.
+    expect(K.filingRefusal({ ...ok, closeout: null })).toBeNull();
+  });
+
+  test('pendingFor: the undecided, unexpired close request for that target - no other class, no other target', () => {
+    const k = (extra) => ({ id: 'c1', cls: 'close-request', sessionId: A, at: NOW - 1000, decision: null, ...extra });
+    expect(K.pendingFor({ c1: k() }, A, NOW)).toMatchObject({ id: 'c1' });
+    expect(K.pendingFor({ c1: k({ decision: 'dismiss' }) }, A, NOW)).toBeNull();
+    expect(K.pendingFor({ c1: k({ at: NOW - R.TTL_MS - 1 }) }, A, NOW)).toBeNull();
+    expect(K.pendingFor({ c1: k({ cls: 'message' }) }, A, NOW)).toBeNull();
+    expect(K.pendingFor({ c1: k({ cls: 'close' }) }, A, NOW)).toBeNull();
+    expect(K.pendingFor({ c1: k() }, B, NOW)).toBeNull();
+    expect(K.pendingFor(null, A, NOW)).toBeNull();
+  });
+
+  test('case 13: its own allowance - 5 waiting, 20 an hour; other classes never count', () => {
+    const cards = (cls, n, extra = {}) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${cls}${i}`, { id: `${cls}${i}`, cls, at: NOW - 1000, decision: null, ...extra }]));
+    const max = R.REQUEST_CLASSES['close-request'];
+    expect(R.rateRefusal(cards('close-request', 5), NOW, 'close-request')).toContain('close requests already wait');
+    expect(R.rateRefusal(cards('close-request', 4), NOW, 'close-request')).toBeNull();
+    expect(R.rateRefusal(cards('close-request', max.perHour, { decision: 'dismiss' }), NOW, 'close-request')).toContain('in the last hour');
+    expect(R.rateRefusal(cards('close-request', max.perHour - 1, { decision: 'dismiss' }), NOW, 'close-request')).toBeNull();
+    for (const other of ['start', 'message', 'close']) {
+      expect(R.rateRefusal(cards(other, 40), NOW, 'close-request'), other).toBeNull();
+      expect(R.rateRefusal(cards(other, 40, { decision: 'dismiss' }), NOW, 'close-request'), other).toBeNull();
+    }
+  });
+
+  test('case 21: the card says what Approve closes, as the session stands now', () => {
+    const k = { id: 'c1', cls: 'close-request', sessionId: A, server: 'beta', name: 'parser', at: NOW };
+    const n = { id: A, name: 'parser', server: 'beta', status: 'idle', liveWork: 2, composerDraft: { since: 1, release: null }, children: ['x'], closeout: { askedAt: 1, state: 'clean', at: 5, left: '' } };
+    const does = K.doesOf(k, n);
+    for (const part of ['"parser"', A, 'beta', 'it is idle', '2 running jobs', 'unsent text in its box: yes', '1 live child session,', 'close-out clean',
+      'On beta: if it does not answer, nothing is closed.']) expect(does, part).toContain(part);
+    expect(K.doesOf(k, { ...n, liveWork: 1, composerDraft: null, children: ['x', 'y'], closeout: { askedAt: 1, state: 'blocked', at: 5, left: 'a PR' } }))
+      .toMatch(/1 running job, unsent text in its box: no, 2 live child sessions, close-out blocked/);
+    expect(K.doesOf(k, { ...n, closeout: null })).toContain('close-out not yet');
+    expect(K.doesOf(k, null)).toContain('not in the last scan');
+    expect(K.doesOf(k, null)).toContain('On beta: if it does not answer, nothing is closed.');
+    expect(K.cardText(n)).toBe('Close "parser" on beta');
+    expect(K.cleanCloseoutAt(n)).toBe(5);
+    expect(K.cleanCloseoutAt({ ...n, closeout: { askedAt: 1, state: 'blocked', at: 5, left: 'x' } })).toBeNull();
+    expect(K.cleanCloseoutAt({ ...n, closeout: null })).toBeNull();
+    expect(K.cleanCloseoutAt(null)).toBeNull();
+  });
+
+  test('case 22: statusOf - what a caller reads, never the card\'s text', () => {
+    const k = (extra) => ({ id: 'c1', cls: 'close-request', sessionId: A, server: 'beta', name: 'parser', at: NOW, text: 'secret words', decision: null, ...extra });
+    const st = (x, now = NOW + 1000, acting = false) => K.statusOf(k(x), now, acting);
+    expect(st({ decision: 'approve', outcome: 'closed' })).toMatchObject({ status: 'closed' });
+    expect(st({ decision: 'approve', outcome: 'ended' })).toMatchObject({ status: 'ended', reason: 'already gone' });
+    expect(st({ decision: 'approve', outcome: 'uncertain' })).toMatchObject({ status: 'uncertain' });
+    expect(st({ decision: 'approve', outcome: 'whatever' })).toMatchObject({ status: 'uncertain' });
+    expect(st({ decision: 'dismiss', outcome: 'dismissed' })).toMatchObject({ status: 'dismissed' });
+    expect(st({ decision: 'retire', outcome: 'expired' })).toMatchObject({ status: 'expired' });
+    expect(st({ decision: 'retire', outcome: 'session gone' })).toMatchObject({ status: 'ended', reason: 'session gone' });
+    expect(st({ decision: 'retire', outcome: 'session replaced' })).toMatchObject({ status: 'ended', reason: 'session replaced' });
+    expect(st({ decision: 'retire', outcome: 'no longer valid' })).toMatchObject({ status: 'withdrawn', reason: 'no longer valid' });
+    expect(st({})).toEqual({ id: 'c1', server: 'beta', session: { sessionId: A, name: 'parser' }, status: 'pending', expiresAt: NOW + R.TTL_MS });
+    expect(st({}, NOW + R.TTL_MS + 1)).toMatchObject({ status: 'expired' });
+    expect(st({}, NOW + R.TTL_MS + 1, true)).toMatchObject({ status: 'pending' });
+    expect(st({ laterUntil: NOW + 5 })).toMatchObject({ status: 'pending', laterUntil: NOW + 5 });
+    for (const x of [{}, { decision: 'approve', outcome: 'closed' }, { decision: 'dismiss' }, { decision: 'retire', outcome: 'expired' }]) {
+      expect(st(x)).not.toHaveProperty('text');
+      expect(JSON.stringify(st(x))).not.toContain('secret words');
+    }
+  });
+
+  test('nothingClosedText: the three refusals that mean it never reached the session say "nothing was closed"', () => {
+    for (const why of ['unreachable', 'no-such-server', 'no stored token']) {
+      const t = K.nothingClosedText(why, 'beta');
+      expect(t, why).toMatch(/so nothing was closed\. Try again later\.$/);
+      expect(t, why).toContain('beta');
+    }
+    expect(K.nothingClosedText('not-idle', 'beta')).toBeNull();
+    expect(K.nothingClosedText('unreachable')).toContain('Its machine');
+  });
+});
+
+test.describe.serial('#771 close requests over the route (one isolated authority)', () => {
+  test.setTimeout(120000);
+  /** @type {any} */ let X;
+  const file = (who, session, from, extra = {}) => X.c[who].post('/api/mc/close-request', { data: { session, ...(from ? { from } : {}), ...extra } });
+  const status = async (id, who = 'asker') => (await X.c[who].get(`/api/mc/close-request/${id}`)).json();
+  const decide = (id, data, who = 'owner') => X.decide(who, id, data);
+  /** File a request from the asker bearer; the id of the card. */
+  const filed = async (target, from) => {
+    const r = await file('asker', target, from || X.from);
+    expect(r.status(), await r.text()).toBe(202);
+    return (await r.json()).id;
+  };
+  const closeCards = async () => (await X.cards()).filter((k) => k.cls === 'close-request');
+  const inSessions = async (id) => (await (await X.c.owner.get('/api/sessions')).json()).some((s) => s.id === id);
+
+  test.beforeAll(async () => {
+    X = await bootRig('c771', 18700);
+    X.from = await X.open('w771-asker', { agent: false });
+    await X.inScan(X.from);
+  });
+  test.afterAll(async () => { if (X) await X.stop(); });
+  // Every case opens its own sessions: closing them after it keeps the fake agents (and the scan) from piling up.
+  test.afterEach(async () => { if (X) await X.sweep([X.from]); });
+
+  test('no token: 401 on both routes', async () => {
+    const anon = await pwRequest.newContext({ baseURL: X.S.base });
+    expect((await anon.post('/api/mc/close-request', { data: { session: A, from: B } })).status()).toBe(401);
+    expect((await anon.get('/api/mc/close-request/aaaaaaaa')).status()).toBe(401);
+    await anon.dispose();
+  });
+
+  test('case 6 over the route: an unknown field, a prefix, itself, and no `from` from a full bearer are all 400', async () => {
+    const target = await X.finished('w771-parse');
+    const say = async (data) => { const r = await X.c.asker.post('/api/mc/close-request', { data }); return { s: r.status(), j: await r.json() }; };
+    const unknown = await say({ session: target, from: X.from, text: 'please' });
+    expect(unknown.s).toBe(400);
+    expect(unknown.j.error).toContain('unknown field "text"');
+    expect((await say({ session: target.slice(0, 8), from: X.from })).s).toBe(400);
+    const itself = await say({ session: X.from, from: X.from });
+    expect(itself.s).toBe(400);
+    expect(itself.j.error).toContain('cannot ask to close itself');
+    const noFrom = await say({ session: target });
+    expect(noFrom.s).toBe(400);
+    expect(noFrom.j.error).toContain('from is required');
+    // A full bearer that names no asking session is refused for the other classes too.
+    expect((await X.c.asker.post('/api/mc/start-request', { data: { project: 'widgets', server: 'alpha', task: 'x' } })).status()).toBe(400);
+    expect((await X.c.asker.post('/api/mc/message-request', { data: { session: target, text: 'x' } })).status()).toBe(400);
+    expect(await closeCards()).toHaveLength(0);
+  });
+
+  test('case 7: a scoped bridge credential files with no asking session; the card names the credential; it cannot decide', async () => {
+    const target = await X.finished('w771-bridge');
+    const r = await X.c.bridge.post('/api/mc/close-request', { data: { session: target } });
+    expect(r.status(), await r.text()).toBe(202);
+    const body = await r.json();
+    expect(body).toMatchObject({ status: 'pending', session: { sessionId: target } });
+    const card = await X.cardOf(body.id);
+    expect(card).toMatchObject({ cls: 'close-request', sessionId: target });
+    expect(card.why).toBe('Asked by credential "scoped:duet-bridge". Nothing is closed unless you approve.');
+    expect(card).not.toHaveProperty('askedBy');
+    expect(X.askedBy(body.id)).toBe(R.askerKey('scoped:duet-bridge'));
+    // The bridge reads the status; the other bridge token is the same label and so is the same asker.
+    expect((await status(body.id, 'bridge')).status).toBe('pending');
+    for (const who of ['bridge', 'bridge2', 'read']) {
+      const d = await decide(body.id, { decision: 'approve' }, who);
+      expect(d.status(), who).toBe(403);
+      expect(await d.json(), who).toEqual({ error: 'This token is not granted that request' });
+    }
+    expect(await inSessions(target)).toBe(true);
+    expect((await decide(body.id, { decision: 'dismiss' })).status()).toBe(200);
+  });
+
+  test('case 10: a refusal at filing says the gate\'s own words, and makes no card', async () => {
+    const [mine, waiting, asking, quiet] = await Promise.all([
+      X.open('w771-owner', { person: true }), X.open('w771-waiting'), X.open('w771-asking'), X.open('w771-quiet')]);
+    await Promise.all([
+      X.turn(waiting, { on: 'self', what: 'a build' }),
+      X.turn(asking, DONE, { asks: [{ question: 'Which one?', context: 'c', options: [{ label: 'a', consequence: 'x' }, { label: 'b', consequence: 'y' }], recommended: 0 }] }),
+      X.turn(quiet, DONE)]);
+    await X.inScan(mine, waiting, asking, quiet);
+    await until(async () => (await X.node(waiting))?.wait?.on === 'self', 'the wait in the scan');
+    await until(async () => (await X.node(asking))?.openAsks === 1, 'the ask in the scan');
+    await until(async () => (await X.node(quiet))?.wait?.on === 'done', 'the done wait in the scan');
+    const before = (await closeCards()).length;
+    const same = async (id, refused, how) => {
+      const r = await file('asker', id, X.from);
+      expect(r.status(), `${how}: ${await r.text()}`).toBe(409);
+      const j = await r.json();
+      expect(j.refused, how).toBe(refused);
+      expect(j.error, how).toBe(C.refusalText(refused, 'alpha'));
+    };
+    await same(mine, 'owner', 'a session the owner opened');
+    await same(waiting, 'not-done', 'a session that is not done');
+    await same(asking, 'open-asks', 'a session that holds decisions');
+    expect((await closeCards()).length).toBe(before);
+    // Done, agent-opened, no close-out yet: it files (Approve re-checks it all).
+    const r = await file('asker', quiet, X.from);
+    expect(r.status(), await r.text()).toBe(202);
+    expect((await closeCards()).length).toBe(before + 1);
+    await decide((await r.json()).id, { decision: 'dismiss' });
+  });
+
+  test('case 9: the family - the asker\'s lead is refused, its own child is not, the dispatcher takes none', async () => {
+    const lead = await X.open('w771-lead', { agent: false });
+    const kid = await X.open('w771-kid', { agent: false, parentId: lead });
+    const grandchild = await X.finished('w771-grandchild', { parentId: kid });
+    await X.inScan(lead, kid, grandchild);
+    await until(async () => (await X.node(kid))?.parentId === lead, 'the parent link in the scan');
+    for (const target of [lead, kid]) {
+      const r = await file('asker', target, grandchild);
+      expect(r.status(), await r.text()).toBe(409);
+      expect((await r.json()).refused).toBe('family');
+    }
+    // The other way round: the lead asks about a finished child of its child's - allowed.
+    const r = await file('asker', grandchild, lead);
+    expect(r.status(), await r.text()).toBe(202);
+    await decide((await r.json()).id, { decision: 'dismiss' });
+    // The dispatcher: a finished session the supervisor's settings name takes no request; unmarked, the same one does.
+    const disp = await X.finished('w771-dispatcher');
+    await X.inScan(disp);
+    await X.markDispatcher(disp);
+    try {
+      const d = await file('asker', disp, X.from);
+      expect(d.status(), await d.text()).toBe(400);
+      expect((await d.json()).error).toContain('supervisor');
+    } finally { await X.unmarkDispatcher(disp); }
+    const again = await file('asker', disp, X.from);
+    expect(again.status(), await again.text()).toBe(202);
+    await decide((await again.json()).id, { decision: 'dismiss' });
+  });
+
+  test('case 11: a second filing for the same target answers with the first card, even with the allowance full', async () => {
+    const targets = await Promise.all(Array.from({ length: 6 }, (_, i) => X.finished(`w771-dup${i}`)));
+    const first = await filed(targets[0]);
+    const again = await file('asker', targets[0], X.from);
+    expect(again.status()).toBe(409);
+    expect((await again.json()).id).toBe(first);
+    const other = await file('bridge', targets[0]);
+    expect(other.status(), 'another asker').toBe(409);
+    expect((await other.json()).id).toBe(first);
+    expect((await closeCards()).filter((k) => !k.decision)).toHaveLength(1);
+    for (const t of targets.slice(1, 5)) await filed(t);
+    expect((await closeCards()).filter((k) => !k.decision)).toHaveLength(5);
+    // The allowance is full: the duplicate is still a duplicate (a retry after a lost answer), a new target is 429.
+    const dup = await file('asker', targets[0], X.from);
+    expect(dup.status()).toBe(409);
+    expect((await dup.json()).id).toBe(first);
+    const sixth = await file('asker', targets[5], X.from);
+    expect(sixth.status(), await sixth.text()).toBe(429);
+    expect((await sixth.json()).error).toContain('close requests already wait');
+    for (const k of await closeCards()) if (!k.decision) await decide(k.id, { decision: 'dismiss' });
+    // After a decision a new filing is accepted.
+    const next = await file('asker', targets[0], X.from);
+    expect(next.status(), await next.text()).toBe(202);
+    expect((await next.json()).id).not.toBe(first);
+    await decide((await next.json()).id, { decision: 'dismiss' });
+  });
+
+  test('case 12: an id the scan does not hold is 404', async () => {
+    const r = await file('asker', uuid(), X.from);
+    expect(r.status()).toBe(404);
+    expect((await r.json()).error).toContain('no such session');
+    expect((await closeCards()).filter((k) => !k.decision)).toHaveLength(0);
+  });
+
+  test('case 14: Approve closes the session; the asker never approves its own request', async () => {
+    const target = await X.finished('w771-happy');
+    const id = await filed(target);
+    const own = await decide(id, { decision: 'approve' }, 'asker');
+    expect(own.status()).toBe(403);
+    expect(await own.json()).toMatchObject({ closed: false, refused: 'asker' });
+    expect(await inSessions(target)).toBe(true);
+    expect((await status(id)).status).toBe('pending');
+    const ok = await decide(id, { decision: 'approve' });
+    expect(ok.status(), await ok.text()).toBe(200);
+    expect(await ok.json()).toEqual({ closed: true });
+    await until(async () => !(await inSessions(target)), 'the session gone');
+    expect(await status(id)).toMatchObject({ status: 'closed', session: { sessionId: target } });
+    // Decided: a second Approve is refused, never a second close.
+    expect((await decide(id, { decision: 'approve' })).status()).toBe(409);
+  });
+
+  test('case 15: Approve re-checks the session as it is now, and the card stays pending', async () => {
+    const [fresh, drafted, parent] = await Promise.all([X.finished('w771-turn'), X.finished('w771-draft'), X.finished('w771-parent')]);
+    const refused = async (id, why) => {
+      const r = await decide(id, { decision: 'approve' });
+      expect(r.status(), `${why}: ${await r.text()}`).toBe(409);
+      expect(await r.json(), why).toMatchObject({ closed: false, refused: why });
+      expect((await status(id)).status, why).toBe('pending');
+    };
+    // A new turn after filing: it works again, and its close-out no longer stands.
+    const idFresh = await filed(fresh);
+    await X.hook(fresh, { hook_event_name: 'UserPromptSubmit', session_id: uuid(), prompt: 'one more thing' });
+    await until(async () => (await X.node(fresh))?.closeout?.state !== 'clean', 'the close-out cleared in the scan');
+    await refused(idFresh, 'not-clean');
+    await decide(idFresh, { decision: 'dismiss' });
+    // Text left in its prompt box.
+    const idDraft = await filed(drafted);
+    const ws = await X.attach(drafted, false);
+    ws.send(JSON.stringify({ type: 'input', data: 'abc' }));
+    await sleep(1500);
+    const closed = new Promise((res) => ws.once('close', res));
+    ws.close();
+    await closed;
+    await until(async () => (await X.node(drafted))?.composerDraft, 'the draft in the scan');
+    await refused(idDraft, 'draft');
+    await decide(idDraft, { decision: 'dismiss' });
+    // A live child session.
+    const idParent = await filed(parent);
+    const child = await X.open('w771-child', { parentId: parent });
+    await until(async () => (await X.node(parent))?.children?.includes(child) || (await X.row(child))?.parentId === parent, 'the child');
+    const r = await decide(idParent, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(409);
+    expect((await r.json()).refused).toBe('live-child');
+    expect((await status(idParent)).status).toBe('pending');
+    await decide(idParent, { decision: 'dismiss' });
+  });
+
+  test('case 15: closed out again after filing - Approve sends the LATEST clean close-out, never the one at filing (D13)', async () => {
+    const newer = await X.finished('w771-newer');
+    const idNewer = await filed(newer);
+    const old = (await X.node(newer)).closeout.at;
+    await sleep(20);
+    expect(X.closeout(newer, 'clean').status).toBe(0);
+    const at = await X.cleanAt(newer, old);
+    expect(at).toBeGreaterThan(old);
+    const ok = await decide(idNewer, { decision: 'approve' });
+    expect(ok.status(), await ok.text()).toBe(200);
+    expect(await ok.json()).toEqual({ closed: true });
+  });
+
+  test('case 16: gone at Approve - not in the last scan is refused and waits; the scans then end the card', async () => {
+    const target = await X.finished('w771-gone');
+    const id = await filed(target);
+    expect((await X.c.owner.delete(`/api/sessions/${target}`)).ok()).toBe(true);
+    await until(async () => !((await X.state()).sessions || []).some((n) => n.id === target), 'the scan to lose it');
+    const r = await decide(id, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(409);
+    expect(await r.json()).toMatchObject({ closed: false, refused: 'not-in-scan' });
+    // A card decided or retired answers 409 on a second Approve; a pending one is just refused again. The scans prove it gone.
+    await until(async () => (await status(id)).status === 'ended', 'the card to end', 60000);
+    expect(await status(id)).toMatchObject({ status: 'ended', reason: 'session gone' });
+  });
+
+  test('case 20: send and tell are refused, nothing is typed; later puts it off and it still waits', async () => {
+    const target = await X.finished('w771-words');
+    const id = await filed(target);
+    for (const data of [{ decision: 'send', text: 'type this into the session' }, { decision: 'tell', note: 'and this' }]) {
+      const r = await decide(id, data);
+      expect(r.status(), data.decision).toBe(400);
+      expect(await r.json()).toMatchObject({ error: 'a close request is approved, put off or dismissed' });
+    }
+    const screen = (await (await X.c.owner.get(`/api/sessions/${target}/scrollback`)).json()).data || '';
+    expect(screen).not.toContain('type this into the session');
+    const later = await decide(id, { decision: 'later', hours: 1 });
+    expect(later.status(), await later.text()).toBe(200);
+    expect((await status(id)).status).toBe('pending');
+    const dup = await file('asker', target, X.from);
+    expect(dup.status(), 'a put-off card still counts as waiting').toBe(409);
+    await decide(id, { decision: 'dismiss' });
+  });
+
+  test('case 24: the status route - unknown 404, another class 404, no text; read tokens cannot reach it', async () => {
+    const target = await X.finished('w771-status');
+    const id = await filed(target);
+    expect((await X.c.asker.get('/api/mc/close-request/00000000')).status()).toBe(404);
+    const msg = await X.c.asker.post('/api/mc/message-request', { data: { session: target, text: 'a note', from: X.from } });
+    expect(msg.status(), await msg.text()).toBe(202);
+    const msgId = (await msg.json()).id;
+    expect((await X.c.asker.get(`/api/mc/close-request/${msgId}`)).status()).toBe(404);
+    const body = await status(id);
+    expect(body).not.toHaveProperty('text');
+    expect(body).toMatchObject({ id, status: 'pending', session: { sessionId: target } });
+    expect((await X.c.bridge.get(`/api/mc/close-request/${id}`)).status()).toBe(200);
+    expect((await X.c.read.get(`/api/mc/close-request/${id}`)).status()).toBe(403);
+    expect((await X.c.read.post('/api/mc/close-request', { data: { session: target } })).status()).toBe(403);
+    await decide(id, { decision: 'dismiss' });
+    await decide(msgId, { decision: 'dismiss' });
+  });
+});
+
+test.describe.serial('#771 case 25: the supervisor switched off here', () => {
+  test.setTimeout(60000);
+  /** @type {any} */ let X;
+  test.beforeAll(async () => { X = await bootRig('c771off', 18760, { config: { supervisor: { enabled: false } } }); });
+  test.afterAll(async () => { if (X) await X.stop(); });
+
+  test('close-request answers exactly what start-request answers', async () => {
+    const same = async (a, b) => { const x = await a; const y = await b; expect(x.status()).toBe(y.status()); expect(await x.json()).toEqual(await y.json()); return x.status(); };
+    const status = await same(X.c.asker.post('/api/mc/close-request', { data: { session: A, from: B } }), X.c.asker.post('/api/mc/start-request', { data: { project: 'widgets', server: 'alpha', task: 'x', from: B } }));
+    expect(status).toBe(409);
+    const s2 = await same(X.c.asker.get('/api/mc/close-request/aaaaaaaa'), X.c.asker.get('/api/mc/start-request/aaaaaaaa'));
+    expect(s2).toBe(409);
+    expect((await (await X.c.asker.post('/api/mc/close-request', { data: { session: A, from: B } })).json()).error).toContain('the supervisor is switched off here');
+  });
+});
+
+/** A second machine (`beta`) holding finished, agent-opened, clean-closed-out sessions, one per test. Its close route answers
+ *  as the session's own mode says: ok | refuse:<why> | gone | error500 | cut (the connection dies) | slow (1.5 s, then ok). */
+async function closePeer(rows) {
+  const T = Date.now() - 60_000;
+  const peer = { mode: {}, posts: {}, bodies: {}, T, ids: rows.map((r) => r.id) };
+  const srv = http.createServer((req, res) => {
+    const url = req.url.split('?')[0];
+    const json = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (req.method === 'GET' && url === '/api/sessions') {
+      return json(200, rows.map((r) => ({ id: r.id, name: r.name, status: 'idle', agent: 'claude', clients: 0, ...(r.service ? { service: r.service } : {}), spawn: { by: 'agent', ...(r.replaces ? { replaces: r.replaces } : {}) },
+        brief: { wait: { on: 'done', what: 'finished', at: T }, closeout: { askedAt: T - 1000, state: 'clean', left: '', at: T } } })));
+    }
+    const m = /^\/api\/sessions\/([0-9a-f-]{36})\/close$/.exec(url);
+    if (req.method === 'POST' && m) {
+      const id = m[1];
+      peer.posts[id] = (peer.posts[id] || 0) + 1;
+      let raw = '';
+      req.on('data', (d) => { raw += d; });
+      return void req.on('end', () => {
+        try { peer.bodies[id] = JSON.parse(raw); } catch { peer.bodies[id] = null; }
+        const mode = peer.mode[id] || 'ok';
+        if (mode === 'cut') return void req.socket.destroy();
+        if (mode === 'error500') return json(500, { error: 'boom' });
+        if (mode === 'gone') return json(404, { error: 'session not found' });
+        if (mode.startsWith('refuse:')) return json(409, { closed: false, refused: mode.slice(7) });
+        if (mode === 'slow') return void setTimeout(() => json(200, { closed: true }), 1500);
+        return json(200, { closed: true });
+      });
+    }
+    json(404, { error: 'not found' });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return Object.assign(peer, { url: `http://127.0.0.1:${srv.address().port}`, close: () => new Promise((r) => { srv.closeAllConnections?.(); srv.close(() => r()); }) });
+}
+
+test.describe.serial('#771 a close request for a session on another machine: closed at most once, never claimed', () => {
+  test.setTimeout(120000);
+  const NAMES = ['ok', 'notidle', 'owner', 'gone', 'error500', 'cut', 'slow', 'view', 'successor', 'unreachable', 'svc', 'svcgate'];
+  const ID = Object.fromEntries(NAMES.map((n) => [n, uuid()]));
+  const OLD = uuid();
+  /** @type {any} */ let X; /** @type {any} */ let peer;
+  const decide = (id, data, who = 'owner') => X.decide(who, id, data);
+  const status = async (id) => (await (await X.c.asker.get(`/api/mc/close-request/${id}`)).json());
+  const filed = async (target) => {
+    const r = await X.c.asker.post('/api/mc/close-request', { data: { session: target, from: X.from } });
+    expect(r.status(), await r.text()).toBe(202);
+    return (await r.json()).id;
+  };
+  const cardCount = async () => (await X.cards()).filter((k) => k.cls === 'close-request').length;
+
+  test.beforeAll(async () => {
+    peer = await closePeer([...NAMES.map((n) => ({ id: ID[n], name: `far-${n}`, ...(n === 'successor' ? { replaces: [OLD] } : {}), ...(n === 'svc' ? { service: 'duet-bridge' } : {}) }))]);
+    // ONE scan holds these rows for the whole run (its next is a minute away), so no scan races an Approve.
+    X = await bootRig('c771p', 18800, { peerUrl: peer.url, env: { WT_SUPERVISOR_EVERY_MS: '60000' } });
+    X.from = await X.open('w771p-asker', { agent: false });
+    await X.inScan(X.from, ...Object.values(ID));
+  });
+  test.afterAll(async () => { if (X) await X.stop(); try { await peer.close(); } catch { /* gone */ } });
+
+  test('the card names the machine, the full id and what happens if it does not answer', async () => {
+    const id = await filed(ID.view);
+    const view = await X.cardOf(id);
+    expect(view.title).toBe('Close it (asked)');
+    for (const part of ['beta', ID.view, 'On beta: if it does not answer, nothing is closed.', 'close-out clean']) expect(view.does, part).toContain(part);
+    expect(view).not.toHaveProperty('askedBy');
+    await decide(id, { decision: 'dismiss' });
+    expect(peer.posts[ID.view] || 0).toBe(0);
+  });
+
+  test('it closes there with the session\'s own clean close-out `at`, once', async () => {
+    const id = await filed(ID.ok);
+    const r = await decide(id, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(200);
+    expect(await r.json()).toEqual({ closed: true });
+    expect(peer.posts[ID.ok]).toBe(1);
+    expect(peer.bodies[ID.ok]).toEqual({ closeoutAt: peer.T });
+    expect(await status(id)).toMatchObject({ status: 'closed', server: 'beta' });
+  });
+
+  test('case 18: the gate\'s `not-idle` leaves the card waiting; `owner` retires it', async () => {
+    const idle = await filed(ID.notidle);
+    peer.mode[ID.notidle] = 'refuse:not-idle';
+    const a = await decide(idle, { decision: 'approve' });
+    expect(a.status(), await a.text()).toBe(409);
+    expect(await a.json()).toMatchObject({ closed: false, refused: 'not-idle' });
+    expect((await a.json()).retired).toBeUndefined();
+    expect((await status(idle)).status).toBe('pending');
+    await decide(idle, { decision: 'dismiss' });
+    const owner = await filed(ID.owner);
+    peer.mode[ID.owner] = 'refuse:owner';
+    const b = await decide(owner, { decision: 'approve' });
+    expect(b.status(), await b.text()).toBe(409);
+    expect(await b.json()).toMatchObject({ closed: false, refused: 'owner', retired: true });
+    expect(await status(owner)).toMatchObject({ status: 'withdrawn', reason: 'no longer valid' });
+  });
+
+  test('D12 (#770): a service session takes no request, and the gate\'s `service` at Approve retires the card', async () => {
+    // The scan node's own `service` field (a peer's row carries it): refused at filing, no card made.
+    const before = await cardCount();
+    const r = await X.c.asker.post('/api/mc/close-request', { data: { session: ID.svc, from: X.from } });
+    expect(r.status(), await r.text()).toBe(400);
+    expect(await r.json()).toMatchObject({ refused: 'service' });
+    expect(await cardCount()).toBe(before);
+    // A session flagged a service AFTER filing: its own server's gate says `service`; that cannot change back.
+    const gate = await filed(ID.svcgate);
+    peer.mode[ID.svcgate] = 'refuse:service';
+    const b = await decide(gate, { decision: 'approve' });
+    expect(b.status(), await b.text()).toBe(409);
+    expect(await b.json()).toMatchObject({ closed: false, refused: 'service', retired: true });
+    expect(await status(gate)).toMatchObject({ status: 'withdrawn', reason: 'no longer valid' });
+  });
+
+  test('already gone on its own machine: `ended`, nothing claimed closed, and a second Approve is refused', async () => {
+    const id = await filed(ID.gone);
+    peer.mode[ID.gone] = 'gone';
+    const r = await decide(id, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(200);
+    expect(await r.json()).toMatchObject({ closed: false, ended: true });
+    expect(await status(id)).toMatchObject({ status: 'ended', reason: 'already gone' });
+    expect((await decide(id, { decision: 'approve' })).status()).toBe(409);
+  });
+
+  test('a server error there is never "closed": 409, the card waits', async () => {
+    const id = await filed(ID.error500);
+    peer.mode[ID.error500] = 'error500';
+    const r = await decide(id, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(409);
+    expect((await r.json()).closed).toBe(false);
+    expect((await status(id)).status).toBe('pending');
+    await decide(id, { decision: 'dismiss' });
+  });
+
+  test('case 17: no answer after it was sent is `uncertain`: decided, and never sent twice', async () => {
+    const id = await filed(ID.cut);
+    peer.mode[ID.cut] = 'cut';
+    const r = await decide(id, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(409);
+    expect(await r.json()).toMatchObject({ closed: false, uncertain: true, refused: 'uncertain' });
+    expect((await r.json()).reason).toContain('may have closed');
+    expect((await status(id)).status).toBe('uncertain');
+    const again = await decide(id, { decision: 'approve' });
+    expect(again.status()).toBe(409);
+    expect((await again.json()).error).toBe('already approved');
+    expect(peer.posts[ID.cut]).toBe(1);
+  });
+
+  test('case 19: two Approves at once reach the machine once; the other reads busy', async () => {
+    const id = await filed(ID.slow);
+    peer.mode[ID.slow] = 'slow';
+    const [a, b] = await Promise.all([decide(id, { decision: 'approve' }), decide(id, { decision: 'approve' })]);
+    const codes = [a.status(), b.status()].sort();
+    expect(codes).toEqual([200, 409]);
+    const loser = a.status() === 409 ? a : b;
+    expect(await loser.json()).toMatchObject({ closed: false, refused: 'busy' });
+    expect(peer.posts[ID.slow]).toBe(1);
+    expect((await status(id)).status).toBe('closed');
+  });
+
+  test('case 12: an id that was handed off to a successor is 404 naming it; the successor gets no card', async () => {
+    const before = await cardCount();
+    const r = await X.c.asker.post('/api/mc/close-request', { data: { session: OLD, from: X.from } });
+    expect(r.status(), await r.text()).toBe(404);
+    expect((await r.json()).error).toContain(ID.successor);
+    expect(await cardCount()).toBe(before);
+    expect((await X.cards()).some((k) => k.sessionId === ID.successor)).toBe(false);
+  });
+
+  test('case 17: its machine unreachable - 409, "nothing was closed", the card keeps waiting', async () => {
+    const id = await filed(ID.unreachable);
+    await peer.close();
+    const r = await decide(id, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(409);
+    const j = await r.json();
+    expect(j).toMatchObject({ closed: false, refused: 'unreachable' });
+    expect(j.reason).toContain('nothing was closed');
+    expect((await status(id)).status).toBe('pending');
+  });
+});

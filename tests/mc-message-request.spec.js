@@ -80,7 +80,7 @@ test.describe('#756 message request rules (lib/mc-message-request.js)', () => {
     const text = 'Run the tests again and report. '.repeat(14).trim();
     expect(text.length).toBeGreaterThan(400);
     const k = { id: 'abcd1234', cls: 'message', sessionId: TO, server: 'Home', name: 'parser', text, at: NOW, decision: null, askedBy: 'ffff',
-      why: M.whyOf({ id: FROM, name: 'Duet bridge' }, 'client:wt-mcp') };
+      why: R.askedWhy('message', { id: FROM, name: 'Duet bridge' }, 'client:wt-mcp') };
     const view = C.cardView(k, null);
     expect(view.title).toBe('Send a message');
     expect(view.does).toBe(`Approve types this into "parser" on Home, which then acts on it: ${text}`);

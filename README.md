@@ -86,6 +86,12 @@ session or post one message to a session (nothing runs until the owner approves 
 built to cost almost no tokens: deferred static tools, results capped at 6000 characters, and a
 wait that blocks in the MCP process instead of re-checking in context ([docs/MCP.md](docs/MCP.md)).
 
+**Close requests (#771)** — `POST /api/mc/close-request {session, from}` (a scoped credential may leave `from` out) lets an agent that may not close a session
+itself ask the owner to: a Mission Control card on that session, and only the owner's Approve closes it, through the
+same gated close every close uses (done, closed out clean, idle, no draft, no live work), checked again at Approve.
+One request gate (`requestRefusal`) now covers start, message and close requests: the credential that asked never
+approves, and a request expires after an hour ([docs/mission-control.md](docs/mission-control.md)).
+
 **Inbox digest and dismissals (older companion builds)** — the companion's questions inbox is
 retired (Mission Control's Now is where waits are answered), but the server still serves the two
 routes older builds use: `GET /api/sessions/:id/digest` (a short model-written briefing of one
