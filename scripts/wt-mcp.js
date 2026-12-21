@@ -11,9 +11,9 @@
 // notifications/cancelled) instead of adding the MCP SDK as a 4th runtime dependency of a
 // server whose cold restart is gated on check-deps.js. stdout carries the protocol only.
 //
-// It only ever sends GETs to the routes lib/wt-mcp-tools.js ALLOWED_GETS lists, and two POSTs: a
+// It only ever sends GETs to the routes lib/wt-mcp-tools.js ALLOWED_GETS lists, and three POSTs: a
 // start REQUEST (wt_start, #739) and a message REQUEST (wt_send, #756; ALLOWED_POSTS), which the server
-// files as cards for the owner and which start and type nothing until the owner approves them in the app.
+// files as cards for the owner and which start and type or write nothing until the owner approves them in the app.
 // It uses this machine's bearer token (one labelled `client:wt-mcp` when there is one, else the newest;
 // the POSTs need that label and send nothing without it); a remote session is read, and
 // the Mission Control authority is reached, through this server's own /cluster/<peer>/api proxy.
@@ -174,7 +174,7 @@ async function wtWait(args, signal) {
   return T.waitResult(now, `timeout after ${timeoutSec} s: nothing met "${until}"` + (down.length ? `; ${down.join('; ')}` : '') + '. Now:');
 }
 
-// ---------------------------------------------------------------- requests to the owner: wt_start (#739), wt_send (#756)
+// ---------------------------------------------------------------- requests to the owner: wt_start (#739), wt_send (#756), wt_ado (#777)
 
 /** [method] [path] on the Mission Control authority: this server when it is one, else (it answers
  *  409 {role:'peer', authority}) the authority through this server's cluster proxy. -> {r, base}:
@@ -199,7 +199,7 @@ async function startRefusal(r, signal) {
   return text;
 }
 
-/** One read of request [id]'s status through [base]; [kind] is 'start' or 'message'. Throws on anything but a status answer. */
+/** One read of request [id]'s status through [base]; [kind] is 'start', 'message' or 'ado'. Throws on anything but a status answer. */
 async function requestStatus(kind, base, id, signal) {
   const r = await request('GET', `${base}/api/mc/${kind}-request/${id}`, undefined, signal);
   if (r.status === 404) throw new Error(`no ${kind} request ${id} on the authority (it may have been cleared)`);
@@ -246,7 +246,13 @@ async function wtSend(args, signal) {
     refusal: (r) => `the message request was NOT filed (HTTP ${r.status}): ${startError(r)}` }, signal));
 }
 
-const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRead, wt_wait: wtWait, wt_start: wtStart, wt_send: wtSend };
+async function wtAdo(args, signal) {
+  const a = T.adoArgs(args, SELF);
+  return T.formatAdo(await askOwner({ kind: 'ado', tool: 'wt_ado', id: a.request, body: a.body, waitSec: a.waitSec,
+    refusal: (r) => `the Azure DevOps request was NOT filed (HTTP ${r.status}): ${startError(r)}` }, signal));
+}
+
+const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRead, wt_wait: wtWait, wt_start: wtStart, wt_send: wtSend, wt_ado: wtAdo };
 
 // ---------------------------------------------------------------- protocol
 
@@ -278,7 +284,7 @@ async function onMessage(m) {
       if (!fn) return fail(-32602, `unknown tool: ${String(name).slice(0, 60)}`);
       const args = m.params.arguments && typeof m.params.arguments === 'object' ? m.params.arguments : {};
       const ctl = new AbortController();
-      ctl.wait = name === 'wt_wait' || name === 'wt_start' || name === 'wt_send';
+      ctl.wait = name === 'wt_wait' || name === 'wt_start' || name === 'wt_send' || name === 'wt_ado';
       inflight.set(m.id, ctl);
       try {
         const text = await fn(args, ctl.signal);

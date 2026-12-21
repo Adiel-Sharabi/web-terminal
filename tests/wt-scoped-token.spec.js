@@ -193,11 +193,12 @@ const EXAMPLES = new Map([
   [/^\/api\/mc\/start-request$/, ['/api/mc/start-request']],
   [/^\/api\/mc\/message-request$/, ['/api/mc/message-request']],
   [/^\/api\/mc\/close-request$/, ['/api/mc/close-request']],
-  [/^\/api\/mc\/(start|message|close)-request\/[0-9a-f]{8}$/, [`/api/mc/start-request/${CARD}`, `/api/mc/message-request/${CARD}`, `/api/mc/close-request/${CARD}`]],
+  [/^\/api\/mc\/ado-request$/, ['/api/mc/ado-request']],
+  [/^\/api\/mc\/(start|message|close|ado)-request\/[0-9a-f]{8}$/, [`/api/mc/start-request/${CARD}`, `/api/mc/message-request/${CARD}`, `/api/mc/close-request/${CARD}`, `/api/mc/ado-request/${CARD}`]],
 ].map(([re, ex]) => [re.source, ex]));
 const ruleKey = (r) => `${r.method} ${r.path.source}`;
-const METHOD_OF = new Map([[/^\/api\/mc\/start-request$/.source, 'POST'], [/^\/api\/mc\/message-request$/.source, 'POST'], [/^\/api\/mc\/close-request$/.source, 'POST']]);
-/** The example's method is the rule's: POST for the three filing rules, GET for every other. */
+const METHOD_OF = new Map([[/^\/api\/mc\/start-request$/.source, 'POST'], [/^\/api\/mc\/message-request$/.source, 'POST'], [/^\/api\/mc\/close-request$/.source, 'POST'], [/^\/api\/mc\/ado-request$/.source, 'POST']]);
+/** The example's method is the rule's: POST for the four filing rules, GET for every other. */
 const methodOfSource = (src) => METHOD_OF.get(src) || 'GET';
 const allRules = () => grants.GRANT_NAMES.flatMap((g) => grants.GRANTS[g].map((r) => ({ g, r })));
 const SEGMENT_MUTATIONS = ['%2e', '%2F', '.', '..', '', '\\'];
@@ -322,9 +323,9 @@ test.describe('#769 lib/wt-grants: every rule has an example, and the door holds
   });
 });
 
-test.describe('#769 the request rules (a start, a message, a close, and the status of any)', () => {
-  const asks = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request'];
-  const KINDS = ['start', 'message', 'close'];
+test.describe('#769 the request rules (a start, a message, a close, an Azure DevOps change, and the status of any)', () => {
+  const asks = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request'];
+  const KINDS = ['start', 'message', 'close', 'ado'];
 
   test('bridge files a request with a POST and reads its status with a GET; nothing else is added', () => {
     for (const p of asks) expect(allowed('bridge', 'POST', p), p).toBe(true);
@@ -332,7 +333,8 @@ test.describe('#769 the request rules (a start, a message, a close, and the stat
     // the request rules are the ONLY rules bridge has beyond read
     const extra = grants.GRANTS.bridge.map(ruleKey).filter((k) => !grants.GRANTS.read.map(ruleKey).includes(k));
     expect(extra.sort()).toEqual([
-      `GET ${/^\/api\/mc\/(start|message|close)-request\/[0-9a-f]{8}$/.source}`,
+      `GET ${/^\/api\/mc\/(start|message|close|ado)-request\/[0-9a-f]{8}$/.source}`,
+      `POST ${/^\/api\/mc\/ado-request$/.source}`,
       `POST ${/^\/api\/mc\/close-request$/.source}`,
       `POST ${/^\/api\/mc\/message-request$/.source}`,
       `POST ${/^\/api\/mc\/start-request$/.source}`,
@@ -372,6 +374,7 @@ test.describe('#769 the request rules (a start, a message, a close, and the stat
       expect(allowed('bridge', 'GET', `/api/mc/start-request/${bad}`), bad).toBe(false);
       expect(allowed('bridge', 'GET', `/api/mc/message-request/${bad}`), bad).toBe(false);
       expect(allowed('bridge', 'GET', `/api/mc/close-request/${bad}`), bad).toBe(false);
+      expect(allowed('bridge', 'GET', `/api/mc/ado-request/${bad}`), bad).toBe(false);
     }
     expect(allowed('bridge', 'GET', '/api/mc/close-request/deadbeef'), 'a close request status is read like the others').toBe(true);
     expect(allowed('bridge', 'POST', '/api/mc/close-request'), 'a close request is filed like the others').toBe(true);
