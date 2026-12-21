@@ -23,6 +23,8 @@ const journal = (X, name) => { const p = path.join(X.dir, 'handoffs', name); ret
 const logLines = (X) => journal(X, 'supervisor-log.jsonl').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 /** The audit lines (D19) of card [id]: the `ado-*` events only (the supervisor's generic card/card-retired lines are not audit lines). */
 const adoLines = (X, id) => logLines(X).filter((l) => l.cardId === id && /^ado-/.test(l.event));
+/** The cases journal's lines of card [id] in write order: the write-ahead `applying` precedes the `decided` of an Approve (D13). */
+const caseLines = (X, id) => journal(X, 'supervisor-cases.jsonl').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.cardId === id);
 const AUDIT_KEYS = ['at', 'cardId', 'event', 'fields', 'op', 'project', 'rev', 'workItem'];
 const pendingCards = async (X) => (await X.cards()).filter((k) => k.cls === 'ado-change' && !k.decision);
 
@@ -330,6 +332,9 @@ test.describe.serial('#777 Approve: the one write, per op, and what a moved item
     const loser = x.status === 409 ? x : y;
     expect(loser.json).toMatchObject({ applied: false, refused: 'busy' });
     expect(ado.writes().length).toBe(1);
+    // D13: the write-ahead is journalled ONCE, before the decision (the busy loser wrote none).
+    const events = caseLines(X, f.id).map((l) => l.event).filter((e) => e === 'applying' || e === 'decided');
+    expect(events).toEqual(['applying', 'decided']);
   });
 
   test('case 22: the token never left the fake', async () => { await K.sweep(); });
