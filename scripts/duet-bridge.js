@@ -94,10 +94,12 @@ const claudeCommand = (file, args) => (/\.js$/i.test(file) ? { file: process.exe
 
 // ---------------------------------------------------------------- ACLs (the rules are lib/duet-bridge.js)
 
+// The Windows tools by full path: from a Git Bash PATH `whoami` is the coreutils one, which does not take /user.
+const sys32 = (exe) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', exe);
 let sidCache = null;
 function mySid() {
   if (sidCache) return sidCache;
-  const r = cp.spawnSync('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
+  const r = cp.spawnSync(sys32('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
   const m = /"(S-1-[0-9-]+)"\s*$/m.exec(r.stdout || '');
   if (!m) throw refuse('could not read the current user\'s SID (whoami /user)');
   sidCache = m[1];
@@ -106,7 +108,7 @@ function mySid() {
 
 function lockAcl(dir) {
   if (process.platform !== 'win32') { fs.chmodSync(dir, 0o700); return; }
-  const r = cp.spawnSync('icacls', [dir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', `*${mySid()}:(OI)(CI)F`], { encoding: 'utf8', windowsHide: true });
+  const r = cp.spawnSync(sys32('icacls.exe'), [dir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', `*${mySid()}:(OI)(CI)F`], { encoding: 'utf8', windowsHide: true });
   if (r.status !== 0) throw refuse(`could not make ${path.basename(dir)} owner-only (icacls exit ${r.status})`);
 }
 
@@ -119,7 +121,7 @@ function aclCheck(p, { dir }) {
   }
   const tmp = path.join(os.tmpdir(), `wt-bridge-acl-${process.pid}-${crypto.randomBytes(4).toString('hex')}.txt`);
   try {
-    const r = cp.spawnSync('icacls', [p, '/save', tmp], { encoding: 'utf8', windowsHide: true });
+    const r = cp.spawnSync(sys32('icacls.exe'), [p, '/save', tmp], { encoding: 'utf8', windowsHide: true });
     if (r.status !== 0 || !exists(tmp)) return { ok: false, why: `its ACL could not be read (icacls exit ${r.status})` };
     const sddl = fs.readFileSync(tmp).toString('utf16le').replace(/^\uFEFF/, '');
     return D.aclVerdict(sddl, { mySid: mySid(), requireProtected: dir });
@@ -130,7 +132,7 @@ function aclCheck(p, { dir }) {
 function adminMembers() {
   if (process.env.WT_BRIDGE_ADMIN_MEMBERS !== undefined) return process.env.WT_BRIDGE_ADMIN_MEMBERS.split(',').map((s) => s.trim()).filter(Boolean);
   if (process.platform !== 'win32') return [];
-  const r = cp.spawnSync('net', ['localgroup', 'Administrators'], { encoding: 'utf8', windowsHide: true });
+  const r = cp.spawnSync(sys32('net.exe'), ['localgroup', 'Administrators'], { encoding: 'utf8', windowsHide: true });
   const lines = String(r.stdout || '').split(/\r?\n/);
   const start = lines.findIndex((l) => /^-{5,}/.test(l));
   if (start < 0) return [];
@@ -353,6 +355,12 @@ async function startLocal(opts, out, { restart = false } = {}) {
   } finally { rmIf(lay.lock); }
 }
 
+/** Is session [id] still listed after its DELETE answered ok? A few looks, since removal may trail the answer. */
+async function stillListed(t, id) {
+  for (let i = 0; i < 3; i++) { if (!(await runner.isRunning(t, id))) return false; await sleep(pollMs()); }
+  return true;
+}
+
 async function stopLocal(opts, out) {
   const lay = D.layout(bridgeHome());
   const t = ownTarget();
@@ -365,6 +373,7 @@ async function stopLocal(opts, out) {
   out.data = { stopped: [], failed: [], ids: mine.map((r) => r.id) };
   for (const r of mine) {
     const s = await runner.stop(t, r.id);
+    if (s.ok && await stillListed(t, r.id)) { s.ok = false; s.why = 'the server said it was removed, but the session is still listed'; } // a stop is proven by the list, not by the answer
     if (s.ok) { out.data.stopped.push(r.id); out.say(`stopped the bridge session ${r.id.slice(0, 8)} on ${self}`); } else { out.data.failed.push(r.id); out.say(`could not stop the bridge session ${r.id.slice(0, 8)} (${s.why})`); }
   }
   if (!mine.length) out.say(`no bridge session on ${self}; the stop marker is set`);
