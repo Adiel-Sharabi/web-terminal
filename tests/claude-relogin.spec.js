@@ -1343,6 +1343,9 @@ test.describe('claude-relogin - the bridge target with a fake claude', () => {
 
   test('end to end: a bridge renewal changes the bridge and nothing of the host', async () => {
     const { t, home, dir } = both();
+    login(home, ACCOUNT_B); // a second saved account: approveKnownMoves would now have a move to write
+    claudeAccount.save('b', home);
+    login(home, ACCOUNT_A);
     const hostBefore = liveBytes(home);
     await t.rl.start(WANT, BRIDGE);
     const w = await reachBridge(t, 'waiting');
@@ -1352,7 +1355,7 @@ test.describe('claude-relogin - the bridge target with a fake claude', () => {
     expect(done.result).toMatchObject({ action: 'install-bridge' });
     expect(bridgeRefresh(dir)).toBe(NEW_REFRESH);
     expect(same(liveBytes(home), hostBefore)).toBe(true);
-    expect(claudeAccount.listSaved(claudeAccount.paths(home))).toHaveLength(0);
+    expect(claudeAccount.listSaved(claudeAccount.paths(home)).map((s) => s.label)).toEqual(['b']);
     expect(t.rl.get(WANT)).toBeNull(); // the host has no renewal of its own
   });
 
