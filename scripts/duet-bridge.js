@@ -624,7 +624,7 @@ const VERBS = {
     const login = account.readConfigDirLogin(lay.claudeHome);
     if (!login) { out.say('login: none in claude-home (run "duet-bridge.js login")'); data.problems.push('login'); } else out.say(`login: ${login.plan || 'signed in'}${login.refreshExpiresAt ? `, ${D.daysLeft(login.refreshExpiresAt, now)} days left` : ''}`);
     const hb = readJson(lay.keeperJson); // #774: the keeper's heartbeat; a stale one means no keeper runs
-    if (!hb) out.say('keeper: no heartbeat (not installed, or not running yet: "duet-bridge.js keeper-install")');
+    if (!hb) out.say('keeper: no heartbeat yet (install it with "duet-bridge.js keeper-install")');
     else if (K.heartbeatStale(hb, now)) out.say(`keeper: not running (its last heartbeat was ${Math.max(0, Math.round((now - Number(hb.at || 0)) / 60000))} min ago)`);
     else out.say(`keeper: running (${clip(hb.state, 30)}; ${Number(hb.restartsToday) || 0} restart${Number(hb.restartsToday) === 1 ? '' : 's'} today${hb.alerts === 'not configured' ? '; no alert target configured' : ''})`);
     data.keeper = { running: Boolean(hb) && !K.heartbeatStale(hb, now), state: hb && hb.state ? String(hb.state) : null };
