@@ -167,7 +167,7 @@ check-in, the hand-off and the reaper see the session as waiting on something, n
 
 The owner's Duet app reaches the cluster through ONE Claude Code session that uses this MCP server in remote mode: its
 `WT_MCP_CONFIG` file and system prompt are written by `scripts/duet-bridge.js` and its scoped `bridge` tokens are read from the
-per-machine bridge folder (`install | login | start | stop | status | restart | move`); see the README section "Duet bridge" and `bridge/`.
+per-machine bridge folder. Verbs: `install | login | start | stop | status | restart | move`; see the README section "Duet bridge" and `bridge/`.
 
 ## Safety
 
