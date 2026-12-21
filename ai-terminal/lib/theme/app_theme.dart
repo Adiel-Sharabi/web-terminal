@@ -224,6 +224,8 @@ class AppTheme {
       snackBarTheme: const SnackBarThemeData(
         backgroundColor: AppColors.surfaceContainerHigh,
         contentTextStyle: TextStyle(color: AppColors.onSurface),
+        // Without it Undo takes the SDK's inverse colour: near-black on this dark bar.
+        actionTextColor: AppColors.primary,
       ),
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
         backgroundColor: AppColors.primary,
