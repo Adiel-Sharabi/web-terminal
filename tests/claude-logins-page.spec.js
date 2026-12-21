@@ -68,7 +68,7 @@ test('groups by account, lists machines that cannot take part, relative times', 
   await setup(page, LOCAL, () => STD);
   await page.goto(`${LOCAL}/claude-logins`);
   await expect(page.getByRole('heading', { name: 'Sign in to claude.ai as A@Example.com first' })).toBeVisible();
-  await expect(page.getByText('click Authorize only if the page says Signed in as A@Example.com')).toBeVisible();
+  await expect(page.getByText('Sign in to claude.ai as A@Example.com in this browser, then click each Authorize below.')).toBeVisible();
   // one group for a@ (two machines, case-insensitive), one for b@
   await expect(page.locator('section.group')).toHaveCount(2);
   const first = page.locator('section.group').first();
