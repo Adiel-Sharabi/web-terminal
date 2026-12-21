@@ -173,6 +173,17 @@ class Fake {
 const HOMES = {};
 const worlds = [];
 
+// A test that makes a folder readable by others restores it afterwards: the bridge folders are shared by every world.
+const LOOSE = new Set();
+function loosen(dir) {
+  LOOSE.add(dir);
+  if (WIN) spawnSync(ICACLS, [dir, '/grant', '*S-1-5-32-545:(OI)(CI)R'], { encoding: 'utf8' });
+  else fs.chmodSync(dir, 0o755);
+}
+function tighten() {
+  for (const d of LOOSE) { if (WIN) spawnSync(ICACLS, [d, '/remove:g', '*S-1-5-32-545'], { encoding: 'utf8' }); else fs.chmodSync(d, 0o700); }
+  LOOSE.clear();
+}
 const rmChildren = (dir) => { for (const e of fs.existsSync(dir) ? fs.readdirSync(dir) : []) fs.rmSync(path.join(dir, e), { recursive: true, force: true }); };
 const wtsToken = () => `wts_${hex(20)}`;
 
@@ -256,7 +267,7 @@ test.beforeAll(async () => {
     expect(r.code, r.stdout + r.stderr).toBe(0);
   }
 });
-test.afterEach(async () => { for (const w of worlds.splice(0)) for (const f of w.fakes) await f.close(); });
+test.afterEach(async () => { tighten(); for (const w of worlds.splice(0)) for (const f of w.fakes) await f.close(); });
 test.afterAll(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
 test.setTimeout(120000);
 
@@ -383,9 +394,7 @@ test.describe('start', () => {
     cause('bridge.json holds an unknown key', /unknown key "x"/, (w) => { w.writeConfig(w.home, { servers: [{ name: 'Home', url: w.home.url }], x: 1 }); });
     cause('the bridge folder is missing', /the bridge folder does not exist on this host: run "duet-bridge\.js install"/, (w) => { w.home.env.WT_BRIDGE_HOME = path.join(w.dir, 'never-installed'); });
     cause('the tokens folder is readable by others (ACL)', /the tokens folder is not owner-only/, (w) => {
-      const tokens = path.join(w.home.bridgeHome, 'tokens');
-      if (WIN) spawnSync(ICACLS, [tokens, '/grant', '*S-1-5-32-545:(OI)(CI)R'], { encoding: 'utf8' });
-      else fs.chmodSync(tokens, 0o755);
+      loosen(path.join(w.home.bridgeHome, 'tokens'));
     });
 
     test('a refusal lists EVERY problem at once, and an older peer is only a warning', async () => {
@@ -827,9 +836,7 @@ test.describe('status', () => {
     expect(shared.text.match(/Administrators group on this host has other members/g)).toHaveLength(1);
     expect(shared.text).toMatch(/other\)/);
     expect((await w.cli(['status'])).text).not.toMatch(/Administrators group/);
-    const tokens = path.join(w.home.bridgeHome, 'tokens');
-    if (WIN) spawnSync(ICACLS, [tokens, '/grant', '*S-1-5-32-545:(OI)(CI)R'], { encoding: 'utf8' });
-    else fs.chmodSync(tokens, 0o755);
+    loosen(path.join(w.home.bridgeHome, 'tokens'));
     const loose = await w.cli(['status']);
     expect(loose.text).toMatch(/ACL: the tokens folder is not owner-only/);
     expect(loose.text).toMatch(/no bridge starts on this host until "duet-bridge\.js install" is run again/);
