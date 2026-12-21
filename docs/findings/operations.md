@@ -119,6 +119,7 @@ Three supervised Node.js processes. See `docs/ARCHITECTURE.md` for the full walk
 - All new API routes MUST be behind auth middleware
 - WebSocket auth supports both cookie and query-string token
 - Cluster proxy MUST validate stored token exists before forwarding
+- **A request to a peer is judged AFTER it is parsed (#767).** `lib/cluster-fetch.js` `peerUrlProblem` refuses, before any connection and with a fixed 400 that never echoes the path, a URL that is not a plain `/api/...` path: no dot segment (raw, `%2e`, double-encoded), no backslash (raw or `%5c`), no empty segment but a last one, no control character or `#`, no userinfo. `new URL` folds all of those, so the path sent was not the path built from the decoded route wildcard. One rule, no allowance for a dot segment that stays under `/api/`. Gates: `tests/cluster-fetch.spec.js` (every spelling, plus an enumeration that whatever is accepted parses to the same origin and segments) and `tests/cluster-proxy-query.spec.js` (through the real proxy, the peer stub sees nothing).
 - Never pass unsanitized user input to `term.write()`, `execFile()`, or HTML
 - **A route that WRITES config must first prove it could READ it** (#257, #264). A
   `config.json` that exists but will not parse throws inside the *first* branch of the

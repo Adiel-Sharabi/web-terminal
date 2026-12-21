@@ -89,4 +89,29 @@ test.describe('#678 cluster proxy: the query string reaches the peer', () => {
     // negative: a plain path and an encoded id segment still go through
     expect(await sent('transcript?limit=3')).toEqual(to('transcript?limit=3'));
   });
+
+  // #767 - the wildcard is DECODED and the fetch parses the path again (`new URL` folds dot segments, reads a backslash
+  // as `/`, strips tabs and newlines), so the path that was sent was not the path that was built. Refused here, before any
+  // connection: the peer stub records EVERY request, and sees none. The full table of spellings is judged in
+  // tests/cluster-fetch.spec.js; this test proves the route hands the DECODED wildcard to that check and relays its 400.
+  // Only plain-looking requests go over the socket: a traversal-shaped request to 127.0.0.1 makes some endpoint-protection
+  // products cut the machine's loopback for minutes.
+  test('#767 a path the fetch would rewrite is refused and nothing reaches the peer', async () => {
+    /** @type {Array<[string, string]>} */
+    const rows = [
+      ['an empty segment', 'x//y'],
+      ['a trailing space (stripped by the parser)', 'x%20'],
+      ['a trailing space, query fully filtered', 'x%20?token=x'],
+      ['a tab', 'x%09y'],
+    ];
+    for (const [why, tail] of rows) {
+      seen.length = 0;
+      const p = `/cluster/${encodeURIComponent(peerUrl)}/api/${tail}`;
+      expect(await get(p, { Authorization: `Bearer ${full}` }), why).toBe(400);
+      expect(seen, why).toEqual([]);
+    }
+    // negative: the paths real clients send still go through, a trailing slash included
+    expect(await sent('transcript?limit=3')).toEqual(to('transcript?limit=3'));
+    expect(await sent('transcript/')).toEqual(to('transcript/'));
+  });
 });
