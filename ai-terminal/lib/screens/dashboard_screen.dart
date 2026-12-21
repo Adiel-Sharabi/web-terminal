@@ -269,12 +269,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
       onSelect(session);
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            SessionScreen(sessionId: session.id, initialSession: session),
-      ),
-    );
+    pushSessionScreen(context, session.id, initialSession: session);
   }
 
   void _openWorkBoard() {
@@ -299,7 +294,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
   }
 
   /// The Supervisor (#475), placed and opened as the journal is.
-  void _openSupervisor() => openSupervisor(Navigator.of(context), showInPane: widget.onShowSupervisor, openSession: _openSession);
+  void _openSupervisor() => openSupervisor(context, showInPane: widget.onShowSupervisor, openSession: _openSession);
 
   /// The supervisor's journal (#466): the detail pane in a split, a pushed route on a phone.
   void _openJournal() {

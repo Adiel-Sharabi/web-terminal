@@ -1247,9 +1247,13 @@ String? _standaloneRootId;
 /// between relatives (#380) both come here, so neither can pile up live copies of
 /// a session, each holding its own socket.
 ///
-/// [wrap] (#792) puts the screen under what the caller has above it (Mission Control's card scope), so the
-/// pushed route, which sits above that tree, still finds it; null (a notification tap): nothing is carried.
-void openSessionOnStack(NavigatorState nav, String sessionId, {Session? initialSession, Widget Function(Widget child)? wrap}) {
+/// #792 - the screen is pushed above the opener's tree, so it carries the opener's Mission Control card
+/// scope ([McQuestionScope.maybeOf] of [context], or [scope] when the caller sits above the scope it builds):
+/// without it the session shows no cards of its own. EVERY session screen pushed from a list goes through
+/// this or [pushSessionScreen]; test/session_scope_pushes_test.dart gates that no other place builds one.
+void openSessionOnStack(BuildContext context, String sessionId, {Session? initialSession, McQuestionScope? scope}) {
+  final nav = Navigator.of(context);
+  scope ??= McQuestionScope.maybeOf(context);
   if (sessionId == _standaloneRootId) {
     nav.popUntil((route) => route.isFirst);
     return;
@@ -1265,14 +1269,22 @@ void openSessionOnStack(NavigatorState nav, String sessionId, {Session? initialS
   // let go before the push, or the Back from this session refocuses it and opens
   // the keyboard.
   FocusManager.instance.primaryFocus?.unfocus();
-  nav.push(MaterialPageRoute(
-    settings: RouteSettings(name: name),
-    builder: (_) {
-      final screen = SessionScreen(sessionId: sessionId, initialSession: initialSession);
-      return wrap == null ? screen : wrap(screen);
-    },
-  ));
+  nav.push(_sessionRoute(sessionId, initialSession, scope));
 }
+
+/// Pushes [sessionId]'s screen over [context] without closing the screens above the root (a fork, a list
+/// row): the same route as [openSessionOnStack], so it carries the same card scope.
+void pushSessionScreen(BuildContext context, String sessionId, {Session? initialSession, McQuestionScope? scope}) {
+  Navigator.of(context).push(_sessionRoute(sessionId, initialSession, scope ?? McQuestionScope.maybeOf(context)));
+}
+
+Route<void> _sessionRoute(String sessionId, Session? initialSession, McQuestionScope? scope) => MaterialPageRoute<void>(
+      settings: RouteSettings(name: sessionRouteName(sessionId)),
+      builder: (_) {
+        final screen = SessionScreen(sessionId: sessionId, initialSession: initialSession);
+        return scope == null ? screen : scope.carry(screen);
+      },
+    );
 
 SessionExit sessionExitFor({
   required bool embedded,
@@ -2803,12 +2815,7 @@ class _SessionScreenState extends State<SessionScreen>
       final forked = await createFork(api, session);
       SessionRepository.instance.noteCreated(forked);
       if (!mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) =>
-              SessionScreen(sessionId: forked.id, initialSession: forked),
-        ),
-      );
+      pushSessionScreen(context, forked.id, initialSession: forked);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -2828,8 +2835,7 @@ class _SessionScreenState extends State<SessionScreen>
       SessionSelection.instance.select(s.id);
       return;
     }
-    // #792: a relative opened from Mission Control keeps the card scope, so it shows its own cards too.
-    openSessionOnStack(Navigator.of(context), s.id, initialSession: s, wrap: McQuestionScope.maybeOf(context)?.carry);
+    openSessionOnStack(context, s.id, initialSession: s);
   }
 
   // --- Compose bar: text changes, live '/' streaming, history -------------
