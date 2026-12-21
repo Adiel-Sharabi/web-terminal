@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 /// [duration], with an optional [action] (an Undo). Returns its controller, or null
 /// when there is no messenger.
 ///
-/// #322 - `persist` is load-bearing: the SDK defaults a snackbar WITH an action (our
-/// Undo) to persist, ignoring `duration`, so the toast never left the screen. It must
-/// still persist under TalkBack/VoiceOver, where the user needs time to reach Undo -
-/// the protection that default exists for. One place, so a second screen with an Undo
-/// cannot bring the bug back.
+/// `persist: false` is load-bearing: the SDK defaults a snackbar WITH an action (our Undo)
+/// to persist, ignoring `duration`, so the toast never left the screen (#322). It does not
+/// follow `accessibleNavigation` either (#815): Android raises that flag for ANY running
+/// accessibility service that reads the screen (an automation app is enough), not only for
+/// TalkBack, so on such a phone every Undo toast stayed until it was swiped away. An
+/// answer's Undo does nothing once its window is over anyway, and a session hidden from the
+/// board can be brought back from its Hidden fold. One place, so a second
+/// screen with an Undo cannot bring the bug back.
 ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showTimedSnackBar(
   BuildContext context,
   String text, {
@@ -25,8 +28,7 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showTimedSnackBar(
       content: Text(text),
       action: action,
       duration: duration,
-      // Only an Undo needs the time; a plain word ("Copied") still leaves.
-      persist: action != null && MediaQuery.accessibleNavigationOf(context),
+      persist: false,
     ),
   );
 }

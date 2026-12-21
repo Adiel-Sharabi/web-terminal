@@ -172,3 +172,73 @@ class DictationStatusLine extends StatelessWidget {
     );
   }
 }
+
+/// Keeps the dictation point on screen while the mic writes into the field
+/// (#294). Flutter scrolls a text field to its caret for user edits and focus
+/// changes, never for a change made in code - and dictation writes the field in
+/// code, unfocused on purpose (the keyboard stays shut). So once a prompt grew
+/// past [TextField.maxLines], the words being heard landed below the box and
+/// there was no way to see them — or to tell whether it was still listening.
+///
+/// It reveals the CARET, not the end: dictation inserts at the caret, so the
+/// point being written may have text after it (`DictationMerge.render` puts the
+/// caret right after the spoken words).
+class FollowDictation extends StatefulWidget {
+  const FollowDictation({
+    super.key,
+    required this.controller,
+    required this.focusNode,
+    required this.dictation,
+    required this.child,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final DictationService? dictation;
+  final Widget child;
+
+  @override
+  State<FollowDictation> createState() => _FollowDictationState();
+}
+
+class _FollowDictationState extends State<FollowDictation> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(FollowDictation old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.controller, widget.controller)) {
+      old.controller.removeListener(_onChanged);
+      widget.controller.addListener(_onChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (!(widget.dictation?.isListeningTo(widget.controller) ?? false)) return;
+    // The new text is laid out in the coming frame; the caret's rect is only
+    // known after it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final caret = widget.controller.selection;
+      if (!caret.isValid) return;
+      // The field's FocusNode is attached inside EditableText's own build, so
+      // its context is below the EditableTextState that owns the scroll.
+      widget.focusNode.context
+          ?.findAncestorStateOfType<EditableTextState>()
+          ?.bringIntoView(caret.extent);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}

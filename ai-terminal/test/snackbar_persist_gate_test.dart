@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // #322 - Flutter defaults a SnackBar WITH an action to `persist: true` and then ignores
@@ -23,6 +24,10 @@ void main() {
   });
 
   test('the helper itself sets persist (the gate trusts it)', () {
-    expect(File('lib/widgets/timed_snack_bar.dart').readAsStringSync(), contains('persist: action != null && MediaQuery.accessibleNavigationOf(context)'));
+    expect(File('lib/widgets/timed_snack_bar.dart').readAsStringSync(), contains('persist: false,'));
+  });
+
+  test('#815 the action has a colour of its own (the SDK default is near-black on our dark bar)', () {
+    expect(AppTheme.dark.snackBarTheme.actionTextColor, AppColors.primary);
   });
 }
