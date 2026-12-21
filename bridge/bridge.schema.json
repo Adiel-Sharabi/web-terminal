@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Duet bridge configuration (bridge.json)",
+  "description": "The one hand-edited file of the bridge, kept per machine outside the repository. A token never goes here: install prints the command that mints one into tokens/.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["servers"],
+  "properties": {
+    "title": { "type": "string", "minLength": 1, "maxLength": 100, "description": "The session's name, as Duet shows it." },
+    "model": { "type": "string", "description": "A model name such as sonnet or opus. Default sonnet. Takes effect on restart." },
+    "servers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "description": "The entry servers the bridge reads and files requests through (one scoped bridge token each).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "url"],
+        "properties": {
+          "name": { "type": "string", "description": "The server's cluster name; also the name of its token file." },
+          "url": { "type": "string", "format": "uri", "description": "http or https origin of the server." }
+        }
+      }
+    },
+    "authority": { "type": "string", "format": "uri", "description": "The server that takes requests; one of the entry servers. Default: the first." },
+    "hosts": {
+      "description": "Where the bridge may run: any cluster peer, or a list of cluster server names.",
+      "oneOf": [
+        { "const": "any" },
+        { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string" } }
+      ]
+    },
+    "ntfy": { "type": "string", "description": "The NAME of the server config key that holds the notification topic, never the topic itself." },
+    "ado": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "enum": ["read", "card", "full"], "description": "read: read-only tools. card: no write tools, changes are requests the owner approves. full: write tools by name." },
+        "command": { "type": "string", "description": "The program that starts the Azure DevOps MCP server. Without it the bridge has no Azure DevOps tools." },
+        "args": { "type": "array", "maxItems": 20, "items": { "type": "string" } }
+      }
+    }
+  }
+}
