@@ -1391,14 +1391,9 @@ const _NTFY_SINK = process.env.WT_NTFY_TEST ? [] : null;
 async function postNtfy(target, msg, sinkEntry) {
   if (_NTFY_SINK) { _NTFY_SINK.push(sinkEntry); return true; }
   if (!target) return false;
-  try {
-    const r = await fetch(target.server, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topic: target.topic, title: msg.title, message: msg.message, priority: msg.priority, tags: msg.tags, click: msg.click }),
-    });
-    if (!r.ok) console.error('ntfy push failed: HTTP', r.status);
-    return r.ok;
-  } catch (e) { console.error('ntfy push failed:', e.message); return false; }
+  const r = await notifyPush.sendNtfy(target, msg); // the ONE sender (#774); this function keeps the test sink and the logging
+  if (!r.ok) console.error(r.error ? `ntfy push failed: ${r.error}` : `ntfy push failed: HTTP ${r.status}`);
+  return r.ok;
 }
 
 // --- FCM transport + device registry (G1/G2) ------------------------------
