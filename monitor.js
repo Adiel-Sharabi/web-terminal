@@ -27,7 +27,7 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const ipc = require('./lib/ipc');
-const { nextRestartDelay } = require('./lib/restart-backoff');
+const { nextRestartDelay, isHealthyRun } = require('./lib/restart-backoff');
 
 // --- Config ---
 const WORKER_SCRIPT = path.join(__dirname, 'pty-worker.js');
@@ -46,7 +46,8 @@ const BACKOFF_INITIAL = parseInt(process.env.WT_MONITOR_BACKOFF_INITIAL) || 2000
 const BACKOFF_MAX = parseInt(process.env.WT_MONITOR_BACKOFF_MAX) || 30000;
 const BACKOFF_MULTIPLIER = parseFloat(process.env.WT_MONITOR_BACKOFF_MULT) || 2;
 // #793: a child that ran at least this long before it exited was not crash-looping: it restarts after
-// BACKOFF_INITIAL. A hot reload kills server.js, and once waited the full 30 s maximum every time.
+// BACKOFF_INITIAL and its exit does not spend the crash budget. A hot reload kills server.js: it once
+// waited the full 30 s maximum every time, and five reloads a minute apart paused the web for 5 minutes.
 const HEALTHY_RUN_MS = parseInt(process.env.WT_MONITOR_HEALTHY_RUN_MS) || 60 * 1000;
 // #579: how long a web that spent its crash budget waits before the monitor tries it again.
 const WEB_CRASH_COOLDOWN = parseInt(process.env.WT_MONITOR_WEB_COOLDOWN) || 5 * 60 * 1000;
@@ -299,7 +300,7 @@ function spawnWorker() {
     worker.restarts++;
     worker.lastCrash = { time: Date.now(), exitCode: code, signal, error: worker.recentStderr };
     saveCrash(worker, code, signal, worker.recentStderr);
-    worker.crashTimestamps.push(Date.now());
+    if (!isHealthyRun(uptime, HEALTHY_RUN_MS)) worker.crashTimestamps.push(Date.now());
     worker.crashTimestamps = worker.crashTimestamps.filter(t => Date.now() - t < CRASH_BUDGET_WINDOW);
 
     if (worker.crashTimestamps.length >= CRASH_BUDGET_MAX) {
@@ -423,7 +424,7 @@ function spawnWeb() {
     web.restarts++;
     web.lastCrash = { time: Date.now(), exitCode: code, signal, error: web.recentStderr };
     saveCrash(web, code, signal, web.recentStderr);
-    web.crashTimestamps.push(Date.now());
+    if (!isHealthyRun(uptime, HEALTHY_RUN_MS)) web.crashTimestamps.push(Date.now());
     web.crashTimestamps = web.crashTimestamps.filter(t => Date.now() - t < CRASH_BUDGET_WINDOW);
 
     if (web.crashTimestamps.length >= CRASH_BUDGET_MAX) {

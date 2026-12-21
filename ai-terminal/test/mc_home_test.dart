@@ -840,6 +840,12 @@ void main() {
       await tester.pump();
       expect(feed.homeMessage, isNotNull);
       expect(find.byType(McStaleBanner), findsWidgets);
+      // The banner's age is the home's own read, not the Now read that just succeeded (review of #793).
+      expect(feed.homeReceivedAt, heardAt);
+      expect(feed.receivedAt!.isAfter(heardAt), isTrue);
+      final banner = tester.widget<McStaleBanner>(
+          find.byWidgetPredicate((w) => w is McStaleBanner && w.message == feed.homeMessage));
+      expect(banner.at, heardAt);
       expect(_k('mc-freshness-Alpha'), findsNothing);
       expect(find.textContaining('min old'), findsNothing);
       expect(_k('mc-freshness-Beta'), findsOneWidget);

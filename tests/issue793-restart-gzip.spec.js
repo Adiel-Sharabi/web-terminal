@@ -12,7 +12,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const zlib = require('zlib');
-const { nextRestartDelay } = require('../lib/restart-backoff');
+const { nextRestartDelay, isHealthyRun } = require('../lib/restart-backoff');
 const { acceptsGzip, MIN_BYTES } = require('../lib/json-gzip');
 
 const P = { initial: 2000, max: 30000, mult: 2, healthyMs: 60000 };
@@ -22,6 +22,11 @@ test.describe('#793 restart backoff', () => {
     // The incident: backoff at the max, the server had run 15854 s.
     expect(nextRestartDelay({ ...P, backoffDelay: 30000, uptimeMs: 15854 * 1000 })).toEqual({ delay: 2000, nextBackoff: 4000 });
     expect(nextRestartDelay({ ...P, backoffDelay: 30000, uptimeMs: 60000 })).toEqual({ delay: 2000, nextBackoff: 4000 });
+  });
+
+  test('the healthy mark is inclusive', () => {
+    expect(isHealthyRun(60000, 60000)).toBe(true);
+    expect(isHealthyRun(59999, 60000)).toBe(false);
   });
 
   test('a crash loop (short runs) still backs off up to the max', () => {
@@ -41,6 +46,10 @@ test.describe('#793 restart backoff', () => {
     expect(src).toMatch(/restartDelay\(web, uptime\)/);
     // No second copy of the growth rule.
     expect(src).not.toMatch(/backoffDelay \* BACKOFF_MULTIPLIER/);
+    // A healthy run's exit (a hot reload) never spends the crash budget, for either child.
+    expect(src).toMatch(/if \(!isHealthyRun\(uptime, HEALTHY_RUN_MS\)\) worker\.crashTimestamps\.push/);
+    expect(src).toMatch(/if \(!isHealthyRun\(uptime, HEALTHY_RUN_MS\)\) web\.crashTimestamps\.push/);
+    expect(src.match(/crashTimestamps\.push/g)).toHaveLength(2);
   });
 });
 

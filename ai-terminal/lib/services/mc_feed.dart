@@ -157,7 +157,8 @@ class McFeed extends ChangeNotifier {
   McHome? _home;
   String? _homeMessage;
 
-  /// #708 - when each machine in [_home] last answered (by name).
+  /// #708 - when [_home] was read, and when each machine in it last answered (by name).
+  DateTime? _homeAt;
   final Map<String, DateTime> _heard = {};
   final Map<String, DateTime> _noHome = {};
 
@@ -227,6 +228,10 @@ class McFeed extends ChangeNotifier {
 
   /// When [now] was received.
   DateTime? get receivedAt => _at;
+
+  /// #793 - when [home] was read: the age its stale banner shows. Not [receivedAt]: Now can keep answering
+  /// while the home read fails, and the home on screen is then older than Now.
+  DateTime? get homeReceivedAt => _homeAt;
 
 
   /// #550 - changes whenever the person asks to see what is there NOW: pull-to-refresh, the Refresh
@@ -675,6 +680,7 @@ class McFeed extends ChangeNotifier {
 
   /// #708 - every machine [home] says answered was heard from at [at].
   void _noteHeard(McHome home, DateTime at) {
+    _homeAt = at;
     for (final s in home.servers) {
       if (s.ok) _heard[s.name] = at;
     }
@@ -682,6 +688,7 @@ class McFeed extends ChangeNotifier {
 
   void _forgetHomeRead() {
     _home = null;
+    _homeAt = null;
     _heard.clear();
   }
 

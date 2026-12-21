@@ -253,7 +253,7 @@ class McHomeViewState extends State<McHomeView> {
                         McSinceStrip(feed: widget.feed, now: widget.now),
                         if (widget.feed.message != null) McStaleBanner(message: widget.feed.message!, at: widget.feed.receivedAt),
                         if (widget.feed.homeMessage != null)
-                          McStaleBanner(message: widget.feed.homeMessage!, at: widget.feed.receivedAt),
+                          McStaleBanner(message: widget.feed.homeMessage!, at: widget.feed.homeReceivedAt ?? widget.feed.receivedAt),
                         if (widget.feed.supervisorMessage != null)
                           McStaleBanner(message: widget.feed.supervisorMessage!),
                         // #708: which machine is old or unreachable, one chip each (the generic note it replaces).
