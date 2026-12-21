@@ -9,9 +9,12 @@
 // It needs the scope Mission Control places ([McQuestionScope.feed]): a session opened by a notification
 // tap, standalone or in a detached window has none, and shows nothing.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../api/models.dart';
+import '../../services/mc_feed.dart' show McFeed;
 import '../../services/mc_session_cards.dart';
 import '../../widgets/app_bottom_sheet.dart';
 import 'now_view.dart' show mcWaitCard;
@@ -40,11 +43,13 @@ class McSessionCardsChip extends StatelessWidget {
     final scope = McQuestionScope.maybeOf(context);
     final feed = scope?.feed;
     if (scope == null || feed == null) return const SizedBox.shrink();
-    return ListenableBuilder(
-      listenable: feed,
-      builder: (context, _) {
-        final cards = mcCurrentCardsForSession(feed,
-            sessionId: sessionId, server: server, ownQuestion: ownQuestion, clock: clock);
+    return _CurrentCards(
+      feed: feed,
+      sessionId: sessionId,
+      server: server,
+      ownQuestion: ownQuestion,
+      clock: clock,
+      builder: (context, cards) {
         if (cards == null || cards.isEmpty) return const SizedBox.shrink();
         return KeyedSubtree(
           key: const ValueKey('mc-session-cards-chip'),
@@ -89,11 +94,13 @@ class McSessionCardsSheet extends StatelessWidget {
           child: Text(text, key: const ValueKey('mc-session-cards-note'), style: theme.textTheme.bodyMedium),
         );
     if (scope == null || feed == null) return say('Mission Control is not available here.');
-    return ListenableBuilder(
-      listenable: feed,
-      builder: (context, _) {
-        final cards = mcCurrentCardsForSession(feed,
-            sessionId: sessionId, server: server, ownQuestion: ownQuestion, clock: clock);
+    return _CurrentCards(
+      feed: feed,
+      sessionId: sessionId,
+      server: server,
+      ownQuestion: ownQuestion,
+      clock: clock,
+      builder: (context, cards) {
         if (cards == null) return say('Mission Control could not be read just now: nothing is shown as current.');
         if (cards.isEmpty) return say('Nothing is waiting on you in this session.');
         return ConstrainedBox(
@@ -118,4 +125,62 @@ class McSessionCardsSheet extends StatelessWidget {
       },
     );
   }
+}
+
+/// The one reader of [mcCurrentCardsForSession] for the chip and the sheet: redrawn when the feed changes
+/// AND when its read grows old ([kMcSessionCardsMaxAge]) with no change to tell it so (polling stopped).
+class _CurrentCards extends StatefulWidget {
+  const _CurrentCards({
+    required this.feed,
+    required this.sessionId,
+    required this.server,
+    required this.ownQuestion,
+    required this.clock,
+    required this.builder,
+  });
+
+  final McFeed feed;
+  final String sessionId;
+  final ServerConfig server;
+  final bool ownQuestion;
+  final DateTime Function() clock;
+  final Widget Function(BuildContext context, McSessionCards? cards) builder;
+
+  @override
+  State<_CurrentCards> createState() => _CurrentCardsState();
+}
+
+class _CurrentCardsState extends State<_CurrentCards> {
+  Timer? _stale;
+
+  @override
+  void dispose() {
+    _stale?.cancel();
+    super.dispose();
+  }
+
+  /// A redraw for the moment the read in hand turns old; none when it already is, or there is none.
+  void _watchAge() {
+    _stale?.cancel();
+    _stale = null;
+    final at = widget.feed.receivedAt;
+    if (at == null) return;
+    final left = kMcSessionCardsMaxAge - widget.clock().difference(at);
+    if (left <= Duration.zero) return;
+    _stale = Timer(left + const Duration(milliseconds: 50), () {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: widget.feed,
+        builder: (context, _) {
+          _watchAge();
+          return widget.builder(
+              context,
+              mcCurrentCardsForSession(widget.feed,
+                  sessionId: widget.sessionId, server: widget.server, ownQuestion: widget.ownQuestion, clock: widget.clock));
+        },
+      );
 }

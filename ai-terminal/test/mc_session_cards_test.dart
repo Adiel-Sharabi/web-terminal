@@ -154,7 +154,7 @@ void main() {
     final answered = <String>[];
     setUp(() => SharedPreferences.setMockInitialValues({}));
 
-    Future<McFeed> mount(WidgetTester tester, _Server s, {bool scoped = true, bool withFeed = true, bool ownQuestion = false}) async {
+    Future<McFeed> mount(WidgetTester tester, _Server s, {bool scoped = true, bool withFeed = true, bool ownQuestion = false, DateTime Function()? clock}) async {
       final feed = s.feed();
       await tester.runAsync(feed.refresh);
       answered.clear();
@@ -162,6 +162,7 @@ void main() {
             sessionId: 's-1',
             server: _office,
             ownQuestion: ownQuestion,
+            clock: clock ?? DateTime.now,
             bannerBuilder: (text, onTap) => InkWell(onTap: onTap, child: Text(text, key: const ValueKey('banner-text'))),
           );
       await tester.pumpWidget(MaterialApp(
@@ -240,6 +241,18 @@ void main() {
       await tester.runAsync(feed.refresh);
       await tester.pumpAndSettle();
       expect(mcCurrentCardsForSession(feed, sessionId: 's-1', server: _office)!.total, 2);
+      feed.dispose();
+    });
+
+    testWidgets('5. a read that grows old with no poll to say so takes the chip away by itself', (tester) async {
+      final s = _Server()..answer = [_card('a')];
+      var t = DateTime.now();
+      final feed = await mount(tester, s, clock: () => t);
+      expect(find.text('1 waiting on you'), findsOneWidget);
+      // Gate: without the redraw at the read's age limit nothing notifies, and the count stays.
+      t = t.add(kMcSessionCardsMaxAge + const Duration(seconds: 1));
+      await tester.pump(kMcSessionCardsMaxAge + const Duration(seconds: 1));
+      expect(find.byKey(const ValueKey('banner-text')), findsNothing);
       feed.dispose();
     });
 

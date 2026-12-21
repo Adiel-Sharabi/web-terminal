@@ -419,8 +419,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   void _openSession(String id, {Session? initial}) =>
       // #792 - the session screen is pushed above Mission Control's tree: it carries the scope, so it can show
-      // this session's cards.
-      openSessionOnStack(Navigator.of(context), id, initialSession: initial, wrap: _scope);
+      // this session's cards. Taken now, so the pushed route never reads this State after it is gone.
+      openSessionOnStack(Navigator.of(context), id, initialSession: initial, wrap: _scope(const SizedBox.shrink()).carry);
 
   /// An ask (#526) is no wait - its session is moving on - so it is answered by a reply typed
   /// from its card, as is a possible unreported question. A wait (#531) is answered in place,
@@ -636,7 +636,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   }
 
   /// The scope every card below reads. A session opened from here carries it too ([_openSession]).
-  Widget _scope(Widget child) => McQuestionScope(
+  McQuestionScope _scope(Widget child) => McQuestionScope(
       analyst: _analyst,
       onSend: _sendPick,
       onAnswer: _answer,
