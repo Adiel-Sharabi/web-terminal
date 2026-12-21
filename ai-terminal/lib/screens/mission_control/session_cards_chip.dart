@@ -103,8 +103,13 @@ class McSessionCardsSheet extends StatelessWidget {
       builder: (context, cards) {
         if (cards == null) return say('Mission Control could not be read just now: nothing is shown as current.');
         if (cards.isEmpty) return say('Nothing is waiting on you in this session.');
-        return ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+        // #804 - showAppBottomSheet leaves the keyboard to the body: lift above it and size to what is
+        // left, so the list scrolls and a focused answer field is scrolled into view by its Scrollable.
+        final mq = MediaQuery.of(context);
+        return Padding(
+          padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
+          child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: (mq.size.height - mq.viewInsets.bottom) * 0.8),
           child: ListView(
             key: const ValueKey('mc-session-cards-list'),
             shrinkWrap: true,
@@ -121,7 +126,7 @@ class McSessionCardsSheet extends StatelessWidget {
                 ),
             ],
           ),
-        );
+        ));
       },
     );
   }
