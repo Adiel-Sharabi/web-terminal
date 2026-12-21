@@ -432,7 +432,7 @@ const NEVER = [
   ['POST', '/api/sessions'], ['DELETE', '/api/sessions/:id'], ['PATCH', '/api/sessions/:id'], ['PATCH', '/api/sessions/:id/parent'],
   ['POST', '/api/sessions/:id/children/move'], ['POST', '/api/sessions/:id/handoff'], ['DELETE', '/api/sessions/:id/handoff'],
   ['POST', '/api/sessions/:id/prompt'], ['POST', '/api/sessions/:id/answer'], ['POST', '/api/sessions/:id/close'], ['POST', '/api/sessions/:id/replace'],
-  ['POST', '/api/sessions/order'],
+  ['POST', '/api/sessions/order'], ['PATCH', '/api/sessions/:id/service'], // #770: the service flag is the owner's
   ['*', '/api/supervisor/cards/:id'], ['*', '/api/supervisor/cases/:id'], ['*', '/api/supervisor/act'], ['*', '/api/supervisor/spawn'],
   ['*', '/api/supervisor/close'], ['*', '/api/supervisor/pause'], ['*', '/api/supervisor/autonomy'],
   ['*', '/api/mc/start'],

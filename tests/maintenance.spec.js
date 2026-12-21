@@ -497,3 +497,76 @@ test.describe('restart hold: a yes with work still running is asked about it, on
     expect(M.clockOf(null)).toBe('');
   });
 });
+
+// #770 - service sessions: the hold never asks one and counts it clear (its keeper recreates it).
+test.describe('restart hold and a service session (#770)', () => {
+  const S = M.STATES;
+  const svc = (over = {}) => agentRow({ id: 'b', name: 'Duet bridge', service: 'duet-bridge', ...over });
+  const holdOf = (rows) => M.startHold({ reason: 'Windows update', now: T0, bootAt: BOOT, sessions: rows });
+
+  test('a service session is never prompted - the same row without the flag is', () => {
+    const h = holdOf([svc()]);
+    expect(M.shouldPrompt(h.sessions.b, agentRow({ id: 'b' }), T0 + 1)).toBe(true);
+    expect(M.shouldPrompt(h.sessions.b, svc(), T0 + 1)).toBe(false);
+    // Not even a "later" whose time is up
+    const later = { ...h.sessions.b, promptedAt: T0, answer: 'later', until: T0 + 5, asks: 1 };
+    expect(M.shouldPrompt(later, agentRow({ id: 'b' }), T0 + 10)).toBe(true);
+    expect(M.shouldPrompt(later, svc(), T0 + 10)).toBe(false);
+  });
+
+  test('a service session is never nudged about running work', () => {
+    const e = { promptedAt: T0, answer: 'yes', answeredAt: T0 + 5, busySince: T0, nudgedAt: null, nudgeTries: 0 };
+    const work = [{ pid: 9, name: 'bash.exe' }];
+    expect(M.shouldNudge(e, agentRow({ id: 'b' }), work, T0 + M.NUDGE_AFTER_MS + 1)).toBe(true);
+    expect(M.shouldNudge(e, svc(), work, T0 + M.NUDGE_AFTER_MS + 1)).toBe(false);
+  });
+
+  test('the gate is on shouldPrompt, NOT on canPrompt/promptBlock: gated prompts (#466) and the freeze still reach a service', () => {
+    expect(M.canPrompt(svc())).toBe(true);
+    expect(M.promptBlock(svc())).toBeNull();
+  });
+
+  test('an idle service session that was never asked is READY, and a hold over only it is safe to restart', () => {
+    const h = holdOf([svc()]);
+    const v = M.verdict(h.sessions.b, svc(), [], T0 + 1);
+    expect(v.state).toBe(S.READY);
+    expect(v.why).toBe('service session (duet-bridge): never asked; its keeper recreates it');
+    const st = M.status(h, { b: svc() }, { b: [] }, T0 + 1);
+    expect(st.safeToRestart).toBe(true);
+    expect(st.sessions[0]).toMatchObject({ state: 'ready', promptedAt: null });
+    // The same row without the flag is not told yet.
+    expect(M.verdict(h.sessions.b, agentRow({ id: 'b' }), [], T0 + 1).state).toBe(S.NOT_TOLD);
+  });
+
+  test('a turn in flight finishes first: working and compacting read WORKING, not READY', () => {
+    const h = holdOf([svc()]);
+    expect(M.verdict(h.sessions.b, svc({ status: 'working' }), [], T0 + 1).state).toBe(S.WORKING);
+    expect(M.verdict(h.sessions.b, svc({ compacting: true }), [], T0 + 1).state).toBe(S.WORKING);
+    expect(M.status(h, { b: svc({ status: 'working' }) }, { b: [] }, T0 + 1).safeToRestart).toBe(false);
+  });
+
+  test('a service waiting at a prompt, a menu or a startup selector is READY - nobody attends it', () => {
+    const h = holdOf([svc()]);
+    const cases = [svc({ status: 'waiting' }), svc({ status: 'waiting', waitingFor: 'question' }), svc({ inMenu: true }), svc({ blockedPrompt: { kind: 'trust' } })];
+    for (const row of cases) expect(M.verdict(h.sessions.b, row, [], T0 + 1).state).toBe(S.READY);
+    // Negative: the very same rows without the flag keep asking the owner.
+    for (const row of cases) {
+      const plain = { ...row }; delete plain.service;
+      expect(M.verdict(h.sessions.b, plain, [], T0 + 1).state).toBe(S.NEEDS_YOU);
+    }
+  });
+
+  test('running work still decides like a plain shell: unreadable is UNKNOWN, some is BUSY', () => {
+    const h = holdOf([svc()]);
+    expect(M.verdict(h.sessions.b, svc(), null, T0 + 1).state).toBe(S.UNKNOWN);
+    const v = M.verdict(h.sessions.b, svc(), [{ pid: 7, name: 'npm.cmd', startMs: T0 }], T0 + 1);
+    expect(v.state).toBe(S.BUSY);
+    expect(v.why).toBe(`still running: npm.cmd pid 7 since ${M.clockOf(T0)}`);
+  });
+
+  test('a service session that is gone reads GONE; one the hold never tracked is judged all the same', () => {
+    const h = holdOf([svc()]);
+    expect(M.verdict(h.sessions.b, null, [], T0 + 1).state).toBe(S.GONE);
+    expect(M.verdict(null, svc(), [], T0 + 1).state).toBe(S.READY);
+  });
+});
