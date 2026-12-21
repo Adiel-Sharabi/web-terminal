@@ -398,6 +398,13 @@ test.describe('ACLs', () => {
     expect(D.aclVerdict(sddl('AI', A('SY'), A(ME, 'FA', 'ID')), { mySid: ME, requireProtected: false }).ok).toBe(true);
     // a stranger's SID as the "current user" does not pass (the check is of THIS user, not "some user")
     expect(D.aclVerdict(sddl('P', A('SY'), A(ME)), { mySid: OTHER, requireProtected: true }).ok).toBe(false);
+    // the machine's built-in Administrator account (RID 500) is written `LA` in SDDL, never as its SID: when THAT is the current user (a CI runner) it passes;
+    // for any other user `LA` is somebody else's account and fails
+    const ADMIN500 = 'S-1-5-21-111-222-333-500';
+    expect(D.aclVerdict(sddl('P', A('SY'), A('BA'), A('LA')), { mySid: ADMIN500, requireProtected: true })).toEqual({ ok: true, why: '' });
+    expect(D.aclVerdict(sddl('P', A('SY'), A('BA'), A('LA')), dir).why).toBe('LA has access');
+    expect(D.aclVerdict(sddl('P', A('SY'), A('LA')), { mySid: 'S-1-5-21-111-222-333-5000', requireProtected: true }).ok).toBe(false);
+    expect(D.aclVerdict(sddl('P', A('SY'), A('LA'), A(OTHER)), { mySid: ADMIN500, requireProtected: true }).why).toContain(OTHER);
     expect(D.aclVerdict('', dir)).toEqual({ ok: false, why: 'no DACL could be read' });
     expect(D.aclVerdict('nothing useful', dir).ok).toBe(false);
   });
