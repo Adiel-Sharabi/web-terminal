@@ -487,6 +487,21 @@ test.describe('claude-relogin - the factory with a fake claude', () => {
     expect(JSON.stringify(done)).not.toContain(NEW_REFRESH);
   });
 
+  test('capture works when the server PATH lacks Git usr/bin (Session-0 scheduled task): the URL is still captured', async () => {
+    // Regression: a bare `tr` in cap.sh was "command not found" under Git's usr/bin/bash.exe started with a
+    // Windows-only PATH, so auto.txt stayed empty and every renewal failed "did not open a login page".
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home });
+    for (const k of Object.keys(t.env)) if (k.toUpperCase() === 'PATH') delete t.env[k];
+    t.env.PATH = 'C:\\Windows\\system32;C:\\Windows';
+    await t.rl.start(WANT);
+    const waiting = await reach(t, 'waiting');
+    expect(waiting.url).toMatch(/^https:\/\/claude\.example\/cai\/oauth\/authorize\?/);
+    expect(Number.isInteger(waiting.port)).toBe(true);
+    await t.rl.cancel(WANT).catch(() => {});
+  });
+
   test('the real process facts: the recorded process answers to `auth login` + the address and its creation time matches', async () => {
     const home = track(makeHome());
     login(home, ACCOUNT_A);

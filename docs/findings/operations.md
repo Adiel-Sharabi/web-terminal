@@ -383,7 +383,10 @@ sessions here use both.
 **Not measured against the real `claude auth login` yet** (the specs use a fake claude and the real Git bash
 capture): that it stays alive for minutes after the URL is shown, that `.claude.json` lands in the isolated
 `.claude/` beside `.credentials.json`, that its command line holds `auth login` and the email (the process is
-only ever stopped when those match the record). The first live renewal settles them; fix at the owner
+only ever stopped when those match the record). The first live renewal (2026-12-21, ShoshanaNew) failed at the
+capture: the server runs as a Session-0 scheduled task whose PATH lacks Git's usr/bin, so `tr` in `cap.sh` was
+"command not found"; it now calls `/usr/bin/tr` by full path (both logins then reached `waiting`). The rest
+stays unmeasured. The next live renewal settles them; fix at the owner
 (`_advance`, `readFresh`) with a regression spec if one differs.
 
 **Notice.** One ntfy notice a day while a login is within `alertDays` (5) of its deadline or past it, on ONE
