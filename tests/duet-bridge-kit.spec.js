@@ -395,6 +395,32 @@ test.describe('servers and rows', () => {
     expect(D.startBlockers(graph([], [{ name: 'Gamma', sessionsRead: false }]), { ignoreDown: ['Beta'] }).blockers).toHaveLength(1);
   });
 
+  test('versionBlockers: an old host or entry server blocks; any other old peer only warns (a peer nobody reloads must not block `start` for ever)', () => {
+    const servers = [
+      { name: 'Host', url: null, online: true, version: '1.190.0 (37a96fc)' },
+      { name: 'Entry', url: 'https://entry.example.test/', online: true, version: '1.190.0' },
+      { name: 'Old', url: 'https://old.example.test', online: true, version: '1.185.0 (abc1234)' },
+      { name: 'Down', url: 'https://down.example.test', online: false, version: null },
+    ];
+    const ctx = { selfName: 'Host', entryNames: ['Entry'], entryUrls: ['https://entry.example.test'] };
+    const ok = D.versionBlockers(servers, ctx);
+    expect(ok.blockers).toEqual([]);
+    expect(ok.warnings).toHaveLength(1);
+    expect(ok.warnings[0]).toMatch(/Old runs 1\.185\.0: it cannot report a bridge session/);
+    // the host itself (url null) and an entry server (by name, or by url when the cluster name differs) block
+    expect(D.versionBlockers([{ ...servers[0], version: '1.186.9' }], ctx).blockers[0]).toMatch(/Host runs 1\.186\.9: the host's server needs 1\.187\.0/);
+    expect(D.versionBlockers([{ ...servers[1], version: '1.100.0' }], ctx).blockers[0]).toMatch(/Entry runs 1\.100\.0: an entry server needs 1\.187\.0/);
+    expect(D.versionBlockers([{ name: 'Renamed', url: 'https://entry.example.test', online: true, version: '1.1.0' }], { entryUrls: ctx.entryUrls }).blockers).toHaveLength(1);
+    // an unreadable version is NOT accepted; a down server is startBlockers' business, never a version blocker
+    expect(D.versionBlockers([{ name: 'Host', url: null, online: true }], ctx).blockers[0]).toMatch(/an unreadable version/);
+    expect(D.versionBlockers([{ name: 'Down', url: 'https://down.example.test', online: false, version: '1.0.0' }], ctx)).toEqual({ blockers: [], warnings: [] });
+    expect(D.versionBlockers(null, ctx)).toEqual({ blockers: [], warnings: [] });
+    expect(D.versionAtLeast('1.187.0 (x)')).toBe(true);
+    expect(D.versionAtLeast('1.186.99')).toBe(false);
+    expect(D.versionAtLeast('2.0.0')).toBe(true);
+    expect(D.versionAtLeast('garbage')).toBe(false);
+  });
+
   test('updateSeen records the bridge count of every server that answered, and nothing for one that did not', () => {
     const g = graph([row({}), row({ id: 'q', server: 'Beta' })], [{ name: 'Alpha', online: true, sessionsRead: true }, { name: 'Beta', online: true, sessionsRead: true }, { name: 'Gamma', online: false }]);
     expect(D.updateSeen({ Gamma: { at: 1, bridges: 0 } }, g, 50)).toEqual({ Gamma: { at: 1, bridges: 0 }, Alpha: { at: 50, bridges: 1 }, Beta: { at: 50, bridges: 1 } });
@@ -486,5 +512,20 @@ test.describe('gates on the source', () => {
     const lib = readRepo('lib', 'duet-bridge.js').split('\n').filter((l) => /['"]\.claude['"]/.test(l));
     expect(lib).toHaveLength(1);
     expect(lib[0]).toMatch(/const claude = norm\(/);
+  });
+});
+
+test.describe('scripts/wt-api.js call', () => {
+  test('call takes an optional timeout (a remote start runs longer than the 60 s default); the default is unchanged', async () => {
+    const http = require('http');
+    const W = require('../scripts/wt-api');
+    const srv = http.createServer((req, res) => { setTimeout(() => { res.setHeader('Content-Type', 'application/json'); res.end('{"ok":true}'); }, 400); });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const t = { url: `http://127.0.0.1:${srv.address().port}`, token: 'x' };
+    try {
+      await expect(W.call(t, 'GET', '/slow', undefined, 100)).rejects.toThrow();
+      expect((await W.call(t, 'GET', '/slow', undefined, 5000)).json).toEqual({ ok: true });
+      expect((await W.call(t, 'GET', '/slow')).json).toEqual({ ok: true });
+    } finally { await new Promise((r) => srv.close(r)); }
   });
 });

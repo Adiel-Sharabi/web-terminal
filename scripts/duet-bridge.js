@@ -1,0 +1,681 @@
+#!/usr/bin/env node
+'use strict';
+// #773 - the Duet bridge KIT's command line: ONE Claude Code session ("the bridge", Remote Control on, its own
+// login) through which the owner's Duet app reaches web-terminal, movable between machines.
+//
+//   node scripts/duet-bridge.js install [--server Name=URL]...   per-machine folder, owner-only ACLs, the token commands to run
+//   node scripts/duet-bridge.js login                            the owner signs the bridge's own claude-home in (interactive)
+//   node scripts/duet-bridge.js start   [--host X] [--ignore-down NAME]...
+//   node scripts/duet-bridge.js stop    [--host X]
+//   node scripts/duet-bridge.js status  [--host X]
+//   node scripts/duet-bridge.js restart [--host X]               same local conversation (--resume)
+//   node scripts/duet-bridge.js move --to X [--host Y]           stop Y's bridge, start one on X (a new Duet thread)
+//   (internal)  run                                              the session's wrapper: builds claude's argv, spawns it, never loops it
+//               check                                            this host's preflight, as JSON for a remote start
+//   Every verb takes --json (one object {verb, exit, ok, lines, data}). Exit: 0 ok, 1 refused, 2 usage, 3 two bridges.
+//
+// This file is I/O only: every RULE (config, argv, ACL verdicts, blockers, the duplicate order) is lib/duet-bridge.js,
+// proven in tests/duet-bridge-kit.spec.js; this file is proven against stub servers in tests/duet-bridge-cli.spec.js.
+// It never prints a token and never types into the bridge's composer (the runner's typeInto exists and has no caller).
+// Test knobs: WT_BRIDGE_HOME, WT_BRIDGE_CLAUDE (a .js runs under node), WT_BRIDGE_POLL_MS, WT_BRIDGE_READY_MS,
+// WT_BRIDGE_ADMIN_MEMBERS, and the ones scripts/wt-api.js and lib/usage-freeze.js already have.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const cp = require('child_process');
+const D = require('../lib/duet-bridge');
+const W = require('./wt-api');
+const account = require('../lib/claude-account');
+const { readFreeze, freezeFile } = require('../lib/usage-freeze');
+const { stripAnsi } = require('../lib/ansi');
+const { patch } = require('./install-hooks');
+
+const REPO = path.resolve(__dirname, '..');
+const SELF_FILE = path.join(REPO, 'scripts', 'duet-bridge.js').replace(/\\/g, '/');
+const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
+const pollMs = () => num(process.env.WT_BRIDGE_POLL_MS, 2000);
+const readyMs = () => num(process.env.WT_BRIDGE_READY_MS, D.READY_WAIT_MS);
+const bridgeHome = () => (process.env.WT_BRIDGE_HOME ? path.resolve(process.env.WT_BRIDGE_HOME) : path.join(os.homedir(), '.wt-bridge'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const clip = (s, n) => String(s).slice(0, n);
+const exists = (p) => fs.existsSync(p);
+const scrub = (t) => String(t).replace(/wts_[A-Za-z0-9_-]{8,}/g, 'wts_***'); // belt and braces: no line this tool prints can carry a token
+const refuse = (m) => new D.BridgeRefusal(m);
+
+/** What a verb says and returns: lines for the person, `data` for a caller. */
+class Out {
+  constructor() { this.lines = []; this.data = {}; }
+  say(...l) { for (const x of l) for (const part of String(x).split('\n')) this.lines.push(scrub(part)); }
+}
+
+// ---------------------------------------------------------------- files
+
+function writeAtomic(file, text) { account.writeAtomic(file, text); }
+function readText(file) { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } }
+function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } }
+function rmIf(file) { try { fs.rmSync(file, { force: true }); } catch { /* best effort */ } }
+const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+function loadConfig(lay) {
+  const text = readText(lay.config);
+  if (text === null) throw refuse(`bridge.json is missing (${lay.config}): run "duet-bridge.js install --server Name=URL" or copy bridge/bridge.example.json there`);
+  return D.parseBridgeConfig(text);
+}
+
+function hasTranscript(lay, id) {
+  const root = path.join(lay.claudeHome, 'projects');
+  try { return fs.readdirSync(root).some((d) => exists(path.join(root, d, `${id}.jsonl`))); } catch { return false; }
+}
+
+function choose(lay) {
+  const last = (readText(lay.lastSession) || '').trim().toLowerCase();
+  return D.chooseSession({ lastSessionText: last, hasTranscript: D.UUID_RE.test(last) && hasTranscript(lay, last), newId: crypto.randomUUID() });
+}
+
+// ---------------------------------------------------------------- claude
+
+/** The claude to run: WT_BRIDGE_CLAUDE, else `claude.exe` (Windows) / `claude` found on PATH. A `.cmd` shim cannot take the argument list safely. */
+function resolveClaude() {
+  if (process.env.WT_BRIDGE_CLAUDE) {
+    const f = process.env.WT_BRIDGE_CLAUDE;
+    return exists(f) ? { file: f } : { error: 'WT_BRIDGE_CLAUDE does not name an existing file' };
+  }
+  const win = process.platform === 'win32';
+  const dirs = String(process.env.PATH || process.env.Path || '').split(path.delimiter).filter(Boolean);
+  dirs.push(path.join(os.homedir(), '.local', 'bin')); // the native installer's folder, absent from a service's reduced PATH
+  const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+  for (const d of dirs) for (const ext of win ? ['.exe', '.com'] : ['']) { const p = path.join(d, `claude${ext}`); if (isFile(p)) return { file: p }; }
+  if (win && dirs.some((d) => ['.cmd', '.bat'].some((e) => isFile(path.join(d, `claude${e}`))))) return { error: 'claude is installed as a .cmd shim: the bridge needs claude.exe (the native installer), because a shim cannot take its argument list safely' };
+  return { error: 'claude was not found on PATH (the bridge needs claude.exe from the native installer)' };
+}
+const claudeCommand = (file, args) => (/\.js$/i.test(file) ? { file: process.execPath, args: [file, ...args] } : { file, args });
+
+// ---------------------------------------------------------------- ACLs (the rules are lib/duet-bridge.js)
+
+let sidCache = null;
+function mySid() {
+  if (sidCache) return sidCache;
+  const r = cp.spawnSync('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
+  const m = /"(S-1-[0-9-]+)"\s*$/m.exec(r.stdout || '');
+  if (!m) throw refuse('could not read the current user\'s SID (whoami /user)');
+  sidCache = m[1];
+  return sidCache;
+}
+
+function lockAcl(dir) {
+  if (process.platform !== 'win32') { fs.chmodSync(dir, 0o700); return; }
+  const r = cp.spawnSync('icacls', [dir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', `*${mySid()}:(OI)(CI)F`], { encoding: 'utf8', windowsHide: true });
+  if (r.status !== 0) throw refuse(`could not make ${path.basename(dir)} owner-only (icacls exit ${r.status})`);
+}
+
+/** `{ok, why}` for [p]. Windows: the SDDL `icacls /save` writes (UTF-16, locale-free); elsewhere: owner and mode. */
+function aclCheck(p, { dir }) {
+  if (!exists(p)) return { ok: false, why: 'missing: run "duet-bridge.js install"' };
+  if (process.platform !== 'win32') {
+    const st = fs.statSync(p);
+    return D.aclVerdictPosix({ mode: st.mode, uid: st.uid }, process.getuid());
+  }
+  const tmp = path.join(os.tmpdir(), `wt-bridge-acl-${process.pid}-${crypto.randomBytes(4).toString('hex')}.txt`);
+  try {
+    const r = cp.spawnSync('icacls', [p, '/save', tmp], { encoding: 'utf8', windowsHide: true });
+    if (r.status !== 0 || !exists(tmp)) return { ok: false, why: `its ACL could not be read (icacls exit ${r.status})` };
+    const sddl = fs.readFileSync(tmp).toString('utf16le').replace(/^\uFEFF/, '');
+    return D.aclVerdict(sddl, { mySid: mySid(), requireProtected: dir });
+  } finally { rmIf(tmp); }
+}
+
+/** Members of the Administrators group (Windows). WT_BRIDGE_ADMIN_MEMBERS (comma list) replaces the read, for tests. */
+function adminMembers() {
+  if (process.env.WT_BRIDGE_ADMIN_MEMBERS !== undefined) return process.env.WT_BRIDGE_ADMIN_MEMBERS.split(',').map((s) => s.trim()).filter(Boolean);
+  if (process.platform !== 'win32') return [];
+  const r = cp.spawnSync('net', ['localgroup', 'Administrators'], { encoding: 'utf8', windowsHide: true });
+  const lines = String(r.stdout || '').split(/\r?\n/);
+  const start = lines.findIndex((l) => /^-{5,}/.test(l));
+  if (start < 0) return [];
+  const out = [];
+  for (const l of lines.slice(start + 1)) { if (!l.trim()) break; out.push(l.trim()); }
+  return out;
+}
+
+// ---------------------------------------------------------------- the derived files
+
+/** The four files `run` regenerates from bridge.json. Never hand-edited: a hand edit is overwritten (and `status` says so). */
+function derivedFiles(cfg, lay) {
+  const json = (o) => `${JSON.stringify(o, null, 2)}\n`;
+  const guide = ['CLAUDE.md', 'DUET-GUIDE.md'].map((f) => fs.readFileSync(path.join(REPO, 'bridge', f), 'utf8').trim()).join('\n\n');
+  return {
+    wtMcp: json(D.wtMcpConfig(cfg, lay)),
+    mcp: json(D.mcpConfig(cfg, lay, { repoRoot: REPO, nodePath: process.execPath })),
+    settings: json(D.derivedSettings(cfg, { hooks: patch({}).settings.hooks })),
+    systemPrompt: `${guide}\n`,
+  };
+}
+const FILE_KEYS = { wtMcp: 'wt-mcp.json', mcp: 'mcp.json', settings: 'settings.json', systemPrompt: 'system-prompt.md' };
+
+// ---------------------------------------------------------------- this host: the preflight every start needs
+
+/** Everything that must hold on THIS host before a bridge starts or runs. -> {lay, cfg, claude, problems, warnings, willResume}. */
+function preflight() {
+  const lay = D.layout(bridgeHome());
+  const problems = [];
+  const warnings = [];
+  const launch = D.launchRefusal(REPO);
+  if (launch) problems.push(launch);
+  const homeRef = D.homeRefusal(lay.home, os.homedir(), REPO);
+  if (homeRef) problems.push(homeRef);
+  let cfg = null;
+  try { cfg = loadConfig(lay); } catch (e) { if (!(e instanceof D.BridgeRefusal)) throw e; problems.push(e.message); }
+  const cl = resolveClaude();
+  if (cl.error) problems.push(cl.error);
+  if (!homeRef && !exists(lay.home)) problems.push('the bridge folder does not exist on this host: run "duet-bridge.js install"');
+  else if (!homeRef) {
+    const acls = [['the bridge folder', lay.home, true], ['the tokens folder', lay.tokens, true], ['claude-home', lay.claudeHome, true]];
+    for (const s of cfg ? cfg.servers : []) {
+      const tp = D.tokenPath(lay, s.name);
+      const text = readText(tp);
+      if (text === null) problems.push(`the token for ${s.name} is missing: "duet-bridge.js install" prints the command that mints it`);
+      else if (!/^wts_[A-Za-z0-9_-]{20,}$/.test(text.trim())) problems.push(`the token file for ${s.name} does not hold a bridge token (wts_...)`);
+      else acls.push([`the token file for ${s.name}`, tp, false]);
+    }
+    const cred = path.join(lay.claudeHome, '.credentials.json');
+    if (exists(cred)) acls.push(['the bridge login file', cred, false]);
+    for (const [what, p, dir] of acls) { const v = aclCheck(p, { dir }); if (!v.ok) problems.push(`${what} is not owner-only: ${v.why}`); }
+    const login = account.readConfigDirLogin(lay.claudeHome);
+    if (!login) problems.push('claude-home holds no login: run "duet-bridge.js login" on this host (the owner signs in; a login is never copied between machines)');
+    else if (login.refreshExpiresAt !== null && login.refreshExpiresAt < Date.now()) problems.push('the bridge login has expired: run "duet-bridge.js login" on this host');
+    else if (login.refreshExpiringSoon) warnings.push(`the bridge login runs out in ${D.daysLeft(login.refreshExpiresAt, Date.now())} days: run "duet-bridge.js login"`);
+    const trust = trustWarning(lay);
+    if (trust) warnings.push(trust);
+  }
+  const freeze = readFreeze(freezeFile());
+  if (freeze) problems.push(`usage freeze on this machine (${freeze.reason}): no bridge is started while it holds; a running one keeps running`);
+  return { lay, cfg, claude: cl.file || null, problems, warnings, willResume: !homeRef && choose(lay).mode === 'resume' };
+}
+
+/** A warning when claude-home records no accepted folder trust for the bridge's folder (the start screen would wait for the owner). Unknown shape = no warning. */
+function trustWarning(lay) {
+  const cfg = readJson(path.join(lay.claudeHome, '.claude.json'));
+  if (!cfg || typeof cfg.projects !== 'object' || !cfg.projects || Array.isArray(cfg.projects)) return null;
+  const norm = (p) => path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const hit = Object.entries(cfg.projects).find(([k]) => norm(k) === norm(lay.home));
+  if (hit && hit[1] && hit[1].hasTrustDialogAccepted === true) return null;
+  return 'claude-home records no accepted folder trust for the bridge folder: run "duet-bridge.js login" and answer yes to the trust question, or a start waits at that screen';
+}
+
+function refusalOf(problems, headline) {
+  return refuse([`${headline}: ${problems.length} problem${problems.length === 1 ? '' : 's'}`, ...problems.map((p) => `- ${p}`)].join('\n'));
+}
+
+// ---------------------------------------------------------------- servers
+
+const reason = (r) => (r.json && r.json.error ? clip(r.json.error, 200) : r.status ? `HTTP ${r.status}` : (r.error || 'no answer'));
+async function api(t, method, route, body, ms) {
+  try { return await W.call(t, method, route, body, ms); } catch (e) { return { status: 0, json: {}, error: clip((e && e.cause && e.cause.code) || (e && e.name === 'TimeoutError' ? 'timed out' : 'did not answer'), 60) }; }
+}
+function ownTarget() { try { return W.target(); } catch (e) { throw refuse(`this server's own credential: ${e.message}`); } }
+
+async function clusterGraph(t) {
+  const r = await api(t, 'GET', '/api/cluster/sessions');
+  if (r.status !== 200 || !r.json || !Array.isArray(r.json.sessions) || !Array.isArray(r.json.servers)) throw refuse(`this server did not give the cluster graph (${reason(r)}): nothing is started or stopped on a guess`);
+  const self = r.json.servers.find((s) => s && s.url === null);
+  if (!self) throw refuse('the cluster graph does not name this server');
+  return { graph: r.json, self: String(self.name) };
+}
+
+/** The runner adapter (D2): `wt-session` = a session on a web-terminal server. A Linux runner (systemd or tmux plus claude) would
+ *  implement the same five calls; nothing else in this file knows how a session is hosted. */
+const wtSession = {
+  name: 'wt-session',
+  async start(t, body) {
+    const r = await api(t, 'POST', '/api/sessions', body);
+    if (!(r.status === 200 || r.status === 201) || !r.json || !r.json.id) throw refuse(`the server refused to create the bridge session (${reason(r)})`);
+    const id = String(r.json.id);
+    const b = await api(t, 'PATCH', `/api/sessions/${encodeURIComponent(id)}/brief`, { optOut: true });
+    return { id, optOutFailed: b.status !== 200 ? reason(b) : null };
+  },
+  async stop(t, id) {
+    const r = await api(t, 'DELETE', `/api/sessions/${encodeURIComponent(id)}`);
+    return { ok: r.status === 200 || r.status === 404, why: reason(r) };
+  },
+  async isRunning(t, id) {
+    const r = await api(t, 'GET', '/api/sessions');
+    return r.status === 200 && Array.isArray(r.json) && r.json.some((s) => s && s.id === id);
+  },
+  async screenTail(t, id, chars = 1500) {
+    const head = await api(t, 'GET', `/api/sessions/${encodeURIComponent(id)}/scrollback?limit=1`);
+    if (head.status !== 200 || !Number.isFinite(head.json.total)) return '';
+    const r = await api(t, 'GET', `/api/sessions/${encodeURIComponent(id)}/scrollback?offset=${Math.max(0, head.json.total - chars)}&limit=${chars}`);
+    return r.status === 200 ? stripAnsi(String(r.json.data || '')).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-6).map((l) => clip(l, 120)).join(' | ') : '';
+  },
+  async restart(t, { oldIds, body, beforeCreate }) {
+    for (const id of oldIds) {
+      const s = await this.stop(t, id);
+      if (!s.ok) { const e = refuse(`could not stop the old bridge session ${id.slice(0, 8)} (${s.why}): nothing new was started`); e.stopFailed = true; throw e; }
+    }
+    if (beforeCreate) beforeCreate();
+    return this.start(t, body);
+  },
+  /** Defined for a runner that must, and never called: the bridge's composer may hold the owner's draft, and every start screen
+   *  is walked by the owner during `login` (a CR on the folder-trust screen exits claude). tests/duet-bridge-kit.spec.js gates it. */
+  typeInto() { throw new Error('the bridge never types into a session'); },
+};
+const runner = wtSession;
+
+async function waitReady(t, id, ms) {
+  const t0 = Date.now();
+  for (;;) {
+    const r = await api(t, 'GET', '/api/sessions');
+    const row = r.status === 200 && Array.isArray(r.json) ? r.json.find((s) => s && s.id === id) : null;
+    if (r.status === 200 && !row) return { state: 'gone' };
+    if (row) {
+      if (row.blockedPrompt && row.blockedPrompt.id) return { state: 'stuck', screen: String(row.blockedPrompt.id) };
+      if (row.agentGone) return { state: 'ended' };
+      if (row.agentReady !== false) return { state: 'ready' };
+    }
+    if (Date.now() - t0 > ms) return { state: 'timeout' };
+    await sleep(pollMs());
+  }
+}
+
+// ---------------------------------------------------------------- start / stop
+
+function takeLock(lay) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { const fd = fs.openSync(lay.lock, 'wx', 0o600); fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() })); fs.closeSync(fd); return; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      const cur = readJson(lay.lock);
+      if (D.lockHeld(cur, { now: Date.now(), isAlive })) throw refuse(`another start is running on this host (pid ${cur.pid}): wait for it; a lock whose process is gone is taken over`);
+      rmIf(lay.lock);
+    }
+  }
+  throw refuse('could not take the start lock');
+}
+
+const writeMarker = (lay, by, why) => writeAtomic(lay.stopped, `${JSON.stringify(D.stopMarker({ by, reason: why, now: Date.now() }))}\n`);
+
+function remember(lay, graph, now) { writeAtomic(lay.seen, `${JSON.stringify(D.updateSeen(readJson(lay.seen) || {}, graph, now))}\n`); }
+
+/** `start` (and the new-session half of `restart`): every check first, then the one POST, then the duplicate guard, then wait for readiness. */
+async function startLocal(opts, out, { restart = false } = {}) {
+  const pre = preflight();
+  out.say(...pre.warnings.map((w) => `warning: ${w}`));
+  if (pre.problems.length) throw refusalOf(pre.problems, 'cannot start the bridge on this host');
+  const { lay, cfg } = pre;
+  const t = ownTarget();
+  takeLock(lay);
+  try {
+    const { graph, self } = await clusterGraph(t);
+    const mine = D.bridgeRows(graph).filter((r) => r.server === self).map((r) => r.id);
+    const except = [...new Set([...opts.except, ...(restart ? mine : [])])];
+    const ver = D.versionBlockers(graph.servers, { selfName: self, entryNames: cfg.servers.map((s) => s.name), entryUrls: cfg.servers.map((s) => s.url) });
+    const blk = D.startBlockers(graph, { seen: readJson(lay.seen) || {}, ignoreDown: opts.ignoreDown, except });
+    remember(lay, graph, Date.now());
+    out.say(...ver.warnings.map((w) => `warning: ${w}`), ...blk.warnings.map((w) => `warning: ${w}`));
+    const blockers = [...ver.blockers, ...blk.blockers];
+    if (blockers.length) throw refusalOf(blockers, 'a bridge cannot start while');
+    const body = { name: cfg.title, cwd: lay.home, autoCommand: D.launchCommand(REPO), agent: 'claude', probe: false, service: D.SERVICE };
+    const saved = readText(lay.stopped);
+    const cameBack = (why) => (saved !== null ? writeAtomic(lay.stopped, saved) : writeMarker(lay, restart ? 'duet-bridge restart' : 'duet-bridge start', why));
+    let made;
+    try {
+      if (restart) {
+        writeMarker(lay, 'duet-bridge restart', 'restart in progress'); // before any DELETE: a restore of the old session must not bring it back
+        made = await runner.restart(t, { oldIds: mine, body, beforeCreate: () => rmIf(lay.stopped) });
+      } else { rmIf(lay.stopped); made = await runner.start(t, body); }
+    } catch (e) {
+      if (e.stopFailed) { if (saved !== null) writeAtomic(lay.stopped, saved); else rmIf(lay.stopped); } // nothing changed: put the marker back as it was
+      else if (restart || saved !== null) cameBack('the new bridge session could not be created');
+      throw e;
+    }
+    const id = made.id;
+    out.data = { id, server: self, willResume: pre.willResume };
+    out.say(`started the bridge session ${id.slice(0, 8)} on ${self}`);
+    if (made.optOutFailed) out.say(`warning: the dashboard opt-out failed (${made.optOutFailed}): the bridge's turns may carry a dashboard note`);
+    const again = await clusterGraph(t);
+    const loser = D.duplicateLoser(D.bridgeRows(again.graph), id, except);
+    if (loser === id) {
+      const s = await runner.stop(t, id);
+      out.say(`another bridge started at the same time and is the earlier one: this new session ${id.slice(0, 8)} was ${s.ok ? 'removed' : `NOT removed (${s.why}); run "duet-bridge.js stop --host ${self}"`}`);
+      out.data.removed = s.ok;
+      return 1;
+    }
+    const w = await waitReady(t, id, opts.readyMs || readyMs());
+    out.data.state = w.state;
+    if (w.state === 'ready') { out.say(`the bridge is running on ${self}`); return 0; }
+    const screen = w.state === 'stuck' ? '' : await runner.screenTail(t, id);
+    if (w.state === 'stuck') out.say(`stuck: the start screen "${w.screen}" is waiting for the owner; this tool never answers it. Run "duet-bridge.js login" on ${self} to walk it once`);
+    else if (w.state === 'timeout') out.say(`not ready after ${Math.round((opts.readyMs || readyMs()) / 1000)} s: the session ${id.slice(0, 8)} stays; "duet-bridge.js status" shows how it goes`);
+    else out.say(`the session ${id.slice(0, 8)} ${w.state === 'ended' ? 'lost its claude' : 'is gone'} before it was ready`);
+    if (screen) out.say(`screen: ${screen}`);
+    return 1;
+  } finally { rmIf(lay.lock); }
+}
+
+async function stopLocal(opts, out) {
+  const lay = D.layout(bridgeHome());
+  const t = ownTarget();
+  const { graph, self } = await clusterGraph(t);
+  if (exists(lay.home)) writeMarker(lay, 'duet-bridge stop', opts.reason || 'stopped on purpose'); // BEFORE the DELETE, or a restore could bring it back
+  else out.say('no bridge folder on this host, so no stop marker was written');
+  const rows = D.bridgeRows(graph);
+  const mine = rows.filter((r) => r.server === self);
+  const others = rows.filter((r) => r.server !== self);
+  out.data = { stopped: [], failed: [], ids: mine.map((r) => r.id) };
+  for (const r of mine) {
+    const s = await runner.stop(t, r.id);
+    if (s.ok) { out.data.stopped.push(r.id); out.say(`stopped the bridge session ${r.id.slice(0, 8)} on ${self}`); } else { out.data.failed.push(r.id); out.say(`could not stop the bridge session ${r.id.slice(0, 8)} (${s.why})`); }
+  }
+  if (!mine.length) out.say(`no bridge session on ${self}; the stop marker is set`);
+  for (const r of others) out.say(`a bridge also runs on ${r.server} (${r.id.slice(0, 8)}): use "duet-bridge.js stop --host ${r.server}"`);
+  return out.data.failed.length ? 1 : 0;
+}
+
+// ---------------------------------------------------------------- hosts: this one in process, another through its /api/exec
+
+const optsToArgs = (o) => [
+  ...o.ignoreDown.flatMap((n) => ['--ignore-down', n]), ...o.except.flatMap((i) => ['--except', i]),
+  ...(o.readyMs ? ['--ready-ms', String(o.readyMs)] : []), ...(o.reason ? ['--reason', o.reason] : []),
+];
+
+/** Run [verb] on [host]. -> {exit, lines, data}. A remote host runs its OWN copy of this script (every check runs ON the host it is about). */
+async function callHost(host, self, verb, opts) {
+  if (host === self) { const out = new Out(); const exit = await execute(verb, { ...opts, host: null }, out); return { exit, lines: out.lines, data: out.data }; }
+  let t;
+  try { t = W.target(host); } catch (e) { return { exit: 1, lines: [`no credential for ${host}: ${e.message}`], data: {} }; }
+  const repo = (opts.remoteRepo || path.dirname(path.dirname(SELF_FILE))).replace(/\\/g, '/');
+  const cmd = `node ${D.shq(`${repo}/scripts/duet-bridge.js`)} ${verb} ${optsToArgs(opts).map(D.shq).join(' ')} --json`;
+  const r = await api(t, 'POST', '/api/exec', { command: cmd, timeout: 115000 }, 125000);
+  if (r.status !== 200) return { exit: 1, lines: [`${host} did not run the command (${reason(r)}): remote exec must be on there`], data: {} };
+  let j = null;
+  try { j = JSON.parse(String(r.json.stdout || '').trim().split('\n').pop()); } catch { /* reported below */ }
+  if (!j || !Array.isArray(j.lines)) return { exit: 1, lines: [`${host} did not answer as a bridge host (exit ${r.json.exitCode}): ${clip(scrub(r.json.stderr || r.json.stdout || 'no output'), 200)}`], data: {} };
+  return { exit: Number(j.exit) || 0, lines: j.lines.map(String), data: j.data || {} };
+}
+
+/** Resolve --host/--to against this server's cluster and bridge.json "hosts". -> {graph, self, host}. */
+async function hostOf(name) {
+  const lay = D.layout(bridgeHome());
+  const cfg = loadConfig(lay);
+  const { graph, self } = await clusterGraph(ownTarget());
+  if (!name) return { graph, self, host: self, cfg };
+  const h = D.hostCheck(name, graph.servers.map((s) => String(s.name)), cfg.hosts);
+  if (h.error) throw refuse(h.error);
+  return { graph, self, host: h.host, cfg };
+}
+
+/** A verb with `--host`: run it on that host and relay its answer; null = it is this host, run it here. */
+async function viaHost(verb, opts, out) {
+  if (!opts.host) return null;
+  const { self, host } = await hostOf(opts.host);
+  if (host === self) return null;
+  const r = await callHost(host, self, verb, { ...opts, host: null });
+  out.say(...r.lines);
+  out.data = r.data;
+  return r.exit;
+}
+
+// ---------------------------------------------------------------- verbs
+
+const VERBS = {
+  async install(opts, out) {
+    const lay = D.layout(bridgeHome());
+    const homeRef = D.homeRefusal(lay.home, os.homedir(), REPO);
+    if (homeRef) throw refuse(homeRef);
+    for (const d of [lay.home, lay.tokens, lay.claudeHome]) { fs.mkdirSync(d, { recursive: true, mode: 0o700 }); lockAcl(d); }
+    const bad = [['the bridge folder', lay.home], ['the tokens folder', lay.tokens], ['claude-home', lay.claudeHome]].map(([w, p]) => [w, aclCheck(p, { dir: true })]).filter(([, v]) => !v.ok);
+    if (bad.length) throw refuse(`${bad.map(([w, v]) => `${w} is not owner-only: ${v.why}`).join('; ')}`);
+    out.say(`the bridge folder is ready and owner-only (${lay.home})`);
+    if (exists(lay.config)) out.say(opts.server.length ? 'bridge.json exists: left as it is, --server ignored' : 'bridge.json exists: left as it is');
+    else if (opts.server.length) {
+      const servers = opts.server.map((s) => { const i = s.indexOf('='); return i < 1 ? { name: s, url: '' } : { name: s.slice(0, i), url: s.slice(i + 1) }; });
+      const text = `${JSON.stringify({ servers }, null, 2)}\n`;
+      D.parseBridgeConfig(text);
+      fs.writeFileSync(lay.config, text, { flag: 'wx', mode: 0o600 });
+      out.say('wrote bridge.json (add "model", "ado", "hosts" there; see bridge/bridge.example.json)');
+    } else out.say('no bridge.json yet: run install again with --server Name=URL, or copy bridge/bridge.example.json there');
+    out.data.tokenCommands = [];
+    if (exists(lay.config)) {
+      for (const s of loadConfig(lay).servers) {
+        const tp = D.tokenPath(lay, s.name);
+        if (exists(tp)) continue;
+        const cmd = `node ${D.shq(path.join(REPO, 'scripts', 'wt-scoped-token.js').replace(/\\/g, '/'))} create --label ${D.TOKEN_LABEL} --grant bridge --days ${D.TOKEN_DAYS} --out ${D.shq(tp.replace(/\\/g, '/'))}`;
+        out.data.tokenCommands.push({ server: s.name, command: cmd });
+        out.say(`token for ${s.name} is missing: run this ON that server (the file must end up at that path; the token is shown nowhere):`, `  ${cmd}`);
+      }
+    }
+    return 0;
+  },
+
+  async login(opts, out) {
+    const lay = D.layout(bridgeHome());
+    if (!exists(lay.claudeHome)) throw refuse('run "duet-bridge.js install" first');
+    const bad = aclCheck(lay.claudeHome, { dir: true });
+    if (!bad.ok) throw refuse(`claude-home is not owner-only: ${bad.why}`);
+    const cl = resolveClaude();
+    if (cl.error) throw refuse(cl.error);
+    out.say('starting claude with the bridge\'s own login folder: sign in, answer yes to the folder-trust question, then leave claude (/exit).');
+    const c = claudeCommand(cl.file, ['--no-chrome']);
+    const r = cp.spawnSync(c.file, c.args, { stdio: 'inherit', cwd: lay.home, env: D.buildEnv(process.env, { claudeHome: lay.claudeHome, wtMcpConfigFile: lay.wtMcp }) });
+    if (r.error) throw refuse(`claude could not start (${r.error.code || 'error'})`);
+    const login = account.readConfigDirLogin(lay.claudeHome);
+    if (!login) { out.say('no login was recorded: run "duet-bridge.js login" again'); return 1; }
+    out.say(`signed in${login.plan ? ` (${login.plan})` : ''} as ${login.email || 'an account'}${login.refreshExpiresAt ? `; the login lasts about ${D.daysLeft(login.refreshExpiresAt, Date.now())} more days` : ''}`);
+    const t = trustWarning(lay);
+    if (t) out.say(`warning: ${t}`);
+    return 0;
+  },
+
+  async check(opts, out) {
+    const pre = preflight();
+    out.data = { ok: !pre.problems.length, problems: pre.problems, warnings: pre.warnings, willResume: pre.willResume };
+    out.say(...pre.warnings.map((w) => `warning: ${w}`), ...pre.problems.map((p) => `problem: ${p}`));
+    if (!pre.problems.length) out.say(`this host is ready to run the bridge${pre.willResume ? ' (it resumes the saved conversation)' : ' (a new conversation)'}`);
+    return pre.problems.length ? 1 : 0;
+  },
+
+  async start(opts, out) {
+    const via = await viaHost('start', { ...opts, readyMs: opts.readyMs || 75000 }, out);
+    return via === null ? startLocal(opts, out) : via;
+  },
+
+  async stop(opts, out) {
+    const via = await viaHost('stop', opts, out);
+    return via === null ? stopLocal(opts, out) : via;
+  },
+
+  async restart(opts, out) {
+    const via = await viaHost('restart', { ...opts, readyMs: opts.readyMs || 75000 }, out);
+    if (via !== null) return via;
+    const code = await startLocal(opts, out, { restart: true });
+    if (code === 0) out.say(out.data.willResume ? 'restarted with --resume: the bridge\'s own conversation continues' : 'restarted as a new conversation (the saved one is gone)');
+    return code;
+  },
+
+  async move(opts, out) {
+    if (!opts.to) throw refuse('move needs --to <machine>');
+    const { graph, self, cfg } = await hostOf(null);
+    const names = graph.servers.map((s) => String(s.name));
+    const to = D.hostCheck(opts.to, names, cfg.hosts);
+    if (to.error) throw refuse(to.error);
+    const rows = D.bridgeRows(graph);
+    let from = null;
+    if (opts.host) { const f = D.hostCheck(opts.host, names, cfg.hosts); if (f.error) throw refuse(f.error); from = f.host; } else if (rows.length === 1) from = rows[0].server;
+    else throw refuse(rows.length ? `${rows.length} bridge sessions are listed: name the one to move with --host` : 'no bridge session is running: use "duet-bridge.js start --host <machine>"');
+    if (from === to.host) throw refuse(`the bridge already runs on ${to.host}`);
+    const old = rows.filter((r) => r.server === from);
+    if (!old.length) throw refuse(`no bridge session on ${from}: nothing to move`);
+    const sub = (title, r) => { out.say(`${title}:`, ...r.lines.map((l) => `  ${l}`)); };
+    const pre = await callHost(to.host, self, 'check', { ...opts, host: null });
+    if (pre.exit !== 0) { sub(`${to.host} is not ready, so ${from} is left running`, pre); return 1; }
+    const stop = await callHost(from, self, 'stop', { ...opts, host: null, reason: `moved to ${to.host}` });
+    if (stop.exit !== 0) { sub(`could not stop the bridge on ${from}; ${to.host} was not started`, stop); return 1; }
+    const exceptIds = old.map((r) => r.id);
+    const start = await callHost(to.host, self, 'start', { ...opts, host: null, except: exceptIds, readyMs: opts.readyMs || 75000 });
+    if (start.exit !== 0) { sub(`the bridge did not start on ${to.host}; it is stopped on ${from} too. Bring it back with "duet-bridge.js start --host ${from}"`, start); return 1; }
+    out.say(...start.lines);
+    out.data = { from, to: to.host, ...start.data };
+    let left = [];
+    for (let i = 0; i < 3; i++) {
+      const g = await clusterGraph(ownTarget());
+      left = D.bridgeRows(g.graph).filter((r) => exceptIds.includes(r.id));
+      if (!left.length) break;
+      await sleep(pollMs());
+    }
+    if (left.length) {
+      out.say(`TWO BRIDGES: ${left.map((r) => `${r.server} ${r.id.slice(0, 8)}`).join(', ')} is still listed beside the new one on ${to.host} (${start.data.id ? start.data.id.slice(0, 8) : '?'}).`,
+        `Stop the old one now: duet-bridge.js stop --host ${from}`);
+      return 3;
+    }
+    out.say(`moved the bridge from ${from} to ${to.host}: a NEW Duet thread (the conversation and the login never leave ${from})`);
+    return 0;
+  },
+
+  async status(opts, out) {
+    const via = await viaHost('status', opts, out);
+    if (via !== null) return via;
+    const lay = D.layout(bridgeHome());
+    const cfg = loadConfig(lay);
+    const { graph, self } = await clusterGraph(ownTarget());
+    const now = Date.now();
+    const rows = D.bridgeRows(graph);
+    const data = { rows: [], tokens: [], problems: [] };
+    out.data = data;
+    out.say(`host: ${self}`);
+    if (!rows.length) out.say('bridge: not running on any server');
+    for (const r of rows) {
+      const s = D.rowState(r, { age: r.createdAt ? now - r.createdAt : 0 });
+      data.rows.push({ server: r.server, id: r.id, state: s.state });
+      out.say(`bridge: ${r.server} ${r.id.slice(0, 8)} - ${s.text}`);
+    }
+    let exit = 0;
+    if (rows.length > 1) { out.say(`TWO BRIDGES are listed (${rows.map((r) => `${r.server} ${r.id.slice(0, 8)}`).join(', ')}): stop one with "duet-bridge.js stop --host <machine>"`); exit = 3; }
+    const marker = readJson(lay.stopped);
+    if (exists(lay.stopped)) { out.say(`stopped on purpose${marker && marker.at ? ` at ${new Date(marker.at).toISOString()}` : ''}${marker && marker.by ? ` by ${marker.by}` : ''}: it stays down until "duet-bridge.js start"`); data.stopped = true; }
+    const freeze = readFreeze(freezeFile());
+    if (freeze) { out.say(`frozen: ${freeze.reason}. A running bridge keeps running; none is started while the freeze holds`); data.frozen = true; }
+    const login = account.readConfigDirLogin(lay.claudeHome);
+    if (!login) { out.say('login: none in claude-home (run "duet-bridge.js login")'); data.problems.push('login'); } else out.say(`login: ${login.plan || 'signed in'}${login.refreshExpiresAt ? `, ${D.daysLeft(login.refreshExpiresAt, now)} days left` : ''}`);
+    const checked = {};
+    for (const s of cfg.servers) {
+      const text = readText(D.tokenPath(lay, s.name));
+      let line;
+      if (text === null) { line = `token for ${s.name}: missing (run "duet-bridge.js install")`; checked[s.name] = false; } else {
+        const r = await api({ url: s.url, token: text.trim() }, 'GET', '/api/scoped-token/self', undefined, 8000);
+        if (r.status === 200) {
+          const exp = typeof r.json.expires === 'number' ? r.json.expires : Date.parse(r.json.expires);
+          const days = D.daysLeft(exp, now);
+          line = `token for ${s.name}: ${days === null ? 'valid' : `${days} days left`}`;
+          checked[s.name] = true;
+        } else if (r.status === 401) { line = `token for ${s.name} refused (revoked or expired): mint a new one with the command "duet-bridge.js install" prints`; checked[s.name] = false; } else { line = `token for ${s.name}: ${s.name} did not answer (${reason(r)})`; checked[s.name] = false; }
+      }
+      data.tokens.push({ name: s.name, ok: checked[s.name] });
+      out.say(line);
+    }
+    const reads = cfg.servers.some((s) => checked[s.name]);
+    const authority = cfg.servers.find((s) => s.url === cfg.authority) || cfg.servers[0];
+    out.say(`reads: ${reads ? 'ok' : 'no entry server answers with a valid token'}`, `requests: ${checked[authority.name] ? 'ok' : `authority unreachable (${authority.name})`}`);
+    for (const [what, p, dir] of [['the bridge folder', lay.home, true], ['the tokens folder', lay.tokens, true], ['claude-home', lay.claudeHome, true]]) {
+      const v = aclCheck(p, { dir });
+      if (!v.ok) { out.say(`ACL: ${what} is not owner-only: ${v.why}; no bridge starts on this host until "duet-bridge.js install" is run again`); data.problems.push(`acl:${what}`); }
+    }
+    const shared = D.sharedAdminMembers(adminMembers(), os.userInfo().username);
+    if (shared.length) out.say(`warning: the Administrators group on this host has other members (${shared.slice(0, 3).join(', ')}): they can read the bridge's files`);
+    const want = derivedFiles(cfg, lay);
+    for (const [k, name] of Object.entries(FILE_KEYS)) {
+      const have = readText(path.join(lay.home, name));
+      const same = have !== null && (k === 'systemPrompt' ? have === want[k] : JSON.stringify(readJson(path.join(lay.home, name))) === JSON.stringify(JSON.parse(want[k])));
+      if (have !== null && !same) out.say(`note: ${name} differs from what the next start writes (a hand edit is overwritten; change bridge.json instead)`);
+    }
+    const sess = (readText(lay.lastSession) || '').trim();
+    if (D.UUID_RE.test(sess)) out.say(`conversation: ${sess.slice(0, 8)} (a restart resumes it)`);
+    return exit;
+  },
+};
+
+// ---------------------------------------------------------------- run: the session's wrapper
+
+/** What the bridge's web-terminal session runs (D3). Refuses (and says why) rather than start claude on a host that must not run it. */
+async function runWrapper() {
+  const say = (m) => process.stderr.write(`duet-bridge: ${scrub(m)}\n`);
+  const pre = preflight();
+  const marker = exists(pre.lay.stopped) ? readJson(pre.lay.stopped) : null;
+  if (exists(pre.lay.stopped)) { say(`stopped on purpose${marker && marker.at ? ` at ${new Date(marker.at).toISOString()}` : ''}: not starting claude. Run "duet-bridge.js start" to bring it back`); return 1; }
+  if (pre.problems.length) { say(`not starting claude: ${pre.problems.join('; ')}`); return 1; }
+  const { lay, cfg } = pre;
+  const files = derivedFiles(cfg, lay);
+  for (const [k, name] of Object.entries(FILE_KEYS)) writeAtomic(path.join(lay.home, name), files[k]);
+  const session = choose(lay);
+  writeAtomic(lay.lastSession, `${session.id}\n`); // BEFORE the spawn: a crash right after still names the conversation
+  const argv = D.buildArgv(cfg, { session, files: { mcp: lay.mcp, settings: lay.settings, systemPrompt: lay.systemPrompt } });
+  if (D.argvLength(argv) > D.ARGV_MAX) { say('the claude argument list is too long for this system'); return 1; }
+  const env = D.buildEnv(process.env, { claudeHome: lay.claudeHome, wtMcpConfigFile: lay.wtMcp });
+  const c = claudeCommand(pre.claude, argv);
+  process.on('SIGINT', () => { /* Ctrl-C belongs to claude; the wrapper only outlives it */ });
+  const child = cp.spawn(c.file, c.args, { stdio: 'inherit', shell: false, env, cwd: lay.home });
+  let pinned = null;
+  let current = session.id;
+  const regFile = path.join(lay.claudeHome, 'sessions', `${child.pid}.json`);
+  const poll = () => {
+    const r = D.registryUpdate({ pid: child.pid, pinned, file: readJson(regFile), current });
+    pinned = r.pin;
+    if (r.sessionId) { current = r.sessionId; writeAtomic(lay.lastSession, `${current}\n`); }
+  };
+  const timer = setInterval(poll, pollMs());
+  return new Promise((resolve) => {
+    child.on('error', (e) => { clearInterval(timer); say(`claude could not start (${e.code || 'error'})`); resolve(1); });
+    child.on('exit', (code, sig) => { clearInterval(timer); poll(); resolve(code === null ? (sig ? 1 : 0) : code); }); // never loops a dead claude: the keeper decides
+  });
+}
+
+// ---------------------------------------------------------------- command line
+
+const USAGE = 'usage: duet-bridge.js install [--server Name=URL]... | login | start [--host X] [--ignore-down NAME]... | stop [--host X] | status [--host X] | restart [--host X] | move --to X [--host Y]   (every verb takes --json)';
+const OPTIONS = {
+  install: ['server'], login: [], start: ['host', 'ignore-down', 'ready-ms', 'except', 'remote-repo'], stop: ['host', 'reason', 'remote-repo'],
+  status: ['host', 'remote-repo'], restart: ['host', 'ready-ms', 'ignore-down', 'remote-repo'], move: ['to', 'host', 'ready-ms', 'ignore-down', 'remote-repo'], run: [], check: [],
+};
+const REPEAT = new Set(['server', 'ignore-down', 'except']);
+
+function parseArgs(argv) {
+  const verb = argv[0];
+  if (!OPTIONS[verb]) return { error: argv.length ? `unknown verb "${clip(verb, 30)}"` : 'no verb' };
+  const o = { verb, json: false, host: null, to: null, server: [], ignoreDown: [], except: [], readyMs: 0, reason: '', remoteRepo: '' };
+  for (let i = 1; i < argv.length; i++) {
+    let a = argv[i];
+    if (a === '--json') { o.json = true; continue; }
+    let val = null;
+    const eq = /^(--[a-z-]+)=([\s\S]*)$/.exec(a);
+    if (eq) { a = eq[1]; val = eq[2]; }
+    const key = a.slice(2);
+    if (!a.startsWith('--') || !OPTIONS[verb].includes(key)) return { error: `${verb} does not take "${clip(a, 30)}"` };
+    if (val === null) { val = argv[++i]; if (val === undefined || val.startsWith('--')) return { error: `${a} needs a value` }; }
+    if (REPEAT.has(key)) o[key === 'ignore-down' ? 'ignoreDown' : key].push(val);
+    else if (key === 'ready-ms') { o.readyMs = Number(val); if (!Number.isFinite(o.readyMs) || o.readyMs < 1000 || o.readyMs > 600000) return { error: '--ready-ms: 1000 to 600000' }; } else o[key === 'remote-repo' ? 'remoteRepo' : key] = val;
+  }
+  return o;
+}
+
+/** Run [verb], never throwing: a refusal is one plain message and exit 1. */
+async function execute(verb, opts, out) {
+  try { return await VERBS[verb](opts, out); } catch (e) {
+    out.say(e instanceof D.BridgeRefusal ? e.message : `${verb} failed: ${clip(e && e.message, 200)}`);
+    return 1;
+  }
+}
+
+async function main(argv) {
+  const opts = parseArgs(argv);
+  if (opts.error) { process.stderr.write(`${opts.error}\n${USAGE}\n`); return 2; }
+  if (opts.verb === 'run') return runWrapper();
+  const out = new Out();
+  const exit = await execute(opts.verb, opts, out);
+  const text = opts.json
+    ? `${JSON.stringify({ verb: opts.verb, exit, ok: exit === 0, lines: out.lines, data: out.data }).replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}\n`
+    : `${out.lines.join('\n')}\n`;
+  await new Promise((resolve) => (opts.json || exit === 0 ? process.stdout : process.stderr).write(text, resolve)); // flushed before the process exits
+  return exit;
+}
+
+if (require.main === module) main(process.argv.slice(2)).then((code) => process.exit(code), (e) => { process.stderr.write(`duet-bridge: ${scrub(e && e.message)}\n`); process.exit(1); });
