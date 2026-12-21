@@ -8,11 +8,13 @@ const MIN = 60000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const T0 = Date.UTC(2026, 11, 21, 8, 0, 0);
+const DEAD = { claude: 'dead' };
 const BASE = { server: 'up', claude: 'alive', row: null, stopped: false, frozen: false, standby: false, hasLastSession: true };
 /** A simulated keeper: `poll(obs)` advances the clock by [dt] and runs one step; every action is recorded with its time. */
-function sim({ dayOf, start = T0 } = {}) {
+const utcDay = (now) => new Date(now).toISOString().slice(0, 10); // the day key of the sims: never the machine's zone
+function sim({ dayOf = utcDay, start = T0 } = {}) {
   let t = start;
-  let state = K.initialState(t, (dayOf || K.localDay)(t));
+  let state = K.initialState(t, dayOf(t));
   const acts = [];
   const o = {
     get state() { return state; },
@@ -29,10 +31,11 @@ function sim({ dayOf, start = T0 } = {}) {
     },
     result(res) { const r = K.noteResult(state, res, t); state = r.state; for (const a of r.actions) acts.push({ ...a, at: t }); },
     run(n, obs, dt) { for (let i = 0; i < n; i++) o.poll(obs, dt); },
+    /** Poll until a `restart` action comes (at most [max] polls); the clock stops at that poll. */
+    untilRestart(obs = DEAD, max = 60) { for (let i = 0; i < max; i++) if (o.poll(obs).some((a) => a.type === 'restart')) return; throw new Error('no restart within ' + max + ' polls'); },
   };
   return o;
 }
-const DEAD = { claude: 'dead' };
 
 test.describe('#774 keeper machine', () => {
   test('1. up and steady: 100 polls with an ALIVE claude do nothing', () => {
@@ -85,19 +88,22 @@ test.describe('#774 keeper machine', () => {
   test('6. backoff: 1, 2, 5, 15, 15 minutes, and attempt n never before its deadline', () => {
     expect([1, 2, 3, 4, 5, 9].map((n) => K.backoffMs(n) / MIN)).toEqual([1, 2, 5, 15, 15, 15]);
     const s = sim();
-    s.run(4, DEAD);
+    s.untilRestart();
     const first = s.restarts()[0].at;
-    s.result('runner-error');
+    s.result('runner-error'); // the runner failed at `first`: one minute of backoff
     s.poll(DEAD, 30000);
     expect(s.restarts()).toHaveLength(1); // 30 s after the failure: inside the 1 min backoff
-    s.poll(DEAD, 30000);
+    s.poll(DEAD, 29999);
+    expect(s.restarts()).toHaveLength(1); // 1 ms short of the deadline
+    s.poll(DEAD, 1);
     expect(s.restarts()).toHaveLength(2);
-    expect(s.restarts()[1].at - first).toBe(MIN + 30000 + 30000 - 30000); // failed at `first`, retried exactly one backoff later
+    expect(s.restarts()[1].at - first).toBe(MIN); // retried exactly one backoff after the failure
     s.result('runner-error');
     s.poll(DEAD, MIN);
     expect(s.restarts()).toHaveLength(2); // 2 min backoff after the second failure
     s.poll(DEAD, MIN);
     expect(s.restarts()).toHaveLength(3);
+    expect(s.restarts()[2].at - s.restarts()[1].at).toBe(2 * MIN);
   });
 
   test('7. a restart that itself dies counts as a failure; alive for 10 minutes zeroes them', () => {
@@ -118,20 +124,20 @@ test.describe('#774 keeper machine', () => {
 
   test('7b. a start that never shows a claude within 2 minutes is a failure', () => {
     const s = sim();
-    s.run(4, DEAD);
-    s.poll(DEAD, MIN);
-    expect(s.state.failures).toBe(0);
-    s.poll(DEAD, MIN);
-    s.poll(DEAD, MIN);
+    s.untilRestart();
+    s.poll(DEAD, K.START_WINDOW_MS - 1);
+    expect(s.state.failures).toBe(0); // 1 ms inside the window
+    expect(s.state.attempt).not.toBeNull();
+    s.poll(DEAD, 1);
     expect(s.state.failures).toBe(1);
+    expect(s.state.attempt).toBeNull();
   });
 
   test('8. three consecutive failures: gave-up, one push, nothing more until local midnight; an alive sighting clears it', () => {
     const s = sim();
-    s.run(4, DEAD);
-    for (let i = 0; i < 2; i++) { s.result('runner-error'); s.run(8, DEAD); }
-    s.result('runner-error');
+    for (let i = 0; i < 3; i++) { s.untilRestart(); s.result('runner-error'); }
     expect(s.state.failures).toBe(3);
+    expect(s.restarts()).toHaveLength(3);
     expect(s.pushes().filter((p) => p.kind === 'gave-up')).toHaveLength(1);
     const before = s.acts.length;
     s.run(200, DEAD);
@@ -144,15 +150,18 @@ test.describe('#774 keeper machine', () => {
   });
 
   test('9. the cap: five restarts a local day, the sixth is refused with a gave-up push; midnight resumes', () => {
-    const s = sim({ start: Date.UTC(2026, 11, 21, 6, 0, 0) });
+    const s = sim({ start: Date.UTC(2026, 11, 21, 22, 0, 0) });
     const cycle = () => { s.run(4, DEAD); s.run(11); }; // restart, healthy for 10+ minutes
     for (let i = 0; i < 5; i++) cycle();
     expect(s.restarts()).toHaveLength(5);
     s.run(6, DEAD);
     expect(s.restarts()).toHaveLength(5);
     expect(s.pushes().filter((p) => p.kind === 'gave-up').map((p) => p.reason)).toEqual(['cap']);
-    s.poll({}, 8 * HOUR); // across local midnight, alive: the day rolls
+    expect(s.state.day).toBe('2026-12-21');
+    s.poll({}, 8 * HOUR); // across midnight, alive: the day rolls and the owner is told it is back
+    expect(s.state.day).toBe('2026-12-22');
     expect(s.state.restartsToday).toBe(0);
+    expect(s.pushes().map((p) => p.kind)).toEqual(['gave-up', 'back']);
     s.run(4, DEAD);
     expect(s.restarts()).toHaveLength(6);
   });
@@ -171,7 +180,7 @@ test.describe('#774 keeper machine', () => {
   test('11. a clock jump restarts the debounce and counts toward no timer', () => {
     const s = sim();
     s.run(2, DEAD);
-    s.poll(DEAD, 8 * HOUR); // sleep/resume mid-debounce
+    s.poll(DEAD, 8 * HOUR); // sleep/resume mid-debounce: the poll after the jump is not one of the three
     expect(s.restarts()).toHaveLength(0);
     expect(s.state.downPolls).toBe(0);
     s.run(2, DEAD);
@@ -191,17 +200,22 @@ test.describe('#774 keeper machine', () => {
   });
 
   test('12. server down + claude dead: no action, one push at exactly 10 minutes, no second for the same episode', () => {
+    const down = { server: 'down', claude: 'dead' };
     const s = sim();
-    s.run(9, { server: 'down', claude: 'dead' });
+    s.poll(down);
+    const firstDown = s.now;
+    s.run(9, down, MIN); // 9 minutes after the first poll that saw it down
+    expect(s.now - firstDown).toBe(9 * MIN);
     expect(s.pushes()).toHaveLength(0);
-    s.poll({ server: 'down', claude: 'dead' });
-    s.run(30, { server: 'down', claude: 'dead' });
+    s.poll(down); // 10 minutes
+    expect(s.pushes().map((p) => [p.reason, p.at - firstDown])).toEqual([['server-down', 10 * MIN]]);
+    s.run(30, down);
     expect(s.pushes().map((p) => p.reason)).toEqual(['server-down']);
     expect(s.restarts()).toHaveLength(0);
     s.poll(DEAD);
-    expect(s.state.downPolls).toBe(1);
-    s.run(10, { server: 'down', claude: 'dead' });
-    expect(s.pushes().filter((p) => p.reason === 'server-down')).toHaveLength(2); // answered again, then fell again: a new episode
+    expect(s.state.downPolls).toBe(1); // answered again: the normal path
+    s.run(11, down);
+    expect(s.pushes().filter((p) => p.reason === 'server-down')).toHaveLength(2); // fell again: a new episode
   });
 
   test('13. server down + claude ALIVE is up, no push', () => {
@@ -302,14 +316,15 @@ test.describe('#774 keeper machine', () => {
     const s = sim();
     s.poll({ tokens: [{ id: '0', expiresAt: s.now + 20 * DAY }] });
     expect(s.pushes()).toHaveLength(0);
-    s.poll({ tokens: [{ id: '0', expiresAt: s.now + 13.9 * DAY }] });
-    const x = s.now + 13.9 * DAY;
-    s.poll({ tokens: [{ id: '0', expiresAt: x }] });
-    s.poll({ tokens: [{ id: '0', expiresAt: x }] });
+    const x = T0 + 13.9 * DAY; // one fixed expiry value: a new value is a renewal and re-arms
+    for (let i = 0; i < 3; i++) s.poll({ tokens: [{ id: '0', expiresAt: x }] });
     expect(s.pushes().map((p) => p.reason)).toEqual(['token-14d']);
-    s.poll({ tokens: [{ id: '0', expiresAt: s.now + 2.9 * DAY }] });
-    s.poll({ tokens: [{ id: '1', refused: true }] });
+    const y = T0 + 2.9 * DAY;
+    for (let i = 0; i < 3; i++) s.poll({ tokens: [{ id: '0', expiresAt: y }] });
+    for (let i = 0; i < 3; i++) s.poll({ tokens: [{ id: '1', refused: true }] });
     expect(s.pushes().map((p) => p.reason)).toEqual(['token-14d', 'token-3d', 'token-refused']);
+    expect(s.pushes().every((p) => p.kind === 'trouble')).toBe(true);
+    expect(s.state.sent.outage).toBeFalsy(); // a token warning is not an outage: no `back` is owed
     expect(K.TOKEN_CHECK_MS).toBe(6 * HOUR);
   });
 
@@ -326,6 +341,38 @@ test.describe('#774 keeper machine', () => {
     t.run(16); // the second attempt came up and stayed
     expect(t.pushes().map((p) => p.kind)).toEqual(['trouble', 'back']);
     expect(t.pushes().length).toBeLessThanOrEqual(3);
+  });
+
+  test('22b. every outage push is answered by one back: frozen, server down, stuck, a login that ran out, a gave-up the owner fixed', () => {
+    const f = sim();
+    f.run(5, { ...DEAD, frozen: true });
+    f.untilRestart();
+    f.run(12);
+    expect(f.pushes().map((p) => p.reason || p.kind)).toEqual(['frozen-wait', 'back']);
+    const d = sim();
+    d.run(12, { server: 'down', claude: 'dead' });
+    d.poll(); // claude alive again
+    expect(d.pushes().map((p) => p.reason || p.kind)).toEqual(['server-down', 'back']);
+    const k = sim();
+    k.run(3, { row: { state: 'stuck' } });
+    k.run(3);
+    expect(k.pushes().map((p) => p.reason || p.kind)).toEqual(['stuck', 'back']);
+    const l = sim();
+    const expired = { login: { expiresAt: l.now - HOUR } };
+    l.run(6, { ...DEAD, ...expired });
+    l.poll({ login: { expiresAt: l.now + 30 * DAY } });
+    l.untilRestart();
+    l.run(12);
+    expect(l.pushes().map((p) => p.reason || p.kind)).toEqual(['login-expired', 'back']);
+    const g = sim();
+    for (let i = 0; i < 3; i++) { g.untilRestart(); g.result('runner-error'); }
+    g.poll(); // the owner started it by hand
+    expect(g.pushes().map((p) => p.kind)).toEqual(['trouble', 'gave-up', 'back']);
+    const w = sim();
+    w.run(2, { stopped: true }); // a stop whose DELETE failed: still running under the marker
+    w.run(3, { stopped: true, ...DEAD }); // then it went down
+    w.run(3); // the owner started it again
+    expect(w.pushes().map((p) => p.reason || p.kind)).toEqual(['stopped-but-running']); // a stop the owner asked for owes no `back`
   });
 
   test('23. push words: nothing identifying in any title or body', () => {
