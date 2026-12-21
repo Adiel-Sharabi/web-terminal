@@ -1000,3 +1000,14 @@ test.describe('a stuck watcher with no report, and a repeat after the answer (#4
     expect(C.skipWorthLogging(null)).toBe(false);
   });
 });
+
+// #770 - a service session is never asked "is it stuck?": nobody attends it, and a wake costs a context re-read.
+test.describe('checkInBlock and a service session (#770)', () => {
+  test('the rule says "service" on an otherwise-perfect candidate; the same row without the flag is asked', () => {
+    expect(block(candidate())).toBeNull();
+    expect(block({ ...candidate(), service: 'duet-bridge' })).toBe('service');
+    // The fleet switch still reads first (a disabled check-in says so), and the skip is worth a log line.
+    expect(block({ ...candidate(), service: 'duet-bridge' }, { cfg: C.checkInConfig({ enabled: false }) })).toBe('disabled');
+    expect(C.skipWorthLogging('service')).toBe(true);
+  });
+});

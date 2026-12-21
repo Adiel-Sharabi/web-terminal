@@ -798,6 +798,20 @@ test.describe('#351 against the real server', () => {
     expect((await ctx.delete(`/api/sessions/${id}`)).status()).toBe(404);
   });
 
+  test('#770 a service session is never reaped, however long it sat untouched - the same session, cleared, is', async () => {
+    const id = await create('rp-service', { spawnedBy: 'the keeper', service: 'duet-bridge' });
+    await pastWindow(id);
+    expect((await rowOf(id)).spawn.by).toBe('agent'); // an agent-started session: the very kind the reaper closes
+    const out = await sweepUntouched(id);
+    expect(out.closed).not.toContain(id);
+    expect(out.kept[id]).toBe('service'); // the sweep passed the row's field to the rule
+    expect(await exists(id)).toBe(true);
+    // The premise is real: with the flag cleared, the same sweep closes it.
+    expect((await ctx.patch(`/api/sessions/${id}/service`, { data: { service: null } })).status()).toBe(200);
+    await reaped(id);
+    expect(await exists(id)).toBe(false);
+  });
+
   test('an ACTIVE viewer that stays past the window -> a person\'s session, never closed', async () => {
     const id = await create('rp-human-stays');
     const v = await attach(id, 'active'); // the mode message alone must classify it

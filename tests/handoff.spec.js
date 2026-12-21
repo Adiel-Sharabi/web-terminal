@@ -725,3 +725,26 @@ test.describe('a big child hands itself off (#630)', () => {
     expect(require('../lib/work-items').handoffEvent({ trigger: 'self' })).toBe('context-budget');
   });
 });
+
+// #770 - a service session is never handed off: a second "Duet bridge" environment would start beside it.
+test.describe('a service session is never handed off (#770)', () => {
+  const svc = () => ({ ...candidate(), service: 'duet-bridge' });
+
+  test('handoffCandidate says "service", and a forced hand-off does not skip it', () => {
+    expect(judge(candidate()).suggest).toBe(true); // the same row without the flag is offered
+    expect(judge(svc())).toMatchObject({ suggest: false, why: 'service', ctxTokens: 320_000 });
+    expect(H.FORCEABLE_GATES).not.toContain('service');
+    // Also as the session's own ask (#630): the judgement gates are skipped, this safety gate is not.
+    expect(judge(svc(), { asked: true })).toMatchObject({ suggest: false, why: 'service' });
+  });
+
+  test('the note and the ask are refused for a service session', () => {
+    const none = { body: {}, parentId: 'lead', dispatcher: false, hold: false, frozen: false };
+    expect(H.selfNoteBlock(null, cfg, { ...none, service: false })).toBeNull();
+    expect(H.selfNoteBlock(null, cfg, { ...none, service: true })).toBe('service');
+    expect(H.selfNoteBlock(null, cfg, { ...none, service: () => true })).toBe('service');
+    const told = { selfHandoffNote: { at: T } };
+    expect(H.askBlock(told, cfg, { ...none, service: false })).toBeNull();
+    expect(H.askBlock(told, cfg, { ...none, service: true })).toBe('service');
+  });
+});

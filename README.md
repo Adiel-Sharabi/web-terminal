@@ -74,6 +74,7 @@ scrollback, drag-to-reorder, server-side favourites shared by every client (star
 the session list or from the open session itself; a session you start from the companion — New
 session, Fork, Resume — is pinned by default, switch **Pin sessions I start** off in Settings),
 and a one-click recap answering *"where was I in this one?"*
+A long-lived session a keeper recreates and nobody attends (the Duet bridge) can be a **service session** (`service: "<name>"` on create, `PATCH /api/sessions/:id/service` after): the restart hold counts it ready without asking it, and the check-in, hand-off, close-out, reaper and usage freeze leave it alone (#770).
 
 **Agent integration** — live status dots, task-list panel, rich tool cards, subagent
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
