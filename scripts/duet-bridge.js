@@ -704,10 +704,10 @@ async function runWrapper() {
 
 // ---------------------------------------------------------------- command line
 
-const USAGE = 'usage: duet-bridge.js install [--server Name=URL]... | login | start [--host X] [--ignore-down NAME]... | stop [--host X] | status [--host X] | restart [--host X] | move --to X [--host Y] | keep | keeper-install | keeper-uninstall   (every verb takes --json)';
+const USAGE = 'usage: duet-bridge.js install [--server Name=URL]... | login | start [--host X] [--ignore-down NAME]... | stop [--host X] | status [--host X] | restart [--host X] | move --to X [--host Y] | keep [--home DIR] | keeper-install [--home DIR] | keeper-uninstall [--home DIR]   (every verb takes --json)';
 const OPTIONS = {
   install: ['server'], login: [], start: ['host', 'ignore-down', 'ready-ms', 'except', 'remote-repo'], stop: ['host', 'reason', 'remote-repo'],
-  status: ['host', 'remote-repo'], restart: ['host', 'ready-ms', 'ignore-down', 'remote-repo'], move: ['to', 'host', 'ready-ms', 'ignore-down', 'remote-repo'], run: [], check: ['ignore-down', 'except'], keep: [], 'keeper-install': [], 'keeper-uninstall': [],
+  status: ['host', 'remote-repo'], restart: ['host', 'ready-ms', 'ignore-down', 'remote-repo'], move: ['to', 'host', 'ready-ms', 'ignore-down', 'remote-repo'], run: [], check: ['ignore-down', 'except'], keep: ['home'], 'keeper-install': ['home'], 'keeper-uninstall': ['home'],
 };
 const REPEAT = new Set(['server', 'ignore-down', 'except']);
 
@@ -742,6 +742,7 @@ async function main(argv) {
   const opts = parseArgs(argv);
   if (opts.error) { process.stderr.write(`${opts.error}\n${USAGE}\n`); return 2; }
   if (opts.verb === 'run') return runWrapper();
+  if (opts.home) process.env.WT_BRIDGE_HOME = path.resolve(opts.home); // #774: a boot task cannot carry an environment variable, so the keeper's task names a non-default bridge folder here
   const out = new Out();
   const exit = await execute(opts.verb, opts, out);
   const text = opts.json

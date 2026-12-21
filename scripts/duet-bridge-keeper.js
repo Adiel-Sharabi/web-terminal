@@ -13,10 +13,13 @@
 //   keeper.json   the heartbeat (`K.heartbeat`) + the machine's state (`machine`), atomic tmp+rename every poll
 //   logs/keeper.log   one line per event, rotated at 1 MB, three files kept
 // Test knobs: WT_KEEPER_POLL_MS (a subprocess), WT_KEEPER_TASK_NAME (the installer), WT_CONFIG_FILE (where the ntfy target is read from).
+// The boot task (`keeper-install`, Windows only) is at the end of this file: S4U, no window, started by running it, never judged by an exit code.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const K = require('../lib/duet-bridge-keeper');
 const D = require('../lib/duet-bridge');
 const account = require('../lib/claude-account');
@@ -292,8 +295,17 @@ async function keepLoop(kit, deps = {}) {
   } finally { releaseLock(kit, lay); }
 }
 
+const POWERSHELL_DIR = () => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0');
+/** A boot task's PATH may lack PowerShell's folder, and the process-start read (`lib/lease-cleanup.js`) runs `powershell.exe` by name: put the folder in front, for this process only. */
+function ensurePowerShellOnPath() {
+  if (process.platform !== 'win32') return;
+  const key = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') || 'PATH';
+  process.env[key] = `${POWERSHELL_DIR()}${path.delimiter}${process.env[key] || ''}`;
+}
+
 /** The verb: run the loop until the process is stopped. A second keeper exits 2 and says whose it is. */
 async function keep(opts, out, kit) {
+  ensurePowerShellOnPath();
   let stopping = false;
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stopping = true; });
   const r = await keepLoop(kit, { shouldStop: () => stopping });
@@ -301,4 +313,116 @@ async function keep(opts, out, kit) {
   return 0;
 }
 
-module.exports = { keep, keepLoop, makeLog, ntfyTargetOf, takeLock, restore, observe, install: null, uninstall: null };
+// ---------------------------------------------------------------- the boot task (K19, K20)
+
+const DEFAULT_TASK = 'WebTerminal-DuetBridgeKeeper';
+const TASK_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const IDENTITY_RE = /^[^\\/:*?"<>|\r\n']{1,64}\\[^\\/:*?"<>|\r\n']{1,64}$/; // DOMAIN\user: nothing that could end a quoted string in the script reaches it
+const psq = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const psExe = () => path.join(POWERSHELL_DIR(), 'powershell.exe');
+const refusal = (kit, m) => new kit.D.BridgeRefusal(m);
+
+function taskName(kit) {
+  const n = process.env.WT_KEEPER_TASK_NAME || DEFAULT_TASK;
+  if (!TASK_NAME_RE.test(n)) throw refusal(kit, 'WT_KEEPER_TASK_NAME must be letters, digits, dot, dash or underscore');
+  return n;
+}
+
+/** The registration script (Windows PowerShell 5.1). Every cmdlet carries `-ErrorAction Stop`: `Register-ScheduledTask` raises a NON-terminating error that a `try` skips and that
+ *  printed "registered" for a task that did not exist. The identity is a literal handed in by the caller (`$env:USERNAME` is empty in a service session and is never used).
+ *  S4U = runs without a window or a stored password; the action is ABSOLUTE (a boot task's PATH has no node); no execution time limit (the default 72 h would end the keeper on day 3); a
+ *  failed task is started again 3 times a minute apart; a laptop on battery keeps it; a second instance is ignored (the lock is the second guard). */
+function registrationScript({ task, user, node, script, cwd, home }) {
+  const args = `"${script}" keep${home ? ` --home "${home}"` : ''}`;
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    `$task = ${psq(task)}`,
+    `$user = ${psq(user)}`,
+    `$action = New-ScheduledTaskAction -Execute ${psq(node)} -Argument ${psq(args)} -WorkingDirectory ${psq(cwd)} -ErrorAction Stop`,
+    '$boot = New-ScheduledTaskTrigger -AtStartup -ErrorAction Stop',
+    "$boot.Delay = 'PT1M'",
+    '$logon = New-ScheduledTaskTrigger -AtLogOn -User $user -ErrorAction Stop',
+    '$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType S4U -RunLevel Limited -ErrorAction Stop',
+    '$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ErrorAction Stop',
+    'Register-ScheduledTask -TaskName $task -Action $action -Trigger @($boot, $logon) -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null',
+    '$t = Get-ScheduledTask -TaskName $task -ErrorAction Stop',
+    "Write-Output ('registered ' + $t.TaskName)",
+  ].join('\r\n');
+}
+
+function removalScript({ task }) {
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    `$task = ${psq(task)}`,
+    'try { $t = Get-ScheduledTask -TaskName $task -ErrorAction Stop } catch { Write-Output \'absent\'; exit 0 }',
+    "if ($t.State -eq 'Running') { Stop-ScheduledTask -TaskName $task -ErrorAction Stop }",
+    'Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction Stop',
+    "Write-Output 'removed'",
+  ].join('\r\n');
+}
+
+/** Run [text] as a .ps1 (UTF-8 with a BOM: Windows PowerShell 5.1 reads a BOM-less file as the ANSI page) and return what it printed. Throws the first line of its error. */
+function runPowerShell(text) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-keeper-'));
+  const file = path.join(dir, 'task.ps1');
+  try {
+    fs.writeFileSync(file, `\ufeff${text}\r\n`, 'utf8');
+    return execFileSync(psExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8', windowsHide: true, timeout: 90000, stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    throw new Error(clip(String((e && e.stderr) || (e && e.stdout) || (e && e.message) || e).split(/\r?\n/).find((l) => l.trim()) || 'the PowerShell step failed', 200));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** `install`: register the boot task as the account that owns the bridge folder, start it, and prove it by what it DOES (a fresh heartbeat), never by an exit code.
+ *  [deps]: a test's `platform`, `node`, `run` (the PowerShell runner) and `waitMs`. */
+async function install(opts, out, kit, deps = {}) {
+  const d = { platform: process.platform, node: process.execPath, run: runPowerShell, waitMs: 90000, ...deps };
+  if (d.platform !== 'win32') throw refusal(kit, 'the keeper\'s boot task is built for Windows. On Linux, run "duet-bridge.js keep" from a systemd user unit with Restart=always (a design note: the unit is not built, and a process-start time is not measured there, so the keeper would never restart anything).');
+  const task = taskName(kit);
+  const home = kit.bridgeHome();
+  const lay = kit.D.layout(home);
+  if (!fs.existsSync(home)) throw refusal(kit, 'the bridge folder does not exist on this host: run "duet-bridge.js install" first');
+  if (!d.node || !path.isAbsolute(d.node) || !fs.existsSync(d.node)) throw refusal(kit, 'the node that runs this script is not an existing absolute path: the task would not find it');
+  const who = String(d.run(`[Security.Principal.WindowsIdentity]::GetCurrent().Name\r\n(Get-Acl -LiteralPath ${psq(home)} -ErrorAction Stop).Owner`)).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const [user, owner] = who;
+  if (!user || !IDENTITY_RE.test(user)) throw refusal(kit, 'could not read the account this runs as');
+  if (!owner || owner.toLowerCase() !== user.toLowerCase()) throw refusal(kit, `the bridge folder belongs to ${clip(owner || 'an unknown owner', 80)}, not to ${user}: run this as the account that owns it, so the task can read its login`);
+  const defaultHome = path.join(os.homedir(), '.wt-bridge');
+  const script = path.join(REPO, 'scripts', 'duet-bridge.js');
+  const text = d.run(registrationScript({ task, user, node: d.node, script, cwd: REPO, home: path.resolve(home) === path.resolve(defaultHome) ? '' : path.resolve(home) }));
+  if (!/registered /.test(String(text))) throw refusal(kit, 'the boot task was not registered (PowerShell did not confirm it)');
+  out.say(`registered the boot task "${task}" for ${user}: it starts one minute after boot and at logon, runs without a window, and is started again up to 3 times if it ends`);
+  out.data = { task, user, home: path.resolve(home) };
+  const before = Date.now();
+  const alreadyRuns = (() => { const hb = kit.readJson(lay.keeperJson); return hb && typeof hb.at === 'number' && hb.at >= before - K.HEARTBEAT_STALE_POLLS * K.POLL_MS; })();
+  if (alreadyRuns) { out.say('a keeper already runs here; the new task takes over at the next boot or logon'); out.data.started = false; return 0; }
+  d.run(`$ErrorActionPreference = 'Stop'\r\nStart-ScheduledTask -TaskName ${psq(task)} -ErrorAction Stop`);
+  const t0 = Date.now();
+  let fresh = false;
+  while (Date.now() - t0 < d.waitMs && !fresh) { await kit.sleep(1000); const hb = kit.readJson(lay.keeperJson); fresh = Boolean(hb) && typeof hb.at === 'number' && hb.at >= before; }
+  const state = String(d.run(`$ErrorActionPreference = 'Stop'\r\n(Get-ScheduledTask -TaskName ${psq(task)} -ErrorAction Stop).State`)).trim();
+  out.data.started = fresh && state === 'Running';
+  if (!out.data.started) { out.say(`the task was registered but the keeper did not show a heartbeat within ${Math.round(d.waitMs / 1000)} s (task state: ${clip(state, 20)}): look at logs/keeper.log in the bridge folder`); return 1; }
+  out.say('started it: the keeper is running (a fresh heartbeat, task state Running)');
+  return 0;
+}
+
+/** `uninstall`: remove the task (stopping a running keeper through the scheduler), then the keeper's own two files. Never the logs, `bridge.json`, tokens, `claude-home`, `last-session` or `stopped`. */
+async function uninstall(opts, out, kit, deps = {}) {
+  const d = { platform: process.platform, run: runPowerShell, waitMs: 15000, ...deps };
+  if (d.platform !== 'win32') throw refusal(kit, 'the keeper\'s boot task is built for Windows: there is nothing to remove on this host');
+  const task = taskName(kit);
+  const lay = kit.D.layout(kit.bridgeHome());
+  const res = String(d.run(removalScript({ task }))).trim();
+  out.say(res === 'absent' ? `the boot task "${task}" is not registered` : `removed the boot task "${task}"`);
+  const lock = kit.readJson(lay.keeperLock);
+  const t0 = Date.now();
+  while (lock && Number.isInteger(lock.pid) && kit.isAlive(lock.pid) && Date.now() - t0 < d.waitMs) await kit.sleep(250);
+  if (lock && Number.isInteger(lock.pid) && kit.isAlive(lock.pid)) { out.say(`a keeper that was not started by the task still runs (pid ${lock.pid}): stop it, then delete keeper.json and keeper.lock in the bridge folder`); return 1; }
+  kit.rmIf(lay.keeperJson);
+  kit.rmIf(lay.keeperLock);
+  out.say('removed the keeper\'s heartbeat and lock; the log, the login, the tokens and the bridge\'s settings are untouched');
+  return 0;
+}
+
+module.exports = { keep, keepLoop, makeLog, ntfyTargetOf, takeLock, restore, observe, install, uninstall, registrationScript, removalScript, ensurePowerShellOnPath };
