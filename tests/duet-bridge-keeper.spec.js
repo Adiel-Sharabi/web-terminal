@@ -404,3 +404,43 @@ test.describe('#774 keeper machine', () => {
     expect(JSON.stringify(hb)).not.toMatch(/wts_|@|\\\\|\.wt-bridge/);
   });
 });
+
+test.describe('#774 keeper machine: the stranded restart marker and the file set', () => {
+  const RESTART = (at) => ({ at, by: 'duet-bridge restart', reason: 'restart in progress' });
+  const NOW = T0 + HOUR;
+
+  test('29. a restart marker older than 5 min with no live claude is stale; younger, or any other marker, is not', () => {
+    expect(K.RESTART_MARKER_STALE_MS).toBe(5 * MIN);
+    const stale = (m, claude = 'dead', now = NOW) => K.restartMarkerStale(m, now, { claude });
+    expect(stale(RESTART(NOW - 5 * MIN - 1))).toBe(true);
+    expect(stale(RESTART(NOW - 5 * MIN + 1))).toBe(false); // the kit's own restart is still inside its budget
+    expect(stale(RESTART(NOW - 6 * MIN), 'alive')).toBe(false); // a live claude: not the keeper's call
+    expect(stale(RESTART(NOW - 6 * MIN), 'unknown')).toBe(false); // cannot tell = leave it
+    // the owner's markers are never touched, however old
+    expect(stale({ at: NOW - DAY, by: 'duet-bridge stop', reason: 'stopped on purpose' })).toBe(false);
+    expect(stale({ at: NOW - DAY, by: 'duet-bridge move', reason: 'moved to X' })).toBe(false);
+    expect(stale({ at: NOW - DAY, by: 'duet-bridge restart', reason: 'the new bridge session could not be created' })).toBe(false);
+    expect(stale({ at: NOW - DAY, by: 'owner', reason: 'restart in progress' })).toBe(false);
+    // a hand-edited or unreadable marker is not ours either
+    for (const m of [null, undefined, 'x', 7, {}, { by: 'duet-bridge restart', reason: 'restart in progress' }, { ...RESTART(NOW - DAY), at: 'yesterday' }]) expect(stale(m)).toBe(false);
+    // a marker dated in the future (a clock set back) is not stale yet
+    expect(stale(RESTART(NOW + HOUR))).toBe(false);
+  });
+
+  test('30. bridgeFiles picks the registry files that name the bridge conversation (the same rule the verdict uses)', () => {
+    const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const files = [{ pid: 1, sessionId: A, cwd: 'C:/x/other' }, { pid: 2, sessionId: B, cwd: 'C:/x/bridge' }, null, { sessionId: A }, 'x'];
+    expect(K.bridgeFiles({ files, lastSession: A, cwd: 'C:/x/bridge' }).map((f) => f.pid)).toEqual([1]);
+    expect(K.bridgeFiles({ files, lastSession: '', cwd: 'C:/x/bridge/' }).map((f) => f.pid)).toEqual([2]); // no last-session: the folder decides
+    expect(K.bridgeFiles({ files, lastSession: '', cwd: '' })).toEqual([]);
+  });
+
+  test('31. the keeper files sit in the bridge folder, and `logs` is the one new folder', () => {
+    const D = require('../lib/duet-bridge');
+    const lay = D.layout(require('path').join(require('os').tmpdir(), 'wt-keeper-layout'));
+    expect(lay.keeperLock).toBe(require('path').join(lay.home, 'keeper.lock'));
+    expect(lay.keeperJson).toBe(require('path').join(lay.home, 'keeper.json'));
+    expect(lay.keeperLog).toBe(require('path').join(lay.home, 'logs', 'keeper.log'));
+  });
+});
