@@ -111,9 +111,11 @@ set but empty, it is a refusal, never a fall-back to local.
 - **Mint a token per server** on that server: `node scripts/wt-scoped-token.js create --label <label> --grant bridge --days <n> --out <file>`
   (the token goes to the file, never the screen; revoke with `revoke --id <12 hex>`). The file is re-read on every call, so a replaced
   token or server list takes effect at once, with no restart of the bridge.
-- **Reads** go to the first server that answers; the second is tried only when the first is unreachable or answers 5xx, and the
-  result then carries a second line naming which was skipped. Both down is one plain line. `wt_wait` goes on at the other server in
-  the same way.
+- **Reads** go to the first server that answers; the second is tried only when the first is unreachable or answers 5xx itself, and the
+  result then carries a second line naming which was skipped. Both down is one plain line. A status that comes back through the
+  first server's proxy from a PEER (a 401 or 502 on a `/cluster/...` route) is the peer's: it is said as a plain error naming the
+  peer, never as a refused token or a dead server, and nothing fails over. `wt_wait` goes on at the other server only when the
+  server itself cannot be reached.
 - **A refusal is never retried and never failed over:** a 401 or 403 means the token (the line names the config key to fix), and a
   redirect is refused, never followed. The token goes ONLY to its own server's origin, so a redirect cannot carry it elsewhere.
 - **Requests (`wt_start`, `wt_send`, `wt_close`) go to the Mission Control authority, directly, with no peer proxy.** Each

@@ -548,6 +548,14 @@ test.describe('wt_sessions overview and machine (#772)', () => {
     expect(() => T.formatSessions({ sessions: data.sessions }, null, { machine: 'Nowhere' }, null)).not.toThrow();
     expect(() => T.formatSessions({ sessions: data.sessions, servers: [] }, null, { machine: 'Nowhere' }, null)).not.toThrow();
   });
+  test('a machine name longer than the 24 characters the known list shows still selects its rows (by the name the list shows)', () => {
+    const long = 'a-machine-with-a-very-long-name-x';
+    const shown = T.line(long, 24);
+    const data = { servers: [{ name: long }, { name: 'Other' }], sessions: [mk(1, { server: long }), mk(2, { server: 'Other' })] };
+    const out = T.formatSessions(data, null, { machine: shown }, null);
+    expect(out).toContain(`${mk(1, { server: long }).id.slice(0, 8)}`);
+    expect(out).not.toContain(`${mk(2, { server: 'Other' }).id.slice(0, 8)}`);
+  });
 });
 
 test.describe('arguments and notes shared by every tool (#772)', () => {

@@ -610,6 +610,48 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
     }
   });
 
+  // A session on a PEER is read through the entry server's proxy (/cluster/...): its status is the peer's, not the entry server's.
+  const PEER_ROW = { ...row(ID_A, 'working', 'working'), server: 'Peer', serverUrl: 'https://peer.example' };
+  const proxied = (q) => q.url.startsWith('/cluster/');
+
+  test('a 401 the entry server passes on from a PEER is not "the bridge token was refused": it is the peer\'s, said plainly, no failover', async () => {
+    sa.cluster = () => [PEER_ROW];
+    sa.hook = (req, body, json) => (proxied(req) ? json(401, { error: 'Not authenticated to remote server' }) || true : false);
+    spawnRemote();
+    const r = await mcp.call('wt_read', { id: ID_A.slice(0, 8) });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('answered HTTP 401 (a peer behind Alpha)');
+    expect(r.content[0].text).not.toMatch(/token was refused|fix servers\[/);
+    expect(B.reqs, 'the peer\'s answer is no outage: the other server is not asked').toHaveLength(0);
+    // The entry server's own door was probed once (list, the proxied read, the probe): it accepted the token.
+    expect(A.reqs.filter((q) => q.url === '/api/cluster/sessions')).toHaveLength(2);
+  });
+
+  test('a 502 through the entry server from a PEER is the peer\'s: never "no server answered", never a skip note', async () => {
+    sa.cluster = () => [PEER_ROW];
+    sa.hook = (req, body, json) => (proxied(req) ? json(502, { error: 'peer down' }) || true : false);
+    spawnRemote();
+    const r = await mcp.call('wt_read', { id: ID_A.slice(0, 8) });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('answered HTTP 502 (a peer behind Alpha)');
+    expect(r.content[0].text).not.toMatch(/no server answered|unreachable/);
+    expect(B.reqs).toHaveLength(0);
+  });
+
+  test('a 401 on a peer route while the entry server ALSO refuses the token (revoked after the list) is still "the bridge token was refused"', async () => {
+    sa.cluster = () => [PEER_ROW];
+    let lists = 0;
+    sa.hook = (req, body, json) => {
+      if (req.url === '/api/cluster/sessions' && ++lists > 1) return json(401, { error: 'revoked' }) || true;
+      return proxied(req) ? json(401, { error: 'x' }) || true : false;
+    };
+    spawnRemote();
+    const r = await mcp.call('wt_read', { id: ID_A.slice(0, 8) });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('the bridge token was refused by Alpha: fix servers[0].tokenFile');
+    expect(B.reqs).toHaveLength(0);
+  });
+
   test('a redirect is never followed (the token could leave for another origin) and is said once', async () => {
     sa.hook = (req, body, json, res) => { res.writeHead(302, { Location: `${origin(B)}${req.url}` }); res.end(); return true; };
     spawnRemote();
@@ -901,7 +943,7 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
     spawnRemote();
     const dup = await mcp.call('wt_close', { id: ID_B.slice(0, 8) });
     expect(dup.isError).toBe(true);
-    expect(dup.content[0].text).toMatch(/NOT filed \(HTTP 409\): a close request for that session already waits Check it: wt_close request=0a1b2c3d$/);
+    expect(dup.content[0].text).toMatch(/NOT filed \(HTTP 409\): a close request for that session already waits. Check it: wt_close request=0a1b2c3d$/);
   });
 
   test('wt_close: a session cannot close itself, and a short prefix is no write: no POST either way', async () => {

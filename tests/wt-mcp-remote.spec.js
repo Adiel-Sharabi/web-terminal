@@ -25,6 +25,18 @@ test.describe('parseConfig', () => {
     expect(two.authority).toBe(`http://${ip(70, 1, 2)}:7681`);
   });
 
+  test('a config file that starts with a UTF-8 BOM (Notepad, PowerShell 5.1) parses; a BOM alone is empty', () => {
+    const text = JSON.stringify({ servers: [home] });
+    expect(R.parseConfig('\uFEFF' + text).servers.map((s) => s.name)).toEqual(['Home']);
+    expect(() => R.parseConfig('\uFEFF')).toThrow(/empty/);
+    expect(() => R.parseConfig('\uFEFF not json')).toThrow(/not valid JSON/);
+  });
+
+  test('only a route that starts with /cluster/ is proxied to a peer', () => {
+    for (const r of ['/cluster/https%3A%2F%2Fpeer/api/sessions', '/cluster/x']) expect(R.isProxiedRoute(r), r).toBe(true);
+    for (const r of ['/api/cluster/sessions', '/api/sessions', '/clusters/x', '', undefined]) expect(R.isProxiedRoute(r), String(r)).toBe(false);
+  });
+
   test('absent, empty, garbage and non-object text is one plain line', () => {
     for (const bad of [undefined, '', '   ', 'not json', '[]', '"x"', 'null', '5']) {
       expect(() => R.parseConfig(/** @type {any} */ (bad)), String(bad)).toThrow(R.ConfigRefusal);
@@ -146,7 +158,8 @@ test.describe('the one-line texts', () => {
     const maybe = R.inboxDownLine('close', false);
     expect(maybe).toMatch(/may or may not have been filed.*ask the owner before filing again/);
     expect(maybe).not.toMatch(/nothing was filed/);
-    for (const c of ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']) expect(R.notSent({ cause: { code: c } }), c).toBe(true);
+    // UND_ERR_CONNECT_TIMEOUT: an offline tailnet peer never completes the TCP connect (measured: ~10 s, not ECONNREFUSED), so nothing was sent.
+    for (const c of ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']) expect(R.notSent({ cause: { code: c } }), c).toBe(true);
     for (const e of [{ name: 'TimeoutError' }, { cause: { code: 'ECONNRESET' } }, null, {}]) expect(R.notSent(e), JSON.stringify(e)).toBe(false);
     expect(R.noEntryLine()).toMatch(/not one of the entry servers.*Nothing was filed/);
     expect(R.disagreeLine()).toMatch(/do not agree.*Nothing was filed/);

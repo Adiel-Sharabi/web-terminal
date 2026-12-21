@@ -113,15 +113,25 @@ async function request(door, method, route, body, signal) {
   }
   const drain = () => (r.body ? r.body.cancel().catch(() => {}) : undefined);
   if (r.status >= 300 && r.status < 400) { await drain(); throw new R.DoorRefused(door.name, R.redirectLine(door.entry)); }
-  if (r.status === 401 || r.status === 403) { await drain(); throw new R.DoorRefused(door.name, R.refusedLine(door.entry)); }
+  if (r.status === 401 || r.status === 403) {
+    await drain();
+    // On a route the entry server only PROXIES to a peer, the status may be the PEER's (the entry server's own token for it expired):
+    // it is the bridge token being refused only if the entry server's own door refuses it too. Probe one non-proxied route to tell.
+    if (!R.isProxiedRoute(route)) throw new R.DoorRefused(door.name, R.refusedLine(door.entry));
+    await request(door, 'GET', '/api/cluster/sessions', undefined, signal);
+    return { status: r.status, json: undefined };
+  }
   return { status: r.status, json: await r.json().catch(() => undefined) };
 }
 
-/** One GET to an allowed route on [door]. Throws on a non-2xx; (remote) a 5xx is R.DoorDown, so a read can go on at the other server. */
+/** One GET to an allowed route on [door]. Throws on a non-2xx; (remote) a 5xx from the entry server itself is R.DoorDown, so a read can go on
+ *  at the other server (a status on a route proxied to a peer is the PEER's: a plain error that names it). */
 async function get(door, route, signal) {
   const r = await request(door, 'GET', route, undefined, signal);
-  if (door.remote && r.status >= 500) throw new R.DoorDown(door.name, Object.assign(new Error(`HTTP ${r.status}`), { httpStatus: r.status }), false);
-  if (r.status < 200 || r.status > 299) throw new Error(`${route.split('?')[0].replace(/\/cluster\/[^/]+/, '/cluster/<peer>')} answered HTTP ${r.status}`);
+  const proxied = door.remote && R.isProxiedRoute(route);
+  // A 5xx on a proxied route is the PEER's (the entry server just answered the list): never "this entry server is down".
+  if (door.remote && !proxied && r.status >= 500) throw new R.DoorDown(door.name, Object.assign(new Error(`HTTP ${r.status}`), { httpStatus: r.status }), false);
+  if (r.status < 200 || r.status > 299) throw new Error(`${route.split('?')[0].replace(/\/cluster\/[^/]+/, '/cluster/<peer>')} answered HTTP ${r.status}${proxied ? ` (a peer behind ${door.name})` : ''}`);
   if (r.json === undefined) throw new Error(`${route.split('?')[0]} answered something that is not JSON`);
   return r.json;
 }
@@ -450,7 +460,7 @@ async function wtClose(args, signal) {
   }
   const st = await askOwner(ctx, { kind: 'close', tool: 'wt_close', id: a.request, body, waitSec: a.waitSec,
     refusal: (r) => `the close request was NOT filed (HTTP ${r.status}): ${startError(r)}`
-      + (r.status === 409 && r.json && T.START_ID_RE.test(String(r.json.id)) ? ` Check it: wt_close request=${r.json.id}` : '') }, signal);
+      + (r.status === 409 && r.json && T.START_ID_RE.test(String(r.json.id)) ? `. Check it: wt_close request=${r.json.id}` : '') }, signal);
   return T.withNote(T.formatClose(st), note);
 }
 
