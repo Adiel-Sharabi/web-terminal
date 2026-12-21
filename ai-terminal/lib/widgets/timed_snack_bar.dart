@@ -9,7 +9,8 @@ import 'package:flutter/material.dart';
 /// follow `accessibleNavigation` either (#815): Android raises that flag for ANY running
 /// accessibility service that reads the screen (an automation app is enough), not only for
 /// TalkBack, so on such a phone every Undo toast stayed until it was swiped away. An
-/// answer's Undo does nothing once its window is over anyway. One place, so a second
+/// answer's Undo does nothing once its window is over anyway, and a session hidden from the
+/// board can be brought back from its Hidden fold. One place, so a second
 /// screen with an Undo cannot bring the bug back.
 ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? showTimedSnackBar(
   BuildContext context,
