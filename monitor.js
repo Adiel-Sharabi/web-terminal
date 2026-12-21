@@ -27,6 +27,7 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const ipc = require('./lib/ipc');
+const { nextRestartDelay } = require('./lib/restart-backoff');
 
 // --- Config ---
 const WORKER_SCRIPT = path.join(__dirname, 'pty-worker.js');
@@ -44,6 +45,9 @@ const CRASH_BUDGET_MAX = parseInt(process.env.WT_MONITOR_CRASH_BUDGET) || 5;
 const BACKOFF_INITIAL = parseInt(process.env.WT_MONITOR_BACKOFF_INITIAL) || 2000;
 const BACKOFF_MAX = parseInt(process.env.WT_MONITOR_BACKOFF_MAX) || 30000;
 const BACKOFF_MULTIPLIER = parseFloat(process.env.WT_MONITOR_BACKOFF_MULT) || 2;
+// #793: a child that ran at least this long before it exited was not crash-looping: it restarts after
+// BACKOFF_INITIAL. A hot reload kills server.js, and once waited the full 30 s maximum every time.
+const HEALTHY_RUN_MS = parseInt(process.env.WT_MONITOR_HEALTHY_RUN_MS) || 60 * 1000;
 // #579: how long a web that spent its crash budget waits before the monitor tries it again.
 const WEB_CRASH_COOLDOWN = parseInt(process.env.WT_MONITOR_WEB_COOLDOWN) || 5 * 60 * 1000;
 const WORKER_READY_TIMEOUT = 20000;        // wait up to 20s for pipe to accept a connection
@@ -63,6 +67,12 @@ const WORKER_PIPE = process.env.WT_WORKER_PIPE || (
 const WORKER_IPC_TOKEN = process.env[ipc.ENV_TOKEN_VAR] || ipc.generateToken();
 
 // --- State: per-child bookkeeping --------------------------------------------
+/** #793: the wait before restarting [child] after an unclean exit, and its backoff after it (lib/restart-backoff.js). */
+function restartDelay(child, uptimeMs) {
+  return nextRestartDelay({ backoffDelay: child.backoffDelay, uptimeMs, healthyMs: HEALTHY_RUN_MS,
+    initial: BACKOFF_INITIAL, max: BACKOFF_MAX, mult: BACKOFF_MULTIPLIER });
+}
+
 function makeChildState(name, logFile) {
   return {
     name,
@@ -303,8 +313,8 @@ function spawnWorker() {
       return;
     }
 
-    const delay = worker.backoffDelay;
-    worker.backoffDelay = Math.min(worker.backoffDelay * BACKOFF_MULTIPLIER, BACKOFF_MAX);
+    const { delay, nextBackoff } = restartDelay(worker, uptime);
+    worker.backoffDelay = nextBackoff;
     writeStatus('restarting', { reason: `worker crash (code ${code})`, nextAttemptIn: delay });
     monitorLog(`worker crash restart in ${delay}ms (crash ${worker.crashTimestamps.length}/${CRASH_BUDGET_MAX})`);
     setTimeout(() => { spawnWorker(); scheduleWebAfterWorker(); }, delay);
@@ -440,8 +450,8 @@ function spawnWeb() {
       return;
     }
 
-    const delay = web.backoffDelay;
-    web.backoffDelay = Math.min(web.backoffDelay * BACKOFF_MULTIPLIER, BACKOFF_MAX);
+    const { delay, nextBackoff } = restartDelay(web, uptime);
+    web.backoffDelay = nextBackoff;
     writeStatus('restarting', { reason: `web crash (code ${code})`, nextAttemptIn: delay });
     monitorLog(`web crash restart in ${delay}ms (crash ${web.crashTimestamps.length}/${CRASH_BUDGET_MAX})`);
     setTimeout(spawnWeb, delay);

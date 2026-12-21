@@ -157,8 +157,7 @@ class McFeed extends ChangeNotifier {
   McHome? _home;
   String? _homeMessage;
 
-  /// #708 - when [_home] was read, and when each machine in it last answered (by name).
-  DateTime? _homeAt;
+  /// #708 - when each machine in [_home] last answered (by name).
   final Map<String, DateTime> _heard = {};
   final Map<String, DateTime> _noHome = {};
 
@@ -212,12 +211,12 @@ class McFeed extends ChangeNotifier {
   /// Why [home] is old (its last read failed), or null.
   String? get homeMessage => _homeMessage;
 
-  /// #708 - the machines whose data on Now is old or missing, by [mcFreshness]'s one rule.
+  /// #708 - the machines that did not answer, by [mcFreshness]'s one rule (#793: an old read of the
+  /// whole home is the stale banner's to say, never a chip per machine).
   List<McMachineFreshness> get freshness {
     final home = _shownHome;
     if (home == null) return const [];
-    return mcFreshness(
-        servers: home.servers, heard: _heard, stale: _message != null || _homeMessage != null, homeAt: _homeAt);
+    return mcFreshness(servers: home.servers, heard: _heard);
   }
 
   /// The server that answered [now]; actions on a card go to it.
@@ -436,18 +435,21 @@ class McFeed extends ChangeNotifier {
         // Read beside Now: it never throws, so a failed Now leaves nothing unawaited.
         final efforts = _readOptional(sv, _noEfforts, c.mcEffortsJson);
         final home = _readOptional(sv, _noHome, c.mcHomeJson);
+        // #729 - the supervisor runs on the same server and its cards are drawn only in the home; its state is
+        // heavy, so it is read less often than Now. Another server's supervisor cards are never kept under this
+        // one's home, read this round or not.
+        if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _forgetSupervisor();
+        final supGen = _supervisorGen;
+        // #793 - asked beside the others, not after them: a refresh waited one more round trip for it. Used
+        // only when a home came back (below); it never throws, so one left unused is harmless.
+        final supAsk = _supervisorDue() ? _readOptional(sv, _noSupervisor, c.supervisorState) : null;
         final nowJson = await c.mcNowJson();
         final now = McNow.fromJson(nowJson);
         final effortsJson = await efforts;
         final homeJson = await home;
         final effortsRead = _parsed(effortsJson, McEfforts.fromJson);
         final homeRead = _parsed(homeJson, McHome.fromJson);
-        // #729 - the supervisor runs on the same server and its cards are drawn only in the home, so it is
-        // asked once a home was read; its state is heavy, so less often than Now.
-        // Another server's supervisor cards are never kept under this one's home, read this round or not.
-        if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _forgetSupervisor();
-        final supGen = _supervisorGen;
-        final supRead = homeRead.$1 != null && _supervisorDue() ? await _readOptional(sv, _noSupervisor, c.supervisorState) : null;
+        final supRead = homeRead.$1 != null && supAsk != null ? await supAsk : null;
         _applyEfforts(sv, effortsRead);
         _applyHome(sv, homeRead);
         if (supRead != null) _applySupervisor(sv, supRead, supGen);
@@ -663,7 +665,6 @@ class McFeed extends ChangeNotifier {
 
   /// #708 - every machine [home] says answered was heard from at [at].
   void _noteHeard(McHome home, DateTime at) {
-    _homeAt = at;
     for (final s in home.servers) {
       if (s.ok) _heard[s.name] = at;
     }
@@ -671,7 +672,6 @@ class McFeed extends ChangeNotifier {
 
   void _forgetHomeRead() {
     _home = null;
-    _homeAt = null;
     _heard.clear();
   }
 

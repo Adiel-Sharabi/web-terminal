@@ -20,6 +20,8 @@
 // or "Missions" (one row per session the person started, [McMissionRows]). Needs you stays flat and first
 // either way: what waits on the person never moves below what runs on its own.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'card_focus.dart';
 
@@ -28,6 +30,7 @@ import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
+import '../../widgets/timed_snack_bar.dart';
 import '../../services/mc_sessions_actions.dart';
 import '../../services/mc_sessions_feed.dart';
 import 'now_view.dart';
@@ -72,6 +75,50 @@ Future<void> mcRefreshNow(McFeed feed, McNowMissions? missions) => Future.wait([
       feed.refresh(show: true),
       if (missions != null && missions.grouped) missions.feed.refresh(force: true, show: true),
     ]);
+
+/// #793 - what a refresh came to, in one line: `Up to date`, or why not (the stale banner's reason).
+String mcRefreshOutcome(McFeed feed) {
+  final why = feed.message ?? feed.homeMessage;
+  return why == null ? 'Up to date' : 'Not refreshed: $why';
+}
+
+/// #793 - the Refresh button on Now. It used to fire and say nothing, so a press could not be told from no
+/// press: it now turns into a spinner while the read is out ([mcRefreshNow]) and then says what came of it.
+/// A press while one is out does nothing more.
+class McRefreshButton extends StatefulWidget {
+  const McRefreshButton({super.key, required this.feed, this.missions});
+  final McFeed feed;
+  final McNowMissions? missions;
+
+  @override
+  State<McRefreshButton> createState() => _McRefreshButtonState();
+}
+
+class _McRefreshButtonState extends State<McRefreshButton> {
+  bool _busy = false;
+
+  Future<void> _refresh() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await mcRefreshNow(widget.feed, widget.missions);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (mounted) showTimedSnackBar(context, mcRefreshOutcome(widget.feed), duration: const Duration(seconds: 2));
+  }
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        key: const ValueKey('mc-refresh'),
+        tooltip: _busy ? 'Refreshing' : 'Refresh',
+        onPressed: _busy ? null : () => unawaited(_refresh()),
+        icon: _busy
+            ? const SizedBox(
+                key: ValueKey('mc-refresh-busy'), width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.refresh),
+      );
+}
 
 /// #662, #705 - a Now row's pill colour is its status's colour (one vocabulary).
 Color mcNowPillColor(String pill) => workStatusOfNowPill(pill).color;
