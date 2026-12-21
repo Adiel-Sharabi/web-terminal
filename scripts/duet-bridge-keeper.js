@@ -216,10 +216,13 @@ async function keepLoop(kit, deps = {}) {
     c.state = restore(kit.readJson(lay.keeperJson), t0, d.localDay(t0));
     log(`keeper started (poll ${Math.round(d.pollMs / 1000)} s)`);
 
+    /** The heartbeat and the machine's state. A write that fails (a reader holding the file, a full disk) is logged and the next poll writes again: it must never stop the keeper. */
     const persist = (now) => {
-      const target = ntfyTargetOf(configFile());
-      const a = !target ? 'not configured' : alerts === 'undelivered' ? 'undelivered' : 'ok';
-      kit.writeAtomic(lay.keeperJson, `${JSON.stringify({ ...K.heartbeat(c.state, now, { alerts: a }), machine: c.state })}\n`);
+      try {
+        const target = ntfyTargetOf(configFile());
+        const a = !target ? 'not configured' : alerts === 'undelivered' ? 'undelivered' : 'ok';
+        kit.writeAtomic(lay.keeperJson, `${JSON.stringify({ ...K.heartbeat(c.state, now, { alerts: a }), machine: c.state })}\n`);
+      } catch (e) { log(`heartbeat not written (${clip((e && (e.code || e.message)) || e, 40)})`); }
     };
 
     /** One push, never awaited by the poll: a hung relay cannot stop the loop. One retry, then it is logged undelivered and given up (no storm). */
