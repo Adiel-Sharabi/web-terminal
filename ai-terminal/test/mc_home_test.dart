@@ -894,8 +894,10 @@ void main() {
     });
 
     testWidgets('a read that failed says why, in the banner\'s words', (tester) async {
-      server.homeStatus = 500;
+      // A home read failing is "old" only once one was read: the first read succeeds, the Refresh one does not.
       await pump(tester);
+      await feed.refresh();
+      server.homeStatus = 500;
       await tester.tap(_k('mc-refresh'));
       await tester.pump();
       await tester.pump();
