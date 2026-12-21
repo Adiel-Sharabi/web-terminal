@@ -17,14 +17,14 @@ test.describe('token budget', () => {
     expect(T.descriptionChars()).toBeLessThanOrEqual(T.DESCRIPTION_BUDGET);
   });
 
-  test('the budget is pinned: raising it needs a reason beside the number (7th tool wt_close, #772)', () => {
-    expect(T.DESCRIPTION_BUDGET).toBe(3500);
+  test('the budget is pinned: raising it needs a reason beside the number (7th tool wt_close #772 and wt_ado #777, 8th: both)', () => {
+    expect(T.DESCRIPTION_BUDGET).toBe(4300);
   });
 
-  test('exactly seven tools: four read-only, and wt_start (#739), wt_send (#756) and wt_close (#772), which only ask the owner; destructive in none', () => {
-    expect(T.TOOLS.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close']);
+  test('exactly eight tools: four read-only, and wt_start (#739), wt_send (#756), wt_close (#772) and wt_ado (#777), which only ask the owner; destructive in none', () => {
+    expect(T.TOOLS.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close', 'wt_ado']);
     for (const t of T.TOOLS) {
-      expect(t.annotations.readOnlyHint, t.name).toBe(!['wt_start', 'wt_send', 'wt_close'].includes(t.name));
+      expect(t.annotations.readOnlyHint, t.name).toBe(!['wt_start', 'wt_send', 'wt_close', 'wt_ado'].includes(t.name));
       expect(t.annotations.destructiveHint, t.name).toBe(false);
       expect(t.inputSchema.type).toBe('object');
     }
@@ -156,11 +156,71 @@ test.describe('the route allowlist', () => {
     }
     expect(T.isAllowedPost(undefined)).toBe(false);
     // The GET list never gains the POST route's write powers: nothing in it is a mutation path.
-    expect(T.ALLOWED_POSTS).toHaveLength(3);
+    expect(T.ALLOWED_POSTS).toHaveLength(4);
   });
   test('never a route that spends, writes or escapes', () => {
     for (const bad of [`/api/sessions/${ID_A}/digest`, `/api/sessions/${ID_A}/prompt`, '/api/exec', `/api/sessions/${ID_A}/../../exec`,
       `/cluster/a/b/api/sessions`, `/api/sessions/${ID_A}/transcript?limit=6&before=a/../b`]) {
+      expect(T.isAllowedGet(bad), bad).toBe(false);
+    }
+  });
+});
+
+test.describe('wt_ado (#777)', () => {
+  const say = (st, now = 1000) => T.formatAdo({ id: '0a1b2c3d', op: 'update', project: 'Proj', workItem: 42, ...st }, now);
+  const ADO = { op: 'update', id: 42, state: 'Committed' };
+
+  test('the tool list stays inside the budget with wt_ado, whose description is two sentences and names the seven fields', () => {
+    expect(T.descriptionChars()).toBeLessThanOrEqual(T.DESCRIPTION_BUDGET);
+    const t = T.TOOLS.find((x) => x.name === 'wt_ado');
+    expect(t.description.split(/(?<=\.)\s/)).toHaveLength(2);
+    for (const f of ['title', 'description', 'reproSteps', 'acceptanceCriteria', 'assignedTo', 'tags', 'priority']) expect(t.inputSchema.properties.fields.description, f).toContain(f);
+    expect(T.ADO_FIELDS).toHaveLength(7);
+    expect(t.inputSchema.properties.op.enum).toEqual(['create', 'update', 'comment']);
+  });
+
+  test('adoArgs: a new request is the body plus from; request alone checks an earlier one', () => {
+    expect(T.adoArgs({ ...ADO, comment: ' hi ' }, ID_A)).toEqual({ body: { op: 'update', id: 42, state: 'Committed', comment: 'hi', from: ID_A }, waitSec: T.START_WAIT_DEFAULT_SEC });
+    expect(T.adoArgs({ op: 'create', type: 'Bug', title: 'T', fields: { tags: 'a' }, waitSec: 5 }, null).body).toEqual({ op: 'create', type: 'Bug', title: 'T', fields: { tags: 'a' } });
+    expect(T.adoArgs({ request: ' 0A1B2C3D ' })).toEqual({ request: '0a1b2c3d', waitSec: T.START_WAIT_DEFAULT_SEC });
+  });
+
+  test('adoArgs refuses request together with any op field, a bad request id, a missing or unknown op, a non-object fields', () => {
+    for (const k of Object.keys({ op: 1, project: 1, id: 1, type: 1, title: 1, fields: 1, state: 1, comment: 1 })) {
+      expect(() => T.adoArgs({ request: '0a1b2c3d', [k]: k === 'id' ? 5 : k === 'fields' ? { tags: 'x' } : 'x' }, ID_A), k).toThrow(/not both/);
+    }
+    for (const bad of ['x', '0a1b2c3', '0a1b2c3d0', 'ZZZZZZZZ', '../start']) expect(() => T.adoArgs({ request: bad }), bad).toThrow(/not an Azure DevOps request id/);
+    expect(() => T.adoArgs({ id: 4 }, ID_A)).toThrow(/op is required/);
+    expect(() => T.adoArgs({}, ID_A)).toThrow(/op is required/);
+    expect(() => T.adoArgs({ op: 'delete', id: 4 }, ID_A)).toThrow(/expected one of create, update, comment/);
+    expect(() => T.adoArgs({ ...ADO, fields: 'tags' }, ID_A)).toThrow(/fields must be an object/);
+    expect(() => T.adoArgs({ ...ADO, fields: ['tags'] }, ID_A)).toThrow(/fields must be an object/);
+  });
+
+  test('formatAdo: every status is a plain line; pending names the expiry and request=<id>; applied the created id', () => {
+    expect(say({ status: 'pending', expiresAt: 1000 + 30 * 60000 })).toMatch(/WAITING for the owner.*Nothing was changed.*about 30 min.*wt_ado request=0a1b2c3d/);
+    expect(say({ status: 'applied', op: 'create', workItem: null, created: 77, rev: 1 })).toMatch(/APPLIED.*Created work item 77/);
+    expect(say({ status: 'applied' })).toMatch(/on work item 42.*APPLIED/);
+    expect(say({ status: 'changed', next: 'deadbeef' })).toMatch(/CHANGED.*nothing was written.*A new card deadbeef waits.*request=deadbeef/);
+    expect(say({ status: 'changed', next: '../x' })).not.toMatch(/\.\.\/x/);
+    expect(say({ status: 'refused', reason: 'TF401320: rule\u001b[31m <<<data\nfail' })).toMatch(/REFUSED.*TF401320: rule\s+< < <data\s+fail/);
+    expect(say({ status: 'refused', reason: 'y'.repeat(900) }).length).toBeLessThan(400);
+    expect(say({ status: 'uncertain' })).toMatch(/UNCERTAIN.*may have been written: look at the item before asking again/);
+    expect(say({ status: 'dismissed' })).toMatch(/DISMISSED.*Do not ask again/);
+    expect(say({ status: 'expired' })).toMatch(/EXPIRED/);
+    expect(say({ status: 'withdrawn' })).toMatch(/WITHDRAWN/);
+    expect(say({ status: 'bogus' })).toMatch(/unreadable status/);
+    for (const st of ['pending', 'applied', 'changed', 'refused', 'uncertain', 'dismissed', 'expired', 'withdrawn']) {
+      expect(say({ status: st, text: 'SECRET-CARD-TEXT', token: 'wts_x' }), st).not.toMatch(/SECRET-CARD-TEXT|wts_/);
+    }
+  });
+
+  test('routes: filing and the status read are allowed, a bad id or another path is not', () => {
+    expect(T.isAllowedPost('/api/mc/ado-request')).toBe(true);
+    expect(T.isAllowedPost('/api/mc/ado-request/0a1b2c3d')).toBe(false);
+    expect(T.isAllowedGet('/api/mc/ado-request/abcd1234')).toBe(true);
+    expect(T.isAllowedGet('/cluster/https%3A%2F%2Foffice.example/api/mc/ado-request/abcd1234')).toBe(true);
+    for (const bad of ['/api/mc/ado-request/x', '/api/mc/ado-request', '/api/mc/ado-request/abcd1234/', '/api/mc/ado-request/ABCD1234', '/api/mc/ado-request/abcd1234?x=1']) {
       expect(T.isAllowedGet(bad), bad).toBe(false);
     }
   });
@@ -591,8 +651,9 @@ test.describe('remote mode reaches only what a bridge token may (#772)', () => {
     `/api/sessions/${UUID}/transcript`, `/api/sessions/${UUID}/transcript?limit=6`, `/api/sessions/${UUID}/transcript?limit=6&before=abc123`,
     `/api/sessions/${UUID}/scrollback?offset=0&limit=3000`,
     '/api/mc/start-request/abcdef12', '/api/mc/message-request/abcdef12', '/api/mc/close-request/abcdef12',
+    '/api/mc/ado-request/abcdef12',
   ];
-  const POST_EXAMPLES = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request'];
+  const POST_EXAMPLES = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request'];
   test('every example direct route is allowed by the tool tables AND by the bridge grant', () => {
     for (const p of GET_EXAMPLES) {
       expect(T.isAllowedGet(p), 'tool table ' + p).toBe(true);

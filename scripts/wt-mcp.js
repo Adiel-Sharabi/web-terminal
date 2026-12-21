@@ -11,9 +11,10 @@
 // notifications/cancelled) instead of adding the MCP SDK as a 4th runtime dependency of a
 // server whose cold restart is gated on check-deps.js. stdout carries the protocol only.
 //
-// It only ever sends GETs to the routes lib/wt-mcp-tools.js ALLOWED_GETS lists, and three POSTs: a
-// start REQUEST (wt_start, #739), a message REQUEST (wt_send, #756) and a close REQUEST (wt_close, #772; ALLOWED_POSTS), which
-// the server files as cards for the owner and which start, type and close nothing until the owner approves them in the app.
+// It only ever sends GETs to the routes lib/wt-mcp-tools.js ALLOWED_GETS lists, and four POSTs: a
+// start REQUEST (wt_start, #739), a message REQUEST (wt_send, #756), a close REQUEST (wt_close, #772) and an Azure DevOps REQUEST
+// (wt_ado, #777; ALLOWED_POSTS), which the server files as cards for the owner and which start, type, close or write nothing until
+// the owner approves them in the app.
 //
 // TWO MODES, one code path (a "door" is the server one request goes to):
 //   LOCAL (default): the one door is this machine's server, with its bearer token (one labelled `client:wt-mcp` when there
@@ -303,7 +304,7 @@ async function wtWait(args, signal) {
   return done(T.waitResult(now, `timeout after ${timeoutSec} s: nothing met "${until}"` + (down.length ? `; ${down.join('; ')}` : '') + '. Now:'));
 }
 
-// ---------------------------------------------------------------- requests to the owner: wt_start (#739), wt_send (#756), wt_close (#772)
+// ---------------------------------------------------------------- requests to the owner: wt_start (#739), wt_send (#756), wt_close (#772), wt_ado (#777)
 
 /** [method] [path] on the Mission Control authority -> `{r, door, base}`: the answer, the door it came from and the proxy prefix
  *  that reached it ('' = that door's own server).
@@ -464,7 +465,14 @@ async function wtClose(args, signal) {
   return T.withNote(T.formatClose(st), note);
 }
 
-const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRead, wt_wait: wtWait, wt_start: wtStart, wt_send: wtSend, wt_close: wtClose };
+async function wtAdo(args, signal) {
+  const ctx = context();
+  const a = T.adoArgs(args, SELF);
+  return T.formatAdo(await askOwner(ctx, { kind: 'ado', tool: 'wt_ado', id: a.request, body: a.body, waitSec: a.waitSec,
+    refusal: (r) => `the Azure DevOps request was NOT filed (HTTP ${r.status}): ${startError(r)}` }, signal));
+}
+
+const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRead, wt_wait: wtWait, wt_start: wtStart, wt_send: wtSend, wt_close: wtClose, wt_ado: wtAdo };
 
 // ---------------------------------------------------------------- protocol
 
@@ -496,7 +504,7 @@ async function onMessage(m) {
       if (!fn) return fail(-32602, `unknown tool: ${String(name).slice(0, 60)}`);
       const args = m.params.arguments && typeof m.params.arguments === 'object' ? m.params.arguments : {};
       const ctl = new AbortController();
-      ctl.wait = name === 'wt_wait' || name === 'wt_start' || name === 'wt_send' || name === 'wt_close';
+      ctl.wait = name === 'wt_wait' || name === 'wt_start' || name === 'wt_send' || name === 'wt_close' || name === 'wt_ado';
       inflight.set(m.id, ctl);
       try {
         T.unknownArgs(name, args);

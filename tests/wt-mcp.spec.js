@@ -91,7 +91,7 @@ test.describe('wt-mcp over stdio (stub server)', () => {
     const b = (await mcp.ask('initialize', { protocolVersion: '1999-01-01' }).p).result;
     expect(b.protocolVersion).toBe(require('../lib/wt-mcp-tools').PROTOCOL_VERSIONS[0]);
     const list = (await mcp.ask('tools/list', {}).p).result;
-    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close']);
+    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close', 'wt_ado']);
   });
 
   test('one version: serverInfo.version and the first line of wt_sessions both read WT_MCP_VERSION', async () => {
@@ -740,6 +740,26 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
     expect((await mcp.call('wt_start', { ...ASK, task: 'Second task' })).isError).toBeFalsy();
     expect(A.reqs, 'remembered: Alpha is never asked').toHaveLength(0);
     expect(posts(B)).toHaveLength(2);
+  });
+
+  test('wt_ado (#777): filed at the authority a 409 names, with ITS token only; without WT_SESSION_ID it names no `from`; the answer is the server\'s status in words', async () => {
+    const posted = [];
+    sa.hook = peerOf(B, 'Beta');
+    sb.hook = inbox('ado', [{ id: REQ, status: 'applied', op: 'update', project: 'Proj', workItem: 42, rev: 7 }], posted);
+    spawnRemote({ env: { WT_SESSION_ID: '' } });
+    const r = await mcp.call('wt_ado', { op: 'update', id: 42, state: 'Committed' });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toContain('APPROVED and APPLIED');
+    expect(posted).toEqual([{ op: 'update', id: 42, state: 'Committed' }]);
+    expect(posts(B)[0].auth).toBe(`Bearer ${TOK_B}`);
+    expect(posts(A)[0].auth, 'Alpha was asked first and said who the authority is').toBe(`Bearer ${TOK_A}`);
+  });
+
+  test('wt_ado: a down authority says nothing was filed (or "may or may not" when the POST may have left), in words that name Azure DevOps', async () => {
+    spawnRemote({ entries: [{ name: 'Alpha', port: await deadPort(), token: TOK_A }], extra: undefined });
+    const r = await mcp.call('wt_ado', { op: 'comment', id: 42, comment: 'hello' });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('the owner\'s inbox is unreachable, nothing was filed');
   });
 
   test('wt_send and wt_close without WT_SESSION_ID file with no `from` either', async () => {
