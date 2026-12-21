@@ -392,3 +392,17 @@ only ever stopped when those match the record). The first live renewal settles t
 **Notice.** One ntfy notice a day while a login is within `alertDays` (5) of its deadline or past it, on ONE
 machine (`relogin.alert`), through the one ntfy path (`postNtfy`); the day of the last notice survives a restart
 (`relogin-alert.json`, gitignored). A cancel that names a machine outside the cluster is a 404.
+
+
+## Moved from CLAUDE.md (usage retro 2026-12-21, #811)
+Detail that CLAUDE.md no longer carries; the operative rule stays there.
+
+- (under #769 scoped tokens) revoked by 12-hex id; never merged into `api-tokens.json`, grep-gated; a rule that FILES something (`POST`) is `peer:false`, so a request never reaches the authority through a peer; identity is `scoped:<label>`, never a bare label a full bearer could share; a `wts_` that does not verify is 401 at once, never falls through to another credential check; `tests/wt-scoped-token.spec.js` walks every `server.js` route under every grant
+- (under #764 login renewal) a login has a FIXED ~30-day deadline that use never extends, and claude.ai blocks a scripted Authorize click, so `/claude-logins` (opened on the PC the owner sits at) leaves ONE click per machine and account; Never `setup-token` (inference-only: no connectors, no Remote Control); Gates: `tests/claude-relogin.spec.js` (wrong-account and wrong-org mutations)
+- (under usage freeze) The freeze notice is the one server-typed prompt that also goes into a WORKING session (queued by Claude)
+- (under leases / restart hold / peer reads) Leases: "never on any other 404; forwarded calls are never forwarded again
+- (under leases / restart hold / peer reads) Restart hold: "a different worker counts as restarted (#406)
+- (under leases / restart hold / peer reads) Peer tokens: "expiry re-asked from the peer every run, old token valid 7 days; the proxy never forwards the token routes
+- (under leases / restart hold / peer reads) Fan-out #715: "Node's `request.setTimeout` does not cover the connect; the short view caches count from arrival
+- (under tests) (every worker and listing re-requires `playwright.config.js`: a reset at module scope revoked a live run's tokens)
+- (under tests) the 10-session limit is soft since #421

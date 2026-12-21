@@ -607,3 +607,12 @@ another 771; what was unobserved is only the coincidence with a live question.
 same symptom, opposite end of the timescale: this one lasted 6.1 s on Office, 5.0 s on Home.
 #230 has since removed that horizon entirely (measured wrong 71 times out of 72).
 
+
+
+## Moved from CLAUDE.md (usage retro 2026-12-21, #811)
+Detail that CLAUDE.md no longer carries; the operative rule stays there.
+
+- (under #423/#441 Chat about this) the host hides the card on send; `answerIsVerifiable`, one predicate for the session screen and the sessions board: never verified, resent or resurfaced
+- (under #423/#441 Chat about this) a result line whose `toolUseResult` is `User rejected tool use` is cleared as PostToolUse + Stop, so it reads idle; Chat's (`Error: ...`) reads working until Claude's own Stop.
+- (under #423/#441 Chat about this) `Enter` on the Other row un-ticks it" (multi-select Other; digit `n+1` only toggles the box).
+- (under #423/#441 Chat about this) A write is lost only when the worker link is down, never on a socket write's `false` (backpressure; the bytes still go); an app pause used to null the socket mid-answer" (#271).
