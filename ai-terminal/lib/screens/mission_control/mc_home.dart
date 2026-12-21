@@ -679,7 +679,14 @@ class _MissionControlHomeState extends State<MissionControlHome> {
               ),
             ),
           ),
-          Expanded(child: MediaQuery.removePadding(context: context, removeTop: true, child: home)),
+          // The Builder is load-bearing (#815): this State's own context sits ABOVE Mission Control's Scaffold,
+          // so its MediaQuery still carries the keyboard that Scaffold already made room for. Read from there,
+          // the list's Scaffold took the keyboard off a second time and nothing of the list was left on a phone.
+          Expanded(
+            child: Builder(
+              builder: (inner) => MediaQuery.removePadding(context: inner, removeTop: true, child: home),
+            ),
+          ),
         ]),
       ),
     );

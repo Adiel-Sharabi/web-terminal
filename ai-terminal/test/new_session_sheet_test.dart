@@ -602,6 +602,26 @@ void main() {
       expect(find.byKey(const ValueKey('new-session-will-run')), findsOneWidget);
     });
 
+    testWidgets('#815 a long dictation scrolls the description along with the words', (tester) async {
+      final d = DictationService.forTest(channel, events.stream);
+      await open(tester, d);
+      await tester.runAsync(() async {
+        await tester.tap(find.byKey(const ValueKey('new-session-mic')));
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      });
+      await tester.pump();
+      await hear(tester, 'partial', List.filled(60, 'and then the next part of the sentence').join(' '));
+      await tester.pump();
+      final position = tester
+          .state<ScrollableState>(find.descendant(
+            of: find.byKey(const ValueKey('new-session-description')),
+            matching: find.byType(Scrollable),
+          ))
+          .position;
+      expect(position.maxScrollExtent, greaterThan(0), reason: 'the words must overflow the box');
+      expect(position.pixels, position.maxScrollExtent);
+    });
+
     testWidgets('Create ends dictation first and sends the dictated words', (tester) async {
       final d = DictationService.forTest(channel, events.stream);
       await open(tester, d);

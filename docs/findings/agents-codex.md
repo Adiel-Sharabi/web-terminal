@@ -919,3 +919,13 @@ Evidence (`scripts/usage-report.js --days 5`, Home, 2026-12-15): of 24 automatic
 - Hand-off successor: `lib/handoff.js successorCommand` adds `--model <handoff.successorModel>` (default `sonnet`; `""`/`false` off) to the fresh launch command of an AUTOMATIC hand-off (`AUTOMATIC_TRIGGERS`: the server's own and a session's own). A command that names a model keeps it; a resume (a dead agent's replacement, `run.dead`), a hand-off a person pressed (`manual`, `forced`) and a `supervisor` replacement are left alone; a command with no claude call, or one the flag would push past 500 characters, runs as it was. The usage ledger's `handoff` class is the figure to watch (change-log part routine-sonnet; `routine_opus`).
 - Left alone: Mission Control start (`/api/mc/start`, `lib/mc-start.js`: a person picks the project and the task, the model is theirs), `POST /api/sessions` (the caller owns the command; `model` is its parameter since #533), the import-and-resume route, the rig probes (they measure the default model on purpose). Every model call of our own (`lib/model-cli.js` callers: digest, analyst, check-in pre-check, weekly retro) already names a model.
 - Not measured: the effect on cost (a week of the ledger after the deploy) and on quality (a successor on Sonnet that stalls on a design-heavy brief); the off switch is the config key.
+
+
+## Moved from CLAUDE.md (usage retro 2026-12-21, #811)
+Detail that CLAUDE.md no longer carries; the operative rule stays there.
+
+- (under the #443 check-in / background tasks section) Transcript reading: "Read the transcript incrementally, never a fixed tail (256 KB missed 23-81% of launches).
+- (under the #443 check-in / background tasks section) Check-in #461: "the `api-error` block holds only while the error is fresh; the auto hand-off stays on `isStaleSelf` alone.
+- (under the #443 check-in / background tasks section) Check-in scan: "The scan lives in `server.js` beside the hand-off's and never TYPES alongside it (the shared `busy` flag is held only from its re-read to its write, never across a model call); it re-reads the session before typing.
+- (under the #443 check-in / background tasks section) Check-in #458/#685 arithmetic: "every reported `self` or `external` wait is asked at 2 h idle (`afterMin` 90 + the 30 min stale mark, `withLiveWorkMin`/`externalMin` 120)
+- (under the #443 check-in / background tasks section) Task list (#73): "the id is only in the result prose; derived state, no dot or push (gaining one moves it to the worker)

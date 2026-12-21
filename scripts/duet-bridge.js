@@ -10,6 +10,8 @@
 //   node scripts/duet-bridge.js status  [--host X]
 //   node scripts/duet-bridge.js restart [--host X]               same local conversation (--resume)
 //   node scripts/duet-bridge.js move --to X [--host Y]           stop Y's bridge, start one on X (a new Duet thread)
+//   node scripts/duet-bridge.js keep                             #774 the keeper: keeps the bridge running (a boot task runs it; scripts/duet-bridge-keeper.js)
+//   node scripts/duet-bridge.js keeper-install | keeper-uninstall   the boot task that runs `keep` (Windows)
 //   (internal)  run                                              the session's wrapper: builds claude's argv, spawns it, never loops it
 //               check                                            this host's preflight, as JSON for a remote start
 //   Every verb takes --json (one object {verb, exit, ok, lines, data}). Exit: 0 ok, 1 refused, 2 usage, 3 two bridges.
@@ -32,6 +34,7 @@ const account = require('../lib/claude-account');
 const { readFreeze, freezeFile } = require('../lib/usage-freeze');
 const { stripAnsi } = require('../lib/ansi');
 const { patch } = require('./install-hooks');
+const K = require('../lib/duet-bridge-keeper');
 
 const REPO = path.resolve(__dirname, '..');
 const SELF_FILE = path.join(REPO, 'scripts', 'duet-bridge.js').replace(/\\/g, '/');
@@ -44,6 +47,8 @@ const clip = (s, n) => String(s).slice(0, n);
 const exists = (p) => fs.existsSync(p);
 const scrub = D.scrubTokens; // belt and braces: no line this tool prints can carry a token
 const refuse = (m) => new D.BridgeRefusal(m);
+/** A refusal that is not a failure of the start: a lock, a guard, a peer's bridge, a freeze. `e.skip` is what the keeper (#774) reads to refund the attempt. */
+const skip = (m) => Object.assign(refuse(m), { skip: true });
 /** ` at <ISO time>` for a recorded time, or '' when it is missing or not a date (a hand-edited marker must not crash status or run). */
 const atText = (ms) => { const n = Number(ms); const d = new Date(n); return n > 0 && Number.isFinite(d.getTime()) ? ` at ${d.toISOString()}` : ''; };
 
@@ -191,7 +196,7 @@ function preflight() {
   }
   const freeze = readFreeze(freezeFile());
   if (freeze) problems.push(`usage freeze on this machine (${freeze.reason}): no bridge is started while it holds; a running one keeps running`);
-  return { lay, cfg, claude: cl.file || null, problems, warnings, willResume: !homeRef && choose(lay).mode === 'resume' };
+  return { lay, cfg, claude: cl.file || null, problems, warnings, frozen: Boolean(freeze), willResume: !homeRef && choose(lay).mode === 'resume' };
 }
 
 /** A warning when claude-home records no accepted folder trust for the bridge's folder (the start screen would wait for the owner). Unknown shape = no warning. */
@@ -215,6 +220,21 @@ async function api(t, method, route, body, ms, init) {
   try { return await W.call(t, method, route, body, ms, init); } catch (e) { return { status: 0, json: {}, error: clip((e && e.cause && e.cause.code) || (e && e.name === 'TimeoutError' ? 'timed out' : 'did not answer'), 60) }; }
 }
 function ownTarget() { try { return W.target(); } catch (e) { throw refuse(`this server's own credential: ${e.message}`); } }
+
+/** What one entry server says of this host's bridge token (#774: `status` and the keeper read the same answer). [server]: `{name, url}`.
+ *  -> `{state: 'missing'|'redirect'|'ok'|'refused'|'down', expiresAt (ms or null), why}`. Neither the token nor a request leaves this function. */
+async function tokenSelf(server, lay) {
+  const text = readText(D.tokenPath(lay, server.name));
+  if (text === null) return { state: 'missing', expiresAt: null, why: '' };
+  const r = await api({ url: server.url, token: text.trim() }, 'GET', '/api/scoped-token/self', undefined, 8000, { redirect: 'manual' }); // a redirect could carry the token to another server (#772: never followed)
+  if (r.status >= 300 && r.status < 400) return { state: 'redirect', expiresAt: null, why: '' };
+  if (r.status === 200) {
+    const exp = typeof r.json.expires === 'number' ? r.json.expires : Date.parse(r.json.expires);
+    return { state: 'ok', expiresAt: Number.isFinite(exp) ? exp : null, why: '' };
+  }
+  if (r.status === 401) return { state: 'refused', expiresAt: null, why: '' };
+  return { state: 'down', expiresAt: null, why: reason(r) };
+}
 
 async function clusterGraph(t) {
   const r = await api(t, 'GET', '/api/cluster/sessions');
@@ -286,7 +306,7 @@ function takeLock(lay) {
     try { const fd = fs.openSync(lay.lock, 'wx', 0o600); fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() })); fs.closeSync(fd); return; } catch (e) {
       if (e.code !== 'EEXIST') throw e;
       const cur = readJson(lay.lock);
-      if (D.lockHeld(cur, { now: Date.now(), isAlive })) throw refuse(`another start is running on this host (pid ${cur.pid}): wait for it; a lock whose process is gone is taken over`);
+      if (D.lockHeld(cur, { now: Date.now(), isAlive })) throw skip(`another start is running on this host (pid ${cur.pid}): wait for it; a lock whose process is gone is taken over`);
       rmIf(lay.lock);
     }
   }
@@ -306,32 +326,43 @@ function clusterGate(graph, self, cfg, lay, { ignoreDown, except }) {
 }
 
 /** `start` (and the new-session half of `restart`): every check first, then the one POST, then the duplicate guard, then wait for readiness. */
-async function startLocal(opts, out, { restart = false } = {}) {
+async function startLocal(opts, out, { restart = false, guard = null } = {}) {
   const pre = preflight();
   out.say(...pre.warnings.map((w) => `warning: ${w}`));
-  if (pre.problems.length) throw refusalOf(pre.problems, 'cannot start the bridge on this host');
+  if (pre.problems.length) throw Object.assign(refusalOf(pre.problems, 'cannot start the bridge on this host'), { skip: pre.frozen }); // a freeze that began after the caller looked is no failure of the start
   const { lay, cfg } = pre;
   const t = ownTarget();
   takeLock(lay);
   try {
+    const stop = guard ? guard() : null; // #774: the keeper re-reads the stop marker and the freeze AFTER the lock, so a `move` or a freeze that came meanwhile wins
+    if (stop) throw skip(stop);
     const { graph, self } = await clusterGraph(t);
     const mine = D.bridgeRows(graph).filter((r) => r.server === self).map((r) => r.id);
     const except = [...new Set([...opts.except, ...(restart ? mine : [])])];
     const gate = clusterGate(graph, self, cfg, lay, { ignoreDown: opts.ignoreDown, except });
     remember(lay, graph, Date.now());
     out.say(...gate.warnings.map((w) => `warning: ${w}`));
-    if (gate.blockers.length) throw refusalOf(gate.blockers, 'a bridge cannot start while');
+    if (gate.blockers.length) throw Object.assign(refusalOf(gate.blockers, 'a bridge cannot start while'), { skip: true }); // a peer's bridge, a server that does not answer: nothing was tried
     const body = { name: cfg.title, cwd: lay.home, autoCommand: D.launchCommand(REPO), agent: 'claude', probe: false, service: D.SERVICE };
     const saved = readText(lay.stopped);
-    const cameBack = (why) => (saved !== null ? writeAtomic(lay.stopped, saved) : writeMarker(lay, restart ? 'duet-bridge restart' : 'duet-bridge start', why));
+    const cameBack = (why) => (saved !== null ? writeAtomic(lay.stopped, saved) : writeMarker(lay, restart ? D.RESTART_MARKER.by : 'duet-bridge start', why));
     let made;
     try {
       if (restart) {
-        writeMarker(lay, 'duet-bridge restart', 'restart in progress'); // before any DELETE: a restore of the old session must not bring it back
-        made = await runner.restart(t, { oldIds: mine, body, beforeCreate: () => rmIf(lay.stopped) });
+        const stop2 = guard ? guard() : null; // the cluster read above can take seconds: a `stop` that came meanwhile is read again right before the marker is written
+        if (stop2) throw Object.assign(skip(stop2), { ownerStopped: true });
+        writeMarker(lay, D.RESTART_MARKER.by, D.RESTART_MARKER.reason); // before any DELETE: a restore of the old session must not bring it back
+        made = await runner.restart(t, { oldIds: mine, body, beforeCreate: () => {
+          // only OUR marker is removed: a `stop` that replaced it while the old session was being removed stays, and nothing new is created
+          if (!D.isRestartMarker(readText(lay.stopped))) throw Object.assign(skip('a stop arrived during the restart: left alone'), { ownerStopped: true });
+          rmIf(lay.stopped);
+        } });
       } else { rmIf(lay.stopped); made = await runner.start(t, body); }
     } catch (e) {
+      const t = readText(lay.stopped);
+      if (e.ownerStopped || (t !== null && !D.isRestartMarker(t))) throw e; // a marker that is not ours (a `stop` that landed meanwhile) is the owner's: never removed, never overwritten
       if (e.stopFailed) { if (saved !== null) writeAtomic(lay.stopped, saved); else rmIf(lay.stopped); } // nothing changed: put the marker back as it was
+      else if (guard && saved === null) rmIf(lay.stopped); // the keeper's restart failed: no marker, or the keeper would park itself under it; its next attempt follows its own backoff
       else if (restart || saved !== null) cameBack('the new bridge session could not be created');
       throw e;
     }
@@ -571,6 +602,11 @@ const VERBS = {
     return 0;
   },
 
+  /** #774: the keeper loop, and its boot task. The I/O is scripts/duet-bridge-keeper.js (loaded here, not at the top: `status` and `start` never need it). */
+  async keep(opts, out) { return require('./duet-bridge-keeper').keep(opts, out, kit); },
+  async 'keeper-install'(opts, out) { return require('./duet-bridge-keeper').install(opts, out, kit); },
+  async 'keeper-uninstall'(opts, out) { return require('./duet-bridge-keeper').uninstall(opts, out, kit); },
+
   async status(opts, out) {
     const via = await viaHost('status', opts, out);
     if (via !== null) return via;
@@ -596,19 +632,23 @@ const VERBS = {
     if (freeze) { out.say(`frozen: ${freeze.reason}. A running bridge keeps running; none is started while the freeze holds`); data.frozen = true; }
     const login = account.readConfigDirLogin(lay.claudeHome);
     if (!login) { out.say('login: none in claude-home (run "duet-bridge.js login")'); data.problems.push('login'); } else out.say(`login: ${login.plan || 'signed in'}${login.refreshExpiresAt ? `, ${D.daysLeft(login.refreshExpiresAt, now)} days left` : ''}`);
+    const hb = readJson(lay.keeperJson); // #774: the keeper's heartbeat; a stale one means no keeper runs
+    if (!hb) out.say('keeper: no heartbeat yet (install it with "duet-bridge.js keeper-install")');
+    else if (K.heartbeatStale(hb, now)) out.say(`keeper: not running (its last heartbeat was ${Math.max(0, Math.round((now - Number(hb.at || 0)) / 60000))} min ago)`);
+    else out.say(`keeper: running (${clip(hb.state, 30)}; ${Number(hb.restartsToday) || 0} restart${Number(hb.restartsToday) === 1 ? '' : 's'} today${hb.alerts === 'not configured' ? '; no alert target configured' : ''})`);
+    data.keeper = { running: Boolean(hb) && !K.heartbeatStale(hb, now), state: hb && hb.state ? String(hb.state) : null };
     const checked = {};
     for (const s of cfg.servers) {
-      const text = readText(D.tokenPath(lay, s.name));
-      let line;
-      if (text === null) { line = `token for ${s.name}: missing (run "duet-bridge.js install")`; checked[s.name] = false; } else {
-        const r = await api({ url: s.url, token: text.trim() }, 'GET', '/api/scoped-token/self', undefined, 8000, { redirect: 'manual' }); // a redirect could carry the token to another server (#772: never followed)
-        if (r.status >= 300 && r.status < 400) { line = `token for ${s.name}: ${s.name} answered with a redirect, which is refused (fix the url in bridge.json)`; checked[s.name] = false; } else if (r.status === 200) {
-          const exp = typeof r.json.expires === 'number' ? r.json.expires : Date.parse(r.json.expires);
-          const days = D.daysLeft(exp, now);
-          line = `token for ${s.name}: ${days === null ? 'valid' : `${days} days left`}`;
-          checked[s.name] = true;
-        } else if (r.status === 401) { line = `token for ${s.name} refused (revoked or expired): mint a new one with the command "duet-bridge.js install" prints`; checked[s.name] = false; } else { line = `token for ${s.name}: ${s.name} did not answer (${reason(r)})`; checked[s.name] = false; }
-      }
+      const tk = await tokenSelf(s, lay);
+      const days = D.daysLeft(tk.expiresAt, now);
+      const line = {
+        missing: `token for ${s.name}: missing (run "duet-bridge.js install")`,
+        redirect: `token for ${s.name}: ${s.name} answered with a redirect, which is refused (fix the url in bridge.json)`,
+        ok: `token for ${s.name}: ${days === null ? 'valid' : `${days} days left`}`,
+        refused: `token for ${s.name} refused (revoked or expired): mint a new one with the command "duet-bridge.js install" prints`,
+        down: `token for ${s.name}: ${s.name} did not answer (${tk.why})`,
+      }[tk.state];
+      checked[s.name] = tk.state === 'ok';
       data.tokens.push({ name: s.name, ok: checked[s.name] });
       out.say(line);
     }
@@ -673,10 +713,10 @@ async function runWrapper() {
 
 // ---------------------------------------------------------------- command line
 
-const USAGE = 'usage: duet-bridge.js install [--server Name=URL]... | login | start [--host X] [--ignore-down NAME]... | stop [--host X] | status [--host X] | restart [--host X] | move --to X [--host Y]   (every verb takes --json)';
+const USAGE = 'usage: duet-bridge.js install [--server Name=URL]... | login | start [--host X] [--ignore-down NAME]... | stop [--host X] | status [--host X] | restart [--host X] | move --to X [--host Y] | keep [--home DIR] | keeper-install [--home DIR] | keeper-uninstall [--home DIR]   (every verb takes --json)';
 const OPTIONS = {
   install: ['server'], login: [], start: ['host', 'ignore-down', 'ready-ms', 'except', 'remote-repo'], stop: ['host', 'reason', 'remote-repo'],
-  status: ['host', 'remote-repo'], restart: ['host', 'ready-ms', 'ignore-down', 'remote-repo'], move: ['to', 'host', 'ready-ms', 'ignore-down', 'remote-repo'], run: [], check: ['ignore-down', 'except'],
+  status: ['host', 'remote-repo'], restart: ['host', 'ready-ms', 'ignore-down', 'remote-repo'], move: ['to', 'host', 'ready-ms', 'ignore-down', 'remote-repo'], run: [], check: ['ignore-down', 'except'], keep: ['home'], 'keeper-install': ['home'], 'keeper-uninstall': ['home'],
 };
 const REPEAT = new Set(['server', 'ignore-down', 'except']);
 
@@ -711,6 +751,7 @@ async function main(argv) {
   const opts = parseArgs(argv);
   if (opts.error) { process.stderr.write(`${opts.error}\n${USAGE}\n`); return 2; }
   if (opts.verb === 'run') return runWrapper();
+  if (opts.home) process.env.WT_BRIDGE_HOME = path.resolve(opts.home); // #774: a boot task cannot carry an environment variable, so the keeper's task names a non-default bridge folder here
   const out = new Out();
   const exit = await execute(opts.verb, opts, out);
   const text = opts.json
@@ -719,5 +760,9 @@ async function main(argv) {
   await new Promise((resolve) => (opts.json || exit === 0 ? process.stdout : process.stderr).write(text, resolve)); // flushed before the process exits
   return exit;
 }
+
+/** What the keeper is handed (#774): the kit's own I/O, so there is ONE way to read a registry, a lock, a login or a server and ONE start path. A test passes a fake. */
+const kit = { D, Out, bridgeHome, startLocal, clusterGraph, ownTarget, loadConfig, tokenSelf, api, readJson, readText, writeAtomic, rmIf, isAlive, sleep };
+module.exports = { ...kit, main, parseArgs, execute, VERBS };
 
 if (require.main === module) main(process.argv.slice(2)).then((code) => process.exit(code), (e) => { process.stderr.write(`duet-bridge: ${scrub(e && e.message)}\n`); process.exit(1); });
