@@ -268,6 +268,9 @@ test.describe('#777 case 16/24: the outcome table and the status answer', () => 
     expect(c(0, null, 'TimeoutError')).toBe('maybe');
     expect(c(0, null, 'UND_ERR_SOCKET')).toBe('maybe');
     expect(c(0, null, undefined)).toBe('maybe');
+    // the io module's own marker: it never left (no organization or token), whatever the reason word is
+    expect(K.classifyWrite({ status: 0, json: null, reason: 'config', notSent: true }, 'create').kind).toBe('not-sent');
+    expect(K.classifyWrite({ status: 0, json: null, reason: 'config' }, 'create').kind).toBe('maybe');
     expect(c(429)).toBe('down');
     expect(c(503)).toBe('down');
     for (const s of [401, 403, 203, 301, 302, 307]) expect(c(s)).toBe('token');
@@ -366,9 +369,9 @@ test.describe('#777 holds / already-held (the revision rule)', () => {
 });
 
 test.describe('#777 case 28: the write goes through ONE function', () => {
-  test('lib/mc-ado-io.js is the only lib that sends a PATCH or POST to _apis/wit; the filing route holds none', () => {
+  test('lib/mc-ado-io.js is the only lib that sends a work-item PATCH or a create (POST workitems/$<type>); the filing route holds none', () => {
     const lib = path.join(__dirname, '..', 'lib');
-    const holders = fs.readdirSync(lib).filter((f) => f.endsWith('.js') && /method:\s*['"](PATCH|POST)['"]/.test(fs.readFileSync(path.join(lib, f), 'utf8')) && /_apis\/wit/.test(fs.readFileSync(path.join(lib, f), 'utf8')));
+    const holders = fs.readdirSync(lib).filter((f) => f.endsWith('.js') && /method:\s*['"]PATCH['"]|workitems\/\$(?:\$|[A-Za-z])/.test(fs.readFileSync(path.join(lib, f), 'utf8')));
     expect(holders).toEqual(['mc-ado-io.js']);
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8').split('\n').filter((l) => l.length < 2000).join('\n');
     expect(server.match(/adoIo\.write\(/g) || []).toHaveLength(1);
