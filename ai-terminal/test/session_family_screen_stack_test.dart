@@ -46,7 +46,7 @@ void main() {
 
     final nav = GlobalKey<NavigatorState>();
     await tester.pumpWidget(MaterialApp(navigatorKey: nav, home: const Scaffold(body: Text('the list'))));
-    openSessionOnStack(nav.currentState!, 'worker', initialSession: _s('worker', parent: 'lead'));
+    openSessionOnStack(nav.currentState!.context, 'worker', initialSession: _s('worker', parent: 'lead'));
     await tester.pumpAndSettle();
 
     final screens = find.byType(SessionScreen, skipOffstage: false);

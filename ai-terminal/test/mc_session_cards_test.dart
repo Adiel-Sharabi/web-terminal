@@ -12,7 +12,6 @@ import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/now_view.dart' show McAnswerCard;
 import 'package:ai_terminal/screens/mission_control/session_cards_chip.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
-import 'package:ai_terminal/screens/session_screen.dart' show SessionScreen, openSessionOnStack;
 import 'package:ai_terminal/services/mc_analyst.dart';
 import 'package:ai_terminal/services/mc_card_life.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
@@ -279,27 +278,8 @@ void wiringTests() {
   test('wiring: Mission Control hands its scope to the session it opens; the session screen draws the chip', () {
     final home = File('lib/screens/mission_control/mc_home.dart').readAsStringSync();
     final screen = File('lib/screens/session_screen.dart').readAsStringSync();
-    expect(home, contains('wrap: _scope(const SizedBox.shrink()).carry'));
+    expect(home, contains('scope: _scope(const SizedBox.shrink())'));
     expect(screen, contains('McSessionCardsChip('));
-    expect(screen, contains('wrap: McQuestionScope.maybeOf(context)?.carry'));
-  });
-
-  testWidgets('openSessionOnStack hands the screen to [wrap] and pushes it; no wrap pushes it bare', (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    final wrapped = <Widget>[];
-    late BuildContext ctx;
-    await tester.pumpWidget(MaterialApp(home: Builder(builder: (c) {
-      ctx = c;
-      return const Scaffold(body: Text('root'));
-    })));
-    openSessionOnStack(Navigator.of(ctx), 's-1', wrap: (child) {
-      wrapped.add(child);
-      return Material(key: const ValueKey('wrapped'), child: child is SessionScreen ? const Text('carried') : child);
-    });
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(wrapped, hasLength(1));
-    expect(wrapped.single, isA<SessionScreen>());
-    expect(find.byKey(const ValueKey('wrapped')), findsOneWidget);
+    expect(screen, contains('openSessionOnStack(context, s.id, initialSession: s);'));
   });
 }
