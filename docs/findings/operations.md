@@ -358,9 +358,21 @@ the plan, the orchestration and the daily notice; the routes and page in `server
 
 **Capture.** `claude auth login --claudeai --email <e>` prints a URL to stdout, but that is the manual-code flow
 and useless here. The URL that returns to `http://localhost:<port>/callback` is the one the login hands to its
-BROWSER, so the login runs with `BROWSER` = Git bash and `BASH_ENV` = a one-line `cap.sh` that writes the bash
+BROWSER, so the login runs with `BROWSER` = Git bash and `BASH_ENV` = a short `cap.sh` that appends the bash
 command line (the URL) to a file and exits. The callback port is read out of that URL's `redirect_uri`, never
 from a request; a URL that does not return to a localhost callback ends the renewal as refused.
+**`cap.sh` uses Git bash BUILTINS only (first live proof, 2026-12-21).** The server runs in a service session
+(boot task, session 0) whose PATH holds no Git `usr/bin`, and Git's `usr/bin/bash.exe` does not add it: the
+original `tr` was "command not found", its stderr went nowhere and `auto.txt` stayed empty, so the start failed
+at 90 s. It had passed every run from a shell (those inherit a PATH that holds `tr`) and from a bash tool.
+Measured in an S4U task started like the boot task: the module's own `start()` captured 0 bytes there; the same
+claude with a builtins-only script captured 550. It appends (`>>`), so a second bash call (claude's own shell
+sources the inherited `BASH_ENV` too) cannot erase the address, and its stderr goes to `cap.err`, which a failed
+start reports in its error text (`captureNote`). `tests/claude-relogin.spec.js` runs a whole renewal on a PATH
+without `tr` and checks its own premise first; a test that inherits the runner's PATH cannot see this fault. The
+premise does not hold everywhere: CI's Git 2.56.1 finds `tr` even on a PATH with no `tr` directory (Home's 2.34.1
+does not), so that test skips there, and a second test traces the script under `bash -x` and asserts every command it
+runs is a builtin, which holds on any PATH and any Git version.
 
 **Delivery.** The browser's redirect lands on the loopback relay of the PC the owner sits at (it binds the same
 port the login recorded), which forwards `code` and `state` to the machine that owns the login through the
