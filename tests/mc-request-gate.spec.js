@@ -9,6 +9,7 @@ const path = require('path');
 const R = require('../lib/mc-start-request');
 const { sleep, until } = require('./supervisor-rig');
 const { bootRig } = require('./mc-request-rig');
+const { startFakeAdo } = require('./mc-ado-fake');
 
 const NOW = 1_000_000_000_000;
 const ME = R.askerKey('bearer:owner');
@@ -33,8 +34,8 @@ test.describe('#771 what is a request class', () => {
       expect(c.noun, cls).toMatch(/requests$/);
       expect(Number.isInteger(c.pending) && c.pending > 0, cls).toBe(true);
       expect(Number.isInteger(c.perHour) && c.perHour >= c.pending, cls).toBe(true);
-      expect(['started', 'delivered', 'closed'], cls).toContain(c.key);
-      expect(c.word, cls).toMatch(/^[a-z]+$/);
+      expect(['started', 'delivered', 'closed', 'applied'], cls).toContain(c.key);
+      expect(c.word, cls).toMatch(/^[A-Za-z][A-Za-z ]*$/);
       expect(c.nothing, cls).toMatch(/^nothing was /);
       expect(c.unless, cls).toMatch(/^Nothing .* unless you approve\.$/);
       expect(c.decisions, cls).toContain('approve');
@@ -42,12 +43,13 @@ test.describe('#771 what is a request class', () => {
       expect(c.decisions, cls).toContain('later');
     }
     expect(R.REQUEST_CLASSES['close-request']).toMatchObject({ pending: 5, perHour: 20, key: 'closed', word: 'close' });
+    expect(R.REQUEST_CLASSES['ado-change']).toMatchObject({ pending: 5, perHour: 20, key: 'applied', word: 'Azure DevOps change' });
   });
 });
 
 test.describe('#771 requestRefusal: the one gate (pure)', () => {
   const card = (cls, extra = {}) => ({ id: 'abcd1234', cls, sessionId: 's', at: NOW, askedBy: THEM, ...extra });
-  const WORDS = { start: ['started', 'start', 'nothing was started'], message: ['delivered', 'message', 'nothing was sent'], 'close-request': ['closed', 'close', 'nothing was closed'] };
+  const WORDS = { start: ['started', 'start', 'nothing was started'], message: ['delivered', 'message', 'nothing was sent'], 'close-request': ['closed', 'close', 'nothing was closed'], 'ado-change': ['applied', 'Azure DevOps change', 'nothing was changed in Azure DevOps'] };
 
   test('the owner (another key) passes, for approve and for send; other decisions are not the gate\'s', () => {
     for (const cls of Object.keys(R.REQUEST_CLASSES)) {
@@ -109,6 +111,10 @@ test.describe('#771 decisionRefusal: what each class takes', () => {
       const r = R.decisionRefusal(k('close-request'), d);
       expect(r, d).toMatchObject({ status: 400 });
       expect(r.json.reason).toMatch(/close request/i);
+      // #777: `send` would type the change into a session and `tell` the asker's words into the dispatcher: an Azure DevOps change takes neither.
+      const a = R.decisionRefusal(k('ado-change'), d);
+      expect(a, d).toMatchObject({ status: 400 });
+      expect(a.json.reason).toMatch(/Azure DevOps request/);
     }
     for (const cls of Object.keys(R.REQUEST_CLASSES)) for (const d of ['approve', 'later', 'dismiss']) expect(R.decisionRefusal(k(cls), d), `${cls} ${d}`).toBeNull();
     // Not a request: not the table's call.
@@ -129,7 +135,7 @@ test.describe('#771 the shared parts of a request: `from`, and who asked', () =>
 
   test('the card `why` names the asking session and the credential, or the credential alone', () => {
     const asker = { id: ID, name: 'duet-bridge-1' };
-    for (const [cls, unless] of Object.entries({ start: 'Nothing starts unless you approve.', message: 'Nothing is sent unless you approve.', 'close-request': 'Nothing is closed unless you approve.' })) {
+    for (const [cls, unless] of Object.entries({ start: 'Nothing starts unless you approve.', message: 'Nothing is sent unless you approve.', 'close-request': 'Nothing is closed unless you approve.', 'ado-change': 'Nothing changes in Azure DevOps unless you approve.' })) {
       expect(R.askedWhy(cls, asker, 'scoped:duet-bridge'), cls).toBe(`Asked by "duet-bridge-1" (filed with credential "scoped:duet-bridge"). ${unless}`);
       expect(R.askedWhy(cls, asker, null), cls).toBe(`Asked by "duet-bridge-1". ${unless}`);
       expect(R.askedWhy(cls, null, 'scoped:duet-bridge'), cls).toBe(`Asked by credential "scoped:duet-bridge". ${unless}`);
@@ -183,8 +189,10 @@ test.describe('#771 one gate in source (a copy re-added anywhere fails here)', (
 // One FIXTURE per class in REQUEST_CLASSES: it files a request with the ASKER's bearer and says whether anything happened
 // (`acted`). A class added to the table without a fixture fails the first test; the walks below then prove, for each class, that
 // the credential that asked never approves and that a request past its hour is refused and retired.
-const ROUTE = { start: 'start-request', message: 'message-request', 'close-request': 'close-request' };
+const ROUTE = { start: 'start-request', message: 'message-request', 'close-request': 'close-request', 'ado-change': 'ado-request' };
 const TAG = 'walk-the-gate-tag';
+/** The rig options that point the server at the fake Azure DevOps [ado] (org `acme`); [env] is added to the rig's environment. */
+const adoRig = (ado, env = {}) => ({ config: { mc: { startCommand: 'echo', ado: { org: ado.org } } }, env: { WT_MC_ADO_URL: ado.url, WT_MC_ADO_PAT: ado.pat, ...env } });
 
 /** The fixtures, for rig [X] (with the asking session [X.from]). `file()` -> `{id, acted()}`. */
 function fixtures(X) {
@@ -210,6 +218,12 @@ function fixtures(X) {
       const id = await filing('close-request', { session: target, from: X.from });
       return { id, acted: async () => !(await X.rows()).some((s) => s.id === target) };
     },
+    // #777: a comment on item 12 of the fake Azure DevOps; "acted" = the fake saw something other than a read.
+    'ado-change': async () => {
+      const before = X.ado.writes().length;
+      const id = await filing('ado-change', { op: 'comment', id: 12, comment: 'walk the gate', from: X.from });
+      return { id, acted: async () => X.ado.writes().length !== before };
+    },
   };
 }
 const statusOf = async (X, cls, id) => (await (await X.c.asker.get(`/api/mc/${ROUTE[cls]}/${id}`)).json()).status;
@@ -224,12 +238,16 @@ test.describe('#771 the walk: every request class meets the one gate', () => {
 test.describe.serial('#771 the walk, end to end: the credential that asked never approves', () => {
   test.setTimeout(150000);
   /** @type {any} */ let X;
+  /** @type {any} */ let ado;
   test.beforeAll(async () => {
-    X = await bootRig('c771w', 18900);
+    ado = await startFakeAdo();
+    ado.addItem(12, { type: 'Bug', title: 'A bug', rev: 2 });
+    X = await bootRig('c771w', 18900, adoRig(ado));
+    X.ado = ado;
     X.from = await X.open('walk-asker', { agent: false });
     await X.inScan(X.from);
   });
-  test.afterAll(async () => { if (X) await X.stop(); });
+  test.afterAll(async () => { if (X) await X.stop(); if (ado) await ado.stop(); });
 
   for (const cls of Object.keys(ROUTE)) {
     test(`${cls}: the asker's own Approve is 403 \`asker\`, nothing happens, the card keeps waiting; the owner may still dismiss`, async () => {
@@ -281,13 +299,17 @@ test.describe.serial('#771 the walk, end to end: the credential that asked never
 test.describe.serial('#771 the walk, end to end: a request past its hour is refused and retired', () => {
   test.setTimeout(150000);
   /** @type {any} */ let X;
+  /** @type {any} */ let ado;
   // A short hour and a slow scan, so the ROUTE's own check (not the sweep) meets the late Approve.
   test.beforeAll(async () => {
-    X = await bootRig('c771x', 18860, { env: { WT_START_REQUEST_TTL_MS: '3000', WT_SUPERVISOR_EVERY_MS: '20000' } });
+    ado = await startFakeAdo();
+    ado.addItem(12, { type: 'Bug', title: 'A bug', rev: 2 });
+    X = await bootRig('c771x', 18860, adoRig(ado, { WT_START_REQUEST_TTL_MS: '3000', WT_SUPERVISOR_EVERY_MS: '20000' }));
+    X.ado = ado;
     X.from = await X.open('walk-asker', { agent: false });
     await X.inScan(X.from);
   });
-  test.afterAll(async () => { if (X) await X.stop(); });
+  test.afterAll(async () => { if (X) await X.stop(); if (ado) await ado.stop(); });
 
   for (const cls of Object.keys(ROUTE)) {
     test(`${cls}: Approve after the hour is 409 \`expired\`, retired, and nothing happens`, async () => {
