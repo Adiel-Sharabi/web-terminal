@@ -1251,3 +1251,161 @@ test.describe('claude-relogin - the factory with a fake claude', () => {
     expect(t.rl.get('act@example.com').phase).toBe('expired'); // its pid is not running
   });
 });
+
+// #817 - the Duet bridge's own login (`claude-home`) is a SECOND target, keyed (machine, target, email):
+// it usually holds the SAME email as the host, so every rule below runs with one email in both places.
+const bridgeCred = (dir) => path.join(dir, '.credentials.json');
+const bridgeCfg = (dir) => path.join(dir, '.claude.json');
+function makeBridge(home, who) {
+  const dir = path.join(home, 'wt-bridge', 'claude-home');
+  fs.mkdirSync(dir, { recursive: true });
+  if (who) {
+    fs.writeFileSync(bridgeCred(dir), JSON.stringify({ claudeAiOauth: { ...who.oauth, refreshToken: 'refresh-BRIDGE-old' } }));
+    fs.writeFileSync(bridgeCfg(dir), JSON.stringify({ oauthAccount: who.account, keep: 1 }, null, 2) + '\n');
+  }
+  return dir;
+}
+const bridgeBytes = (dir) => [bytes(bridgeCred(dir)), bytes(bridgeCfg(dir))];
+const same = (a, b) => a[0].equals(b[0]) && a[1].equals(b[1]);
+const bridgeRefresh = (dir) => JSON.parse(fs.readFileSync(bridgeCred(dir), 'utf8')).claudeAiOauth.refreshToken;
+
+test.describe('claude-account - the bridge target', () => {
+  const setup = () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const dir = makeBridge(home, ACCOUNT_A);
+    return { home, dir, hostBefore: liveBytes(home), bridgeBefore: bridgeBytes(dir) };
+  };
+  const install = (dir, who = ACCOUNT_A, wanted = idOf(ACCOUNT_A.account)) => claudeAccount.installBridgeRenewed(freshOf(who), { wanted, dir });
+
+  test('installs into the bridge folder only: the host files and the account store are untouched', () => {
+    const { home, dir, hostBefore, bridgeBefore } = setup();
+    const res = install(dir);
+    expect(res).toMatchObject({ action: 'install-bridge', email: WANT });
+    expect(bridgeRefresh(dir)).toBe(NEW_REFRESH);
+    expect(bytes(bridgeCfg(dir)).equals(bridgeBefore[1])).toBe(true);
+    expect(same(liveBytes(home), hostBefore)).toBe(true);
+    expect(fs.existsSync(storeOf(home))).toBe(false); // nothing saved for the host's account switch to list
+    expect(fs.readdirSync(path.join(dir, 'wt-backups'))).toHaveLength(1);
+    expect(JSON.stringify(res)).not.toContain(NEW_REFRESH);
+  });
+
+  for (const [what, who, say] of [
+    ['another account', ACCOUNT_B, /approved as b@example.com/],
+    ['another organization', { ...ACCOUNT_A, account: { ...ACCOUNT_A.account, organizationUuid: 'org-z', organizationName: 'Z org' } }, /another organization/],
+  ]) {
+    test(`a login of ${what} is refused and the bridge is untouched`, () => {
+      const { dir, bridgeBefore } = setup();
+      expect(() => install(dir, who)).toThrow(say);
+      expect(same(bridgeBytes(dir), bridgeBefore)).toBe(true);
+    });
+  }
+
+  test('the bridge signed in as someone else since the renewal began: refused, even with a matching new login', () => {
+    const { home } = setup();
+    const dir = makeBridge(home, ACCOUNT_B);
+    const before = bridgeBytes(dir);
+    expect(() => install(dir)).toThrow(/bridge is logged in as/);
+    expect(same(bridgeBytes(dir), before)).toBe(true);
+  });
+
+  test('a bridge with no login is refused, never filled', () => {
+    const home = track(makeHome());
+    const dir = makeBridge(home, null);
+    expect(() => install(dir)).toThrow(/holds no readable login/);
+    expect(fs.existsSync(bridgeCred(dir))).toBe(false);
+  });
+});
+
+test.describe('claude-relogin - the bridge target with a fake claude', () => {
+  test.setTimeout(90000);
+  test.beforeEach(needBash);
+  const BRIDGE = { target: 'bridge' };
+  function both(over = {}) {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const dir = makeBridge(home, over.bridgeWho === undefined ? ACCOUNT_A : over.bridgeWho);
+    const t = make({ home, ...over, deps: { bridgeHome: () => dir, ...(over.deps || {}) } });
+    return { t, home, dir };
+  }
+  const reachBridge = (t, phase) => until(async () => {
+    const s = await t.rl.advance(WANT, 'bridge');
+    if (s && s.phase === phase) return s;
+    if (s && !R.ACTIVE.has(s.phase)) throw new Error(`ended ${s.phase}: ${s.error || ''} (wanted ${phase})`);
+    return null;
+  }, `bridge phase ${phase}`);
+
+  test('one email, two targets: two folders; the host slug is what it was', () => {
+    expect(R.slugFor(WANT, 'bridge')).not.toBe(R.slugFor(WANT));
+    expect(R.slugFor(WANT, 'host')).toBe(R.slugFor(WANT));
+    expect(R.slugFor(WANT, 'bridge')).toMatch(/^relogin-bridge-/);
+  });
+
+  test('end to end: a bridge renewal changes the bridge and nothing of the host', async () => {
+    const { t, home, dir } = both();
+    const hostBefore = liveBytes(home);
+    await t.rl.start(WANT, BRIDGE);
+    const w = await reachBridge(t, 'waiting');
+    expect(w.target).toBe('bridge');
+    await t.rl.deliver(WANT, { ...approve(w), ...BRIDGE });
+    const done = await reachBridge(t, 'installed');
+    expect(done.result).toMatchObject({ action: 'install-bridge' });
+    expect(bridgeRefresh(dir)).toBe(NEW_REFRESH);
+    expect(same(liveBytes(home), hostBefore)).toBe(true);
+    expect(claudeAccount.listSaved(claudeAccount.paths(home))).toHaveLength(0);
+    expect(t.rl.get(WANT)).toBeNull(); // the host has no renewal of its own
+  });
+
+  test('a host renewal leaves the bridge byte-identical', async () => {
+    const { t, dir } = both();
+    const before = bridgeBytes(dir);
+    await t.rl.start(WANT);
+    const w = await reach(t, 'waiting');
+    expect(w.target).toBeUndefined();
+    await t.rl.deliver(WANT, approve(w));
+    await reach(t, 'installed');
+    expect(same(bridgeBytes(dir), before)).toBe(true);
+  });
+
+  test('both targets wait at once for one email; an approval of one is refused by the other; cancel is per target', async () => {
+    const { t } = both();
+    await t.rl.start(WANT);
+    await t.rl.start(WANT, BRIDGE);
+    const host = await reach(t, 'waiting');
+    const bridge = await reachBridge(t, 'waiting');
+    expect(t.spawned).toHaveLength(2);
+    expect(t.rl.list().map((r) => r.target || 'host').sort()).toEqual(['bridge', 'host']);
+    await expect(t.rl.deliver(WANT, { ...approve(host), ...BRIDGE })).rejects.toThrow(/does not belong/);
+    expect((await t.rl.cancel(WANT, 'bridge')).phase).toBe('cancelled');
+    expect(t.rl.get(WANT).phase).toBe('waiting');
+    expect(bridge.port).not.toBe(host.port);
+    await t.rl.cancel(WANT);
+  });
+
+  test('no bridge, or a bridge signed in as another account: refused before anything is spawned', async () => {
+    const none = make({ deps: { bridgeHome: () => null } });
+    await expect(none.rl.start(WANT, BRIDGE)).rejects.toThrow(/no Duet bridge login/);
+    const other = both({ bridgeWho: ACCOUNT_B });
+    await expect(other.t.rl.start(WANT, BRIDGE)).rejects.toThrow(/bridge is logged in as b@example.com/);
+    expect(none.spawned.length + other.t.spawned.length).toBe(0);
+  });
+
+  test('the bridge signed in elsewhere while the renewal waited: failed, the new login tested by nobody and written nowhere', async () => {
+    const { t, dir } = both();
+    await t.rl.start(WANT, BRIDGE);
+    const w = await reachBridge(t, 'waiting');
+    fs.writeFileSync(bridgeCfg(dir), JSON.stringify({ oauthAccount: ACCOUNT_B.account }));
+    const before = bridgeBytes(dir);
+    await t.rl.deliver(WANT, { ...approve(w), ...BRIDGE });
+    const s = await reachBridge(t, 'failed');
+    expect(s.error).toContain('bridge is logged in as');
+    expect(t.tests).toHaveLength(0);
+    expect(same(bridgeBytes(dir), before)).toBe(true);
+  });
+
+  test('a target that is neither host nor bridge is BadInput', async () => {
+    const t = make({ deps: { bridgeHome: () => null } });
+    for (const target of ['../x', 'Bridge', 1]) await expect(t.rl.start(WANT, { target })).rejects.toThrow(R.BadInput);
+    await expect(t.rl.cancel(WANT, 'other')).rejects.toThrow(R.BadInput);
+  });
+});
