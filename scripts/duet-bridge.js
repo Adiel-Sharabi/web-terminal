@@ -41,7 +41,7 @@ const SELF_FILE = path.join(REPO, 'scripts', 'duet-bridge.js').replace(/\\/g, '/
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
 const pollMs = () => num(process.env.WT_BRIDGE_POLL_MS, 2000);
 const readyMs = () => num(process.env.WT_BRIDGE_READY_MS, D.READY_WAIT_MS);
-const bridgeHome = () => (process.env.WT_BRIDGE_HOME ? path.resolve(process.env.WT_BRIDGE_HOME) : path.join(os.homedir(), '.wt-bridge'));
+const bridgeHome = () => D.bridgeHome();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (s, n) => String(s).slice(0, n);
 const exists = (p) => fs.existsSync(p);
@@ -189,8 +189,8 @@ function preflight() {
     for (const [what, p, dir] of acls) { const v = aclCheck(p, { dir }); if (!v.ok) problems.push(`${what} is not owner-only: ${v.why}`); }
     const login = account.readConfigDirLogin(lay.claudeHome);
     if (!login) problems.push('claude-home holds no login: run "duet-bridge.js login" on this host (the owner signs in; a login is never copied between machines)');
-    else if (login.refreshExpiresAt !== null && login.refreshExpiresAt < Date.now()) problems.push('the bridge login has expired: run "duet-bridge.js login" on this host');
-    else if (login.refreshExpiringSoon) warnings.push(`the bridge login runs out in ${D.daysLeft(login.refreshExpiresAt, Date.now())} days: run "duet-bridge.js login"`);
+    else if (login.refreshExpiresAt !== null && login.refreshExpiresAt < Date.now()) problems.push('the bridge login has expired: renew it on the Claude logins page, or run "duet-bridge.js login" on this host');
+    else if (login.refreshExpiringSoon) warnings.push(`the bridge login runs out in ${D.daysLeft(login.refreshExpiresAt, Date.now())} days: renew it on the Claude logins page`);
     const trust = trustWarning(lay);
     if (trust) warnings.push(trust);
   }

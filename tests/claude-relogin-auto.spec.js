@@ -445,3 +445,54 @@ test.describe('restartListed: the only write a link may do', () => {
     }
   });
 });
+
+// ------------------------------------------------------------------------------------------ the Duet bridge (#817 meets #797)
+// The bridge usually holds the SAME email as the host: every automatic path must keep the two logins apart.
+test.describe("the Duet bridge is its own login to the actor and the link", () => {
+  function solo({ logins = [], relogins = [], bridgeLogins = [], bridgeRelogins = [] }) {
+    const calls = [];
+    const saved = [{}];
+    const notices = [];
+    const orch = createOrchestrator({
+      self: { name: "Home" },
+      local: {
+        view: async () => ({ machine: "Home", support: { ok: true }, logins, relogins, bridgeLogins, bridgeRelogins, canNotify: true, auto: true }),
+        start: async (email, opts) => { calls.push({ email, ...opts }); return { email, phase: "waiting" }; },
+        deliver: async () => ({}), cancel: async () => ({}),
+      },
+      peers: () => [], callPeer: async () => ({ ok: false, status: 500, json: {} }),
+      relay: { ensure: async () => [], status: () => [] }, now: () => NOW, reads: createPeerReads(), log: () => {},
+      autoState: { load: () => saved[0], save: (o) => { saved[0] = o; } },
+      notify: async (n) => { notices.push(n); },
+    });
+    return { orch, calls, saved, notices };
+  }
+
+  test("the tick starts the host and the bridge each under its own target", async () => {
+    const c = solo({ logins: [L("a@x.com", 3, { active: true })], bridgeLogins: [L("a@x.com", 3, { active: true })] });
+    await c.orch.autoTick();
+    expect(c.calls.map((x) => x.target || "host").sort()).toEqual(["bridge", "host"]);
+  });
+
+  test("a wrong-account bridge renewal is counted against the bridge, and the host is not restarted for it", async () => {
+    const c = solo({
+      logins: [L("a@x.com", 3, { active: true })], relogins: [R("a@x.com", "failed", { finishedAt: NOW })],
+      bridgeLogins: [L("a@x.com", 3, { active: true })], bridgeRelogins: [R("a@x.com", "wrong-account", { finishedAt: NOW })],
+    });
+    await c.orch.autoTick();
+    expect(c.calls).toEqual([{ email: "a@x.com", restart: false, target: "bridge" }]);
+    expect(Object.keys(c.saved[0].wrong)).toEqual(["Home|bridge|a@x.com"]);
+  });
+
+  test("a link restart of the bridge row restarts the bridge; without the target it means the host", async () => {
+    const c = solo({ relogins: [R("a@x.com", "installed")], bridgeRelogins: [R("a@x.com", "expired")] });
+    await expect(c.orch.restartListed({ machine: "Home", email: "a@x.com" })).rejects.toBeInstanceOf(NotListed);
+    await c.orch.restartListed({ machine: "Home", email: "a@x.com", target: "bridge" });
+    expect(c.calls).toEqual([{ email: "a@x.com", restart: true, target: "bridge" }]);
+  });
+
+  test("the notice says which wait is the bridge", () => {
+    const n = noticeDecision({ machines: [M("Home", [], [R("a@x.com", "waiting", { target: "bridge" })])], now: NOW });
+    expect(n.message).toContain("Duet bridge on Home");
+  });
+});

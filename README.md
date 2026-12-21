@@ -897,6 +897,11 @@ moment) says so in its notice, and no further automatic switch happens until you
 The notice has its own `ntfy` target, so it does not turn on the session pushes. Read live; off by
 default.
 
+**The Duet bridge's login** (#817) — a machine that hosts a Duet bridge shows its login on the same
+page as a row of its own, labelled **Duet bridge** (usually under the same email as the host's). It is
+renewed the same way, and only into the bridge's own folder; the account switch never touches it.
+A peer that predates this simply shows no bridge row.
+
 **Renew every Claude login from one page** (#764) — a Claude login has a fixed deadline about 30 days
 after it was made, and using it does not extend it: when it passes, the machine's sessions stop on a
 login that has expired. `http://localhost:7681/claude-logins`, opened **on the PC you sit at** (use

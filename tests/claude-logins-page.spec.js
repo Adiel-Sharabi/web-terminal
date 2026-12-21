@@ -183,3 +183,55 @@ test('the page builds DOM only with textContent: no HTML-injection sink in the f
   expect(HTML).not.toMatch(/localStorage|sessionStorage/);
   expect(HTML).not.toMatch(/(?:src|href)\s*=\s*["']https?:/i); // no external requests
 });
+
+// #817: the Duet bridge is its own row under the same account - usually the same email as the host's.
+test('the bridge is a labelled row of its own; Restart, Cancel and a relay failure stay on their own target', async ({ page }) => {
+  const EMAIL = 'a@example.com';
+  const { calls } = await setup(page, LOCAL, () => overview({
+    machines: [{
+      name: 'm1', reachable: true, supported: true,
+      logins: [login('L', EMAIL, 2), login('L', EMAIL, 9, { target: 'bridge' })],
+      relogins: [
+        relogin(EMAIL, 'wrong-account', { error: 'host error text', code: 'wrong-account' }),
+        relogin(EMAIL, 'waiting', { target: 'bridge', url: 'https://claude.com/z' }),
+      ],
+    }],
+    relayFailed: { [`m1|bridge|${EMAIL}`]: 'port is in use' },
+  }));
+  await page.goto(`${LOCAL}/claude-logins`);
+  await expect(page.locator('section.group')).toHaveCount(1);
+  const rows = page.locator('.row');
+  await expect(rows).toHaveCount(2);
+  const host = rows.nth(0); const bridge = rows.nth(1);
+  await expect(host).not.toContainText('Duet bridge');
+  await expect(host).toContainText('host error text');
+  await expect(host).not.toContainText('port is in use');
+  await expect(host.getByRole('link', { name: 'Authorize' })).toHaveCount(0);
+  await expect(bridge).toContainText('Duet bridge');
+  await expect(bridge).toContainText('9 days left');
+  await expect(bridge).toContainText('port is in use');
+  await expect(bridge).not.toContainText('host error text');
+
+  await bridge.getByRole('button', { name: 'Cancel' }).click();
+  await host.getByRole('button', { name: 'Restart' }).click();
+  await expect.poll(() => calls.posts.length).toBe(2);
+  expect(calls.posts[0].body).toEqual({ machine: 'm1', email: EMAIL, target: 'bridge' });
+  expect(calls.posts[1].body).toEqual({ only: [{ machine: 'm1', email: EMAIL }], force: true });
+});
+
+test('a bridge renewal is not hidden by the host row of the same email', async ({ page }) => {
+  await setup(page, LOCAL, () => overview({
+    machines: [{ name: 'm1', reachable: true, supported: true, logins: [login('L', 'a@example.com', 2)], relogins: [relogin('a@example.com', 'failed', { target: 'bridge', error: 'boom' })] }],
+  }));
+  await page.goto(`${LOCAL}/claude-logins`);
+  await expect(page.locator('.row')).toHaveCount(2);
+  await expect(page.locator('.row').nth(1)).toContainText('boom');
+});
+
+test('a bridge renewal with no bridge login listed still shows as the bridge', async ({ page }) => {
+  await setup(page, LOCAL, () => overview({
+    machines: [{ name: 'm1', reachable: true, supported: true, logins: [], relogins: [relogin('a@example.com', 'failed', { target: 'bridge', error: 'boom' })] }],
+  }));
+  await page.goto(`${LOCAL}/claude-logins`);
+  await expect(page.locator('.row')).toContainText('Duet bridge');
+});
