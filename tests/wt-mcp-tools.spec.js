@@ -17,10 +17,14 @@ test.describe('token budget', () => {
     expect(T.descriptionChars()).toBeLessThanOrEqual(T.DESCRIPTION_BUDGET);
   });
 
-  test('exactly six tools: four read-only, and wt_start (#739) and wt_send (#756), which only ask the owner; destructive in none', () => {
-    expect(T.TOOLS.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send']);
+  test('the budget is pinned: raising it needs a reason beside the number (7th tool wt_close, #772)', () => {
+    expect(T.DESCRIPTION_BUDGET).toBe(3500);
+  });
+
+  test('exactly seven tools: four read-only, and wt_start (#739), wt_send (#756) and wt_close (#772), which only ask the owner; destructive in none', () => {
+    expect(T.TOOLS.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close']);
     for (const t of T.TOOLS) {
-      expect(t.annotations.readOnlyHint, t.name).toBe(!['wt_start', 'wt_send'].includes(t.name));
+      expect(t.annotations.readOnlyHint, t.name).toBe(!['wt_start', 'wt_send', 'wt_close'].includes(t.name));
       expect(t.annotations.destructiveHint, t.name).toBe(false);
       expect(t.inputSchema.type).toBe('object');
     }
@@ -152,7 +156,7 @@ test.describe('the route allowlist', () => {
     }
     expect(T.isAllowedPost(undefined)).toBe(false);
     // The GET list never gains the POST route's write powers: nothing in it is a mutation path.
-    expect(T.ALLOWED_POSTS).toHaveLength(2);
+    expect(T.ALLOWED_POSTS).toHaveLength(3);
   });
   test('never a route that spends, writes or escapes', () => {
     for (const bad of [`/api/sessions/${ID_A}/digest`, `/api/sessions/${ID_A}/prompt`, '/api/exec', `/api/sessions/${ID_A}/../../exec`,
