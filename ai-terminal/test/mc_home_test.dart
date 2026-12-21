@@ -3,6 +3,7 @@
 // folded into one line, the search - and the fallback (an authority without `/api/mc/home` keeps the
 // Running view). The server owns the order, the rows and the pills, so the tests feed its answer and read
 // what is on screen.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -187,6 +188,9 @@ class _Server {
   Object? homeBody;
   int homeCalls = 0;
 
+  /// #793 - when set, `GET /api/mc/now` answers only once it completes (a read still out).
+  Completer<void>? nowGate;
+
   /// The cards the app put off with Later: what the server was asked.
   final laters = <String>[];
 
@@ -220,6 +224,7 @@ class _Server {
             return http.Response(jsonEncode({'ok': true}), 200);
           }
           if (req.url.path == '/api/mc/now') {
+            await nowGate?.future;
             // A card put off leaves every list the server sends (#718: one still listed did not hold).
             final now = _now();
             (now['answerNow'] as List).removeWhere((c) => laters.contains((c as Map)['id']));
@@ -825,28 +830,89 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a home read that failed makes every machine in it old, by that read\'s age', (tester) async {
-      server.homeBody = homeWith([('Alpha', true), ('Beta', true)]);
+    // #793 - an old read of the whole home is the banner's to say: no "<machine> 3 min old" chip per machine
+    // (six identical chips read as six machines cut off). A machine that did not answer keeps its chip.
+    testWidgets('a home read that failed shows the banner, and no per-machine chip for the machines that answered', (tester) async {
+      server.homeBody = homeWith([('Alpha', true), ('Beta', false)]);
       await pump(tester);
       server.homeStatus = 500;
       await feed.refresh();
       await tester.pump();
-      expect(find.text('Alpha 3 min old'), findsOneWidget);
-      expect(find.text('Beta 3 min old'), findsOneWidget);
+      expect(feed.homeMessage, isNotNull);
+      expect(find.byType(McStaleBanner), findsWidgets);
+      // The banner's age is the home's own read, not the Now read that just succeeded (review of #793).
+      expect(feed.homeReceivedAt, heardAt);
+      expect(feed.receivedAt!.isAfter(heardAt), isTrue);
+      final banner = tester.widget<McStaleBanner>(
+          find.byWidgetPredicate((w) => w is McStaleBanner && w.message == feed.homeMessage));
+      expect(banner.at, heardAt);
+      expect(_k('mc-freshness-Alpha'), findsNothing);
+      expect(find.textContaining('min old'), findsNothing);
+      expect(_k('mc-freshness-Beta'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
     test('the rule and the words', () {
       final t = DateTime(2026, 12, 18, 12);
       final servers = [const McServerState('A', true), const McServerState('B', false)];
-      final fresh = mcFreshness(servers: servers, heard: {'B': t}, stale: false, homeAt: t);
-      expect([for (final f in fresh) '${f.name}:${f.state.name}'], ['B:unreachable']);
-      final old = mcFreshness(servers: servers, heard: const {}, stale: true, homeAt: t);
-      expect([for (final f in old) '${f.name}:${f.state.name}'], ['A:old', 'B:unreachable']);
-      expect(mcFreshnessWords(old[0], now: t.add(const Duration(seconds: 20))), 'A under 1 min old');
-      expect(mcFreshnessWords(old[0], now: t.add(const Duration(hours: 2))), 'A 2 h old');
-      expect(mcFreshnessWords(old[1], now: t), 'B unreachable');
-      expect(mcFreshnessWords(McMachineFreshness('B', McFreshness.unreachable, t), now: t), 'B unreachable - last heard just now');
+      final out = mcFreshness(servers: servers, heard: {'B': t});
+      expect([for (final f in out) f.name], ['B']);
+      expect(out.single.heardAt, t);
+      expect(mcFreshnessWords(mcFreshness(servers: servers, heard: const {}).single, now: t), 'B unreachable');
+      expect(mcFreshnessWords(McMachineFreshness('B', t), now: t), 'B unreachable - last heard just now');
+      expect(mcFreshnessWords(McMachineFreshness('B', t), now: t.add(const Duration(hours: 2))), 'B unreachable - last heard 2 h ago');
+    });
+  });
+
+  // #793 - the Refresh button used to fire and say nothing: a press could not be told from no press.
+  group('the Refresh button', () {
+    late _Server server;
+    late McFeed feed;
+    setUp(() {
+      server = _Server();
+      feed = server.feed();
+    });
+    tearDown(() => feed.dispose());
+
+    Future<void> pump(WidgetTester tester) => tester.pumpWidget(MaterialApp(
+          theme: AppTheme.dark,
+          home: Scaffold(appBar: AppBar(actions: [McRefreshButton(feed: feed)])),
+        ));
+
+    testWidgets('a spinner while the read is out, then it says the list is up to date', (tester) async {
+      final gate = server.nowGate = Completer<void>();
+      await pump(tester);
+      await tester.tap(_k('mc-refresh'));
+      await tester.pump();
+      expect(_k('mc-refresh-busy'), findsOneWidget);
+      // A second press while it is out asks nothing more.
+      await tester.tap(_k('mc-refresh'));
+      await tester.pump();
+      gate.complete();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_k('mc-refresh-busy'), findsNothing);
+      expect(find.text('Up to date'), findsOneWidget);
+      expect(server.homeCalls, 1);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 3));
+    });
+
+    testWidgets('a read that failed says why, in the banner\'s words', (tester) async {
+      // A home read failing is "old" only once one was read: the first read succeeds, the Refresh one does not.
+      await pump(tester);
+      await feed.refresh();
+      server.homeStatus = 500;
+      await tester.tap(_k('mc-refresh'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(feed.homeMessage, isNotNull);
+      expect(find.text('Not refreshed: ${feed.homeMessage}'), findsOneWidget);
+      expect(find.text('Up to date'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 3));
     });
   });
 

@@ -613,13 +613,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             icon: const Icon(Icons.refresh),
             onPressed: () => _board.refresh(candidates: true, force: true),
           ),
-        if (shown == McTab.now)
-          IconButton(
-            key: const ValueKey('mc-refresh'),
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh),
-            onPressed: () => unawaited(mcRefreshNow(_feed, _nowMissions)),
-          ),
+        if (shown == McTab.now) McRefreshButton(feed: _feed, missions: _nowMissions),
         IconButton(
           tooltip: 'Settings',
           icon: const Icon(Icons.settings_outlined),
