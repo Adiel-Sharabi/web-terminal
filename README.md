@@ -118,7 +118,7 @@ Per machine everything lives in `~/.wt-bridge/` (owner-only; `WT_BRIDGE_HOME` re
 everything first (usage freeze, ACLs, login, server versions, and that no other bridge runs anywhere: a server that does
 not answer blocks unless `--ignore-down <Name>` overrides it), takes a per-host lock, creates the session as a service
 session and then removes itself if another host won the race. `stop` writes the stop marker before it deletes, so
-a restore cannot bring the bridge back; `status` proves each token against its server. A `restart` resumes the bridge's conversation on the same machine; a `move` is always a NEW Duet
+a restore cannot bring the bridge back; `status` proves each token against its server. The bridge's claude has no built-in tool but `ToolSearch` (`--tools`) and runs with `--system-prompt-snapshot off`, so an edited guide reaches a resumed conversation. `--host` runs a verb through that machine's own copy of the script (`--remote-repo <path>` when its checkout is elsewhere there); `move` first asks the target's `check` (its whole start gate, the cluster included) and stops nothing unless it passes. A `restart` resumes the bridge's conversation on the same machine; a `move` is always a NEW Duet
 thread (the conversation and the login never leave the old machine), and it says so.
 A Linux runner is a design note only: the verbs go through one runner object, so a second runner can be added without
 touching the rules (`lib/duet-bridge.js`: pure; `scripts/duet-bridge.js`: I/O).
