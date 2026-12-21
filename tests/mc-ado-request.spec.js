@@ -319,6 +319,7 @@ test.describe('#777 case 18/19: duplicates and the allowance', () => {
     expect(K.pendingDuplicate(cards, val({ id: 6 }), NOW)).toBeNull();
     expect(K.pendingDuplicate(cards, val({ comment: 'c' }), NOW)).toBeNull();
     expect(K.pendingDuplicate(cards, val({ state: 'Committed' }), NOW)).toBeNull();
+    expect(K.pendingDuplicate({ a: card('a', { ...upd, state: 'In Progress' }) }, val({ state: 'in progress' }), NOW).id).toBe('a'); // the state's case is the type's, not the asker's
     expect(K.pendingDuplicate({ a: card('a', upd, { decision: 'approve', outcome: 'applied' }) }, val(), NOW)).toBeNull();
     expect(K.pendingDuplicate({ a: card('a', upd, { at: NOW - R.TTL_MS - 1 }) }, val(), NOW)).toBeNull(); // expired
     expect(K.pendingDuplicate({ a: { id: 'a', cls: 'close-request', decision: null, ado: upd, at: NOW } }, val(), NOW)).toBeNull(); // other class

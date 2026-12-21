@@ -129,6 +129,8 @@ const mcStart = require('./lib/mc-start'); // #512 - Start work: the request, th
 const mcStartReq = require('./lib/mc-start-request'); // #739 - a start that waits for the owner's Approve
 const mcMessageReq = require('./lib/mc-message-request'); // #756 - a message that waits for the owner's Approve
 const mcCloseReq = require('./lib/mc-close-request'); // #771 - a close that waits for the owner's Approve
+const mcAdoReq = require('./lib/mc-ado-request'); // #777 - an Azure DevOps change that waits for the owner's Approve
+const mcAdoIo = require('./lib/mc-ado-io'); // #777 - the ONE module that talks to Azure DevOps work items
 const firstPromptLib = require('./lib/first-prompt'); // #659 - a new session's first prompt, typed once its agent is ready
 const mcLines = require('./lib/mc-lines'); // #523 - lines of work: which line a work item is on
 const mcQuestions = require('./lib/mc-questions'); // #510 - questions with context on demand
@@ -7713,6 +7715,8 @@ const mcTrackerIo = {
   // The supervisor's reader (one PAT reader, never two); the suite's own under WT_TEST.
   adoPat: async () => (process.env.WT_TEST === '1' ? (process.env.WT_MC_ADO_PAT || null) : adoPat()),
 };
+// #777 - the Approve cards' Azure DevOps reads and their ONE write (mcAdoApprove), over the tracker client above.
+const adoIo = mcAdoIo.createAdoIo(mcTrackerIo, { writeTimeoutMs: (process.env.WT_TEST === '1' && Number(process.env.WT_MC_ADO_WRITE_TIMEOUT_MS)) || 15000 });
 const mcTrackerMeta = trackerMeta.createTrackerMeta({
   store: trackerMeta.createMetaStore({ file: MC_TRACKER_CACHE_FILE }),
   adoOrg: mcAdoOrg,
@@ -8958,6 +8962,90 @@ app.get('/api/mc/close-request/:id', (req, res) => {
   res.json(mcCloseReq.statusOf(k, Date.now(), _cardActing.has(k.id)));
 });
 
+// --- API: #777 Azure DevOps requests: a change to a work item, which waits for the owner's Approve ---
+// POST /api/mc/ado-request {op: create|update|comment, project?, id?, type?, title?, fields?, state?, comment?, from?}
+//   -> 202 {id, op, project, workItem, status: 'pending', expiresAt}
+//   The item is READ (as this server's own Azure DevOps account) and the card shows the exact change against what it holds
+//   now. NOTHING is written here: only the owner's Approve writes it, once (mcAdoApprove, the one write in this file), if the
+//   item has not moved since. The card hangs on no session; `from` is the asking session, which a scoped credential may leave out.
+// GET /api/mc/ado-request/:id -> {id, op, project, workItem, status: pending|applied|changed|refused|uncertain|dismissed|expired|withdrawn, ...}
+// lib/mc-ado-request.js holds the rules, lib/mc-ado-io.js the Azure DevOps calls; docs/mission-control.md "Azure DevOps requests".
+const mcAdoSettings = () => { const mc = liveConfig('mc', null); return mcAdoReq.settingsOf(mc && mc.ado); };
+
+/** What a failed read means at FILING ([what]: the words for what was read), as `{status, error}`: nothing was filed. */
+function mcAdoReadRefusal(r, what, gone) {
+  if (r.kind === 'down') return { status: 503, error: `could not read ${what}; nothing was filed` };
+  if (r.kind === 'token') return { status: 409, error: 'this server\'s Azure DevOps token was refused; nothing was filed' };
+  if (r.kind === 'config') return { status: 409, error: 'this server holds no Azure DevOps token or organization; nothing was filed' };
+  if (r.kind === 'gone') return { status: 404, error: `${gone}; nothing was filed` };
+  const m = mcAdoReq.adoMessage(r.json);
+  return { status: 400, error: `Azure DevOps would not give ${what}${m ? `: ${m}` : ''}; nothing was filed` };
+}
+
+app.post('/api/mc/ado-request', express.json({ limit: '16kb' }), async (req, res) => {
+  if (mcStartRequestRefusal(res)) return;
+  const p = mcAdoReq.parseRequest(req.body, { scoped: isScopedReq(req), settings: mcAdoSettings() });
+  if (p.error) return res.status(p.status || 400).json({ error: p.error });
+  const v = p.value;
+  casesLoad();
+  // A duplicate is answered before the allowance (a retry after a lost answer must not read "too many requests"), and both are
+  // asked again once the reads are in: another filing may have landed while this one waited on Azure DevOps.
+  const crowded = () => {
+    const now = Date.now();
+    const dup = mcAdoReq.pendingDuplicate(_disp.state.cards, v, now);
+    if (dup) return { status: 409, json: { error: dup.decision ? 'an earlier request to create that item may have created it: look in Azure DevOps before asking again' : 'that Azure DevOps change already waits for the owner', id: dup.id } };
+    const busy = mcStartReq.rateRefusal(_disp.state.cards, now, 'ado-change');
+    return busy ? { status: 429, json: { error: busy } } : null;
+  };
+  let no = crowded();
+  if (no) return res.status(no.status).json(no.json);
+  const asker = v.from ? ((_sup.graph && _sup.graph.nodes) || []).find((x) => x && x.id === v.from) || null : null;
+  if (v.from && !asker) return res.status(409).json({ error: 'the asking session is not in the supervisor\'s last scan: try again in a minute' });
+  try {
+    const cfg = await adoIo.configured();
+    if (!cfg.ok) return res.status(409).json({ error: `this server holds no Azure DevOps ${cfg.what}; nothing was filed` });
+    let item = null;
+    if (v.op === 'create') {
+      const t = await adoIo.typeStates(v.project, v.type);
+      if (!t.ok) { const r = mcAdoReadRefusal(t, 'the project\'s item types', `the project has no work item type ${JSON.stringify(v.type)}`); return res.status(r.status).json({ error: r.error }); }
+    } else {
+      const r = await adoIo.readItem(v.id, v.project, Object.keys(v.fields).map((name) => mcAdoReq.FIELDS[name].ref));
+      if (!r.ok) { const f = mcAdoReadRefusal(r, 'the item', `no work item ${v.id} in that project`); return res.status(f.status).json({ error: f.error }); }
+      item = r.item;
+      // The allow-list is the project in the URL, never what an id happens to reach: an item of another project is refused.
+      if (String(item.project).toLowerCase() !== v.project.toLowerCase()) return res.status(400).json({ error: `work item ${v.id} is not in project ${v.project}; nothing was filed` });
+      if (v.state) {
+        const t = await adoIo.typeStates(item.project, item.type);
+        if (!t.ok) { const f = mcAdoReadRefusal(t, 'the item\'s states', `no such item type ${JSON.stringify(item.type)}`); return res.status(f.status).json({ error: f.error }); }
+        const s = t.states.find((x) => x.name.toLowerCase() === v.state.toLowerCase());
+        if (!s) return res.status(400).json({ error: `a ${item.type} has no state ${JSON.stringify(v.state)}; nothing was filed` });
+        // By CATEGORY, so a renamed "Done" is caught too, whatever the config allows.
+        if (/^(completed|removed)$/i.test(s.category)) return res.status(400).json({ error: `${s.name} closes an item: Done and Removed are never set from here` });
+        v.state = s.name;
+      }
+    }
+    const ado = mcAdoReq.adoOf(v, cfg.org, item);
+    if (v.op === 'update' && mcAdoReq.alreadyHolds(ado, item)) return res.status(409).json({ error: 'the item already holds this change; nothing was filed' });
+    no = crowded();
+    if (no) return res.status(no.status).json(no.json);
+    const card = supCard({ cls: 'ado-change', n: null, server: getServerName(), text: mcAdoReq.cardText(ado, item), why: mcStartReq.askedWhy('ado-change', asker, req._wtAuth && req._wtAuth.label),
+      ado, askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity) });
+    ownerPush(null, getServerName(), 'Azure DevOps request', mcAdoReq.doesOf(card).slice(0, 200));
+    res.status(202).json(mcAdoReq.statusOf(card, card.at));
+  } catch (e) {
+    console.error(`[mc] ado request: ${e.message}`);
+    res.status(500).json({ error: 'could not file the Azure DevOps request' });
+  }
+});
+
+app.get('/api/mc/ado-request/:id', (req, res) => {
+  if (mcStartRequestRefusal(res)) return;
+  casesLoad();
+  const k = supCardById(req.params.id);
+  if (!k || k.cls !== 'ado-change') return res.status(404).json({ error: 'no such Azure DevOps request' });
+  res.json(mcAdoReq.statusOf(k, Date.now(), _cardActing.has(k.id)));
+});
+
 /** The cards a decision is being carried out for (POST /api/supervisor/cards/:id): one at a time, and the scan leaves
  *  them alone. Carrying one out takes seconds (a peer, a new session), and until it is recorded the card still reads
  *  pending: a second Approve would act twice, and the expiry would retire a card that is being sent. */
@@ -9017,6 +9105,100 @@ async function mcCloseApprove(k, decide, res) {
     return pending(c.why, `${supCases.refusalText(c.why, n.server)} The card was retired.`, { retired: true });
   }
   return pending(c.why, mcCloseReq.nothingClosedText(c.why, n.server) || supCases.refusalText(c.why, n.server));
+}
+
+/** #777 - Approve on ado-change card [k]: the ONE Azure DevOps write, once, as this server's own account. The request gate
+ *  (supCardDecide's) has already refused the asker and an expired card. Order: the change must still be allowed by the settings
+ *  of now -> the item is READ again -> a moved revision is shown to the owner again (a new card), never written over ->
+ *  write-ahead `applying` -> ONE request -> what ADO answered decides. Never "applied" unless it was: an answer that does not
+ *  rule out that it landed is `uncertain` (a second Approve then reads "already approved"), and a refusal that left the item
+ *  alone leaves the card pending or retires it, with ADO's cleaned words (adoMessage), never a header and never the token.
+ *  Answers `{applied, ...}`. */
+async function mcAdoApprove(k, req, res) {
+  const a = k.ado || {};
+  const by = (req._wtAuth && req._wtAuth.label) || 'owner';
+  const same = (x, y) => String(x).toLowerCase() === String(y).toLowerCase();
+  const refs = (a.fields || []).map((f) => f.ref);
+  // The audit line (D19): ids and names only, never a value, a text or ADO's message.
+  const audit = (event, extra = {}) => supervisorLog({ event, cardId: k.id, op: a.op, project: a.project, workItem: a.workItem || null, rev: null,
+    fields: [...(a.fields || []).map((f) => f.name), ...(a.state ? ['state'] : []), ...(a.comment ? ['comment'] : [])], ...extra });
+  const note = (outcome) => supervisorNote({ at: Date.now(), id: null, server: k.server, rule: 'ado-change', text: k.text, outcome, caseId: null });
+  const pending = (why, reason, extra = {}) => res.status(409).json({ applied: false, refused: why, reason, ...extra });
+  // A pending outcome AFTER the write-ahead: the request did not change the item, so Approve may run again.
+  const unsent = (why, reason) => { casesEvent({ event: 'unapplied', cardId: k.id }); return pending(why, reason); };
+  const retire = (outcome, why, reason, extra = {}) => {
+    supRetireCard(k, outcome, extra);
+    if (why !== 'changed') audit('ado-refused');
+    return pending(why, `${reason} The card was retired.`, { retired: true });
+  };
+  const applied = (rev, created) => {
+    casesEvent({ event: 'decided', cardId: k.id, decision: 'approve', by, outcome: 'applied', ado: { rev, created } });
+    audit('ado-applied', { workItem: created || a.workItem || null, rev });
+    note('applied');
+    return res.json({ applied: true, workItem: created || a.workItem || null, rev, ...(created ? { created } : {}) });
+  };
+  const uncertain = (reason) => {
+    casesEvent({ event: 'decided', cardId: k.id, decision: 'approve', by, outcome: 'uncertain' });
+    audit('ado-uncertain');
+    note('uncertain');
+    return pending('uncertain', reason, { uncertain: true });
+  };
+  const refusedByAdo = (json) => {
+    const m = mcAdoReq.adoMessage(json);
+    return retire('refused by Azure DevOps', 'ado', `Azure DevOps would not take the change as written${m ? `: ${m}` : ''}. Nothing was changed.`, { note: m });
+  };
+  const DOWN = 'Azure DevOps did not answer, so nothing was changed. Approve again later.';
+  const TOKEN = 'This server\'s Azure DevOps token was refused, so nothing was changed.';
+  // The item changed after the request was filed: the owner approves only a change they saw, so it is shown again.
+  const moved = (cur) => {
+    if (mcAdoReq.alreadyHolds(a, cur)) return retire('already holds this change', 'changed', 'The work item already holds this change, so nothing was written.');
+    const ado = { ...a, rev: cur.rev };
+    const card = supCard({ cls: 'ado-change', n: null, server: k.server, text: mcAdoReq.cardText(ado, cur), why: k.why, ado, askedBy: k.askedBy, recard: true });
+    supRetireCard(k, 'changed since filed', { next: card.id });
+    return pending('changed', 'The work item changed after the request was filed, so nothing was written. A new card shows the change against what it holds now.', { next: card.id, retired: true });
+  };
+  // A read that failed before the write: nothing was sent, so the card stays pending unless the failure can never change.
+  const readFailed = (r) => {
+    if (r.kind === 'down') return pending('down', DOWN);
+    if (r.kind === 'token') return pending('token', TOKEN);
+    if (r.kind === 'config') return pending('config', 'This server holds no Azure DevOps token or organization, so nothing was changed.');
+    if (r.kind === 'gone') return retire('work item gone', 'gone', 'The work item is gone, so nothing was changed.');
+    return refusedByAdo(r.json);
+  };
+  const st = mcAdoSettings();
+  const allowed = st.projects.some((p) => same(p, a.project)) && (!a.state || st.states.some((s) => same(s, a.state))) && (a.op !== 'create' || st.createTypes.some((t) => same(t, a.type)));
+  if (!allowed) return retire('no longer valid', 'invalid', 'This server\'s settings no longer allow this change, so nothing was changed.');
+  if (a.op !== 'create') {
+    const r = await adoIo.readItem(a.workItem, a.project, refs);
+    if (!r.ok) return readFailed(r);
+    if (!same(r.item.project, a.project)) return retire('work item gone', 'gone', 'The work item is no longer in that project, so nothing was changed.');
+    if (a.op === 'update' && r.item.rev !== a.rev) return moved(r.item);
+  }
+  casesEvent({ event: 'applying', cardId: k.id });
+  // A throw is a request that may have gone out: it reads like a cut connection, never "nothing was changed".
+  const w = await adoIo.write({ kind: a.op, project: a.project, id: a.workItem, type: a.type, patch: mcAdoReq.patchOf(a) })
+    .catch((e) => { console.error(`[mc] ado write: ${e && e.message}`); return { status: 0, json: null, reason: 'Error' }; });
+  const c = mcAdoReq.classifyWrite(w, a.op);
+  if (c.kind === 'applied') return applied(Number.isInteger(w.json.rev) ? w.json.rev : null, a.op === 'create' && Number.isInteger(w.json.id) ? w.json.id : null);
+  if (c.kind === 'not-sent' || c.kind === 'down') return unsent('down', DOWN);
+  if (c.kind === 'token') return unsent('token', TOKEN);
+  if (c.kind === 'gone') return retire('work item gone', 'gone', 'The work item is gone, so nothing was changed.');
+  if (c.kind === 'refused') return refusedByAdo(w.json);
+  // A 400/409/412 of an update: a revision that moved after our read, or a change ADO will not take. Read again to tell.
+  if (c.kind === 'conflict') {
+    const r = await adoIo.readItem(a.workItem, a.project, refs);
+    if (!r.ok) return unsent('down', 'Azure DevOps refused the change and then did not answer, so nothing was changed. Approve again later.');
+    return r.item.rev !== a.rev ? moved(r.item) : refusedByAdo(w.json);
+  }
+  // 'maybe': no answer, a cut connection, a server error. A comment or a create is never repeated; an update is read back.
+  const LOOK = 'Azure DevOps did not answer in time. The change may have been written: look at the item in Azure DevOps before asking again.';
+  if (a.op !== 'update') return uncertain(LOOK);
+  const r = await adoIo.readItem(a.workItem, a.project, refs);
+  if (!r.ok) return uncertain(LOOK);
+  if (r.item.rev === a.rev) return unsent('down', 'Azure DevOps did not answer in time, but the item has not changed, so nothing was changed. Approve again later.');
+  if (r.item.rev !== a.rev + 1) return uncertain(LOOK);
+  const rv = await adoIo.readRevision(a.workItem, a.rev + 1, a.project);
+  return rv.ok && mcAdoReq.revisionHolds(a, rv.item) ? applied(a.rev + 1, null) : uncertain(LOOK);
 }
 
 // --- API: #510 Mission Control: questions with context on demand (lib/mc-questions.js) ---
@@ -10435,6 +10617,8 @@ function casesLoad() {
   if (_disp.loaded) return;
   _disp.loaded = true;
   try { supCases.foldCases(workItemLog.readLines(SUPERVISOR_CASES_FILE), _disp.state); } catch (e) { console.error(`[supervisor] cases read: ${e.message}`); }
+  // #777: an Azure DevOps write begun and never decided is one the server died in: settled ONCE here, never per live event.
+  supCases.settleApplying(_disp.state);
 }
 /** Append one case event and apply it to what is held. */
 function casesEvent(e) {
@@ -10690,7 +10874,7 @@ function dispatchState() {
 }
 
 /** Make a recommendation card: typed into [n] only when the owner approves it. */
-function supCard({ cls, n, server, text, why, caseId, closeoutAt, spawn, undo, start, askedBy }) {
+function supCard({ cls, n, server, text, why, caseId, closeoutAt, spawn, undo, start, askedBy, ado, recard }) {
   // #771: a start request asked by a credential with no session hangs on none (n null): `sessionId` is null, `server` the
   // machine it would start on. No scan can retire it (lib/supervisor-cases.js cardRetirements skips it).
   const card = { id: crypto.randomBytes(4).toString('hex'), cls, sessionId: n ? n.id : null, server: n ? n.server : (server || null), name: n ? n.name || null : null,
@@ -10703,6 +10887,9 @@ function supCard({ cls, n, server, text, why, caseId, closeoutAt, spawn, undo, s
     ...(spawn ? { spawn: { note: spawn.note || null, fresh: spawn.fresh === true } } : {}),
     // #739: a start card holds the start body Approve runs, and who asked (a one-way key).
     ...(start ? { start } : {}),
+    // #777: an Azure DevOps card holds what Approve writes; a `recard` is the same change shown again after the item moved.
+    ...(ado ? { ado } : {}),
+    ...(recard ? { recard: true } : {}),
     // #739, #756: a request keeps who asked: that credential never approves it.
     ...(mcStartReq.isRequest({ cls }) ? { askedBy: askedBy || null } : {}) };
   casesEvent({ event: 'card', card });
@@ -10729,9 +10916,9 @@ function supTellTarget() {
   return { block, reason: `${who}, so nothing would read the note. Nothing was sent.` };
 }
 /** #498 - retire card [k]: it can no longer apply ([reason]: its session is gone or replaced). */
-function supRetireCard(k, reason) {
+function supRetireCard(k, reason, extra = {}) {
   if (!k || k.decision) return;
-  casesEvent({ event: 'retired', cardId: k.id, reason });
+  casesEvent({ event: 'retired', cardId: k.id, reason, ...extra });
   supervisorLog({ event: 'card-retired', cardId: k.id, id: k.sessionId, server: k.server, reason });
 }
 /** #498 - each scan: retire every pending card whose session is PROVEN gone (lib/supervisor-cases.js
@@ -11016,6 +11203,8 @@ async function supCardDecide(k, req, res) {
   if (k.cls === 'start') return mcStartApprove(k, req, res);
   // #771 - a close request: the gated close, once, on the session as the last scan shows it.
   if (k.cls === 'close-request') return mcCloseApprove(k, decide, res);
+  // #777 - an Azure DevOps change: the one write, once, as this server's own account.
+  if (k.cls === 'ado-change') return mcAdoApprove(k, req, res);
   // #470 - a spawn card replaces (through the session's own server, which re-checks everything).
   if (k.cls === 'spawn') {
     const sp = k.spawn || {};
