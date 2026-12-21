@@ -320,6 +320,19 @@ test.describe('the restart', () => {
     expect(b.log()).toMatch(/NEW conversation/);
   });
 
+  test('another host started a bridge at the same moment and was first: the kit removes our new session, the attempt is refunded, and the keeper stands by', async () => {
+    const w = await makeWorld();
+    w.stub.onCreate = () => w.stub.peerRows.push({ id: uuid(), name: 'Duet bridge', cwd: 'x', status: 'idle', agent: 'claude', agentReady: true, spawn: { createdAt: 1 }, service: 'duet-bridge' });
+    const r = await w.run(8);
+    expect(r.exit).toBe(0);
+    expect(w.stub.posts()).toHaveLength(1); // one start, not one per poll
+    expect(w.stub.deletes()).toHaveLength(1); // the duplicate the kit removed
+    expect(w.stub.rows).toEqual([]);
+    expect(w.heartbeat().restartsToday).toBe(0); // refunded: it was not our bridge that runs
+    expect(w.heartbeat().state).toBe('standby');
+    expect(pushes(w)).toEqual([]);
+  });
+
   test('a host that never ran the bridge (no `last-session`, nothing seen) is left alone', async () => {
     const w = await makeWorld({ lastSession: false });
     const r = await w.run(8);
@@ -571,15 +584,17 @@ test.describe('heartbeat and log', () => {
     let t = Date.now();
     const log = keeper.makeLog(file, () => t);
     const line = `line ${'x'.repeat(250)}`;
-    log(`a token ${wtsToken()} must never be written`);
     for (let i = 0; i < 4200; i++) { t += 1; log(`${line} ${i}`); } // about 1.1 MB: one rotation
     expect(fs.existsSync(`${file}.1`)).toBe(true);
     expect(fs.existsSync(`${file}.2`)).toBe(false);
     for (let i = 0; i < 9000; i++) { t += 1; log(`${line} ${i}`); } // several more
     expect(fs.existsSync(`${file}.2`)).toBe(true);
     expect(fs.existsSync(`${file}.3`)).toBe(false); // three files, never a fourth
+    log(`a token ${wtsToken()} must never be written`); // last, so rotation cannot drop it before the check
     for (const f of [file, `${file}.1`, `${file}.2`]) expect(fs.statSync(f).size).toBeLessThanOrEqual(1024 * 1024);
-    expect([file, `${file}.1`, `${file}.2`].map((f) => fs.readFileSync(f, 'utf8')).join('').includes('wts_')).toBe(false);
+    const kept = [file, `${file}.1`, `${file}.2`].map((f) => fs.readFileSync(f, 'utf8')).join('');
+    expect(kept).toContain('wts_***'); // the token was written as the scrubbed placeholder
+    expect(/wts_(?!\*\*\*)[A-Za-z0-9_-]/.test(kept), 'a bridge token is in the log').toBe(false);
   });
 });
 

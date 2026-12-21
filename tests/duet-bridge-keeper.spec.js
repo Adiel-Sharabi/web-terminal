@@ -422,7 +422,7 @@ test.describe('#774 keeper machine: the stranded restart marker and the file set
     expect(stale({ at: NOW - DAY, by: 'duet-bridge restart', reason: 'the new bridge session could not be created' })).toBe(false);
     expect(stale({ at: NOW - DAY, by: 'owner', reason: 'restart in progress' })).toBe(false);
     // a hand-edited or unreadable marker is not ours either
-    for (const m of [null, undefined, 'x', 7, {}, { by: 'duet-bridge restart', reason: 'restart in progress' }, { ...RESTART(NOW - DAY), at: 'yesterday' }]) expect(stale(m)).toBe(false);
+    for (const m of [null, undefined, 'x', 7, {}, { by: 'duet-bridge restart', reason: 'restart in progress' }, { ...RESTART(NOW - DAY), at: 'yesterday' }, { ...RESTART(0), at: null }, { ...RESTART(0), at: '1' }]) expect(stale(m)).toBe(false); // `null` and a numeric string would pass `now - at > 5 min` by coercion
     // a marker dated in the future (a clock set back) is not stale yet
     expect(stale(RESTART(NOW + HOUR))).toBe(false);
   });
