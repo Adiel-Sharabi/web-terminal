@@ -96,7 +96,7 @@ test.describe('the signed link on two clustered servers', () => {
     const [payload, sig] = good.split('.');
     const expired = link.mint(secret, { actor: 'rig-a', now: Date.now() - 20 * HOUR, ceilingAt: Date.now() - 19 * HOUR - 1 }).token;
     const cases = {
-      tampered: `${payload}.${sig.slice(0, -3)}AAA`, expired, unknownActor: mint('rig-zzz'), garbage: 'abc', empty: '',
+      tampered: `${payload}.${sig.slice(0, -3)}${sig.endsWith('AAA') ? 'BBB' : 'AAA'}`, expired, unknownActor: mint('rig-zzz'), garbage: 'abc', empty: '',
       otherSecret: link.mint('another-secret', { actor: 'rig-a', now: Date.now(), ceilingAt: Date.now() + HOUR }).token,
     };
     const c = await anon(A.base);

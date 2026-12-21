@@ -45,7 +45,7 @@ test.describe('the signed link (lib/claude-relogin-link.js)', () => {
     const forged = Buffer.from(JSON.stringify({ p: 'claude-relogin', a: 'Home', exp: NOW + 11 * HOUR, n: 'x' })).toString('base64url');
     const otherPurpose = Buffer.from(JSON.stringify({ p: 'something-else', a: 'Home', exp: NOW + HOUR, n: 'x' })).toString('base64url');
     const cases = [
-      `${forged}.${sig}`, `${payload}.${sig.slice(0, -2)}AA`, `${payload}.`, `.${sig}`, payload, `${payload}.${sig}.extra`,
+      `${forged}.${sig}`, `${payload}.${sig.slice(0, -2)}${sig.endsWith('AA') ? 'BB' : 'AA'}`, `${payload}.`, `.${sig}`, payload, `${payload}.${sig}.extra`,
       `${otherPurpose}.${sig}`, '', 'not a token', 'x'.repeat(2000), null, undefined, 42, {},
     ];
     for (const t of cases) expect(link.verify(SECRET, /** @type {any} */ (t), { now: NOW + 1 }), String(t).slice(0, 30)).toEqual({ ok: false });
@@ -426,5 +426,22 @@ test.describe('restartListed: the only write a link may do', () => {
     await expect(orch.restartListed({ machine: 'Office', email: 'a@x.com' })).rejects.toBeInstanceOf(NotListed); // listed on Home, not Office
     await expect(orch.restartListed({ machine: 'Home' })).rejects.toBeInstanceOf(NotListed);
     expect(calls).toHaveLength(1);
+  });
+
+  test('review: a renewal still in flight or already installed is refused (a link cannot wipe an approved login)', async () => {
+    for (const phase of ['waiting', 'delivered', 'verifying', 'installed']) {
+      const calls = [];
+      const orch = createOrchestrator({
+        self: { name: 'Home' },
+        local: {
+          view: async () => ({ machine: 'Home', support: { ok: true }, logins: [L('a@x.com', 2)], relogins: [R('a@x.com', phase)] }),
+          start: async (email, opts) => { calls.push({ email, ...opts }); return { email, phase: 'waiting' }; }, deliver: async () => ({}), cancel: async () => ({}),
+        },
+        peers: () => [], callPeer: async () => ({ ok: false, status: 500, json: {} }),
+        relay: { ensure: async () => [], status: () => [] }, now: () => NOW, reads: createPeerReads(), log: () => {},
+      });
+      await expect(orch.restartListed({ machine: 'Home', email: 'a@x.com' }), phase).rejects.toBeInstanceOf(NotListed);
+      expect(calls, phase).toHaveLength(0);
+    }
   });
 });

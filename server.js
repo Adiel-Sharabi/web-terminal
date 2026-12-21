@@ -5942,6 +5942,7 @@ app.get('/api/relay/status', (req, res) => {
 const RELOGIN_LINK_ROUTES = new Set(['GET /api/claude-account/relogin/overview', 'POST /api/claude-account/relogin/link-restart']);
 const RELOGIN_LINK_EXPIRED = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Link expired</title></head><body style="font:16px system-ui,sans-serif;margin:32px"><p>This link has expired. A new one comes with the next notice.</p></body></html>';
 app.use(async (req, res, next) => {
+  if (!isDirectLocalRequest(req)) return next(); // a link is opened on the PC it was made for (127.0.0.1); relayed or remote callers get normal auth
   const page = req.method === 'GET' && req.path === '/claude-logins' && req.query.t !== undefined;
   const api = RELOGIN_LINK_ROUTES.has(`${req.method} ${req.path}`) && req.headers[claudeReloginLink.HEADER] !== undefined;
   if (!page && !api) return next();
@@ -11841,6 +11842,7 @@ function saveReloginAutoState(o) {
 // that minted a link ever judges it. A peer's answer is kept for a few seconds so the page's poll costs one call, not many.
 const RELOGIN_LINK_CACHE_MS = 10 * 1000;
 const _reloginLinkCache = new Map(); // token -> { at, v }
+const _reloginLinkAsks = new Map(); // actor -> { at, n }: peer checks in the current window
 async function reloginLinkVerify(token) {
   if (typeof token !== 'string') return { ok: false };
   const actor = claudeReloginLink.claimedActor(token);
@@ -11850,6 +11852,10 @@ async function reloginLinkVerify(token) {
   if (!peer) return { ok: false };
   const hit = _reloginLinkCache.get(token);
   if (hit && Date.now() - hit.at < RELOGIN_LINK_CACHE_MS) return hit.v;
+  const win = _reloginLinkAsks.get(actor) || { at: Date.now(), n: 0 }; // unsigned tokens must not make us flood a peer
+  if (Date.now() - win.at >= RELOGIN_LINK_CACHE_MS) { win.at = Date.now(); win.n = 0; }
+  _reloginLinkAsks.set(actor, win);
+  if (++win.n > 30) return { ok: false };
   let v = { ok: false };
   try {
     const r = await reloginCallPeer(peer, 'POST', '/api/claude-account/relogin/link/verify', { token });
