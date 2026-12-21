@@ -16,6 +16,16 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.150.0', [
+    'Sessions that have cards in Mission Control now show a small count on their row, in Browse > Sessions on a phone and in the list on a wide window. It is amber when something waits on you, grey for asks and to-dos only. Tap it to see and answer that session\'s cards. It shows nothing when the last read of Mission Control is old or failed.',
+    'The cards sheet of a session now lifts above the keyboard, so the answer field and Send stay in view while you type.',
+  ]),
+  WhatsNewEntry('1.149.1', [
+    'The cards line under a session header now also shows when you open the session from the Sessions list (the phone\'s Browse > Sessions), from a fork or from the Supervisor, not only from Mission Control.',
+  ]),
+  WhatsNewEntry('1.149.0', [
+    'A session opened from Mission Control now shows its own cards: a line under the header, such as "2 waiting on you, 1 ask", appears when the session has cards there. Tap it to see them as on Now and answer them in place (the answer sheet, the reply box, Done on a to-do). An answered card leaves at once. Nothing shows when the last read of Mission Control is old or failed, or when the session was opened another way (a notification tap, a detached window).',
+  ]),
   WhatsNewEntry('1.148.0', [
     'Mission Control: the Refresh button now shows a spinner while it reads and then says \'Up to date\' or why not, and a refresh downloads about a sixth of what it did. Now no longer shows a \'<machine> under 1 min old\' chip for every machine when only the Mission Control server was slow to answer: the warning above says that once, and a chip is shown only for a machine that really did not answer.',
   ]),

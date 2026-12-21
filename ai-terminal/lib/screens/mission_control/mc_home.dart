@@ -418,7 +418,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   }
 
   void _openSession(String id, {Session? initial}) =>
-      openSessionOnStack(Navigator.of(context), id, initialSession: initial);
+      // #792 - the session screen is pushed above Mission Control's tree: it carries the scope, so it can show
+      // this session's cards. Taken now, so the pushed route never reads this State after it is gone.
+      openSessionOnStack(context, id, initialSession: initial, scope: _scope(const SizedBox.shrink()));
 
   /// An ask (#526) is no wait - its session is moving on - so it is answered by a reply typed
   /// from its card, as is a possible unreported question. A wait (#531) is answered in place,
@@ -624,15 +626,19 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   Widget _buildUiScreen(BuildContext context) {
     // #510 - every question card below (Now, a subject) opens its panel through this.
-    return McQuestionScope(
-        analyst: _analyst,
-        onSend: _sendPick,
-        onAnswer: _answer,
-        answerPort: _answerPort,
-        contextPort: _contextPort,
-        lives: _feed.lives,
-        child: McCardFocus(notifier: _cardFocus, child: _layout()));
+    return _scope(McCardFocus(notifier: _cardFocus, child: _layout()));
   }
+
+  /// The scope every card below reads. A session opened from here carries it too ([_openSession]).
+  McQuestionScope _scope(Widget child) => McQuestionScope(
+      analyst: _analyst,
+      onSend: _sendPick,
+      onAnswer: _answer,
+      answerPort: _answerPort,
+      contextPort: _contextPort,
+      lives: _feed.lives,
+      feed: _feed,
+      child: child);
 
   /// #513 - Browse's switch between Sessions and Board: the title of its bar.
   Widget _browseSwitch() => SegmentedButton<McBrowse>(

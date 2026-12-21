@@ -5,17 +5,18 @@
 import 'package:flutter/material.dart';
 
 import '../api/models.dart';
+import '../screens/mission_control/question_panel.dart' show McQuestionScope;
 import '../screens/session_screen.dart' show openSessionOnStack;
 import '../screens/supervisor_screen.dart';
 import '../services/session_selection.dart';
 
-/// Opens the Supervisor over [nav]. [showInPane] is how the caller shows it in a split's
+/// Opens the Supervisor over [context]'s navigator. [showInPane] is how the caller shows it in a split's
 /// detail pane; null falls back to [SessionSelection] when a split is mounted. With
 /// neither, it is pushed as a route, and a session the person opens from it (the
 /// dispatcher, or a case's session) pops it first; [openSession] opens that session, null
 /// opens it on the app's one session stack.
 void openSupervisor(
-  NavigatorState nav, {
+  BuildContext context, {
   VoidCallback? showInPane,
   void Function(Session session)? openSession,
 }) {
@@ -27,6 +28,8 @@ void openSupervisor(
     SessionSelection.instance.showSupervisor();
     return;
   }
+  final nav = Navigator.of(context);
+  final scope = McQuestionScope.maybeOf(context); // #792: taken now; the route below sits above it
   nav.push(
     MaterialPageRoute<void>(
       builder: (ctx) => SupervisorScreen(
@@ -35,7 +38,7 @@ void openSupervisor(
           if (openSession != null) {
             openSession(s);
           } else {
-            openSessionOnStack(nav, s.id, initialSession: s);
+            if (context.mounted) openSessionOnStack(context, s.id, initialSession: s, scope: scope);
           }
         },
       ),

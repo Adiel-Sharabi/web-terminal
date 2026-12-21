@@ -27,6 +27,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:xterm/xterm.dart';
 
+import 'mission_control/question_panel.dart' show McQuestionScope;
+import 'mission_control/session_cards_chip.dart';
 import '../api/agent_catalog.dart';
 import '../api/api_client.dart';
 import '../api/models.dart';
@@ -1244,7 +1246,14 @@ String? _standaloneRootId;
 /// ([resolveNotificationStack] is the model). A notification tap (#45) and a jump
 /// between relatives (#380) both come here, so neither can pile up live copies of
 /// a session, each holding its own socket.
-void openSessionOnStack(NavigatorState nav, String sessionId, {Session? initialSession}) {
+///
+/// #792 - the screen is pushed above the opener's tree, so it carries the opener's Mission Control card
+/// scope ([McQuestionScope.maybeOf] of [context], or [scope] when the caller sits above the scope it builds):
+/// without it the session shows no cards of its own. EVERY session screen pushed from a list goes through
+/// this or [pushSessionScreen]; test/session_scope_pushes_test.dart gates that no other place builds one.
+void openSessionOnStack(BuildContext context, String sessionId, {Session? initialSession, McQuestionScope? scope}) {
+  final nav = Navigator.of(context);
+  scope ??= McQuestionScope.maybeOf(context);
   if (sessionId == _standaloneRootId) {
     nav.popUntil((route) => route.isFirst);
     return;
@@ -1260,11 +1269,22 @@ void openSessionOnStack(NavigatorState nav, String sessionId, {Session? initialS
   // let go before the push, or the Back from this session refocuses it and opens
   // the keyboard.
   FocusManager.instance.primaryFocus?.unfocus();
-  nav.push(MaterialPageRoute(
-    settings: RouteSettings(name: name),
-    builder: (_) => SessionScreen(sessionId: sessionId, initialSession: initialSession),
-  ));
+  nav.push(_sessionRoute(sessionId, initialSession, scope));
 }
+
+/// Pushes [sessionId]'s screen over [context] without closing the screens above the root (a fork, a list
+/// row): the same route as [openSessionOnStack], so it carries the same card scope.
+void pushSessionScreen(BuildContext context, String sessionId, {Session? initialSession, McQuestionScope? scope}) {
+  Navigator.of(context).push(_sessionRoute(sessionId, initialSession, scope ?? McQuestionScope.maybeOf(context)));
+}
+
+Route<void> _sessionRoute(String sessionId, Session? initialSession, McQuestionScope? scope) => MaterialPageRoute<void>(
+      settings: RouteSettings(name: sessionRouteName(sessionId)),
+      builder: (_) {
+        final screen = SessionScreen(sessionId: sessionId, initialSession: initialSession);
+        return scope == null ? screen : scope.carry(screen);
+      },
+    );
 
 SessionExit sessionExitFor({
   required bool embedded,
@@ -2795,12 +2815,7 @@ class _SessionScreenState extends State<SessionScreen>
       final forked = await createFork(api, session);
       SessionRepository.instance.noteCreated(forked);
       if (!mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) =>
-              SessionScreen(sessionId: forked.id, initialSession: forked),
-        ),
-      );
+      pushSessionScreen(context, forked.id, initialSession: forked);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -2820,7 +2835,7 @@ class _SessionScreenState extends State<SessionScreen>
       SessionSelection.instance.select(s.id);
       return;
     }
-    openSessionOnStack(Navigator.of(context), s.id, initialSession: s);
+    openSessionOnStack(context, s.id, initialSession: s);
   }
 
   // --- Compose bar: text changes, live '/' streaming, history -------------
@@ -4699,6 +4714,18 @@ class _SessionScreenState extends State<SessionScreen>
                   : 'API error — Claude stopped responding',
               onTap: _scrollToBottom,
             ),
+          // #792: the Mission Control cards of THIS session (none outside Mission Control).
+          McSessionCardsChip(
+            sessionId: session.id,
+            server: session.server,
+            ownQuestion: _pendingQuestion != null,
+            bannerBuilder: (text, onTap) => _AttentionBanner(
+              color: StatusColor.waiting,
+              icon: Icons.inbox_outlined,
+              text: text,
+              onTap: onTap,
+            ),
+          ),
           // #79: a question is pending but its overlay was dismissed. Without
           // this the session can sit idle/green with an unanswered question and
           // the chat lens shows nothing — the reported "looks like it went
