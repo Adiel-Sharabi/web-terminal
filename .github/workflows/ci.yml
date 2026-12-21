@@ -57,18 +57,62 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
+  # #802 - a PR that touches ONLY ai-terminal/ (bar the few files a server spec reads, below) cannot
+  # change what the server suite tests, so it does not wait an hour for it. Master pushes and manual runs always run everything. The
+  # filter is the PR's own file list from the API (no third-party action, no checkout); a
+  # list that cannot be read fails OPEN (the suite runs). `test` below is SKIPPED, never
+  # failed, when this says false: a skipped job does not turn the PR red.
+  changes:
+    name: Which suites
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.filter.outputs.server }}
+    steps:
+      - name: Server suite needed?
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          server=true
+          if [ "$EVENT" = "pull_request" ]; then
+            if files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)'); then
+              echo "$files"
+              # Companion files a server spec READS (parity with the Dart source, or its build scripts)
+              # count as server changes: tests/notify-levels-parity, issue603-described-launch,
+              # scrollback-window, attach-replay-overlap, scratch-dirs. The shared-constants gate runs
+              # in pr-checks. A here-string, not a pipe: grep -q exiting early would SIGPIPE echo.
+              reads='^ai-terminal/(scripts/|third_party/|lib/util/(notify_levels|launch_command|scrollback_window|attach_overlap)\.dart$)'
+              other=$(grep -v '^ai-terminal/' <<<"$files" || true)
+              reader=$(grep -E "$reads" <<<"$files" || true)
+              if [ -n "$files" ] && [ -z "$other" ] && [ -z "$reader" ]; then server=false; fi
+            else
+              echo "could not read the file list: running the suite"
+            fi
+          fi
+          echo "server=$server" >> "$GITHUB_OUTPUT"
+          echo "server suite: $server"
+
   test:
-    name: Test (Node ${{ matrix.node-version }}, Windows)
+    name: Test (shard ${{ matrix.shard }}/4, Windows)
+    needs: changes
     # Only build when the repo is PUBLIC (Actions is free for public repos).
     # On a private repo this skips with zero runner minutes, so CI never
     # bills against the Actions quota — windows-latest costs 2x minutes.
-    if: ${{ github.event.repository.private == false }}
+    if: ${{ github.event.repository.private == false && needs.changes.outputs.server == 'true' }}
     runs-on: windows-latest
     continue-on-error: false
 
+    # #802 - four runners, each with its own server on 17681, so the suite stays serial per
+    # runner (every spec shares ONE server) while the wall time divides. --shard splits the
+    # test list, so each test lands in exactly one shard.
     strategy:
+      fail-fast: false
       matrix:
         node-version: ['20.x']
+        shard: [1, 2, 3, 4]
 
     steps:
       - name: Checkout
@@ -101,13 +145,13 @@ jobs:
         # The webServer block in playwright.config.js starts node server.js
         # automatically on port 17681 with WT_TEST=1 / WT_SPAWN_WORKER=1.
         # No config.json or pre-existing server is required.
-        run: npx playwright test
+        run: npx playwright test --shard=${{ matrix.shard }}/4
 
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: playwright-report/
           retention-days: 7
 
