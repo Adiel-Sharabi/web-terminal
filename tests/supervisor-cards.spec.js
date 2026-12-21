@@ -371,3 +371,81 @@ test.describe('#771 a close-request card', () => {
     expect(cases.cardView(cards.s, null).does).not.toContain('Asked by ""');
   });
 });
+
+// #777 - an Azure DevOps change card (lib/mc-ado-request.js rules; the fold and the view live in lib/supervisor-cases.js).
+test.describe('#777 an ado-change card in the cases journal', () => {
+  const K = require('../lib/mc-ado-request');
+  const ADO = { op: 'update', org: 'acme', project: 'Amadeus8Core', workItem: 12, type: 'Bug', rev: 7, fields: [{ name: 'tags', ref: 'System.Tags', after: 'a; b' }], state: 'Committed', comment: null };
+  const card = (over = {}) => ({ id: 'cccc0077', cls: 'ado-change', sessionId: null, server: 'alpha', name: null, text: 'Azure DevOps acme / Amadeus8Core', why: 'w', ado: ADO, at: 1000, askedBy: 'client:wt-mcp', ...over });
+  const fold = (...events) => cases.foldCases([{ event: 'card', card: card() }, ...events]);
+
+  test('case 12: the card hangs on NO session: not retired by scans, with or without the asker, even when the asker is replaced', () => {
+    const asker = id(4);
+    for (const cardOver of [{}, { name: 'asker' }, { askedBy: `session:${asker}` }]) {
+      const cards = { a: card(cardOver) };
+      let prev = {};
+      for (const at of [10000, 20000, 30000, 40000]) {
+        // the asker is replaced (alias) and the authority is up: still nothing retires
+        const graph = buildGraph([{ name: 'alpha', ok: true, sessions: [{ id: id(9), name: 'asker', status: 'idle', spawn: { replaces: [asker] } }] }], at);
+        const r = cases.cardRetirements({ cards, graph, prev, confirmMs: 1000 });
+        expect(r.retire, JSON.stringify(cardOver)).toEqual([]);
+        prev = r.sightings;
+      }
+    }
+  });
+
+  test('the write-ahead: `applying` marks a card, `unapplied` clears it, a decision keeps its own', () => {
+    expect(fold({ event: 'applying', cardId: 'cccc0077', at: 5 }).cards.cccc0077.applying).toBe(5);
+    expect(fold({ event: 'applying', cardId: 'cccc0077', at: 5 }, { event: 'unapplied', cardId: 'cccc0077', at: 6 }).cards.cccc0077.applying).toBeNull();
+    expect(fold({ event: 'applying', cardId: 'cccc0099', at: 5 }).cards.cccc0099).toBeUndefined();
+  });
+
+  test('case 17: a card with `applying` and no decision (the server died mid-call) settles as approved, outcome uncertain, once', () => {
+    const f = fold({ event: 'applying', cardId: 'cccc0077', at: 5 });
+    expect(f.cards.cccc0077.decision).toBeNull();
+    expect(cases.settleApplying(f)).toEqual(['cccc0077']);
+    expect(f.cards.cccc0077).toMatchObject({ decision: 'approve', outcome: 'uncertain', decidedAt: 5 });
+    expect(cases.settleApplying(f)).toEqual([]);
+    // a decided card, a card whose write was never sent (`unapplied`) and a card never applied are left alone
+    const g = cases.foldCases([
+      { event: 'card', card: card({ id: 'cccc0001' }) }, { event: 'applying', cardId: 'cccc0001', at: 5 }, { event: 'decided', cardId: 'cccc0001', decision: 'approve', outcome: 'applied', at: 6, ado: { rev: 8, created: null } },
+      { event: 'card', card: card({ id: 'cccc0002' }) }, { event: 'applying', cardId: 'cccc0002', at: 5 }, { event: 'unapplied', cardId: 'cccc0002', at: 6 },
+      { event: 'card', card: card({ id: 'cccc0003' }) },
+    ]);
+    expect(cases.settleApplying(g)).toEqual([]);
+    expect(g.cards.cccc0001).toMatchObject({ decision: 'approve', outcome: 'applied' });
+    expect(g.cards.cccc0002.decision).toBeNull();
+    expect(g.cards.cccc0003.decision).toBeNull();
+  });
+
+  test('a decision may carry what ADO answered: whole numbers only', () => {
+    const d = (ado) => fold({ event: 'decided', cardId: 'cccc0077', decision: 'approve', outcome: 'applied', at: 9, ado }).cards.cccc0077.result;
+    expect(d({ rev: 8, created: null })).toEqual({ rev: 8, created: null });
+    expect(d({ rev: 1, created: 4321 })).toEqual({ rev: 1, created: 4321 });
+    expect(d({ rev: '8', created: 1.5 })).toEqual({ rev: null, created: null });
+    expect(d({ rev: -3, created: 'x' })).toEqual({ rev: null, created: null });
+    expect(fold({ event: 'decided', cardId: 'cccc0077', decision: 'dismiss', at: 9 }).cards.cccc0077.result).toBeUndefined();
+  });
+
+  test('a retirement may name the card that took its place and a cleaned note (<= 300)', () => {
+    const r = (e) => fold({ event: 'retired', cardId: 'cccc0077', reason: 'changed since filed', at: 9, ...e }).cards.cccc0077;
+    expect(r({ next: 'cccc0088', note: 'n' })).toMatchObject({ decision: 'retire', outcome: 'changed since filed', next: 'cccc0088', note: 'n' });
+    expect(r({ next: '../x', note: 'y'.repeat(500) }).next).toBeUndefined();
+    expect(r({ note: 'y'.repeat(500) }).note).toHaveLength(300);
+    expect(r({}).note).toBeUndefined();
+    // already decided: the retirement changes nothing
+    const k = fold({ event: 'decided', cardId: 'cccc0077', decision: 'dismiss', at: 8 }, { event: 'retired', cardId: 'cccc0077', reason: 'x', next: 'cccc0088', at: 9 }).cards.cccc0077;
+    expect(k.decision).toBe('dismiss');
+    expect(k.next).toBeUndefined();
+  });
+
+  test('case 11 (view): the title, what Approve does, the descriptor and the text ride; the asker never does', () => {
+    const v = cases.cardView(card(), null);
+    expect(v.title).toBe('Change Azure DevOps');
+    expect(v.does).toBe(K.doesOf(card()));
+    expect(v).not.toHaveProperty('askedBy');
+    expect(v.ado).toEqual(ADO);
+    expect(v.text).toContain('Azure DevOps acme');
+    expect(v.target).toBeNull();
+  });
+});

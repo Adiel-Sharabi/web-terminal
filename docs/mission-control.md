@@ -754,10 +754,65 @@ A session closed on the owner's word: the start request's shape, for an agent th
   An R5 `close` card may stand on the same session: approving either closes it, and the other retires on the next scans.
   `close` (R5, #469) is a card with no asker and is NOT a request class.
 
+## Azure DevOps requests (#777) - `lib/mc-ado-request.js`, `lib/mc-ado-io.js`
+
+A change to an Azure DevOps work item on the owner's word: the start request's shape, for an agent that reads untrusted text
+(the Duet bridge) and may not write to the tracker itself. Authority only, and only while the supervisor is enabled there.
+The server holds ONE Azure DevOps account (the supervisor's token, `mc.ado.org` for the organization); the agent never sees it.
+
+- `POST /api/mc/ado-request` `{op, project?, id?, type?, title?, fields?, state?, comment?, from?}` -> **202** `{id, op, project,
+  workItem, status: 'pending', expiresAt}`. `op`: `comment` (id + comment), `update` (id + at least one of `fields`/`state`, optional
+  `comment` that rides in the SAME request as the item's history), `create` (type + title, optional `fields`; no state, no comment,
+  no parent link: the owner links by hand). Delete, link, attach, query and pipeline requests do not exist: 400. Any other key is a 400
+  that names it. `fields` take SHORT names only: `title`, `description`, `reproSteps`, `acceptanceCriteria`, `assignedTo`, `tags`
+  (an array), `priority` (1-4); area, iteration and reference names are refused with the list. Text is PLAIN text: the server
+  escapes it to HTML itself, so what the card shows is what Azure DevOps shows (no hidden span, no link over another URL, no
+  `@mention` markup). Refused, never sanitised: hidden or bidi-control characters (`hides()`, the message request's own),
+  control characters, `\r`, and text past the work-item rules (a comment 600 characters and 6 lines; description, repro steps
+  and acceptance criteria 1500 and 15 lines; title 255; at most 10 tags of 40; the body 16 KB).
+- **Allow-lists, in `config.json` `mc.ado`:** `projects` (default `["Amadeus8Core"]`; `project` omitted = the first; `[]` switches
+  the requests off: 409), `states` (default `["In Progress","Committed","Ready for test"]`) and `createTypes` (default
+  `["Task","Bug"]`). Whatever the config says, a state whose category in the item type is `Completed` or `Removed` is refused
+  (Done and Removed are never set from here, a renamed "Done" included), and an item that belongs to another project than the
+  one named is refused even when its id answers through the allowed project's URL. No organization or no token on this server: 409
+  at filing, "nothing was filed", never a card that cannot apply. Azure DevOps not answering at filing: 503, no card.
+- **Filing READS the item** (as the server's own account) and files the supervisor's card of class `ado-change` ("Change Azure
+  DevOps"): the header names organization, project, item, type, title and revision, then each field as `now:` and `after:` on
+  SEPARATE lines (values JSON-quoted, so a value cannot fake a line; before values of HTML fields tag-stripped and cut with their
+  count, after values whole), and every line the asker wrote prefixed `  > `. The card hangs on NO session (`sessionId: null`, so a
+  hand-off of the asker retires nothing; only Approve, Dismiss, the hour, or a refusal that can never apply do), and an
+  `owner-wait` push. **Nothing is written.** A pending card with the same op, project, item and change (any asker) is a 409 with its
+  `id` (checked BEFORE the allowance); a `create` with the same project, type and title that waits, or was decided `uncertain` in the last 24 hours, is a
+  409 too ("look in Azure DevOps first"); at most 5 wait and 20 are filed an hour (429), apart from the other classes.
+- `GET /api/mc/ado-request/:id` -> `{id, op, project, workItem, status, ...}`: `pending` (`expiresAt`), `applied` (`rev`, or `created`
+  for a create), `changed` (`reason`, and `next`: the id of the fresh card), `refused` (`reason`), `uncertain`, `dismissed`,
+  `expired`, `withdrawn`. Never the card's text, the values before or after; another class's id is a 404.
+- **Approve is the ONE write** (`mcAdoApprove`, the only call of `adoIo.write` in `server.js`), once. The settings of now must still
+  allow it (else the card retires, "no longer valid"); the item is READ again. A moved revision is never written over: the card
+  retires as `changed since filed`, the server files a FRESH card (new id, the item as it is now, same asker, not counted by the
+  allowance) and answers 409 `{applied: false, refused: 'changed', next}`; an item that already holds the change retires the card
+  with no new one. The `update` request then carries `{op: 'test', path: '/rev'}` first, so Azure DevOps itself refuses a revision that
+  moved after our read; a comment alone carries none (it is append-only). **One card is ONE Azure DevOps request**, a work item
+  update being a single revision (from Azure DevOps' documentation, not measured), so there is no half-applied change: a comment
+  rides as the item's history in the same request. Before the call the server writes `applying` to the journal; a restart in between reads
+  the card as `uncertain`, never applied twice and never "nothing changed".
+- **Outcomes** (the answer always has key `applied`): applied -> 200 `{applied: true, workItem, rev}`. Azure DevOps down, 429 or 503
+  -> 409 `down`, "nothing was changed", the card stays pending. A sign-in page, 401/403 or a redirect (never followed) -> 409 `token`,
+  pending. 404 -> retired (`work item gone`). A refusal that left the item alone (400/409/412 with the revision unmoved) -> retired,
+  `refused by Azure DevOps`, with its words cleaned (one line, 300 characters, no escape sequence, never a header or the token). A
+  timeout or a cut connection: an `update` is read back (unchanged: pending, "may still land late", a second Approve re-checks the revision first and never writes twice; revision +1 holding our values: applied; anything else:
+  `uncertain`); a `comment` or `create` is decided `uncertain` ("it may have been written: look at the item before asking again"), a
+  second Approve reads "already approved" and sends nothing. `send` and `tell` are refused (400). One decision runs at a time (`busy`).
+- A write-ahead that cannot be journalled (the disk refuses the line) sends nothing: 409 `journal`, the card stays pending.
+- **Audit:** one supervisor-log line per applied, refused or uncertain change, `{event: 'ado-applied'|'ado-refused'|'ado-uncertain',
+  cardId, op, project, workItem, rev, fields: [names]}`: ids and names, never a value or Azure DevOps' words.
+- **What confines an asker.** The boundary is the owner's Approve, the allow-lists, and the account's own rights; `from` is the
+  caller's word. A read-only grant of the MCP server (`wt_ado` is not read-only) must leave the tool out (docs/MCP.md).
+
 ## The request gate (#771) - `requestRefusal` in `lib/mc-start-request.js`
 
-Start, message and close requests share ONE table (`REQUEST_CLASSES`: allowance, the answer key a refusal reads
-`false` under - `started`, `delivered`, `closed` -, its "nothing was ..." text, the decisions its card takes) and ONE check.
+Start, message, close and Azure DevOps requests share ONE table (`REQUEST_CLASSES`: allowance, the answer key a refusal reads
+`false` under - `started`, `delivered`, `closed`, `applied` -, its "nothing was ..." text, the decisions its card takes) and ONE check.
 `supCardDecide` calls `requestRefusal({card, me, now, decision})` once, before any class's own work, for an `approve` or
 `send` on a request card: past the hour -> 409 `refused: 'expired'` and the card retires; the credential that asked,
 or either identity unknown -> 403 `refused: 'asker'`. No class keeps a copy; a class added to the table gets both checks

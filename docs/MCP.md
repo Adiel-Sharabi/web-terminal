@@ -1,7 +1,7 @@
 # The web-terminal MCP server (`wt-mcp`)
 
 A Claude Code session can list, read and wait on the sessions of **every machine in the
-cluster** through six MCP tools (four that read, two that ASK the owner: for a new session, or to message one), at almost no
+cluster** through seven MCP tools (four that read, three that ASK the owner: for a new session, to message one, or to change an Azure DevOps work item), at almost no
 token cost to a session that never uses them.
 
 ```
@@ -26,8 +26,9 @@ server's own peer proxy (`/cluster/<peer>/api/...`), so no peer credentials leav
 | `wt_wait` | Blocks **inside the MCP process** until any of up to 20 sessions changes state (`change`), goes `idle`, `needs-you`, or is `gone`; returns only what changed, or a timeout (default 600 s, max 1800 s). |
 | `wt_start` | **Asks** the owner for a new session; starts nothing. `project` (id), `machine`, `task` (plain words, at most 200 characters, no quotes, backticks or `$`) file a request and wait up to `waitSec` (default 100, max 600; the default stays under the 120 s mark below, so an unanswered request still ends in the same turn) for the answer inside the process; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and STARTED` (with the new session), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
 | `wt_send` | **Asks** the owner to send a message to a running session; types nothing. `id` and `text` (one line, at most 480 characters) file a request and wait up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and SENT` (and whether the owner used their own words), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
+| `wt_ado` | **Asks** the owner to change an Azure DevOps work item; changes nothing itself. `op` is `create` (`type`, `title`, optional `fields`), `update` (`id`, `fields` and/or `state`, optional `comment`) or `comment` (`id`, `comment`); `project` defaults to the first allowed one. `fields` is an object with any of `title`, `description`, `reproSteps`, `acceptanceCriteria`, `assignedTo`, `tags`, `priority`. It files a request and waits up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one (never together with the op fields). The answer is `WAITING`, `APPROVED and APPLIED` (with the created id for a create), `CHANGED` (the item moved after filing, nothing was written; a new card `<next>` waits, check it with `request=<next>`), `REFUSED` (with the reason, cleaned), `UNCERTAIN` (it may have been written: look at the item before asking again), `DISMISSED`, `EXPIRED` or `WITHDRAWN`. |
 
-Nothing here closes a session, or types into one without the owner.
+Nothing here closes a session, types into one, or writes to Azure DevOps without the owner.
 
 ### wt_send (#756): a request, never a send
 
@@ -36,9 +37,19 @@ Now (`docs/mission-control.md` "Message requests" in web-terminal). Only the own
 through the gated prompt, and never for the credential that asked. A session that is working refuses the
 Approve and the card stays. What the next section says about who asks, the authority and the token holds here too.
 
+### wt_ado (#777): a request, never a write
+
+`wt_ado` sends ONE POST, `/api/mc/ado-request`, which the server files as a card on Mission Control's Now
+(`docs/mission-control.md` "Azure DevOps requests" in web-terminal). **Nothing changes in Azure DevOps until the
+owner approves the card in the app**; only that Approve writes, with the server's own credential, and never for
+the credential that asked. Status is read from `GET /api/mc/ado-request/<id>`, which answers ids and status only:
+never the card's text, and never a token. The same rules as `wt_send` hold for who asks, the authority and the
+token. A scoped `bridge` token may file and read these requests, a `read` token may not, and neither reaches them
+through a peer (`lib/wt-grants.js`).
+
 ### wt_start (#739): a request, never a start
 
-`wt_start` and `wt_send` are the two tools that are not read-only (`readOnlyHint` false, `destructiveHint` false).
+`wt_start`, `wt_send` and `wt_ado` are the three tools that are not read-only (`readOnlyHint` false, `destructiveHint` false).
 `wt_start` sends ONE POST, `/api/mc/start-request` (`ALLOWED_POSTS`), and the server files it as a card on
 Mission Control's Now for the owner; **only the owner's Approve in the app runs Start work**, once, and
 never for the credential that asked (`docs/mission-control.md` "Start requests" in web-terminal).
@@ -58,14 +69,14 @@ So this process cannot start a session, and its own word that the owner agreed c
 - A refused project (400) lists the project ids (`GET /api/mc/projects`, first 12).
 - `uncertain`: the owner approved, but the machine did not answer in time and the session may exist
   (the card is closed; a second Approve is refused). The tool says to look with `wt_sessions`.
-- A read-only grant of this server (the #686 gateway's `read`) must not include `wt_start` or `wt_send`.
+- A read-only grant of this server (the #686 gateway's `read`) must not include `wt_start`, `wt_send` or `wt_ado`.
 
 ## Why it is cheap - the token rules, each with its gate
 
 - **Deferred, static tool list.** Claude Code loads only the tool names and the short server
   instructions; a schema is fetched when first used and does not break the prompt cache. The
   list never changes (`listChanged: false`): a changing up-front tool list would bust the cache.
-  The descriptions + instructions stay under 3000 characters (`tests/wt-mcp-tools.spec.js`).
+  The descriptions + instructions stay under `DESCRIPTION_BUDGET` characters (3800 with the seventh tool; `tests/wt-mcp-tools.spec.js`).
 - **Small results.** Every result is at most 6000 characters; each tool's maximum is derived
   from that one constant and is tested to fit uncut.
 - **No polling in context.** Re-reading the context is most of the spend (88% in the

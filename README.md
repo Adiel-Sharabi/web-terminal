@@ -92,6 +92,13 @@ same gated close every close uses (done, closed out clean, idle, no draft, no li
 One request gate (`requestRefusal`) now covers start, message and close requests: the credential that asked never
 approves, and a request expires after an hour ([docs/mission-control.md](docs/mission-control.md)).
 
+**Azure DevOps requests (#777)** — `POST /api/mc/ado-request {op: create|update|comment, id, fields, state, comment, from}` (the MCP tool `wt_ado`) lets an agent
+that may not write to the tracker ask the owner to: the server reads the work item and files a Mission Control card with the
+exact change (`now:` / `after:`), and only the owner's Approve writes it, once, as the server's own Azure DevOps account and
+only if the item has not changed since (otherwise a fresh card shows the new state). Config `mc.ado`: `projects` (default
+`["Amadeus8Core"]`, `[]` = off), `states` (default In Progress, Committed, Ready for test; Done and Removed are never set) and
+`createTypes` (default Task, Bug).
+
 **Inbox digest and dismissals (older companion builds)** — the companion's questions inbox is
 retired (Mission Control's Now is where waits are answered), but the server still serves the two
 routes older builds use: `GET /api/sessions/:id/digest` (a short model-written briefing of one
