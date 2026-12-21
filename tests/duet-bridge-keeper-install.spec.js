@@ -99,6 +99,22 @@ test.describe('the registration script', () => {
     expect(text).toContain("-Execute 'C:\\o''brien\\node.exe'");
     expect(text).toContain('keep --home "C:\\a b\\bridge"');
   });
+
+  test('36: PowerShell also ends a single-quoted string at the typographic quotes U+2018..U+201B: every one is doubled, so a folder or account name with one never breaks the script', () => {
+    const quotes = ['\u2018', '\u2019', '\u201A', '\u201B'];
+    for (const q of quotes) {
+      const text = keeper.registrationScript({ ...args, node: `C:\\Bob${q}s\\node.exe`, cwd: `C:\\Bob${q}s\\repo` });
+      expect(text, `U+${q.codePointAt(0).toString(16)}`).toContain(`-Execute 'C:\\Bob${q}${q}s\\node.exe'`);
+      expect(text).toContain(`-WorkingDirectory 'C:\\Bob${q}${q}s\\repo'`);
+    }
+    expect(keeper.removalScript({ task: `T${quotes[1]}x` })).toContain(`$task = 'T${quotes[1]}${quotes[1]}x'`);
+  });
+
+  test('35: the removal script calls a task "absent" only when the scheduler says it was not found; any other error stops the script', () => {
+    const text = keeper.removalScript({ task: 'WT-Test' });
+    expect(text).toContain("$_.CategoryInfo.Category -eq 'ObjectNotFound'");
+    expect(text).toMatch(/Write-Output 'absent'; exit 0 \}; throw \}/);
+  });
 });
 
 // ---------------------------------------------------------------- the steps, with a fake PowerShell (36)
@@ -218,6 +234,26 @@ test.describe('install and uninstall (a fake PowerShell)', () => {
 // ---------------------------------------------------------------- the real thing (Windows)
 
 test.describe('on Windows', () => {
+  test('36: the REAL PowerShell reads psq() back as the exact string, for the ASCII quote and the four typographic ones', () => {
+    test.skip(!WIN, 'Windows PowerShell');
+    const samples = ["it's", 'a\u2018b', 'a\u2019b', 'a\u201Ab', 'a\u201Bb', "C:\\o\u2019brien's\\x y", 'plain'];
+    const script = samples.map((s) => `$x = ${keeper.psq(s)}\r\n[Console]::Out.WriteLine((($x.ToCharArray() | ForEach-Object { [int]$_ }) -join ','))`).join('\r\n');
+    const dir = fs.mkdtempSync(path.join(TMP, 'psq-'));
+    const file = path.join(dir, 'psq.ps1');
+    fs.writeFileSync(file, `\ufeff${script}\r\n`, 'utf8');
+    const out = execFileSync(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8', windowsHide: true }).trim().split(/\r?\n/);
+    expect(out).toEqual(samples.map((s) => Array.from(s, (c) => c.charCodeAt(0)).join(',')));
+  });
+
+  test('35: uninstalling a task that is not registered says so and succeeds (the real scheduler answers "not found")', async () => {
+    test.skip(!WIN, 'the Windows task scheduler');
+    const h = bridgeHome('absent-35');
+    const un = await exec(['keeper-uninstall', '--json'], { ...process.env, WT_BRIDGE_HOME: h, WT_KEEPER_TASK_NAME: `WT-KeeperTest-absent-${hex(4)}` });
+    const uj = JSON.parse(un.stdout || '{"lines":[]}');
+    expect(un.status, `${(uj.lines || []).join(' | ')} ${un.stderr}`).toBe(0);
+    expect((uj.lines || []).join(' ')).toMatch(/is not registered/);
+  });
+
   test('37: a keeper started with only System32 on its PATH (as a boot task may be) finds PowerShell and starts; `--home` names the folder with no environment variable', async () => {
     test.skip(!WIN, 'a Windows boot task');
     const h = bridgeHome('path-37');

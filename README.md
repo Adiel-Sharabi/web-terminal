@@ -135,9 +135,10 @@ per local day with a 1, 2, 5 minute backoff; three failed starts in a row and it
 seen. It **never types** into the bridge (its composer may hold a draft). **Quitting claude inside the bridge (Ctrl-C twice, `/exit`)
 brings it back in about 3 minutes: `duet-bridge.js stop` is the way to stop it.** A Remote Control link that dropped while claude is
 alive is not restarted (claude reconnects itself, and an idle lost link leaves no file signal; no screen text is read to guess). Alerts
-go to the `claudeAccountAutoSwitch.ntfy` target, in generic words: one push per outage the keeper cannot fix, one "running again",
-and a warning before the bridge login (7 and 2 days) or a bridge token (14 and 3 days) runs out; with no target the heartbeat says
-`alerts: "not configured"`. `status` prints a `keeper:` line from `keeper.json` ("not running" once it is older than three polls);
+go to the target named by `bridge.json` `ntfy` (a dotted key of `config.json`; default `claudeAccountAutoSwitch.ntfy`), in generic
+words: one push per outage the keeper cannot fix (including a start that stays held back for 30 minutes), one "running again", and a
+warning before the bridge login (7 and 2 days) or a bridge token (14 and 3 days) runs out; the keeper never follows a redirect of the
+relay (give it the final address), and with no target the heartbeat says `alerts: "not configured"`. `status` prints a `keeper:` line from `keeper.json` ("not running" once it is older than three polls);
 `keeper.lock` keeps one keeper per host and `logs/keeper.log` (1 MB, three files) holds its one-line events. A Linux keeper is a design
 note (a systemd user unit with `Restart=always`). Gates: `tests/duet-bridge-keeper.spec.js` (the rules), `tests/duet-bridge-keeper-cli.spec.js`
 (the loop against stub servers and a stub relay) and `tests/duet-bridge-keeper-install.spec.js` (the boot task, including the real scheduler).

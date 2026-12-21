@@ -33,6 +33,22 @@ function relay({ status = 200, hang = false } = {}) {
 const MSG = { title: 'Duet bridge', message: 'It is running again.', priority: 2, tags: ['white_check_mark'] };
 
 test.describe('#774 sendNtfy: the one ntfy sender', () => {
+  test('a redirect is followed by default (the server\'s old behaviour) and never when the caller says "manual": the topic goes to the configured address only', async () => {
+    const elsewhere = await relay();
+    const first = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(307, { Location: `${elsewhere.url}/moved` }); res.end(); }); });
+    await new Promise((r) => first.listen(0, '127.0.0.1', () => r(undefined)));
+    const target = { server: `http://127.0.0.1:${first.address().port}`, topic: TOPIC };
+    try {
+      const followed = await notifyPush.sendNtfy(target, MSG);
+      expect(followed.ok).toBe(true);
+      expect(elsewhere.seen).toHaveLength(1);
+      elsewhere.seen.length = 0;
+      const held = await notifyPush.sendNtfy(target, MSG, { redirect: 'manual' });
+      expect(held).toEqual({ ok: false, status: 307, error: null });
+      expect(elsewhere.seen).toEqual([]);
+    } finally { await new Promise((r) => first.close(r)); await elsewhere.close(); }
+  });
+
   test('posts the JSON publish body to the relay and reports ok', async () => {
     const r = await relay();
     try {

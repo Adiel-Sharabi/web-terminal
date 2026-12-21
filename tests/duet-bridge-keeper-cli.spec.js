@@ -22,7 +22,7 @@ const KEEPER_SRC = path.join(ROOT, 'scripts', 'duet-bridge-keeper.js');
 const MIN = 60000;
 const DAY = 86400000;
 const START_MS = 1797691124896; // the measured Windows pair (brief test 3): a FILETIME `procStart` and the process start it names
-const procStartOf = (ms) => (ms + 11644473600000) * 1e4;
+const procStartOf = (ms) => String(BigInt(ms + 11644473600000) * 10000n); // claude writes it as a STRING of digits (claude 2.1.353)
 const TOPIC = `topic-${crypto.randomBytes(6).toString('hex')}`;
 const EMAIL = 'owner@example.test';
 const uuid = () => crypto.randomUUID();
@@ -57,6 +57,9 @@ class Stub {
     this.ready = true; // what a session created here reports
     this.deleteMode = 'ok'; // 'ok' | 'drop-answer' (the row goes, the answer never comes)
     this.onCreate = null;
+    this.failCreate = false; // POST /api/sessions answers 500
+    this.onDelete = null; // called after a session row was removed
+    this.onGraph = null; // called on every GET /api/cluster/sessions
     this.scopedTokens = new Map();
     this.scoped = 'ok';
     this.version = '1.191.0 (abc1234)';
@@ -107,9 +110,10 @@ class Stub {
     }
     if (!auth || auth.startsWith('wts_')) return send(403, { error: 'a bridge token never creates or lists sessions' });
     let m;
-    if (req.method === 'GET' && p === '/api/cluster/sessions') return send(200, this.graph());
+    if (req.method === 'GET' && p === '/api/cluster/sessions') { if (this.onGraph) this.onGraph(); return send(200, this.graph()); }
     if (req.method === 'GET' && p === '/api/sessions') return send(200, this.rows.map((r) => ({ ...r })));
     if (req.method === 'POST' && p === '/api/sessions') {
+      if (this.failCreate) return send(500, { error: 'boom' });
       const row = { id: uuid(), name: body.name, cwd: body.cwd, status: 'idle', agent: body.agent, service: body.service, agentReady: this.ready === true, blockedPrompt: null, spawn: { createdAt: Date.now() } };
       this.rows.push(row);
       if (this.onCreate) this.onCreate(row);
@@ -120,6 +124,7 @@ class Stub {
       const i = this.rows.findIndex((r) => r.id === m[1]);
       if (i < 0) return send(404, { error: 'no such session' });
       this.rows.splice(i, 1);
+      if (this.onDelete) this.onDelete(m[1]);
       if (this.deleteMode === 'drop-answer') return undefined; // the row is gone and the caller waits for ever
       return send(200, { ok: true });
     }
@@ -140,6 +145,7 @@ class Relay {
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* not JSON */ }
         this.requests.push(body);
         if (this.mode === 'hang') return;
+        if (this.mode === 'redirect') { res.writeHead(307, { Location: this.redirectTo }); res.end(); return; }
         res.writeHead(200); res.end('{}');
       });
     });
@@ -696,5 +702,120 @@ test.describe('never types', () => {
     }
     expect(gate.test('await api(t, "POST", `/api/sessions/${id}/input`, { data })')).toBe(true);
     expect(gate.test('runner.typeInto(t, id, text)')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- the final gate's findings (#774)
+
+test.describe('final gate', () => {
+  const stopMarker = () => JSON.stringify({ at: Date.now(), by: 'duet-bridge stop', reason: 'stopped on purpose' });
+  const marker = (by, reason, at) => JSON.stringify({ at, by, reason });
+
+  test('G1: a live claude whose registry file holds `procStart` as claude writes it (a STRING of digits) is alive: nothing is restarted, no "cannot tell", no push', async () => {
+    const w = await makeWorld();
+    w.claudeUp();
+    const file = readJson(path.join(HOME, 'claude-home', 'sessions', `${process.pid}.json`));
+    expect(typeof file.procStart).toBe('string');
+    const r = await w.run(8);
+    expect(r.exit).toBe(0);
+    expect(w.stub.posts()).toEqual([]);
+    expect(w.heartbeat().state).toBe('up');
+    expect(w.heartbeat().lastSeenUpAt).not.toBeNull();
+    expect(pushes(w)).toEqual([]);
+  });
+
+  test('G3: a restart whose create fails leaves NO stop marker (the keeper is not parked): it tries again after its backoff and the next one heals', async () => {
+    const w = await makeWorld();
+    w.stub.add({ gone: true });
+    w.stub.failCreate = true;
+    const r = await w.run(18, { hooks: { 3: () => { w.stub.failCreate = false; w.stub.onCreate = () => w.claudeUp(); } } }); // the first attempt fails, the one after its 1 minute backoff works
+    expect(r.exit).toBe(0);
+    expect(w.stub.posts().length).toBeGreaterThanOrEqual(2); // the failed one(s) and the one that worked
+    expect(fs.existsSync(w.lay.stopped)).toBe(false);
+    expect(['up', 'starting']).toContain(w.heartbeat().state);
+    expect(w.log()).toMatch(/restart failed/);
+    expect(w.log()).not.toMatch(/state \S+ -> stopped/);
+    expect(pushes(w).map((p) => p.message)).toEqual([K.MESSAGES['start-failed'], K.MESSAGES.back]);
+  });
+
+  test('G4: a `stop` that lands while the keeper removes the old session is never overwritten: nothing is created, the owner\'s marker stays, no failure is counted', async () => {
+    const w = await makeWorld();
+    w.stub.add({ gone: true });
+    w.stub.onDelete = () => fs.writeFileSync(w.lay.stopped, stopMarker());
+    const r = await w.run(8);
+    expect(r.exit).toBe(0);
+    expect(w.stub.posts()).toEqual([]);
+    expect(readJson(w.lay.stopped).by).toBe('duet-bridge stop');
+    expect(w.heartbeat().state).toBe('stopped');
+    expect(w.heartbeat().failures).toBe(0);
+    expect(w.log()).toMatch(/a stop arrived during the restart/);
+  });
+
+  test('G4b: a `stop` that lands during the kit\'s cluster read (before the keeper\'s marker is written) wins too: no marker overwrite, no DELETE, no create', async () => {
+    const w = await makeWorld();
+    w.stub.add({ gone: true });
+    let graphCalls = 0;
+    w.stub.onGraph = () => { if (++graphCalls === 2) fs.writeFileSync(w.lay.stopped, stopMarker()); }; // the 1st read is the standby check, the 2nd is the start's own
+    const r = await w.run(6);
+    expect(r.exit).toBe(0);
+    expect(w.stub.deletes()).toEqual([]);
+    expect(w.stub.posts()).toEqual([]);
+    expect(readJson(w.lay.stopped).by).toBe('duet-bridge stop');
+  });
+
+  test('G8: the keeper never follows a redirect of the relay: the topic goes to the configured address only', async () => {
+    const w = await makeWorld();
+    const other = new Relay();
+    await other.listen();
+    try {
+      w.relay.mode = 'redirect';
+      w.relay.redirectTo = `${other.url}/elsewhere`;
+      w.stub.add({ gone: true });
+      await w.run(12);
+      expect(w.relay.requests.length).toBeGreaterThanOrEqual(1);
+      expect(other.requests).toEqual([]);
+      expect(w.log()).toMatch(/alert not delivered \(307\)/);
+    } finally { await other.close(); }
+  });
+
+  test('G9: bridge.json "ntfy" names the config key that holds the alert target; the default key is not read when another one is named', async () => {
+    const w = await makeWorld({ ntfy: false });
+    fs.writeFileSync(w.configFile, JSON.stringify({ claudeAccountAutoSwitch: { ntfy: { server: 'http://127.0.0.1:9', topic: 'default-topic' } }, relogin: { ntfy: { server: w.relay.url, topic: TOPIC } } }));
+    fs.writeFileSync(path.join(HOME, 'bridge.json'), JSON.stringify({ servers: [{ name: 'Home', url: w.stub.url }], ntfy: 'relogin.ntfy' }));
+    w.stub.add({ gone: true });
+    await w.run(10);
+    expect(pushes(w).length).toBeGreaterThanOrEqual(1);
+    expect(pushes(w).every((p) => p.topic === TOPIC)).toBe(true);
+    expect(w.heartbeat().alerts).toBe('ok');
+    const x = await makeWorld({ ntfy: false });
+    fs.writeFileSync(x.configFile, JSON.stringify({ claudeAccountAutoSwitch: { ntfy: { server: x.relay.url, topic: TOPIC } } }));
+    fs.writeFileSync(path.join(HOME, 'bridge.json'), JSON.stringify({ servers: [{ name: 'Home', url: x.stub.url }], ntfy: 'relogin.ntfy' })); // names a key that is not there
+    x.stub.add({ gone: true });
+    await x.run(10);
+    expect(pushes(x)).toEqual([]);
+    expect(x.heartbeat().alerts).toBe('not configured');
+    for (const bad of ['__proto__.x', 'constructor.prototype', 'a..b']) expect(keeper.ntfyTargetOf(x.configFile, bad), bad).toBeNull();
+    Object.defineProperty(Object.prototype, 'leak', { value: { server: x.relay.url, topic: TOPIC }, configurable: true }); // a key only the prototype has is no key of the config
+    try { expect(keeper.ntfyTargetOf(x.configFile, 'leak')).toBeNull(); } finally { delete Object.prototype.leak; }
+  });
+
+  test('G10: a lock whose keeper never recorded its start time stays held while the heartbeat is fresh and is taken over once the heartbeat has stopped (a reboot recycled the pid)', async () => {
+    const w = await makeWorld({ lastSession: false });
+    const clock = w.clock();
+    fs.writeFileSync(w.lay.keeperLock, JSON.stringify({ pid: process.pid, startMs: null }));
+    fs.writeFileSync(w.lay.keeperJson, JSON.stringify({ at: clock.now() }));
+    expect((await w.run(1, { clock })).exit).toBe(2);
+    fs.writeFileSync(w.lay.keeperJson, JSON.stringify({ at: clock.now() - 10 * MIN }));
+    expect((await w.run(1, { clock })).exit).toBe(0);
+  });
+
+  test('G11: a stale restart marker is NOT removed while a kit start holds its lock', async () => {
+    const w = await makeWorld();
+    const clock = w.clock();
+    fs.writeFileSync(w.lay.stopped, marker(D.RESTART_MARKER.by, D.RESTART_MARKER.reason, clock.now() - 6 * MIN));
+    fs.writeFileSync(w.lay.lock, JSON.stringify({ pid: process.pid, at: clock.now() }));
+    await w.run(3, { clock });
+    expect(fs.existsSync(w.lay.stopped)).toBe(true);
+    expect(w.stub.posts()).toEqual([]);
   });
 });

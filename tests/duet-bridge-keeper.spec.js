@@ -376,7 +376,7 @@ test.describe('#774 keeper machine', () => {
   });
 
   test('23. push words: nothing identifying in any title or body', () => {
-    const secrets = ['adiel-home', 'AdielHome', 'C:\\Users', '.wt-bridge', 'wts_', 'ntfy.sh', '@', 'aaaaaaaa-aaaa', 'topic', 'token file'];
+    const secrets = ['example-host', 'ExampleHost', 'C:\\Users', '.wt-bridge', 'wts_', 'ntfy.sh', '@', 'aaaaaaaa-aaaa', 'topic', 'token file'];
     const all = [];
     for (const kind of ['trouble', 'gave-up', 'back']) for (const reason of Object.keys(K.MESSAGES).concat([null])) all.push(K.pushMessage({ kind, reason }));
     for (const m of all) {
@@ -442,5 +442,90 @@ test.describe('#774 keeper machine: the stranded restart marker and the file set
     expect(lay.keeperLock).toBe(require('path').join(lay.home, 'keeper.lock'));
     expect(lay.keeperJson).toBe(require('path').join(lay.home, 'keeper.json'));
     expect(lay.keeperLog).toBe(require('path').join(lay.home, 'logs', 'keeper.log'));
+  });
+});
+
+// ---------------------------------------------------------------- the final gate's findings (#774)
+
+test.describe('#774 keeper machine: final gate', () => {
+  test('G1: claude writes procStart as a STRING of digits: it is read, never "unknown"; a number agrees with it', () => {
+    const sid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const file = (procStart) => ({ pid: 4242, sessionId: sid, cwd: 'C:/x/bridge', procStart });
+    const verdict = (procStart, startMs) => K.claudeVerdict({ files: [file(procStart)], procs: { 4242: { alive: true, known: true, startMs } }, lastSession: sid, cwd: 'C:/x/bridge', platform: 'win32' });
+    expect(verdict('134421647248963999', 1797691124896)).toBe('alive'); // the pair measured on Home: claude 2.1.353 writes "procStart":"134421647248963999"
+    expect(verdict('134421647248963999', 1797691124897)).toBe('alive');
+    expect(verdict('134421647248963999', 1797691124898)).toBe('dead');
+    expect(verdict(JSON.parse('134421647248963999'), 1797691124896)).toBe('alive'); // a number (an older claude, a fixture) is read the same way
+    for (const bad of ['', 'abc', '12.5', '-1', '1e17', null, undefined, {}, [], '1'.repeat(40)]) expect(verdict(bad, 1797691124896), `procStart ${JSON.stringify(bad)}`).toBe('unknown');
+    expect(Math.abs(K.filetimeMs('134421647248963999') - K.filetimeMs(JSON.parse('134421647248963999')))).toBeLessThan(1); // the string is exact whole ms, the number is rounded
+    expect(verdict('134421647248969999', 1797691124896)).toBe('alive'); // ...963.9999 ms: cut to whole ms like processStart, never rounded up to the next one
+    expect(verdict('134421647248960000', 1797691124895)).toBe('alive');
+    expect(verdict('134421647248960000', 1797691124894)).toBe('dead');
+  });
+
+  test('G2: a start whose claude cannot be read ("unknown") is neither a success nor a failure: no failure, no push', () => {
+    const s = sim();
+    s.untilRestart();
+    s.result('started');
+    s.run(4, { claude: 'unknown' }); // past the 120 s start window with nothing known
+    expect(s.state.failures).toBe(0);
+    expect(s.pushes()).toHaveLength(0);
+    expect(s.state.attempt).not.toBeNull();
+    const t = sim();
+    t.untilRestart();
+    t.result('started');
+    t.poll({ claude: 'alive' });
+    t.run(2, { claude: 'unknown' }); // it was alive, then the read failed twice
+    expect(t.state.failures).toBe(0);
+    expect(t.pushes()).toHaveLength(0);
+    t.run(12, { claude: 'alive' }); // the read works again: the start counts as stable
+    expect(t.state.attempt).toBeNull();
+    expect(t.state.failures).toBe(0);
+  });
+
+  test('G5: "gives up until midnight" ends at midnight whatever mode it is in then (the server was down, a clock jump)', () => {
+    const s = sim();
+    for (let i = 0; i < 3; i++) { s.untilRestart(); s.result('runner-error'); }
+    s.poll(DEAD);
+    expect(s.state.mode).toBe('gave-up');
+    expect(s.state.failures).toBe(3);
+    s.poll({ server: 'down', ...DEAD }); // the server went away: the mode is no longer gave-up
+    expect(s.state.mode).toBe('server-down');
+    s.poll({ server: 'down', ...DEAD }, 17 * HOUR); // across midnight, after a jump
+    s.poll(DEAD);
+    expect(s.state.failures).toBe(0);
+    expect(s.state.sent.gaveUp).toBeFalsy();
+    s.untilRestart(DEAD, 10); // it tries again the next day: a restart comes, not a silent give-up
+    expect(s.restarts().length).toBeGreaterThanOrEqual(4);
+  });
+
+  test('G6: a start that is held back for 30 minutes (a peer, a lock, a freeze) says so once, and `back` answers it', () => {
+    const s = sim();
+    let skips = 0;
+    for (let i = 0; i < 40; i++) if (s.poll(DEAD).some((a) => a.type === 'restart')) { s.result('skipped'); skips += 1; }
+    expect(skips).toBeGreaterThan(30);
+    const blocked = s.pushes().filter((p) => p.reason === 'start-blocked');
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0].kind).toBe('trouble');
+    expect(blocked[0].at - T0).toBeGreaterThanOrEqual(K.SKIP_ALERT_MS);
+    expect(s.state.failures).toBe(0); // a skip is still no failure
+    s.poll({ claude: 'alive' });
+    expect(s.pushes().map((p) => p.reason || p.kind)).toEqual(['start-blocked', 'back']);
+    const q = sim(); // a skip now and then is not an outage: 20 minutes of skips and a start that works
+    for (let i = 0; i < 20; i++) if (q.poll(DEAD).some((a) => a.type === 'restart')) q.result('skipped');
+    q.poll({ claude: 'alive' });
+    expect(q.pushes()).toHaveLength(0);
+    const r = sim(); // two skips an hour apart (the streak was broken by an alive claude between) never add up
+    for (let i = 0; i < 20; i++) if (r.poll(DEAD).some((a) => a.type === 'restart')) r.result('skipped');
+    r.run(30, { claude: 'alive' });
+    for (let i = 0; i < 20; i++) if (r.poll(DEAD).some((a) => a.type === 'restart')) r.result('skipped');
+    expect(r.pushes()).toHaveLength(0);
+  });
+
+  test('G7: a stored attempt that is not an object (a corrupt keeper.json) is dropped, never trusted', () => {
+    const keeper = require('../scripts/duet-bridge-keeper.js');
+    const mk = (attempt) => ({ machine: { ...K.initialState(T0), mode: 'starting', attempt } });
+    for (const bad of [7, 'x', true, [], { at: 'now' }, { at: 1, aliveAt: 'x' }]) expect(keeper.restore(mk(bad), T0, '2026-12-21').attempt, JSON.stringify(bad)).toBeNull();
+    expect(keeper.restore(mk({ at: 5, aliveAt: null, newThread: false }), T0, '2026-12-21').attempt).toEqual({ at: 5, aliveAt: null, newThread: false });
   });
 });

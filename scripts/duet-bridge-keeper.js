@@ -24,8 +24,7 @@ const K = require('../lib/duet-bridge-keeper');
 const D = require('../lib/duet-bridge');
 const account = require('../lib/claude-account');
 const { readFreeze, freezeFile } = require('../lib/usage-freeze');
-const { sendNtfy } = require('../lib/notify-push');
-const { autoSwitchConfig } = require('../lib/account-autoswitch');
+const { sendNtfy, ntfyTarget } = require('../lib/notify-push');
 const lease = require('../lib/lease-cleanup');
 
 const REPO = path.resolve(__dirname, '..');
@@ -41,11 +40,16 @@ const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hash = (s) => crypto.createHash('sha256').update(String(s)).digest('hex').slice(0, 8);
 const configFile = () => process.env.WT_CONFIG_FILE || path.join(REPO, 'config.json');
 
-/** The ntfy target the owner configured for account-switch notices (`claudeAccountAutoSwitch.ntfy`): the one the keeper reuses, never a second reading of the shape. null = none or the file is unreadable. */
-function ntfyTargetOf(file) {
-  let cfg;
-  try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
-  return cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? autoSwitchConfig(cfg.claudeAccountAutoSwitch).ntfy : null;
+/** The ntfy target the owner configured: the value at [keyPath] (bridge.json's `ntfy`, a dotted key path into the server config; default `claudeAccountAutoSwitch.ntfy`, the
+ *  account-switch notices' target), read by the one shape reader (`ntfyTarget`). null = none, a path that leads nowhere, or an unreadable file. */
+function ntfyTargetOf(file, keyPath = D.DEFAULT_NTFY) {
+  let v;
+  try { v = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+  for (const k of String(keyPath).split('.')) {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || !Object.prototype.hasOwnProperty.call(v, k)) return null;
+    v = v[k];
+  }
+  return ntfyTarget(v);
 }
 
 // ---------------------------------------------------------------- the log (K18)
@@ -77,7 +81,9 @@ async function takeLock(kit, lay, d) {
   const body = JSON.stringify({ pid: process.pid, startMs: mine && mine.known && typeof mine.startMs === 'number' ? mine.startMs : null });
   for (let attempt = 0; attempt < 2; attempt++) {
     try { const fd = fs.openSync(lay.keeperLock, 'wx', 0o600); fs.writeSync(fd, body); fs.closeSync(fd); return { ok: true }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-    const cur = kit.readJson(lay.keeperLock);
+    const raw = kit.readText(lay.keeperLock);
+    let cur = null;
+    try { cur = JSON.parse(raw); } catch { /* unreadable or empty */ }
     if (!cur) { // unreadable: a keeper may be writing it this very moment
       let age = Infinity;
       try { age = Date.now() - fs.statSync(lay.keeperLock).mtimeMs; } catch { /* gone: try again */ }
@@ -85,8 +91,9 @@ async function takeLock(kit, lay, d) {
     }
     const alive = Boolean(cur) && Number.isInteger(cur.pid) && kit.isAlive(cur.pid);
     const ps = alive ? await d.processStart(cur.pid).catch(() => ({ known: false })) : { known: false };
-    if (!K.lockStale(cur, { alive, startMs: ps && ps.known ? ps.startMs : undefined })) return { ok: false, pid: cur.pid };
-    kit.rmIf(lay.keeperLock);
+    const beat = K.heartbeatStale(kit.readJson(lay.keeperJson), d.now(), d.pollMs);
+    if (!K.lockStale(cur, { alive, startMs: ps && ps.known ? ps.startMs : undefined, heartbeatStale: beat })) return { ok: false, pid: cur.pid };
+    if (kit.readText(lay.keeperLock) === raw) kit.rmIf(lay.keeperLock); // never the lock another keeper took meanwhile
   }
   return { ok: false, pid: null };
 }
@@ -102,6 +109,9 @@ function restore(file, now, day) {
   const out = { ...base };
   for (const k of Object.keys(base)) if (k in m && (m[k] === null || base[k] === null || typeof m[k] === typeof base[k])) out[k] = m[k];
   for (const k of ['sent', 'tokens']) if (!out[k] || typeof out[k] !== 'object') out[k] = {};
+  const a = out.attempt;
+  const num0 = (x) => typeof x === 'number' && Number.isFinite(x);
+  if (a !== null && !(a && typeof a === 'object' && !Array.isArray(a) && num0(a.at) && (a.aliveAt === null || num0(a.aliveAt)))) out.attempt = null; // a corrupt file must not park the keeper in `starting`
   return out;
 }
 
@@ -156,7 +166,7 @@ async function observe(c) {
   const hasLastSession = D.UUID_RE.test(lastSession);
   const claude = await readClaude(kit, lay, d, hasLastSession ? lastSession : '');
   let { stopped, marker } = readStopped(kit, lay);
-  if (stopped && K.restartMarkerStale(marker, now, { claude })) { // a restart that died half way: remove ONLY that marker
+  if (stopped && K.restartMarkerStale(marker, now, { claude }) && !D.lockHeld(kit.readJson(lay.lock), { now, isAlive: kit.isAlive })) { // a restart that died half way (no start is running now): remove ONLY that marker
     kit.rmIf(lay.stopped);
     c.log('removed the restart marker a dead restart left behind');
     stopped = false;
@@ -219,10 +229,16 @@ async function keepLoop(kit, deps = {}) {
     c.state = restore(kit.readJson(lay.keeperJson), t0, d.localDay(t0));
     log(`keeper started (poll ${Math.round(d.pollMs / 1000)} s)`);
 
+    /** Where an alert goes: bridge.json's `ntfy` key path (the default when there is no readable bridge.json). */
+    const alertTarget = () => {
+      let key = D.DEFAULT_NTFY;
+      try { key = kit.loadConfig(lay).ntfy; } catch { /* no or invalid bridge.json: the default */ }
+      return ntfyTargetOf(configFile(), key);
+    };
     /** The heartbeat and the machine's state. A write that fails (a reader holding the file, a full disk) is logged and the next poll writes again: it must never stop the keeper. */
     const persist = (now) => {
       try {
-        const target = ntfyTargetOf(configFile());
+        const target = alertTarget();
         const a = !target ? 'not configured' : alerts === 'undelivered' ? 'undelivered' : 'ok';
         kit.writeAtomic(lay.keeperJson, `${JSON.stringify({ ...K.heartbeat(c.state, now, { alerts: a }), machine: c.state })}\n`);
       } catch (e) { log(`heartbeat not written (${clip((e && (e.code || e.message)) || e, 40)})`); }
@@ -231,14 +247,14 @@ async function keepLoop(kit, deps = {}) {
     /** One push, never awaited by the poll: a hung relay cannot stop the loop. One retry, then it is logged undelivered and given up (no storm). */
     const sendPush = (action) => {
       const msg = K.pushMessage(action);
-      const target = ntfyTargetOf(configFile());
+      const target = alertTarget();
       if (!target) { log(`alert not sent (${action.kind}): no alert target is configured`); return; }
       const job = (async () => {
-        let r = await sendNtfy(target, msg, { fetchImpl: d.fetchImpl, timeoutMs: d.ntfyTimeoutMs });
+        let r = await sendNtfy(target, msg, { fetchImpl: d.fetchImpl, timeoutMs: d.ntfyTimeoutMs, redirect: 'manual' });
         if (!r.ok) {
           log(`alert not delivered (${clip(r.error || r.status, 60)}): one retry`);
           await realSleep(d.ntfyRetryMs);
-          r = await sendNtfy(target, msg, { fetchImpl: d.fetchImpl, timeoutMs: d.ntfyTimeoutMs });
+          r = await sendNtfy(target, msg, { fetchImpl: d.fetchImpl, timeoutMs: d.ntfyTimeoutMs, redirect: 'manual' });
         }
         alerts = r.ok ? 'ok' : 'undelivered';
         log(r.ok ? `alert sent (${action.kind})` : `alert undelivered (${action.kind}): given up`);
@@ -318,7 +334,8 @@ async function keep(opts, out, kit) {
 const DEFAULT_TASK = 'WebTerminal-DuetBridgeKeeper';
 const TASK_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const IDENTITY_RE = /^[^\\/:*?"<>|\r\n']{1,64}\\[^\\/:*?"<>|\r\n']{1,64}$/; // DOMAIN\user: nothing that could end a quoted string in the script reaches it
-const psq = (s) => `'${String(s).replace(/'/g, "''")}'`;
+/** [s] as a PowerShell single-quoted literal. PowerShell ends such a string at U+0027 AND at the typographic quotes U+2018..U+201B: each is doubled. */
+const psq = (s) => `'${String(s).replace(/['\u2018-\u201B]/g, (q) => q + q)}'`;
 const psExe = () => path.join(POWERSHELL_DIR(), 'powershell.exe');
 const refusal = (kit, m) => new kit.D.BridgeRefusal(m);
 
@@ -354,7 +371,7 @@ function removalScript({ task }) {
   return [
     "$ErrorActionPreference = 'Stop'",
     `$task = ${psq(task)}`,
-    'try { $t = Get-ScheduledTask -TaskName $task -ErrorAction Stop } catch { Write-Output \'absent\'; exit 0 }',
+    'try { $t = Get-ScheduledTask -TaskName $task -ErrorAction Stop } catch { if ($_.CategoryInfo.Category -eq \'ObjectNotFound\') { Write-Output \'absent\'; exit 0 }; throw }',
     "if ($t.State -eq 'Running') { Stop-ScheduledTask -TaskName $task -ErrorAction Stop }",
     'Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction Stop',
     "Write-Output 'removed'",
@@ -425,4 +442,4 @@ async function uninstall(opts, out, kit, deps = {}) {
   return 0;
 }
 
-module.exports = { keep, keepLoop, makeLog, ntfyTargetOf, takeLock, restore, observe, install, uninstall, registrationScript, removalScript, ensurePowerShellOnPath };
+module.exports = { psq, keep, keepLoop, makeLog, ntfyTargetOf, takeLock, restore, observe, install, uninstall, registrationScript, removalScript, ensurePowerShellOnPath };

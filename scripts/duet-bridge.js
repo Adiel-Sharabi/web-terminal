@@ -349,11 +349,19 @@ async function startLocal(opts, out, { restart = false, guard = null } = {}) {
     let made;
     try {
       if (restart) {
+        const stop2 = guard ? guard() : null; // the cluster read above can take seconds: a `stop` that came meanwhile is read again right before the marker is written
+        if (stop2) throw Object.assign(skip(stop2), { ownerStopped: true });
         writeMarker(lay, D.RESTART_MARKER.by, D.RESTART_MARKER.reason); // before any DELETE: a restore of the old session must not bring it back
-        made = await runner.restart(t, { oldIds: mine, body, beforeCreate: () => rmIf(lay.stopped) });
+        made = await runner.restart(t, { oldIds: mine, body, beforeCreate: () => {
+          // only OUR marker is removed: a `stop` that replaced it while the old session was being removed stays, and nothing new is created
+          if (!D.isRestartMarker(readText(lay.stopped))) throw Object.assign(skip('a stop arrived during the restart: left alone'), { ownerStopped: true });
+          rmIf(lay.stopped);
+        } });
       } else { rmIf(lay.stopped); made = await runner.start(t, body); }
     } catch (e) {
+      if (e.ownerStopped) throw e; // the owner's marker is theirs
       if (e.stopFailed) { if (saved !== null) writeAtomic(lay.stopped, saved); else rmIf(lay.stopped); } // nothing changed: put the marker back as it was
+      else if (guard && saved === null) rmIf(lay.stopped); // the keeper's restart failed: no marker, or the keeper would park itself under it; its next attempt follows its own backoff
       else if (restart || saved !== null) cameBack('the new bridge session could not be created');
       throw e;
     }
