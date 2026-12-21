@@ -108,6 +108,18 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
     expect(C.CLASSES).not.toContain('start');
   });
 
+  // #772: a task that ends in its own full stop made the card read "to: fix the build.." (the sentence dot came on top).
+  test('the card does not double the full stop of a task that ends in one', () => {
+    const checked = { project: 'p', projectName: 'Widgets', server: 'Home', command: 'claude --dangerously-skip-permissions' };
+    const does = (brief) => C.cardView({ id: 'abcd1234', cls: 'start', sessionId: FROM, server: 'Home', name: 'Duet bridge', text: 't', at: NOW,
+      start: R.cardOf({ brief, project: 'p', server: 'Home', paste: false }, checked, { id: FROM, name: 'Duet bridge' }).start, askedBy: 'ffff' }, null).does;
+    for (const brief of ['fix the build.', 'fix the build...', 'fix the build. . ']) {
+      expect(does(brief), brief).toContain('to: fix the build. Asked by');
+      expect(does(brief), brief).not.toContain('..');
+    }
+    expect(does('fix the build')).toContain('to: fix the build. Asked by');
+  });
+
   test('what the owner reads is all that runs: the longest task shows whole, on the card and in what Approve does', () => {
     const task = 'Fix the build, then check each machine and report: '.repeat(10).slice(0, R.TASK_MAX).trim();
     expect(task.length).toBeGreaterThan(450);

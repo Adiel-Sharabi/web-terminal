@@ -80,11 +80,13 @@ A long-lived session a keeper recreates and nobody attends (the Duet bridge) can
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
 that filters out the parts nobody wants spoken.
 
-**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session six tools to
+**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session eight tools to
 list, read and wait on the sessions of every cluster machine, and to *ask* the owner to start a
-session or post one message to a session (nothing runs until the owner approves on the phone),
+session, post one message to a session, close one or change an Azure DevOps work item (nothing runs until the owner approves on the phone),
 built to cost almost no tokens: deferred static tools, results capped at 6000 characters, and a
-wait that blocks in the MCP process instead of re-checking in context ([docs/MCP.md](docs/MCP.md)).
+wait that blocks in the MCP process instead of re-checking in context. A box outside the cluster
+uses it in **remote mode**: `WT_MCP_CONFIG` names a file with one or two servers, each with its own
+bridge-grant token ([docs/MCP.md](docs/MCP.md)).
 
 **Close requests (#771)** — `POST /api/mc/close-request {session, from}` (a scoped credential may leave `from` out) lets an agent that may not close a session
 itself ask the owner to: a Mission Control card on that session, and only the owner's Approve closes it, through the
