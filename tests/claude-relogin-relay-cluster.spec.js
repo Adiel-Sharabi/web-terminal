@@ -390,7 +390,7 @@ function rig({ peers = ['m2', 'm3'], peerViews = {}, callPeer, localView, relay,
     view: async () => localView || view(),
     start: async (email, o) => { starts.push([email, o]); return { state: { phase: 'starting', email } }; },
     deliver: async () => ({}),
-    cancel: async (email) => { cancels.push(email); return { phase: 'cancelled', email }; },
+    cancel: async (email, target) => { cancels.push(target ? [email, target] : email); return { phase: 'cancelled', email }; },
   };
   const orch = createOrchestrator({
     self: { name: 'm1' }, local, peers: () => peerList, callPeer: callPeer || defaultCallPeer,
@@ -610,5 +610,98 @@ test.describe('createOrchestrator', () => {
     expect(unknown.message).toBe('no such machine');
     const fail = rig({ callPeer: async () => ({ ok: false, status: 500, json: { error: 'boom' } }) });
     await expect(fail.orch.cancel({ machine: 'm2', email: 'b@example.com' })).rejects.toThrow('boom');
+  });
+});
+
+// ---------------------------------------------------------------- #817: the Duet bridge as a second target
+// A login is (machine, target, email): the bridge holds the SAME email as the host, so a rule keyed by
+// (machine, email) would merge the two rows, restart the wrong login and relay to the wrong folder.
+test.describe('#817: the bridge target in the cluster rules', () => {
+  const EMAIL = 'a@example.com';
+  const B = (days, extra = {}) => L(EMAIL, days, { target: 'bridge', active: true, ...extra });
+  const bridgeView = (relogins = [], bridgeRelogins = []) => ({ support: { ok: true }, logins: [L(EMAIL, 3, { active: true })], relogins, bridgeLogins: [L(EMAIL, 3, { active: true })], bridgeRelogins });
+
+  test('planRenewal keeps both rows for one email, and judges in-flight and renewed per target', () => {
+    const both = planRenewal([machine('m1', [L(EMAIL, 3, { active: true }), B(3)])], { now: NOW });
+    expect(both.planned.map((p) => p.target || 'host')).toEqual(['host', 'bridge']);
+    expect(both.skipped).toEqual([]);
+    expect(both.planned[0]).not.toHaveProperty('target'); // the host row is as it always was
+    const busyBridge = planRenewal([machine('m1', [L(EMAIL, 3, { active: true }), B(3)], [{ email: EMAIL, phase: 'waiting', target: 'bridge' }])], { now: NOW });
+    expect(busyBridge.planned.map((p) => p.target || 'host')).toEqual(['host']);
+    const busyHost = planRenewal([machine('m1', [L(EMAIL, 3, { active: true }), B(3)], [{ email: EMAIL, phase: 'installed', finishedAt: NOW - 1000 }])], { now: NOW });
+    expect(busyHost.planned.map((p) => p.target || 'host')).toEqual(['bridge']);
+    // a second organization on the host does not make the bridge login "another organization"
+    const orgs = planRenewal([machine('m1', [L(EMAIL, 3, { organization: 'P' }), L(EMAIL, 3, { organization: 'T' }), B(3)])], { now: NOW });
+    expect(orgs.planned.map((p) => p.target || 'host')).toEqual(['bridge']);
+    // and the bridge does not make a SAVED host login of its email look like a second organization
+    const saved = planRenewal([machine('m1', [L(EMAIL, 3), B(3)])], { now: NOW });
+    expect(saved.planned.map((p) => p.target || 'host')).toEqual(['host', 'bridge']);
+  });
+
+  test('the alert names the bridge, and a host renewal in flight does not silence it', () => {
+    const d = alertDecision({ machines: [machine('m1', [L(EMAIL, 2, { active: true }), B(2)], [{ email: EMAIL, phase: 'waiting' }])], now: NOW });
+    expect(d.due.map((x) => x.target || 'host')).toEqual(['bridge']);
+    expect(d.message.message).toContain('Duet bridge');
+  });
+
+  test('a peer\'s bridge lists become bridge rows; a peer without them is as before; a host row cannot claim the target', async () => {
+    const { orch } = rig({
+      peers: ['m2', 'm3'],
+      localView: bridgeView(),
+      peerViews: { m2: bridgeView([], [{ email: EMAIL, phase: 'waiting', port: 50009 }]), m3: view([L(EMAIL, 3, { target: 'bridge' })]) },
+    });
+    const ms = Object.fromEntries((await orch.machines()).map((m) => [m.name, m]));
+    expect(ms.m1.logins.map((l) => l.target || 'host')).toEqual(['host', 'bridge']);
+    expect(ms.m2.logins.map((l) => l.target || 'host')).toEqual(['host', 'bridge']);
+    expect(ms.m2.relogins.map((r) => r.target)).toEqual(['bridge']);
+    expect(ms.m3.logins.map((l) => l.target || 'host')).toEqual(['host']);
+  });
+
+  test('renew sends target only for the bridge row, and `only` without a target means the host', async () => {
+    const r = rig({ peers: ['m2'], localView: bridgeView(), peerViews: { m2: bridgeView() } });
+    await r.orch.renew();
+    expect(r.starts).toEqual([[EMAIL, { restart: false }], [EMAIL, { restart: false, target: 'bridge' }]]);
+    expect(r.calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ email: EMAIL, restart: false }, { email: EMAIL, restart: false, target: 'bridge' }]);
+    const host = rig({ peers: [], localView: bridgeView() });
+    await host.orch.renew({ only: [{ machine: 'm1', email: EMAIL }] });
+    expect(host.starts).toEqual([[EMAIL, { restart: false }]]);
+    const bridge = rig({ peers: [], localView: bridgeView() });
+    await bridge.orch.renew({ only: [{ machine: 'm1', email: EMAIL, target: 'bridge' }] });
+    expect(bridge.starts).toEqual([[EMAIL, { restart: false, target: 'bridge' }]]);
+    const all = rig({ peers: [], localView: bridgeView() });
+    await all.orch.renew({ only: [{ machine: 'm1' }] });
+    expect(all.starts).toHaveLength(2);
+  });
+
+  test('cancel carries the target, local and peer', async () => {
+    const r = rig({ peers: ['m2'] });
+    await r.orch.cancel({ machine: 'm1', email: EMAIL, target: 'bridge' });
+    await r.orch.cancel({ machine: 'm1', email: EMAIL });
+    expect(r.cancels).toEqual([[EMAIL, 'bridge'], EMAIL]);
+    await r.orch.cancel({ machine: 'm2', email: EMAIL, target: 'bridge' });
+    expect(r.calls.at(-1).body).toEqual({ email: EMAIL, target: 'bridge' });
+    await r.orch.cancel({ machine: 'm2', email: EMAIL, target: 'host' });
+    expect(r.calls.at(-1).body).toEqual({ email: EMAIL });
+  });
+
+  test('the relay keys the two logins apart, restarts the bridge one, and a bridge callback delivers to the bridge', async () => {
+    const BAD = 53000;
+    const relay = createRelay({ onCallback: async () => ({ ok: true }), listenFn: async (h, port) => (port === BAD ? { error: 'EACCES' } : { server: { close() {} } }) });
+    const r = rig({ relay, peers: ['m2'], peerViews: { m2: bridgeView([{ email: EMAIL, phase: 'waiting', port: 53001 }], [{ email: EMAIL, phase: 'waiting', port: BAD, attempt: 1 }]) } });
+    const o = await r.orch.overview();
+    expect(o.relay.map((x) => x.key)).toEqual([`m2|${EMAIL}`]);
+    expect(r.calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ email: EMAIL, restart: true, target: 'bridge' }]);
+    relay.close();
+
+    const capped = rig({
+      relay: createRelay({ onCallback: async () => ({ ok: true }), listenFn: async () => ({ error: 'EACCES' }) }),
+      peers: ['m2'], peerViews: { m2: bridgeView([], [{ email: EMAIL, phase: 'waiting', port: BAD, attempt: MAX_RELAY_RESTARTS }]) },
+    });
+    expect(Object.keys((await capped.orch.overview()).relayFailed)).toEqual([`m2|bridge|${EMAIL}`]);
+
+    const cb = rig({ peers: ['m2'] });
+    await cb.orch.onCallback(`m2|bridge|${EMAIL}`, { code: CODE, state: STATE });
+    await cb.orch.onCallback(`m2|${EMAIL}`, { code: CODE, state: STATE });
+    expect(cb.calls.map((c) => c.body)).toEqual([{ email: EMAIL, code: CODE, state: STATE, target: 'bridge' }, { email: EMAIL, code: CODE, state: STATE }]);
   });
 });

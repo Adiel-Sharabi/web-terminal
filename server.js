@@ -143,6 +143,7 @@ const claudeAccount = require('./lib/claude-account');
 const claudeRelogin = require('./lib/claude-relogin'); // #764: renew this machine's Claude logins
 const claudeReloginRelay = require('./lib/claude-relogin-relay');
 const claudeReloginCluster = require('./lib/claude-relogin-cluster');
+const duetBridge = require('./lib/duet-bridge'); // #817: where this machine's bridge login lives
 const modelCli = require('./lib/model-cli');
 const autoSwitchLib = require('./lib/account-autoswitch');
 const { DIRS: SCRATCH_DIRS } = require('./scripts/scratch-dirs');
@@ -11720,8 +11721,18 @@ function reloginConfig() {
   }
   return c;
 }
+// #817 - the Duet bridge's own CLAUDE_CONFIG_DIR, or null when this machine has none. Under WT_TEST only
+// WT_BRIDGE_HOME names one: a test must never reach the real bridge login.
+function reloginBridgeHome() {
+  if (process.env.WT_TEST && !process.env.WT_BRIDGE_HOME) return null;
+  const home = duetBridge.bridgeHome();
+  if (duetBridge.homeRefusal(home, os.homedir(), __dirname)) return null;
+  const dir = duetBridge.layout(home).claudeHome;
+  return fs.existsSync(dir) ? dir : null;
+}
 const relogin = claudeRelogin.createRelogin({
   home: claudeAccountHome,
+  bridgeHome: reloginBridgeHome,
   claudeCommand: () => modelCli.resolveCommand(reloginConfig().command),
 });
 // This machine as the orchestrator sees it (and as GET /api/claude-account/relogin answers a peer).
@@ -11732,7 +11743,15 @@ function reloginView() {
     if (!(e instanceof claudeAccount.Refusal)) throw e;
     loginsError = e.message;
   }
-  return { machine: getServerName(), support: relogin.support(), logins, loginsError, relogins: relogin.list(), now: Date.now() };
+  // #817: the bridge's login and renewals travel in fields of their own, which an older orchestrator ignores.
+  const dir = reloginBridgeHome();
+  const held = dir ? claudeAccount.readConfigDirLogin(dir) : null;
+  const all = relogin.list();
+  return { machine: getServerName(), support: relogin.support(), logins, loginsError,
+    relogins: all.filter((r) => r.target !== 'bridge'),
+    bridgeLogins: claudeReloginCluster.loginsOf({ active: held }),
+    bridgeRelogins: all.filter((r) => r.target === 'bridge'),
+    now: Date.now() };
 }
 const reloginPeers = () => usagePeers(); // every cluster peer but this machine (one rule, lib-side of #715)
 async function reloginCallPeer(peer, method, route, body) {
@@ -11754,7 +11773,7 @@ const reloginOrchestrator = claudeReloginCluster.createOrchestrator({
     view: async () => reloginView(),
     start: (email, opts) => relogin.start(email, opts),
     deliver: (email, body) => relogin.deliver(email, body),
-    cancel: (email) => relogin.cancel(email),
+    cancel: (email, target) => relogin.cancel(email, target),
   },
   peers: reloginPeers,
   callPeer: reloginCallPeer,
@@ -11814,18 +11833,19 @@ app.get('/api/claude-account/relogin', reloginWrap(() => {
 app.post('/api/claude-account/relogin/start', reloginJson, reloginWrap((req) => {
   const b = req.body || {};
   if (b.restart !== undefined && typeof b.restart !== 'boolean') throw new claudeRelogin.BadInput('restart must be true or false');
-  return relogin.start(b.email, { restart: b.restart === true });
+  return relogin.start(b.email, { restart: b.restart === true, target: b.target });
 }));
 // Only the two values a browser's redirect carries: the port and the path come from this
 // machine's own record of the login, never from the request (lib/claude-relogin.js deliver).
 app.post('/api/claude-account/relogin/deliver', reloginJson, reloginWrap((req) => {
   const b = req.body || {};
-  return relogin.deliver(b.email, { code: b.code, state: b.state });
+  return relogin.deliver(b.email, { code: b.code, state: b.state, target: b.target });
 }));
 app.post('/api/claude-account/relogin/cancel', reloginJson, reloginWrap((req) => {
   const b = req.body || {};
   if (b.machine !== undefined && (typeof b.machine !== 'string' || !b.machine)) throw new claudeRelogin.BadInput('machine must be a name');
-  return reloginOrchestrator.cancel({ machine: b.machine || getServerName(), email: b.email });
+  claudeRelogin.checkTarget(b.target); // a bad one is a 400 before any peer is asked
+  return reloginOrchestrator.cancel({ machine: b.machine || getServerName(), email: b.email, target: b.target });
 }));
 app.get('/api/claude-account/relogin/overview', reloginWrap(() => reloginOrchestrator.overview()));
 app.post('/api/claude-account/relogin/renew', reloginJson, reloginWrap((req) => {
@@ -11835,8 +11855,9 @@ app.post('/api/claude-account/relogin/renew', reloginJson, reloginWrap((req) => 
       (o.machine === undefined || typeof o.machine === 'string') && (o.email === undefined || typeof o.email === 'string')))) {
     throw new claudeRelogin.BadInput('only must be a list of { machine, email }');
   }
+  for (const o of only || []) claudeRelogin.checkTarget(o.target);
   if (b.force !== undefined && typeof b.force !== 'boolean') throw new claudeRelogin.BadInput('force must be true or false');
-  return reloginOrchestrator.renew({ only: only && only.map((o) => ({ machine: o.machine, email: o.email })), force: b.force === true });
+  return reloginOrchestrator.renew({ only: only && only.map((o) => ({ machine: o.machine, email: o.email, target: o.target })), force: b.force === true });
 }));
 app.post('/api/claude-account/relogin/alert-check', reloginWrap(() => reloginDailyCheck()));
 app.get('/claude-logins', (req, res) => {

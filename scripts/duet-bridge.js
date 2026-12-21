@@ -41,7 +41,7 @@ const SELF_FILE = path.join(REPO, 'scripts', 'duet-bridge.js').replace(/\\/g, '/
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
 const pollMs = () => num(process.env.WT_BRIDGE_POLL_MS, 2000);
 const readyMs = () => num(process.env.WT_BRIDGE_READY_MS, D.READY_WAIT_MS);
-const bridgeHome = () => (process.env.WT_BRIDGE_HOME ? path.resolve(process.env.WT_BRIDGE_HOME) : path.join(os.homedir(), '.wt-bridge'));
+const bridgeHome = () => D.bridgeHome();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (s, n) => String(s).slice(0, n);
 const exists = (p) => fs.existsSync(p);
