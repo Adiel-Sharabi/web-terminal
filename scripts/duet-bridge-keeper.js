@@ -91,7 +91,9 @@ async function takeLock(kit, lay, d) {
     }
     const alive = Boolean(cur) && Number.isInteger(cur.pid) && kit.isAlive(cur.pid);
     const ps = alive ? await d.processStart(cur.pid).catch(() => ({ known: false })) : { known: false };
-    const beat = K.heartbeatStale(kit.readJson(lay.keeperJson), d.now(), d.pollMs);
+    let beat = false;
+    if (kit.readJson(lay.keeperJson)) beat = K.heartbeatStale(kit.readJson(lay.keeperJson), d.now(), d.pollMs);
+    else { try { beat = d.now() - fs.statSync(lay.keeperLock).mtimeMs > K.HEARTBEAT_STALE_POLLS * d.pollMs; } catch { /* gone: the next round takes it */ } } // no heartbeat yet: the lock's own age says whether its keeper ever came up
     if (!K.lockStale(cur, { alive, startMs: ps && ps.known ? ps.startMs : undefined, heartbeatStale: beat })) return { ok: false, pid: cur.pid };
     if (kit.readText(lay.keeperLock) === raw) kit.rmIf(lay.keeperLock); // never the lock another keeper took meanwhile
   }
@@ -111,6 +113,7 @@ function restore(file, now, day) {
   for (const k of ['sent', 'tokens']) if (!out[k] || typeof out[k] !== 'object') out[k] = {};
   const a = out.attempt;
   const num0 = (x) => typeof x === 'number' && Number.isFinite(x);
+  for (const k of ['serverDownSince', 'unknownSince', 'skippedSince', 'lastSeenUpAt', 'lastRestartAt']) if (out[k] !== null && !num0(out[k])) out[k] = null; // a time that is no number would make every later comparison NaN
   if (a !== null && !(a && typeof a === 'object' && !Array.isArray(a) && num0(a.at) && (a.aliveAt === null || num0(a.aliveAt)))) out.attempt = null; // a corrupt file must not park the keeper in `starting`
   return out;
 }

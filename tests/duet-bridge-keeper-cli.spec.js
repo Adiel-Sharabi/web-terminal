@@ -59,6 +59,7 @@ class Stub {
     this.onCreate = null;
     this.failCreate = false; // POST /api/sessions answers 500
     this.onDelete = null; // called after a session row was removed
+    this.onFailCreate = null; // called when a create is refused (failCreate)
     this.onGraph = null; // called on every GET /api/cluster/sessions
     this.scopedTokens = new Map();
     this.scoped = 'ok';
@@ -113,7 +114,7 @@ class Stub {
     if (req.method === 'GET' && p === '/api/cluster/sessions') { if (this.onGraph) this.onGraph(); return send(200, this.graph()); }
     if (req.method === 'GET' && p === '/api/sessions') return send(200, this.rows.map((r) => ({ ...r })));
     if (req.method === 'POST' && p === '/api/sessions') {
-      if (this.failCreate) return send(500, { error: 'boom' });
+      if (this.failCreate) { if (this.onFailCreate) this.onFailCreate(); return send(500, { error: 'boom' }); }
       const row = { id: uuid(), name: body.name, cwd: body.cwd, status: 'idle', agent: body.agent, service: body.service, agentReady: this.ready === true, blockedPrompt: null, spawn: { createdAt: Date.now() } };
       this.rows.push(row);
       if (this.onCreate) this.onCreate(row);
@@ -763,6 +764,18 @@ test.describe('final gate', () => {
     expect(readJson(w.lay.stopped).by).toBe('duet-bridge stop');
   });
 
+  test('G4c: a `stop` that lands while the new session is being created, and the create then fails, is never removed by the keeper\'s clean-up', async () => {
+    const w = await makeWorld();
+    w.stub.add({ gone: true });
+    w.stub.failCreate = true;
+    w.stub.onFailCreate = () => fs.writeFileSync(w.lay.stopped, stopMarker());
+    const r = await w.run(5);
+    expect(r.exit).toBe(0);
+    expect(readJson(w.lay.stopped).by).toBe('duet-bridge stop');
+    expect(w.heartbeat().state).toBe('stopped');
+    expect(w.stub.posts()).toHaveLength(1); // one failed create, then the marker held it
+  });
+
   test('G8: the keeper never follows a redirect of the relay: the topic goes to the configured address only', async () => {
     const w = await makeWorld();
     const other = new Relay();
@@ -807,6 +820,16 @@ test.describe('final gate', () => {
     expect((await w.run(1, { clock })).exit).toBe(2);
     fs.writeFileSync(w.lay.keeperJson, JSON.stringify({ at: clock.now() - 10 * MIN }));
     expect((await w.run(1, { clock })).exit).toBe(0);
+  });
+
+  test('G10b: with no heartbeat yet, a lock of unknown identity is held while the lock file is young and taken over once it is older than three polls', async () => {
+    const w = await makeWorld({ lastSession: false });
+    fs.writeFileSync(w.lay.keeperLock, JSON.stringify({ pid: process.pid, startMs: null }));
+    expect(fs.existsSync(w.lay.keeperJson)).toBe(false);
+    expect((await w.run(1)).exit).toBe(2);
+    const old = new Date(Date.now() - 10 * MIN);
+    fs.utimesSync(w.lay.keeperLock, old, old);
+    expect((await w.run(1)).exit).toBe(0);
   });
 
   test('G11: a stale restart marker is NOT removed while a kit start holds its lock', async () => {

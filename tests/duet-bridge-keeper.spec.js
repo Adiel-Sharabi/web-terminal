@@ -527,5 +527,9 @@ test.describe('#774 keeper machine: final gate', () => {
     const mk = (attempt) => ({ machine: { ...K.initialState(T0), mode: 'starting', attempt } });
     for (const bad of [7, 'x', true, [], { at: 'now' }, { at: 1, aliveAt: 'x' }]) expect(keeper.restore(mk(bad), T0, '2026-12-21').attempt, JSON.stringify(bad)).toBeNull();
     expect(keeper.restore(mk({ at: 5, aliveAt: null, newThread: false }), T0, '2026-12-21').attempt).toEqual({ at: 5, aliveAt: null, newThread: false });
+    const times = { serverDownSince: 'x', unknownSince: {}, skippedSince: '5', lastSeenUpAt: NaN, lastRestartAt: [] };
+    const r = keeper.restore({ machine: { ...K.initialState(T0), mode: 'down', ...times } }, T0, '2026-12-21');
+    for (const k of Object.keys(times)) expect(r[k], k).toBeNull(); // a time that is no number would make every comparison NaN
+    expect(keeper.restore({ machine: { ...K.initialState(T0), mode: 'down', skippedSince: 5, lastSeenUpAt: 7 } }, T0, '2026-12-21')).toMatchObject({ skippedSince: 5, lastSeenUpAt: 7 });
   });
 });

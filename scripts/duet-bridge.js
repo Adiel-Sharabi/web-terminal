@@ -359,7 +359,8 @@ async function startLocal(opts, out, { restart = false, guard = null } = {}) {
         } });
       } else { rmIf(lay.stopped); made = await runner.start(t, body); }
     } catch (e) {
-      if (e.ownerStopped) throw e; // the owner's marker is theirs
+      const t = readText(lay.stopped);
+      if (e.ownerStopped || (t !== null && !D.isRestartMarker(t))) throw e; // a marker that is not ours (a `stop` that landed meanwhile) is the owner's: never removed, never overwritten
       if (e.stopFailed) { if (saved !== null) writeAtomic(lay.stopped, saved); else rmIf(lay.stopped); } // nothing changed: put the marker back as it was
       else if (guard && saved === null) rmIf(lay.stopped); // the keeper's restart failed: no marker, or the keeper would park itself under it; its next attempt follows its own backoff
       else if (restart || saved !== null) cameBack('the new bridge session could not be created');
