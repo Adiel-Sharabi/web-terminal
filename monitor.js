@@ -27,6 +27,7 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const ipc = require('./lib/ipc');
+const { nextRestartDelay, isHealthyRun } = require('./lib/restart-backoff');
 
 // --- Config ---
 const WORKER_SCRIPT = path.join(__dirname, 'pty-worker.js');
@@ -44,6 +45,10 @@ const CRASH_BUDGET_MAX = parseInt(process.env.WT_MONITOR_CRASH_BUDGET) || 5;
 const BACKOFF_INITIAL = parseInt(process.env.WT_MONITOR_BACKOFF_INITIAL) || 2000;
 const BACKOFF_MAX = parseInt(process.env.WT_MONITOR_BACKOFF_MAX) || 30000;
 const BACKOFF_MULTIPLIER = parseFloat(process.env.WT_MONITOR_BACKOFF_MULT) || 2;
+// #793: a child that ran at least this long before it exited was not crash-looping: it restarts after
+// BACKOFF_INITIAL and its exit does not spend the crash budget. A hot reload kills server.js: it once
+// waited the full 30 s maximum every time, and five reloads a minute apart paused the web for 5 minutes.
+const HEALTHY_RUN_MS = parseInt(process.env.WT_MONITOR_HEALTHY_RUN_MS) || 60 * 1000;
 // #579: how long a web that spent its crash budget waits before the monitor tries it again.
 const WEB_CRASH_COOLDOWN = parseInt(process.env.WT_MONITOR_WEB_COOLDOWN) || 5 * 60 * 1000;
 const WORKER_READY_TIMEOUT = 20000;        // wait up to 20s for pipe to accept a connection
@@ -63,6 +68,12 @@ const WORKER_PIPE = process.env.WT_WORKER_PIPE || (
 const WORKER_IPC_TOKEN = process.env[ipc.ENV_TOKEN_VAR] || ipc.generateToken();
 
 // --- State: per-child bookkeeping --------------------------------------------
+/** #793: the wait before restarting [child] after an unclean exit, and its backoff after it (lib/restart-backoff.js). */
+function restartDelay(child, uptimeMs) {
+  return nextRestartDelay({ backoffDelay: child.backoffDelay, uptimeMs, healthyMs: HEALTHY_RUN_MS,
+    initial: BACKOFF_INITIAL, max: BACKOFF_MAX, mult: BACKOFF_MULTIPLIER });
+}
+
 function makeChildState(name, logFile) {
   return {
     name,
@@ -289,7 +300,7 @@ function spawnWorker() {
     worker.restarts++;
     worker.lastCrash = { time: Date.now(), exitCode: code, signal, error: worker.recentStderr };
     saveCrash(worker, code, signal, worker.recentStderr);
-    worker.crashTimestamps.push(Date.now());
+    if (!isHealthyRun(uptime, HEALTHY_RUN_MS)) worker.crashTimestamps.push(Date.now());
     worker.crashTimestamps = worker.crashTimestamps.filter(t => Date.now() - t < CRASH_BUDGET_WINDOW);
 
     if (worker.crashTimestamps.length >= CRASH_BUDGET_MAX) {
@@ -303,8 +314,8 @@ function spawnWorker() {
       return;
     }
 
-    const delay = worker.backoffDelay;
-    worker.backoffDelay = Math.min(worker.backoffDelay * BACKOFF_MULTIPLIER, BACKOFF_MAX);
+    const { delay, nextBackoff } = restartDelay(worker, uptime);
+    worker.backoffDelay = nextBackoff;
     writeStatus('restarting', { reason: `worker crash (code ${code})`, nextAttemptIn: delay });
     monitorLog(`worker crash restart in ${delay}ms (crash ${worker.crashTimestamps.length}/${CRASH_BUDGET_MAX})`);
     setTimeout(() => { spawnWorker(); scheduleWebAfterWorker(); }, delay);
@@ -413,7 +424,7 @@ function spawnWeb() {
     web.restarts++;
     web.lastCrash = { time: Date.now(), exitCode: code, signal, error: web.recentStderr };
     saveCrash(web, code, signal, web.recentStderr);
-    web.crashTimestamps.push(Date.now());
+    if (!isHealthyRun(uptime, HEALTHY_RUN_MS)) web.crashTimestamps.push(Date.now());
     web.crashTimestamps = web.crashTimestamps.filter(t => Date.now() - t < CRASH_BUDGET_WINDOW);
 
     if (web.crashTimestamps.length >= CRASH_BUDGET_MAX) {
@@ -440,8 +451,8 @@ function spawnWeb() {
       return;
     }
 
-    const delay = web.backoffDelay;
-    web.backoffDelay = Math.min(web.backoffDelay * BACKOFF_MULTIPLIER, BACKOFF_MAX);
+    const { delay, nextBackoff } = restartDelay(web, uptime);
+    web.backoffDelay = nextBackoff;
     writeStatus('restarting', { reason: `web crash (code ${code})`, nextAttemptIn: delay });
     monitorLog(`web crash restart in ${delay}ms (crash ${web.crashTimestamps.length}/${CRASH_BUDGET_MAX})`);
     setTimeout(spawnWeb, delay);

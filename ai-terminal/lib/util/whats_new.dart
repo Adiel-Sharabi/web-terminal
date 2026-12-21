@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.148.0', [
+    'Mission Control: the Refresh button now shows a spinner while it reads and then says \'Up to date\' or why not, and a refresh downloads about a sixth of what it did. Now no longer shows a \'<machine> under 1 min old\' chip for every machine when only the Mission Control server was slow to answer: the warning above says that once, and a chip is shown only for a machine that really did not answer.',
+  ]),
   WhatsNewEntry('1.147.0', [
     'The notification bell is now where you look: every Mission Control card that belongs to a session (the questions, decisions and to-dos on Now, and the cards on the sessions page) has a small bell in its top row, and so does each session in the session list. On a desktop a click opens a small menu at the bell, on a phone it opens the same sheet as before. Tapping the bell never opens the card.',
   ]),
