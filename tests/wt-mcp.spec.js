@@ -91,7 +91,7 @@ test.describe('wt-mcp over stdio (stub server)', () => {
     const b = (await mcp.ask('initialize', { protocolVersion: '1999-01-01' }).p).result;
     expect(b.protocolVersion).toBe(require('../lib/wt-mcp-tools').PROTOCOL_VERSIONS[0]);
     const list = (await mcp.ask('tools/list', {}).p).result;
-    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send']);
+    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_ado']);
   });
 
   test('one version: serverInfo.version and the first line of wt_sessions both read WT_MCP_VERSION', async () => {
