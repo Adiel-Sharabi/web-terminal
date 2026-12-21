@@ -67,6 +67,17 @@ async function resetSends(page) {
   await page.evaluate(() => { window.__wtSends = []; });
 }
 
+/** The state CI found #55 §1 desktop in (#774): the session's program has asked for focus
+ *  reports (DECSET 1004 - ConPTY and full-screen TUIs do) and xterm holds focus. From here ANY
+ *  move of focus off the terminal reaches the session as the focus-out report `ESC[O`: a
+ *  terminal report, not typing, but it IS an ESC-prefixed frame on the socket. Arming it makes
+ *  the condition the same on every machine instead of a race between xterm's focus and the
+ *  compose bar's. */
+async function armFocusReports(page) {
+  await page.evaluate(() => { term.write('\x1b[?1004h'); term.focus(); });
+  await page.waitForTimeout(200);
+}
+
 async function drainSends(page, waitMs = 350) {
   await page.waitForTimeout(waitMs);
   return page.evaluate(() => {
@@ -179,7 +190,12 @@ test.describe('Mobile compose input bar', () => {
     // A desktop browser in a narrow window: the bar is shown (isMobile ORs in innerWidth <
     // 600) but the keyboard is hardware, so the desktop half of the contract applies.
     const { context, page } = await openNarrowDesktop(browser);
-    await resetSends(page);
+    await armFocusReports(page);
+    // The bar takes focus from the terminal FIRST and xterm's focus-out report (ESC[O, see the
+    // #774 test below) is drained before the check starts: it is a report, not typing, and when
+    // it left was a race between xterm's focus and fill() (CI lost it 3 times in 3).
+    await page.locator('#composeInput').focus();
+    await drainSends(page);
 
     await page.locator('#composeInput').fill('line1');
     await page.locator('#composeInput').press('Control+Enter');
@@ -193,6 +209,18 @@ test.describe('Mobile compose input bar', () => {
     const ESC = String.fromCharCode(0x1b);
     expect((await drainSends(page)).join('')).toBe(`${ESC}[200~line1\rline2${ESC}[201~\r`);
     await expect(page.locator('#composeInput')).toHaveValue('');
+    await context.close();
+  });
+
+  test('#774: with focus reporting on, the compose bar taking focus from the terminal sends ONE focus-out report and no input', async ({ browser }) => {
+    // The mechanism behind a CI-only failure of the test above: xterm answers a focus change
+    // with ESC[O (or ESC[I) once the program asked for it (?1004), and the page forwards it
+    // like any other xterm output. Pinned here so it is a stated fact, not a surprise.
+    const { context, page } = await openNarrowDesktop(browser);
+    await armFocusReports(page);
+    await resetSends(page);
+    await page.locator('#composeInput').focus();
+    expect(JSON.stringify(await drainSends(page))).toBe('["\\u001b[O"]');
     await context.close();
   });
 
