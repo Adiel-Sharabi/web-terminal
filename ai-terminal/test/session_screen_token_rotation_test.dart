@@ -53,6 +53,7 @@ void main() {
     expect(state.debugApiToken, 'old');
     final Object? first = state.debugConnection as Object?;
     expect(first, isNotNull, reason: 'the screen has attached');
+    final int checks = state.debugTranscriptChecks as int;
 
     SessionRepository.instance.debugSetSessions([_session('old')]);
     await _settle(tester);
@@ -64,6 +65,21 @@ void main() {
     expect(state.debugApiToken, 'new');
     expect(identical(state.debugConnection, first), isFalse,
         reason: 'the socket holds the old token for life, so it is replaced');
+    expect(state.debugTranscriptChecks, checks + 1,
+        reason: 'a dead token was answered "no Chat view": ask again');
+
+    // Backgrounded: the socket is closed on purpose and must stay closed.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await _settle(tester);
+    expect(state.debugConnection, isNull);
+    SessionRepository.instance.debugSetSessions([_session('newer')]);
+    await _settle(tester);
+    expect(state.debugApiToken, 'newer');
+    expect(state.debugConnection, isNull, reason: 'resume attaches, a refresh must not');
+    for (final state in const [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await _settle(tester);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 30));

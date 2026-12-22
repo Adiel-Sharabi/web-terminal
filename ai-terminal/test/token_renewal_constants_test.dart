@@ -18,6 +18,8 @@ void main() {
     final src = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
     expect('TokenCheckSchedule.instance'.allMatches(src).length, 2, reason: 'start-up round + _checkTokens');
     expect(src.contains('Timer.periodic(kTokenCheckEvery'), isTrue);
+    expect(src.contains('if (root is AiTerminalApp && detached == null)'), isTrue,
+        reason: 'the start-up round is the main window\'s only');
     expect(RegExp(r'case AppLifecycleState\.resumed:\s*\n\s*if \(widget\.detached == null\) _checkTokens\(\);').hasMatch(src), isTrue);
     expect(src.contains('_tokenTimer?.cancel()'), isTrue);
   });

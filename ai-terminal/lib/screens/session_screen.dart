@@ -1338,6 +1338,8 @@ class _SessionScreenState extends State<SessionScreen>
   String? get debugApiToken => _api?.server.bearerToken;
   @visibleForTesting
   Object? get debugConnection => _connection;
+  @visibleForTesting
+  int debugTranscriptChecks = 0;
   StreamSubscription<String>? _outputSub;
   StreamSubscription<bool>? _connectedSub;
   StreamSubscription<void>? _reconnectedSub;
@@ -1652,6 +1654,7 @@ class _SessionScreenState extends State<SessionScreen>
   Future<void> _checkTranscriptCapability() async {
     final session = _session;
     if (session == null) return;
+    debugTranscriptChecks++;
     try {
       final info = await ApiClient(session.server).version();
       if (!mounted) return;
@@ -2042,6 +2045,11 @@ class _SessionScreenState extends State<SessionScreen>
     // long as it lives, and that one dies, so it is replaced here and the socket below.
     if (_api != null && _api!.server.bearerToken != match.server.bearerToken) {
       _api = ApiClient(match.server);
+      // Both were asked with the old token if it was already dead, and "no" stuck: no Chat
+      // view until the screen was reopened. Only when missing, so one failed request after a
+      // routine renewal cannot take a working Chat view away.
+      if (_serverHasTranscript != true) _checkTranscriptCapability();
+      _loadCommandPolicy();
     }
     // Not while there is no socket (backgrounded: resume attaches) and not one taken
     // elsewhere (re-attaching would take the session back; Retake uses the new client).
