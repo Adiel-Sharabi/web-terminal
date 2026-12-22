@@ -160,8 +160,8 @@ test('a wait ends before claude.ai cuts the call: over the cap and unset are the
   const other = callOf('wt_read', { session: 'a' });
   expect(G.capWait(other, 180)).toBe(other);
   const wait = G.TOOLS.find((t) => t.name === 'wt_wait');
-  expect(wait.inputSchema.properties.timeoutSec.maximum).toBe(180);
-  expect(T.TOOLS.find((t) => t.name === 'wt_wait').inputSchema.properties.timeoutSec.maximum).toBeGreaterThan(180);
+  expect(wait.inputSchema.properties.timeoutSec.maximum).toBe(G.WAIT_CAP_SEC);
+  expect(T.TOOLS.find((t) => t.name === 'wt_wait').inputSchema.properties.timeoutSec.maximum).toBeGreaterThan(G.WAIT_CAP_SEC);
 });
 
 test('the program needs exactly these files and no npm module: what a container must be given', () => {
@@ -242,7 +242,7 @@ test.describe('as a process, over two servers', () => {
     }
   });
 
-  test('it listens on loopback only', async () => {
+  test('it listens on loopback unless told every address, and on nothing else', async () => {
     const free = await listen(() => {});
     await free.close();
     child = run(env({ WT_GATEWAY_PORT: String(free.port) }));
@@ -250,6 +250,9 @@ test.describe('as a process, over two servers', () => {
     expect((await fetch(`http://127.0.0.1:${free.port}/`)).status).toBe(404);
     const lan = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
     if (lan) await expect(fetch(`http://${lan.address}:${free.port}/`, { signal: AbortSignal.timeout(3000) })).rejects.toThrow();
+    const odd = run(env({ WT_GATEWAY_HOST: lan ? lan.address : '10.0.0.1' }));
+    expect(await odd.exit).toBe(1);
+    expect(odd.stderr).toContain('WT_GATEWAY_HOST');
   });
 
   // The process always asks the real Microsoft, so these run its server in a child of this file with the stub in its place.

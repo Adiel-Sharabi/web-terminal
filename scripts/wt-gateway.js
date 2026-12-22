@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 'use strict';
-// The web-terminal MCP tools over HTTP, for a server OUTSIDE the cluster (docs/MCP.md "The gateway"): a small container
-// that sits beside the owner's Teams connector and shares its address and sign-in. That server forwards a call here on
-// loopback, with the caller's own Microsoft sign-in token; this one asks Microsoft whose it is, on its own, and answers the
+// The web-terminal MCP tools over HTTP, for a server OUTSIDE the cluster (docs/MCP.md "The gateway"): a small server
+// beside the owner's Teams connector, which shares that one's address and sign-in. The connector forwards a call here
+// over their private network, with the caller's own Microsoft sign-in token; this one asks Microsoft whose it is, on its own, and answers the
 // owner only. It then reads the cluster exactly as wt-mcp's remote mode does (WT_MCP_CONFIG: one or two entry servers, each
 // with its own scoped token, read failover), over whatever network the container has.
 //
@@ -14,7 +14,9 @@
 //   WT_MCP_CONFIG         the remote-mode config file (required)
 //   WT_GATEWAY_OWNER_ID   the owner's Microsoft Entra object id (required)
 //   WT_GATEWAY_APP_ID     the application id the sign-in must have been made for (required)
-//   WT_GATEWAY_PORT       7690, on 127.0.0.1 only and not configurable: the public side is the other server's job
+//   WT_GATEWAY_PORT       7690
+//   WT_GATEWAY_HOST       127.0.0.1, or 0.0.0.0 where only the connector can reach it (a container with internal ingress).
+//                         Never an address the internet reaches: the public side is the connector's job
 //
 // It needs no npm module and writes one line per tool call: time, tool, outcome, duration. Never content, never a token.
 
@@ -24,8 +26,8 @@ const T = require('../lib/wt-mcp-tools');
 const { respond } = require('./wt-mcp');
 
 const MCP_PATH = '/wt/mcp';
-/** claude.ai cuts a tool call at 240 s: a wait ends well under that, with room for the reads around it. */
-const WAIT_CAP_SEC = 180;
+/** claude.ai cuts a tool call at 240 s: a wait ends well under that, with room for two sleeping servers to wake first. */
+const WAIT_CAP_SEC = 150;
 const BODY_MAX = 64 * 1024;
 const GRAPH = 'https://graph.microsoft.com';
 const GRAPH_TIMEOUT_MS = 15000;
@@ -147,7 +149,9 @@ function main() {
   if (!process.env.WT_MCP_CONFIG) throw new Error('WT_MCP_CONFIG: name the remote-mode config file');
   const isOwner = ownerCheck({ ownerId: process.env.WT_GATEWAY_OWNER_ID, appId: process.env.WT_GATEWAY_APP_ID });
   const port = Number(process.env.WT_GATEWAY_PORT) || 7690;
-  createGateway({ isOwner, log }).listen(port, '127.0.0.1', () => log(`${new Date().toISOString()}\tlistening on 127.0.0.1:${port}`));
+  const host = process.env.WT_GATEWAY_HOST || '127.0.0.1';
+  if (host !== '127.0.0.1' && host !== '0.0.0.0') throw new Error('WT_GATEWAY_HOST: 127.0.0.1 or 0.0.0.0');
+  createGateway({ isOwner, log }).listen(port, host, () => log(`${new Date().toISOString()}\tlistening on ${host}:${port}`));
 }
 
 if (require.main === module) {

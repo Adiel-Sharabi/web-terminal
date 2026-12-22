@@ -166,9 +166,9 @@ check-in, the hand-off and the reaper see the session as waiting on something, n
 
 ## The gateway: the read tools over HTTP (#763)
 
-`node scripts/wt-gateway.js` answers MCP over HTTP at `POST /wt/mcp`, for one place: a container beside the owner's own Teams
-connector (one address, one Microsoft sign-in, one connector in Claude). That server forwards a tool call to it on loopback, with the
-caller's own Microsoft token. Nothing in this repo starts it: the monitor, the launcher and the bridge do not know it.
+`node scripts/wt-gateway.js` answers MCP over HTTP at `POST /wt/mcp`, for one place: a small server beside the owner's own Teams
+connector (one address, one Microsoft sign-in, one connector in Claude). The connector forwards a tool call to it over their private
+network, with the caller's own Microsoft token. Nothing in this repo starts it: the monitor, the launcher and the bridge do not know it.
 
 - **Only the owner.** It asks Microsoft whose the token is (`/v1.0/me`) and goes on only when the id is `WT_GATEWAY_OWNER_ID` AND the
   token was made for the application `WT_GATEWAY_APP_ID`. A yes is reused for that one token for 5 minutes; a refusal never.
@@ -177,8 +177,9 @@ caller's own Microsoft token. Nothing in this repo starts it: the monitor, the l
   tokens with `--grant read`, so the servers refuse the rest as well.
 - **It reads as remote mode does**: `WT_MCP_CONFIG` (above) with one or two servers and the same failover. It never falls back to a
   local server: with no config it does not start.
-- **`wt_wait` ends at 180 s**: claude.ai cuts a tool call at 240 s. A caller that hangs up ends its call.
-- **It listens on 127.0.0.1 only** (`WT_GATEWAY_PORT`, 7690), and refuses any request a browser made. The public side is the other server's.
+- **`wt_wait` ends at 150 s**: claude.ai cuts a tool call at 240 s, and both servers may have to wake first. A caller that hangs up ends its call.
+- **It listens on 127.0.0.1** (`WT_GATEWAY_PORT`, 7690). `WT_GATEWAY_HOST=0.0.0.0` is for a container only the connector reaches
+  (internal ingress), never for an address the internet reaches. It refuses any request a browser made. The public side is the other server's.
 - **Its log is one line a call**: time, tool, outcome, duration. Never content, never a token.
 - **The program is 8 files and no npm module**; `tests/wt-gateway.spec.js` lists them, so a new `require` shows there first.
 
