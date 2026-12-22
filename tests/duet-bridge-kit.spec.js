@@ -676,6 +676,17 @@ test.describe('#846 enrolment rules', () => {
     expect(D.enrolAnswer(ran(line({ ok: false, reason: 'hash' }), 2), ID).old).toBeUndefined();
   });
 
+  test('a script that did not run (no such file, no node) is a "no" that says so; only the script\'s own refusal is marked as one', () => {
+    const missing = "node:internal/modules/cjs/loader:1\nError: Cannot find module 'C:\\x\\scripts\\wt-scoped-token.js'\n";
+    expect(D.enrolAnswer(ran('', 1, missing), ID)).toMatchObject({ kind: 'no', noScript: true });
+    expect(D.enrolAnswer(ran('', 127, 'bash: line 1: node: command not found'), ID)).toMatchObject({ kind: 'no', noScript: true });
+    // another module missing, or the same words with another exit code, proves nothing
+    expect(kind(ran('', 1, "Error: Cannot find module 'left-pad'"))).toBe('unknown');
+    expect(kind(ran('', -1, missing))).toBe('unknown');
+    expect(D.enrolAnswer(ran(line({ ok: false, reason: 'x' }), 1), ID).refused).toBe(true);
+    for (const run of [{ status: 429 }, { status: 0, error: 'ECONNREFUSED' }, ran('', 127)]) expect(D.enrolAnswer(run, ID).refused).toBeUndefined();
+  });
+
   test('what to do next', () => {
     const ok = { state: 'ok', id: ID, grants: ['bridge'] };
     const next = (k, self) => D.enrolNext(k, self, ID);

@@ -539,7 +539,7 @@ async function copyConfig(opts, out, lay) {
   if (cfg.ado.command) out.say(`Azure DevOps program: ${clip([cfg.ado.command, ...cfg.ado.args].join(' '), 200)}`);
   for (const e of cfg.servers) {
     const known = graph.servers.find((s) => String(s.name).toLowerCase() === e.name.toLowerCase() && s.url);
-    if (known && String(known.url).replace(/\/+$/, '').toLowerCase() !== e.url.toLowerCase()) out.say(`warning: the address bridge.json gives for ${e.name} is not the one this cluster knows it by: check it before you mint a token for it`);
+    if (known && String(known.url).replace(/\/+$/, '').toLowerCase() !== e.url.toLowerCase()) out.say(`warning: the address bridge.json gives for ${e.name} is not the one this cluster knows it by: the bridge will send its token there, and a token is set up automatically only over a cluster link for that address; check the url in bridge.json`);
   }
   out.say(...[...(Array.isArray(r.data.left) ? r.data.left.map(String) : []), ...left].map((l) => `warning: ${l}`));
   if (hosts !== 'any' && !hosts.some((n) => n.toLowerCase() === self.toLowerCase())) out.say(`warning: "hosts" in bridge.json does not list ${self}: add it there, on every host, or a move to it is refused`);
@@ -552,17 +552,19 @@ async function copyConfig(opts, out, lay) {
 /** Another machine's text, safe to print: one line, no token, no hash. */
 const remoteText = (s) => clip(scrub(stripAnsi(String(s || ''))).replace(/[0-9a-fA-F]{64}/g, '<hash>').replace(/\s+/g, ' ').trim(), 200);
 
-/** The token store [server] reads, and how to run its script: over a cluster link whose ORIGIN is the entry's (never picked by
- *  name), else on this machine when the entry is this server, else null (by hand). [cluster]: `{graph, self}`. */
+/** The token store [server] reads, how to run its script, and the address its `/self` is asked at: over a cluster link whose ORIGIN
+ *  is the entry's (never picked by name), else on this machine when the entry is this server, else null (by hand). The entry of this
+ *  server is picked by name, so the new token goes to this server's own loopback address and never to the one bridge.json gives
+ *  (which `install --from` may have copied from elsewhere). [cluster]: `{graph, self}`. */
 function storeOf(server, cluster, opts) {
   const origin = D.originOf(server.url);
   const key = W.peerUrls().find((u) => D.originOf(u) === origin);
   if (key) {
     const row = cluster.graph.servers.find((s) => s && s.url && D.originOf(s.url) === origin);
-    return { here: false, peer: W.target(key), script: `${remoteRepo(opts)}/scripts/wt-scoped-token.js`, row };
+    return { here: false, selfUrl: server.url, peer: W.target(key), script: `${remoteRepo(opts)}/scripts/wt-scoped-token.js`, row };
   }
   if (server.name.toLowerCase() !== cluster.self.toLowerCase()) return null;
-  return { here: true, script: TOKEN_SCRIPT, row: cluster.graph.servers.find((s) => s && s.url === null) };
+  return { here: true, selfUrl: ownTarget().url, script: TOKEN_SCRIPT, row: cluster.graph.servers.find((s) => s && s.url === null) };
 }
 
 /** Run the token script on [store] with [args] (constants and hex only). Only a hash or an id is ever in them.
@@ -599,7 +601,8 @@ async function enrol(server, lay, store, out) {
     return done('manual', null, { manual: true });
   }
   let token = D.pendingToken(readText(pending), origin);
-  if (token === null) {
+  const reused = token !== null; // an earlier run made it, and may have registered it
+  if (!reused) {
     rmIf(pending);
     token = newTokenString();
     try { writeNew(pending, `${JSON.stringify({ token, origin })}\n`); } catch (e) {
@@ -609,21 +612,27 @@ async function enrol(server, lay, store, out) {
   }
   const hash = hashOf(token);
   const id = idOf(hash);
+  const revokeCommand = `  node ${D.shq(store.script)} revoke --id ${id}`;
   const own = aclCheck(pending, { dir: false });
   if (!own.ok) {
     rmIf(pending);
     out.say(`the pending token file for ${name} was not owner-only (${own.why}): it was deleted and nothing was registered; run "duet-bridge.js install" again`);
+    if (reused) out.say(`an earlier run may have registered the token ${id} on ${name}, and others could read it: remove it there with:`, revokeCommand);
     return done('refused', id, { failed: true });
   }
 
   const answer = D.enrolAnswer(await onStore(store, ['enroll', '--hash', hash, '--label', D.TOKEN_LABEL, '--grant', D.TOKEN_GRANT, '--days', String(D.TOKEN_DAYS)]), id);
   if (answer.kind === 'no') {
-    rmIf(pending);
-    out.say(answer.old ? `the checkout on ${name} is too old to set up the token automatically (${answer.why}): update the checkout on ${name}`
-      : `could not set up the token for ${name} automatically: ${remoteText(answer.why)}`);
-    return done('manual', null, { manual: true });
+    // Only the script's own refusal says anything about an EARLIER call: otherwise a reused token stays, for a later run to finish.
+    const keep = reused && !answer.refused;
+    if (!keep) rmIf(pending);
+    if (answer.old) out.say(`the checkout on ${name} is too old to set up the token automatically (${answer.why}): update the checkout on ${name}`);
+    else out.say(`could not set up the token for ${name} automatically: ${remoteText(answer.why)}${answer.noScript ? ` (script: ${store.script}; if the checkout on ${name} is elsewhere, pass --remote-repo <path>)` : ''}`);
+    if (keep) out.say(`an earlier run may have registered the token ${id} on ${name}: it is kept, and "duet-bridge.js install" finishes it once this is fixed. If you set one up by hand instead, remove it on ${name} with:`, revokeCommand);
+    else if (reused) out.say(`the token ${id} from an earlier run is dropped; if ${name} still holds it, remove it there with:`, revokeCommand);
+    return done(keep ? 'pending' : 'manual', reused ? id : null, { manual: true, failed: keep });
   }
-  const self = await selfOf(server.url, token);
+  const self = await selfOf(store.selfUrl, token);
   const next = D.enrolNext(answer.kind, self, id);
   const said = answer.why ? ` The enrol call said: ${remoteText(answer.why)} (script: ${store.script})` : '';
 
@@ -633,7 +642,7 @@ async function enrol(server, lay, store, out) {
     const r = await onStore(store, ['revoke', '--id', id]);
     if (r.status === 200 && D.revokeDone(r.stdout, id)) { out.say(`took the token ${id} back on ${name}`); return; }
     out.say(`could not take the token ${id} back on ${name}: nobody can use it (its secret is deleted) and it expires in ${D.TOKEN_DAYS} days. To remove it, run on ${name}:`,
-      `  node ${D.shq(store.script)} revoke --id ${id}`);
+      revokeCommand);
   };
 
   if (next === 'keep') {

@@ -133,7 +133,9 @@ Per machine everything lives in `~/.wt-bridge/` (owner-only; `WT_BRIDGE_HOME` re
 `claude-home/` login, one scoped `bridge` token per entry server and the stop marker. **`install` sets each missing token up
 itself (#846)**: it makes the token on this machine and sends only its SHA-256 to the entry server, which registers it
 (`wt-scoped-token.js enroll`, over that server's `/api/exec`, found by the address in `bridge.json`; on this machine when the
-entry is this one), then checks that the server accepts it. So that needs a cluster link to the entry server, remote exec on
+entry is this one), then asks that server whether it accepts it (for this machine's own entry on loopback, never at the
+address in `bridge.json`). A server that says no, or answers for another token, gets no token file; one that registered it but
+cannot be asked just then (down, or a redirect) gets the file with a warning to check `status`. So that needs a cluster link to the entry server, remote exec on
 there and an up-to-date checkout; where one is missing, `install` prints the command to run by hand, as before. A set-up that
 stopped half way is finished by running `install` again, and an existing token file is never overwritten (to replace one,
 delete it first). `--remote-repo <path>` names the entry server's checkout when it is elsewhere there. No token is ever printed,

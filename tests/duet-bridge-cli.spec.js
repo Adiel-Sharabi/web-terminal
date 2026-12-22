@@ -1364,11 +1364,85 @@ test.describe('install sets the token up: made here, only its hash sent (#846)',
     w.writeConfig(w.home, { servers: [{ name: 'Big Box', url: w.xps.url }] });
     const marker = path.join(w.dir, 'injected').replace(/\\/g, '/');
     const r = await install(w, ['--remote-repo', `${w.dir.replace(/\\/g, '/')}/a'b; touch ${marker}`]);
-    expect(r.code, r.text).toBe(1); // no script there: not confirmed
+    // no script there: nothing ran, so this is a "no" with the way out, never "run install again" for ever
+    expect(r.code, r.text).toBe(0);
+    expect(states(r)).toEqual([['Big Box', 'manual']]);
+    expect(r.text).toContain('there is no scripts/wt-scoped-token.js at that path');
+    expect(r.text).toContain('--remote-repo');
+    expect(r.data.tokenCommands.map((c) => c.server)).toEqual(['Big Box']);
+    expect(fs.readdirSync(w.lay().tokens)).toEqual([]);
     expect(fs.existsSync(marker)).toBe(false);
     const { command } = execs(w.xps)[0].body;
     expect(command).not.toContain('Big Box');
     expect(command).not.toContain(w.xps.url);
+  });
+
+  test('9: no node on the PATH of the other machine\'s remote commands: the same', async () => {
+    const w = await fresh();
+    w.xps.onExec = async () => ({ stdout: '', stderr: 'bash: line 1: node: command not found\n', exitCode: 127 });
+    const r = await install(w);
+    expect(r.code, r.text).toBe(0);
+    expect(r.text).toContain('node is not on the PATH');
+    expect(r.text).toContain('--remote-repo');
+    expect(r.data.tokenCommands.map((c) => c.server)).toEqual(['Xps']);
+    expect(fs.readdirSync(w.lay().tokens)).toEqual([]);
+  });
+
+  // The first run's answer is lost with /self down, so the entry server holds the token and only the pending file knows it.
+  async function lostFirstRun() {
+    const w = await fresh();
+    w.xps.onExec = async ({ run, req }) => { await run(); req.socket.destroy(); return null; };
+    w.xps.scoped = 'drop';
+    expect((await install(w)).code).toBe(1);
+    w.xps.onExec = null;
+    w.xps.scoped = 'ok';
+    return { w, id: rt.idOf(entries(w.xps)[0][0]), pending: fs.readFileSync(pendingFile(w), 'utf8') };
+  }
+
+  for (const [what, breakIt, mend] of [
+    ['its remote commands are used up (429)', (w) => { w.xps.execStatus = 429; }, (w) => { w.xps.execStatus = 200; }],
+    ['it cannot be reached', (w) => { return w.xps.close(); }, (w) => new Promise((ok) => w.xps.server.listen(w.xps.port, '127.0.0.1', ok))],
+  ]) {
+    test(`25: a re-run that registers nothing because ${what} keeps the pending token and says which id and how to remove it`, async () => {
+      const { w, id, pending } = await lostFirstRun();
+      await breakIt(w);
+      const r = await install(w);
+      expect(r.code, r.text).toBe(1);
+      expect(states(r)).toEqual([['Xps', 'pending']]);
+      expect(r.data.enrolled[0].id).toBe(id);
+      expect(r.text).toMatch(new RegExp(`may have registered the token ${id}[\\s\\S]*revoke --id ${id}`));
+      expect(fs.readFileSync(pendingFile(w), 'utf8')).toBe(pending);
+      await mend(w);
+      const again = await install(w);
+      expect(again.code, again.text).toBe(0);
+      expect(entries(w.xps)).toHaveLength(1);
+      expect(fs.readdirSync(w.lay().tokens)).toEqual(['Xps.token']);
+    });
+  }
+
+  test('25: a re-run the script itself refuses (the token there has expired) drops the pending file, naming the id and the revoke command', async () => {
+    const { w, id } = await lostFirstRun();
+    const store = readStore(w.xps.storeFile);
+    for (const e of Object.values(store)) e.expires = Date.now() - 1000;
+    fs.writeFileSync(w.xps.storeFile, JSON.stringify(store));
+    const r = await install(w);
+    expect(r.code, r.text).toBe(0);
+    expect(r.text).toMatch(new RegExp(`token ${id} from an earlier run is dropped[\\s\\S]*revoke --id ${id}`));
+    expect(fs.readdirSync(w.lay().tokens)).toEqual([]);
+  });
+
+  test('4: the entry that is this server is confirmed on loopback: the address bridge.json gives for it gets no request', async () => {
+    const w = await fresh(['Home'], ['Home']);
+    const elsewhere = new Fake(w, 'Elsewhere'); // not of this cluster: a url copied from another machine, or a typo
+    await elsewhere.listen();
+    try {
+      w.writeConfig(w.home, { servers: [{ name: 'Home', url: elsewhere.url }] });
+      const r = await install(w);
+      expect(r.code, r.text).toBe(0);
+      expect(states(r)).toEqual([['Home', 'published']]);
+      expect(elsewhere.calls).toEqual([]);
+      expect(selfCalls(w.home).map((c) => c.auth)).toEqual([fs.readFileSync(tokenFile(w, 'Home'), 'utf8').trim()]);
+    } finally { await elsewhere.close(); }
   });
 
   test('13: a script without "enroll": say to update the checkout, print the by-hand command', async () => {
@@ -1444,12 +1518,14 @@ test.describe('install sets the token up: made here, only its hash sent (#846)',
 
   test('22: a pending file that others can read is deleted and nothing is enrolled', async () => {
     const w = await fresh();
-    fs.writeFileSync(pendingFile(w), JSON.stringify({ token: wtsToken(), origin: w.xps.url }), { mode: 0o600 });
+    const token = wtsToken();
+    fs.writeFileSync(pendingFile(w), JSON.stringify({ token, origin: w.xps.url }), { mode: 0o600 });
     if (WIN) spawnSync(ICACLS, [pendingFile(w), '/grant', '*S-1-5-32-545:(R)'], { encoding: 'utf8' });
     else fs.chmodSync(pendingFile(w), 0o644);
     const r = await install(w);
     expect(r.code, r.text).toBe(1);
     expect(r.text).toContain('was not owner-only');
+    expect(r.text).toContain(`revoke --id ${rt.idOf(rt.hashOf(token))}`); // deleted, so this line is the last that names it
     expect(w.xps.calls).toEqual([]);
     expect(fs.readdirSync(w.lay().tokens)).toEqual([]);
   });
