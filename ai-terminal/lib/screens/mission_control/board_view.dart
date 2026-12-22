@@ -3,7 +3,7 @@
 // desktop, one swipeable page each on a phone.
 //
 // The SERVER owns every rule (`lib/mc-board.js`): which column an item is in, the age in it, the wait
-// badge - the supervisor's verdict, exactly as the Running home shows it - and what a candidate is. This
+// badge - the supervisor's verdict, exactly as an effort's card shows it - and what a candidate is. This
 // file lays the answer out and re-derives nothing. A card opens its live session, else the item's page;
 // a candidate opens a sheet with its tracker link. Nothing here writes: no Queued column and no Start yet.
 
@@ -18,7 +18,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
 import '../../widgets/format_utils.dart' show relativeTime;
 import '../adaptive_home.dart' show AdaptiveHome;
-import 'now_view.dart' show McTag, mcAge;
+import 'mc_cards.dart' show mcAge, McTag;
 
 /// The heading of the candidates column.
 const String kBoardCandidatesTitle = 'Candidates';

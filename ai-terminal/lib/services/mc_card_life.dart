@@ -30,6 +30,10 @@ const Duration kMcUndoWindow = Duration(seconds: 5);
 /// still say why it is back. Memory only: letting go of an entry never returns a card.
 const Duration kMcLifeKeep = Duration(hours: 26);
 
+/// #829 - the hours of a request's Later: none of the person's. How long it is put off is the server's
+/// (15 minutes, back before it expires).
+const int kMcRequestLater = -1;
+
 /// How long after an answer went out the worker's "not taken" report (#179) may still be about it: the
 /// report comes within seconds of the CR, so an answer older than this was taken (or is judged by reads).
 const Duration kMcNotTakenWindow = Duration(minutes: 2);
@@ -345,7 +349,8 @@ McCardStep? _judge(McCardLife? e, {required int seq, required bool listed, DateT
       return e.dropped ? _to(e._with(dropped: false), 'relisted') : null;
     case McLife.later:
       // A Later the server reported was ended elsewhere (or ran out) when its card is listed: not "did not hold".
-      return e.dropped || e.reported
+      // #829 - a request is back after minutes, which a sleeping app never saw it leave for.
+      return e.dropped || e.reported || e.hours == kMcRequestLater
           ? _to(_back('Later ended: it still waits on you.'), 'later-ended')
           : _to(_back('Still listed: the Later did not hold.'), 'later-not-held');
     case McLife.todo:

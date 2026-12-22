@@ -7,7 +7,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/api/supervisor_models.dart';
 import 'package:ai_terminal/screens/mission_control/home_view.dart';
-import 'package:ai_terminal/screens/mission_control/supervisor_card.dart';
+import 'package:ai_terminal/widgets/request_facts.dart';
 import 'package:ai_terminal/services/mc_card_life.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/mc_hold.dart';

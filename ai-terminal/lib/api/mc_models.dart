@@ -600,19 +600,6 @@ class McLater {
   }
 }
 
-/// "Moving on its own": sessions working or idle with nothing owed to the person.
-class McMoving {
-  final int working;
-  final int idle;
-  final int total;
-  const McMoving({this.working = 0, this.idle = 0, this.total = 0});
-
-  static McMoving fromJson(dynamic json) {
-    final m = _map(json);
-    return McMoving(working: _count(m['working']), idle: _count(m['idle']), total: _count(m['total']));
-  }
-}
-
 /// `GET /api/mc/now`.
 class McNow {
   final List<McCard> answerNow;
@@ -627,7 +614,6 @@ class McNow {
   /// #724 - the server sent the `laters` list at all (even an empty one): it can report them, and it has the
   /// Bring back route (`POST /api/mc/later/cancel`); an older one has neither.
   final bool reportsLaters;
-  final McMoving moving;
   final List<McProject> projects;
 
   /// #523 - the lines of work, which replace the projects at the top. Null: an older
@@ -641,7 +627,6 @@ class McNow {
     this.todo = const [],
     this.laters = const [],
     this.reportsLaters = false,
-    this.moving = const McMoving(),
     this.projects = const [],
     this.lines,
     this.generatedAt,
@@ -655,7 +640,6 @@ class McNow {
       todo: _list(m['todo'], McTodo.fromJson),
       laters: _list(m['laters'], McLater.fromJson),
       reportsLaters: m['laters'] is List,
-      moving: McMoving.fromJson(m['moving']),
       projects: _list(m['projects'], McProject.fromJson),
       lines: m['lines'] is List ? _list(m['lines'], McLine.fromJson) : null,
       generatedAt: _at(m['generatedAt']),
@@ -1558,7 +1542,7 @@ class McMoveResult {
   }
 }
 
-// --- Efforts (#561): `GET /api/mc/efforts`, the Running home ---------------------------------
+// --- Efforts (#561): `GET /api/mc/efforts`, an effort's page ---------------------------------
 //
 // One effort per lead session tree, and below them the work nobody runs. The server owns every
 // rule (state, order, verdicts, the not-running classes: `lib/mc-efforts.js`); a state, a verdict
@@ -1871,33 +1855,15 @@ class McMachineSlot {
 /// `GET /api/mc/efforts`.
 class McEfforts {
   final List<McEffort> efforts;
-  final List<McIdleGroup> idle;
-  final List<McMachineSlot> machines;
-  final List<McServerState> servers;
 
   /// False when a server did not answer: the view may be missing an effort.
   final bool complete;
-  final DateTime? generatedAt;
-  const McEfforts(
-      {this.efforts = const [], this.idle = const [], this.machines = const [], this.servers = const [], this.complete = true, this.generatedAt});
+  const McEfforts({this.efforts = const [], this.complete = true});
 
   static McEfforts fromJson(dynamic json) {
     final m = _map(json);
-    return McEfforts(
-      efforts: _firstOf(_list(m['efforts'], McEffort.fromJson), (e) => e.id),
-      idle: _list(m['idle'], McIdleGroup.fromJson),
-      machines: _firstOf(_list(m['machines'], McMachineSlot.fromJson), (x) => x.name),
-      servers: _list(m['servers'], McServerState.fromJson),
-      complete: m['complete'] != false,
-      generatedAt: _at(m['generatedAt']),
-    );
+    return McEfforts(efforts: _firstOf(_list(m['efforts'], McEffort.fromJson), (e) => e.id), complete: m['complete'] != false);
   }
-
-  /// How many items nobody runs, over every line.
-  int get idleCount => idle.fold(0, (n, g) => n + g.items.length);
-
-  /// The servers that did not answer.
-  List<String> get silent => [for (final s in servers) if (!s.ok) s.name];
 
   McEffort? effort(String id) {
     for (final e in efforts) {

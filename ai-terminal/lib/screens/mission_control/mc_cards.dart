@@ -1,9 +1,9 @@
-// #507 - Mission Control's Now screen: what is stuck on the person (Answer now), what
-// they parked for the desk (My to-do), what moves on its own, and the projects.
+// #507 - the cards of Mission Control: what waits on the person ([mcWaitCard]: an Answer card, an action
+// card or a supervisor card), the put-off row and folds, the to-do section, and the small parts the other
+// screens share (the stale banner, a section title, ages, the tag).
 //
-// It renders the server's answer (`GET /api/mc/now`, read by [McFeed]) and re-derives
-// nothing: the order of the cards, why each ranks, the counts and the stages are all the
-// server's. "Answer" is Mission Control's own: the answer sheet over this screen (#531).
+// Every card renders the server's answer and re-derives nothing: the order of the cards, why each ranks and
+// the counts are the server's. "Answer" is Mission Control's own: the answer sheet over the screen (#531).
 
 import 'dart:async';
 
@@ -16,7 +16,6 @@ import '../../services/mc_card_life.dart';
 import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/empty_state.dart';
 import '../../widgets/format_utils.dart';
 import '../../widgets/notify_bell.dart';
 import '../../widgets/question_overlay.dart' show buildAnswerFrames;
@@ -25,152 +24,11 @@ import 'answer_sheet.dart' show McAnswerPort;
 import 'card_context_sheet.dart' show McCardContextSheet;
 import 'card_decision.dart';
 import 'card_focus.dart';
-import 'lines_view.dart';
 import 'question_panel.dart';
 import 'supervisor_card.dart';
 
 /// The hours a card can be put off for (`POST /api/mc/later`, 1-24).
 const List<int> kMcLaterHours = [1, 2, 4, 8, 24];
-
-/// Below this width the Now screen is one column (a phone, a narrow window).
-const double kMcNowTwoColumns = 900;
-
-/// The Now screen's body. [onAnswer] answers a card in place (the answer sheet);
-/// [onOpenSession] opens a session by id.
-class McNowView extends StatelessWidget {
-  const McNowView({
-    super.key,
-    required this.feed,
-    required this.onAnswer,
-    required this.onOpenSession,
-    this.onOpenProject,
-    this.onOpenLine,
-    this.now,
-  });
-
-  final McFeed feed;
-  final void Function(McCard card) onAnswer;
-  final void Function(String sessionId) onOpenSession;
-
-  /// Opens a project's page (#508); null: the project cards are not tappable.
-  final void Function(McProject project)? onOpenProject;
-
-  /// Opens a line's page (#523); null: the line cards are not tappable.
-  final void Function(McLine line)? onOpenLine;
-
-  /// Injectable for tests: the clock ages are read against.
-  final DateTime? now;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: feed,
-      builder: (context, _) {
-        final data = feed.now;
-        if (data == null) return _McStateView(feed: feed);
-        return RefreshIndicator(
-          // #550: a pull asks to see the latest list: the cards held back are shown with it.
-          onRefresh: () => feed.refresh(show: true),
-          child: LayoutBuilder(builder: (context, box) {
-            final wide = box.maxWidth >= kMcNowTwoColumns;
-            // A card names its project by id (as a subject does); the same answer names it.
-            final projectNames = {for (final p in data.projects) p.id: p.name};
-            final left = <Widget>[
-              _AnswerNowSection(
-                  feed: feed,
-                  cards: data.answerNow,
-                  epoch: feed.seenEpoch,
-                  hasActions: data.actions.isNotEmpty,
-                  projectNames: projectNames,
-                  onAnswer: onAnswer,
-                  onOpenSession: onOpenSession,
-                  now: now),
-              const SizedBox(height: 16),
-              McTodoSection(
-                  feed: feed,
-                  actions: data.actions,
-                  todos: data.todo,
-                  projectNames: projectNames,
-                  onOpenSession: onOpenSession,
-                  now: now),
-            ];
-            final right = <Widget>[
-              McMovingLine(moving: data.moving),
-              const SizedBox(height: 16),
-              // #523: lines replace the projects; an older server sends none.
-              if (data.lines != null)
-                McLinesSection(lines: data.lines!, onOpen: onOpenLine)
-              else
-                McProjectsSection(projects: data.projects, onOpen: onOpenProject),
-            ];
-            return ListView(
-              key: const ValueKey('mc-now-list'),
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-              children: [
-                if (feed.message != null) McStaleBanner(message: feed.message!, at: feed.receivedAt),
-                if (wide)
-                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(flex: 3, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: left)),
-                    const SizedBox(width: 16),
-                    Expanded(flex: 2, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: right)),
-                  ])
-                else ...[
-                  ...left,
-                  const SizedBox(height: 16),
-                  ...right,
-                ],
-              ],
-            );
-          }),
-        );
-      },
-    );
-  }
-}
-
-/// What the screen shows while there is no answer: loading, or why there is none.
-class _McStateView extends StatelessWidget {
-  const _McStateView({required this.feed});
-  final McFeed feed;
-
-  @override
-  Widget build(BuildContext context) {
-    final (icon, title) = switch (feed.status) {
-      McStatus.loading => (null, ''),
-      McStatus.ok => (null, ''),
-      McStatus.noServers => (Icons.dns_outlined, 'No server yet'),
-      McStatus.unsupported => (Icons.update, 'No Mission Control yet'),
-      McStatus.notListed => (Icons.add_link, 'Mission Control is on another server'),
-      McStatus.unreachable => (Icons.cloud_off, 'Mission Control is not reachable'),
-    };
-    if (icon == null) return const Center(child: CircularProgressIndicator());
-    return RefreshIndicator(
-      onRefresh: feed.refresh,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: [
-          const SizedBox(height: 48),
-          EmptyState(
-            key: ValueKey('mc-state-${feed.status.name}'),
-            icon: icon,
-            title: title,
-            subtitle: feed.message,
-          ),
-          if (feed.status == McStatus.unreachable)
-            Center(
-              child: TextButton.icon(
-                key: const ValueKey('mc-retry'),
-                onPressed: feed.refresh,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Try again'),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
 
 /// The last answer is on screen, but the latest ask failed: says so, and how old it is.
 class McStaleBanner extends StatelessWidget {
@@ -363,291 +221,6 @@ List<Widget> mcWaitBanners(BuildContext context, McFeed feed, McSubjects data,
   ];
 }
 
-/// How long after a change above it the card in use is held where it was: the collapse of an
-/// answered card above it runs for [kMcCollapse], and a little more is left for the frame it ends in.
-const Duration kMcAnchorSpan = Duration(milliseconds: 450);
-
-/// #550 - Answer now: the cards the person has on screen, held still.
-///
-/// What is listed is the server's, but WHEN it changes on screen is the person's: a card already
-/// shown keeps its place and its slot in the order while other cards arrive. Those wait behind an
-/// "N new" pill and join the list when the person asks to see the latest ([McFeed.seenEpoch]: the
-/// pill, a pull to refresh, coming back to Mission Control), or at once when no card is shown
-/// (there is nothing to move). A card the server drops goes at once, and the scroll stays anchored
-/// on the card in use so the ones above it never push it. A card the person answered is the one
-/// exception to "goes at once": its "Answered" row stays until it has faded out.
-class _AnswerNowSection extends StatefulWidget {
-  const _AnswerNowSection({
-    required this.feed,
-    required this.cards,
-    required this.epoch,
-    required this.onAnswer,
-    required this.onOpenSession,
-    this.hasActions = false,
-    this.projectNames = const {},
-    this.now,
-  });
-  final McFeed feed;
-
-  /// The server's list, in its order.
-  final List<McCard> cards;
-
-  /// [McFeed.seenEpoch]: a new value shows the whole of [cards].
-  final int epoch;
-
-  /// #522: something to DO waits on My to-do, so "nothing is stuck on you" would be untrue.
-  final bool hasActions;
-  final Map<String, String> projectNames;
-  final void Function(McCard) onAnswer;
-  final void Function(String) onOpenSession;
-  final DateTime? now;
-
-  @override
-  State<_AnswerNowSection> createState() => _AnswerNowSectionState();
-}
-
-class _AnswerNowSectionState extends State<_AnswerNowSection> {
-  /// What is on screen, in the order it was shown.
-  late List<McCard> _shown = [...widget.cards];
-
-  /// What each shown card says about itself ([McAnswerCard.onUse]); absent: idle.
-  final Map<String, McCardUse> _use = {};
-  final Map<String, GlobalKey> _boxes = {};
-
-  /// The ids that reported [McCardUse.inUse], the latest last: the person is on the latest one.
-  final List<String> _useOrder = [];
-
-  /// The card the scroll is held on while something above it changes, where its top was, whether a
-  /// hold is running (from [_anchorSince], the stamp of its first frame, for [kMcAnchorSpan]), and
-  /// where the scroll stood when we last set it (a different value is the person's own scrolling).
-  String? _anchorId;
-  double? _anchorY;
-  double _anchorPixels = 0;
-  bool _anchoring = false;
-  Duration? _anchorSince;
-
-  McCardUse _useOf(String id) => _use[id] ?? McCardUse.idle;
-
-  /// A card that is no longer a question the person has: answered (its row is leaving), gone, or put
-  /// away (Later, the to-do list: #718, [mcPutAway]).
-  bool _spent(String id) =>
-      _useOf(id) == McCardUse.answered || _useOf(id) == McCardUse.gone || mcPutAway(widget.feed.lives, id);
-
-  bool _listed(String id) => widget.cards.any((c) => c.id == id);
-
-  @override
-  void didUpdateWidget(_AnswerNowSection old) {
-    super.didUpdateWidget(old);
-    final merge = widget.epoch != old.epoch;
-    if (!merge && identical(widget.cards, old.cards)) return;
-    final live = _shown.where((c) => !_spent(c.id)).toList();
-    final byId = {for (final c in widget.cards) c.id: c};
-    // The whole list when the person asked for it, or when nothing live is shown for a new card to
-    // move. A card the server dropped while its answered row is still leaving keeps that row.
-    // Anything else keeps what is shown, in the order it was shown.
-    if (merge || live.isEmpty) {
-      _shown = [
-        ...widget.cards,
-        for (final c in _shown)
-          if (!byId.containsKey(c.id) && _useOf(c.id) == McCardUse.answered) c,
-      ];
-    } else {
-      final next = [
-        for (final c in _shown)
-          if (byId[c.id] != null) byId[c.id]! else if (_useOf(c.id) == McCardUse.answered) c,
-      ];
-      // Only a card that went, or the "N new" pill coming or going, can move what is below: a poll
-      // that changed nothing on screen holds nothing (and so never fights the person's own scrolling).
-      final shownIds = {for (final c in _shown) c.id};
-      final nextIds = {for (final c in next) c.id};
-      final pillBefore = old.cards.any((c) => !shownIds.contains(c.id));
-      final pillAfter = widget.cards.any((c) => !nextIds.contains(c.id));
-      // The card in use may be the one that went: then the other card in use is the one to hold.
-      if (next.length != _shown.length || pillBefore != pillAfter) {
-        _holdAnchor(_inUseId(except: {for (final id in shownIds) if (!nextIds.contains(id)) id}));
-      }
-      _shown = next;
-    }
-    _forgetUnshown();
-  }
-
-  void _forgetUnshown() {
-    final ids = {for (final c in _shown) c.id};
-    _use.removeWhere((id, _) => !ids.contains(id));
-    _boxes.removeWhere((id, _) => !ids.contains(id));
-    _useOrder.removeWhere((id) => !ids.contains(id));
-  }
-
-  /// A card's own report of itself. The answered row of a card the server no longer lists is done
-  /// with once it has gone.
-  void _onUse(String id, McCardUse use) {
-    if (!mounted) return;
-    // Held before the card changes height: a card that opens is the one the person is on, so it stays;
-    // one that folds or goes holds the card the person is still on (never itself).
-    _holdAnchor(use == McCardUse.inUse ? id : _inUseId(except: {id}));
-    _useOrder.remove(id);
-    if (use == McCardUse.inUse) _useOrder.add(id);
-    setState(() {
-      if (use == McCardUse.idle) {
-        _use.remove(id);
-      } else {
-        _use[id] = use;
-      }
-      if (use == McCardUse.gone && !_listed(id)) {
-        _shown = [for (final c in _shown) if (c.id != id) c];
-        _forgetUnshown();
-      }
-    });
-  }
-
-  // --- the scroll stays anchored on the card in use --------------------------------------------
-
-  /// The card in use that reported last: the one the person is working on ([except]: not these,
-  /// which are just leaving use or going).
-  String? _inUseId({Set<String> except = const {}}) {
-    for (final id in _useOrder.reversed) {
-      if (!except.contains(id) && _useOf(id) == McCardUse.inUse && _boxes.containsKey(id)) return id;
-    }
-    return null;
-  }
-
-  double? _topOf(String id) {
-    final box = _boxes[id]?.currentContext?.findRenderObject();
-    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
-    return box.localToGlobal(Offset.zero).dy;
-  }
-
-  /// Called BEFORE something above the card [id] may change its height (the layout it would be
-  /// measured against is still the last one): notes where that card is, and from the next frame on
-  /// scrolls it back there for [kMcAnchorSpan]. The first note of a run wins: the
-  /// target is where the card was before anything moved it. A scroll that is not ours since the
-  /// last note (a finger, a wheel, the scrollbar) starts the run afresh from where the person is.
-  void _holdAnchor(String? id) {
-    if (id == null) return;
-    final pos = Scrollable.maybeOf(context)?.position;
-    if (pos == null || !pos.hasPixels) return;
-    final moved = (pos.pixels - _anchorPixels).abs() > 0.5;
-    if (!_anchoring || _anchorId != id || moved) {
-      final y = _topOf(id);
-      if (y == null) return;
-      _anchorId = id;
-      _anchorY = y;
-      _anchorPixels = pos.pixels;
-    }
-    _anchorSince = null; // the span runs from the next frame
-    if (!_anchoring) {
-      _anchoring = true;
-      _nextAnchorFrame();
-    }
-  }
-
-  /// One more look after the next frame. A post-frame callback does not ask for a frame, so the run
-  /// asks for one itself: it ends [kMcAnchorSpan] after its first frame, never stalls half way.
-  void _nextAnchorFrame() {
-    WidgetsBinding.instance.addPostFrameCallback(_keepAnchor);
-    WidgetsBinding.instance.scheduleFrame();
-  }
-
-  void _keepAnchor(Duration stamp) {
-    if (!mounted || !_anchoring) return;
-    final pos = Scrollable.maybeOf(context)?.position;
-    // The person wins: a finger on the list, or a scroll we did not make (a mouse wheel and the
-    // scrollbar never set isScrollingNotifier, but they move the offset).
-    if (pos == null || !pos.hasPixels || pos.isScrollingNotifier.value || (pos.pixels - _anchorPixels).abs() > 0.5) {
-      _anchoring = false;
-      return;
-    }
-    final id = _anchorId;
-    final want = _anchorY;
-    if (id != null && want != null) {
-      final at = _topOf(id);
-      if (at != null && (at - want).abs() > 0.5) {
-        pos.jumpTo((pos.pixels + (at - want)).clamp(pos.minScrollExtent, pos.maxScrollExtent));
-      }
-    }
-    _anchorPixels = pos.pixels;
-    final since = _anchorSince ??= stamp;
-    if (stamp - since >= kMcAnchorSpan) {
-      _anchoring = false;
-      return;
-    }
-    _nextAnchorFrame();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final shownIds = {for (final c in _shown) c.id};
-    final held = widget.cards.where((c) => !shownIds.contains(c.id)).length;
-    final live = _shown.where((c) => !_spent(c.id)).length;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      mcSectionTitle(context, 'Answer now ($live)',
-          key: const ValueKey('mc-answer-now-title'), hint: 'a session is stuck on you, most blocking first'),
-      if (held > 0)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: ActionChip(
-              key: const ValueKey('mc-new-pill'),
-              avatar: const Icon(Icons.arrow_upward, size: 16),
-              label: Text('$held new'),
-              tooltip: 'Show the ${held == 1 ? 'card' : 'cards'} that arrived while you were here',
-              onPressed: widget.feed.showLatest,
-            ),
-          ),
-        ),
-      if (live == 0)
-        Padding(
-          key: const ValueKey('mc-answer-now-empty'),
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Text(widget.hasActions ? 'No question waits on you.' : 'Nothing is stuck on you.',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.onSurfaceVariant)),
-        ),
-      for (final c in _shown)
-        AnimatedPadding(
-          key: _boxes.putIfAbsent(c.id, GlobalKey.new),
-          duration: kMcCollapse,
-          padding: EdgeInsets.only(bottom: _useOf(c.id) == McCardUse.gone ? 0 : 8),
-          // #702 - a notification tap may ask for this card.
-          child: McFocusable(
-            cardId: c.id,
-            child: McAnswerCard(
-            key: ValueKey('mc-card-${c.id}'),
-            card: c,
-            lives: widget.feed.lives,
-            onBringBack: widget.feed.canBringBack ? () => widget.feed.bringBack(c) : null,
-            projectName: c.project == null ? null : widget.projectNames[c.project],
-            now: widget.now,
-            onAnswer: () => widget.onAnswer(c),
-            onOpenSession: c.sessionId == null ? null : () => widget.onOpenSession(c.sessionId!),
-            onLater: (h) => mcRun(context, () => widget.feed.later(c, h)),
-            onTodo: () => mcRun(context, () => widget.feed.addTodo(c)),
-            // #547: a wait the person may have answered in another session is told so, in one tap.
-            onTell: c.answeredIn == null ? null : () => mcRun(context, () => widget.feed.tellAnswered(c)),
-            onUse: (use) => _onUse(c.id, use),
-          ),
-          ),
-        ),
-    ]);
-  }
-}
-
-/// #550 - what an Answer-now card tells its list about itself.
-enum McCardUse {
-  /// Untouched (or answered and still here: it asks again).
-  idle,
-
-  /// Open, or being answered (inside its Undo window, or on its way): the list holds the scroll on it.
-  inUse,
-
-  /// Answered and folded into its "Answered" row, which is about to fade: not counted.
-  answered,
-
-  /// Answered, faded out and out of the way. It stays, unseen, while the server still lists it (it
-  /// comes back only on a report that it was not taken, #718).
-  gone,
-}
-
 /// #718 - card [id] was put away by the person (Later, or moved to the to-do list): its folded row keeps
 /// its place, and it is not a question the person has now.
 bool mcPutAway(McCardLives lives, String id) {
@@ -673,10 +246,8 @@ class McAnswerCard extends StatefulWidget {
     this.onOpenSession,
     this.onReply,
     this.onTell,
-    this.onUse,
     this.lives,
     this.onBringBack,
-    this.projectName,
     this.now,
     this.state = McHeldState.live,
     this.old,
@@ -718,12 +289,6 @@ class McAnswerCard extends StatefulWidget {
   /// see the latest list, so nothing below it moves.
   final bool holdAnswered;
 
-  /// #550 - told whenever what the card is doing changes ([McCardUse]): the list holds the scroll on
-  /// a card in use and does not count one that was answered.
-  final void Function(McCardUse use)? onUse;
-
-  /// The project's name, when the answer that carried the card names it; else its id.
-  final String? projectName;
   final VoidCallback onAnswer;
   final VoidCallback? onOpenSession;
   final void Function(int hours) onLater;
@@ -752,7 +317,6 @@ class _McAnswerCardState extends State<McAnswerCard> {
   DateTime? _fadeFor;
   Timer? _fadeTimer;
   Timer? _hideTimer;
-  McCardUse _reported = McCardUse.idle;
 
   /// #541 - the AskUserQuestion on the session's screen, read each time a question card is opened
   /// (it may have changed since it was last shown); null while the card is folded. The future never
@@ -821,14 +385,14 @@ class _McAnswerCardState extends State<McAnswerCard> {
     _lives = lives..addListener(_onLives);
     _followFade();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _set(() {});
+      if (mounted) setState(() {});
     });
   }
 
   void _onLives() {
     if (!mounted) return;
     _followFade();
-    _set(() {});
+    setState(() {});
   }
 
   @override
@@ -839,21 +403,6 @@ class _McAnswerCardState extends State<McAnswerCard> {
     _hideTimer?.cancel();
     _text.dispose();
     super.dispose();
-  }
-
-  /// What the list is told this card is doing (#550).
-  McCardUse get _use {
-    if (_life?.state == McLife.answered) return _hidden ? McCardUse.gone : McCardUse.answered;
-    return _open || _busy ? McCardUse.inUse : McCardUse.idle;
-  }
-
-  /// [setState], then tells the list when the card's use changed.
-  void _set(VoidCallback fn) {
-    setState(fn);
-    final use = _use;
-    if (use == _reported) return;
-    _reported = use;
-    widget.onUse?.call(use);
   }
 
   /// The reply path, when this card can use one: an ask, a possible unreported question or a
@@ -880,7 +429,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
   /// Context and options to show, a sentence to answer, or a question on its session's screen.
   bool get _expandable => widget.card.decision != null || widget.card.isPossibleAsk || _port != null;
 
-  void _toggle() => _set(() {
+  void _toggle() => setState(() {
         _open = !_open;
         // A gone card never reads the screen: what is there now is another question. Opened, it reads
         // the question afresh; folded, the phone face keeps the read its one-tap answer was drawn from.
@@ -943,7 +492,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
     var since = lives.now.difference(at);
     if (since.isNegative) since = Duration.zero;
     void hide() {
-      if (mounted && _fadeFor == at) _set(() => _hidden = true);
+      if (mounted && _fadeFor == at) setState(() => _hidden = true);
     }
 
     void fade() {
@@ -1254,7 +803,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
     // Answered on the card itself (options, a reply box or a question's options): Answer goes to More.
     final inline = _open && (reply != null || _pending != null);
     final VoidCallback? answer =
-        !c.answerable || gone ? null : (c.usesReplyDialog && reply != null ? () => _set(() => _open = true) : widget.onAnswer);
+        !c.answerable || gone ? null : (c.usesReplyDialog && reply != null ? () => setState(() => _open = true) : widget.onAnswer);
     final face = Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -1301,7 +850,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
               else
               Expanded(
                 child: Wrap(spacing: 6, runSpacing: 4, children: [
-                  if (c.project != null) McTag(widget.projectName ?? c.project!, key: const ValueKey('mc-card-project')),
+                  if (c.project != null) McTag(c.project!, key: const ValueKey('mc-card-project')),
                   // #661 - a gone or unheard card says so in the place of its kind, so it does not grow.
                   if (held == null || widget.state == McHeldState.changed) McTag(c.isPossibleAsk ? 'possible unreported question' : c.kindLabel, muted: true),
                   ?held,
@@ -1421,7 +970,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
                 TextButton.icon(
                   key: const ValueKey('mc-card-answer'),
                   // #541: an ask is answered on the card, not in a dialog over it.
-                  onPressed: gone ? null : (c.usesReplyDialog && reply != null ? () => _set(() => _open = true) : widget.onAnswer),
+                  onPressed: gone ? null : (c.usesReplyDialog && reply != null ? () => setState(() => _open = true) : widget.onAnswer),
                   icon: const Icon(Icons.reply, size: 18),
                   label: const Text('Answer'),
                 ),
@@ -1706,25 +1255,18 @@ class McTag extends StatelessWidget {
   }
 }
 
-/// My to-do: what sessions wait for the person to DO (#522 actions, ranked by what they
-/// unblock, each with its steps, where and a Done), then what the person parked for the desk.
-/// Open ones first; done ones folded.
+/// My to-do: what the person parked for the desk. Open ones first; done ones folded. What a session
+/// waits for the person to DO (#522) is a card of its own ([McActionCard]).
 class McTodoSection extends StatefulWidget {
   const McTodoSection({
     super.key,
     required this.feed,
     required this.todos,
     required this.onOpenSession,
-    this.actions = const [],
-    this.projectNames = const {},
     this.now,
   });
   final McFeed feed;
   final List<McTodo> todos;
-
-  /// #522: the action cards, in the server's order.
-  final List<McCard> actions;
-  final Map<String, String> projectNames;
   final void Function(String sessionId) onOpenSession;
   final DateTime? now;
 
@@ -1748,34 +1290,14 @@ class _McTodoSectionState extends State<McTodoSection> {
     final open = listed.where((t) => !isDone(t)).toList();
     final done = listed.where(isDone).toList();
     final muted = Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.onSurfaceVariant);
-    final actions = widget.actions;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      mcSectionTitle(context, 'My to-do (${actions.length + open.length})',
+      mcSectionTitle(context, 'My to-do (${open.length})',
           key: const ValueKey('mc-todo-title'), hint: 'things to do; a session waits for the first ones'),
-      if (open.isEmpty && actions.isEmpty)
+      if (open.isEmpty)
         Padding(
           key: const ValueKey('mc-todo-empty'),
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Text('Nothing to do.', style: muted),
-        ),
-      for (final c in actions)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          // #702 - a tap may ask for a to-do card too.
-          child: McFocusable(
-            cardId: c.id,
-            child: McActionCard(
-            key: ValueKey('mc-action-${c.id}'),
-            card: c,
-            projectName: c.project == null ? null : widget.projectNames[c.project],
-            now: widget.now,
-            onDone: () => mcRun(context, () => widget.feed.actionDone(c)),
-            onLater: (h) => mcRun(context, () => widget.feed.later(c, h)),
-            lives: widget.feed.lives,
-            onBringBack: widget.feed.canBringBack ? () => widget.feed.bringBack(c) : null,
-            onOpenSession: c.sessionId == null ? null : () => widget.onOpenSession(c.sessionId!),
-          ),
-          ),
         ),
       for (final t in open) _row(t, done: false),
       if (done.isNotEmpty)
@@ -1875,7 +1397,6 @@ class McActionCard extends StatelessWidget {
     required this.onDone,
     required this.onLater,
     this.onOpenSession,
-    this.projectName,
     this.now,
     this.state = McHeldState.live,
     this.old,
@@ -1884,7 +1405,6 @@ class McActionCard extends StatelessWidget {
   });
 
   final McCard card;
-  final String? projectName;
 
   /// #718 - as [McAnswerCard.lives] and [McAnswerCard.onBringBack]. With neither a lifecycle nor a scope
   /// that has one, nothing folds the card (a fresh one of its own would hold nothing).
@@ -1954,7 +1474,7 @@ class McActionCard extends StatelessWidget {
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Expanded(
                 child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  if (c.project != null) McTag(projectName ?? c.project!),
+                  if (c.project != null) McTag(c.project!),
                   if (!gone) const McTag('to do', muted: true),
                   ?held,
                   if (where != null)
@@ -2056,157 +1576,5 @@ class McActionCard extends StatelessWidget {
       row: row ?? const SizedBox.shrink(),
       face: Opacity(key: const ValueKey('mc-card-dim'), opacity: gone ? 0.5 : 1, child: face),
     );
-  }
-}
-
-/// "Moving on its own": the sessions nobody needs to look at.
-class McMovingLine extends StatelessWidget {
-  const McMovingLine({super.key, required this.moving});
-  final McMoving moving;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      mcSectionTitle(context, 'Moving on its own'),
-      Text(
-        '${moving.working} working · ${moving.idle} idle · ${moving.total} in all',
-        key: const ValueKey('mc-moving'),
-        style: theme.textTheme.bodyMedium,
-      ),
-    ]);
-  }
-}
-
-/// The projects, each a card with its area labels and its stage bar.
-class McProjectsSection extends StatelessWidget {
-  const McProjectsSection({super.key, required this.projects, this.title = 'Projects', this.onOpen});
-  final List<McProject> projects;
-  final String title;
-
-  /// Opens a project's page (#508); null: the cards are not tappable.
-  final void Function(McProject project)? onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      mcSectionTitle(context, title),
-      if (projects.isEmpty)
-        Text('No project has work yet.',
-            key: const ValueKey('mc-projects-empty'),
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.onSurfaceVariant)),
-      for (final p in projects)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: McProjectCard(key: ValueKey('mc-project-${p.id}'), project: p, onTap: onOpen == null ? null : () => onOpen!(p)),
-        ),
-    ]);
-  }
-}
-
-/// A project's (or an area's) counts in one line, as the server counted them.
-String mcCountsLine(McCounts k) => [
-      if (k.needsYou > 0) '${k.needsYou} need you',
-      if (k.waitsOnOthers > 0) '${k.waitsOnOthers} waiting on others',
-      '${k.active} active',
-      if (k.doneWeek > 0) '${k.doneWeek} done this week',
-      '${k.sessions} sessions',
-    ].join(' · ');
-
-class McProjectCard extends StatelessWidget {
-  const McProjectCard({super.key, required this.project, this.onTap});
-  final McProject project;
-
-  /// Opens the project's page; null: not tappable.
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    final p = project;
-    final k = p.counts;
-    final counts = mcCountsLine(k);
-    return Card(
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(child: Text(p.name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600))),
-            if (p.trackerLabel != null) ...[
-              const SizedBox(width: 8),
-              Flexible(child: Text(p.trackerLabel!, style: muted, overflow: TextOverflow.ellipsis)),
-            ],
-          ]),
-          const SizedBox(height: 4),
-          Text(counts, key: const ValueKey('mc-project-counts'), style: theme.textTheme.bodySmall),
-          if (k.stages.isNotEmpty && k.stageTotal > 0) ...[
-            const SizedBox(height: 8),
-            McStageBar(stages: k.stages),
-          ],
-          if (p.areas.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 6, runSpacing: 4, children: [
-              for (final a in p.areas)
-                Chip(
-                  key: ValueKey('mc-area-${a.id}'),
-                  visualDensity: VisualDensity.compact,
-                  label: Text(a.counts.needsYou > 0 ? '${a.name} · ${a.counts.active} · ${a.counts.needsYou} need you' : '${a.name} · ${a.counts.active}'),
-                ),
-            ]),
-          ],
-        ]),
-      ),
-      ),
-    );
-  }
-}
-
-/// How a project's subjects spread over the progress stages, in the server's order. The
-/// colours run from muted (early) to the primary colour (late) by POSITION, so the bar
-/// needs no table of stage names.
-class McStageBar extends StatelessWidget {
-  const McStageBar({super.key, required this.stages});
-  final List<McStageCount> stages;
-
-  static Color colorAt(int i, int n) =>
-      Color.lerp(AppColors.outline, AppColors.primary, n <= 1 ? 1 : i / (n - 1)) ?? AppColors.primary;
-
-  @override
-  Widget build(BuildContext context) {
-    final muted = Theme.of(context).textTheme.labelSmall?.copyWith(color: AppColors.onSurfaceVariant);
-    final n = stages.length;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      ClipRRect(
-        borderRadius: BorderRadius.circular(3),
-        child: SizedBox(
-          key: const ValueKey('mc-stage-bar'),
-          height: 8,
-          child: Row(children: [
-            for (var i = 0; i < n; i++)
-              if (stages[i].count > 0)
-                Expanded(
-                  key: ValueKey('mc-stage-${stages[i].stage}'),
-                  flex: stages[i].count,
-                  child: ColoredBox(color: colorAt(i, n)),
-                ),
-          ]),
-        ),
-      ),
-      const SizedBox(height: 4),
-      Wrap(spacing: 10, children: [
-        for (var i = 0; i < n; i++)
-          if (stages[i].count > 0)
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              Container(width: 8, height: 8, color: colorAt(i, n)),
-              const SizedBox(width: 4),
-              Text('${stages[i].name} ${stages[i].count}', style: muted),
-            ]),
-      ]),
-    ]);
   }
 }

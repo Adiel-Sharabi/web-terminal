@@ -43,7 +43,10 @@ class ApiException implements Exception {
   final String message;
 
   /// Creates an API exception.
-  const ApiException(this.status, this.message);
+  const ApiException(this.status, this.message, {this.retired = false});
+
+  /// #829 - the server said that what was acted on is gone for good: there is nothing to try again.
+  final bool retired;
 
   /// True when the failure was transport-level (unreachable/timeout), i.e.
   /// [status] is `0`.
@@ -154,6 +157,9 @@ class ApiClient {
   /// The [ApiException.message] of a call that got no answer in time (status 0, like an
   /// unreachable server - but the server may still be working on it).
   static const String timedOutMessage = 'Request timed out';
+
+  /// The message of an answer that came and could not be read: what was asked may have been done.
+  static const String malformedMessage = 'Malformed server response';
   static const Duration _uploadTimeout = Duration(seconds: 30);
 
   /// How long an upload of [bytes] may take before it is called dead.
@@ -373,7 +379,7 @@ class ApiClient {
       throw ApiException(503, authority is String && authority.isNotEmpty ? '$error (authority: $authority)' : error);
     }
     final listing = LeaseListing.fromJson(body, receivedAt: DateTime.now());
-    if (listing == null) throw const ApiException(0, 'Malformed server response');
+    if (listing == null) throw const ApiException(0, malformedMessage);
     return listing;
   }
 
@@ -384,7 +390,7 @@ class ApiClient {
   Future<SupervisorState> supervisorState() async {
     final res = await _send('GET', '/api/supervisor/state');
     final state = SupervisorState.fromJson(_decode(res), receivedAt: DateTime.now());
-    if (state == null) throw const ApiException(0, 'Malformed server response');
+    if (state == null) throw const ApiException(0, malformedMessage);
     return state;
   }
 
@@ -431,7 +437,10 @@ class ApiClient {
   /// [dontAsk]) or `later` ([hours]). The server decides what each does and refuses with a
   /// 409 (the card already decided, the session cannot take it now, the supervisor paused),
   /// thrown with its plain-words `reason` (an older server: its bare `refused` code). A 400
-  /// (a text the gated prompt refuses) is thrown with the server's error. Returns the answer.
+  /// (a text the gated prompt refuses) is thrown with the server's error; a 403 (#829: the
+  /// credential that asked cannot approve its own request) with its reason. A 409 that says
+  /// `uncertain` is no refusal - it may have happened - so it is returned. A refusal of a card the
+  /// server retired says so ([ApiException.retired]). Returns the answer.
   /// [anyway] (#763, a close that came back) closes all the same: [OwnerRequest.anyway] as served.
   Future<Map<String, dynamic>> decideSupervisorCard(String id,
       {required String decision, String? text, String? note, bool? dontAsk, num? hours, int? anyway}) async {
@@ -444,13 +453,14 @@ class ApiClient {
           'hours': ?hours,
           'anyway': ?anyway,
         },
-        alsoAccept: const {400, 409},
+        alsoAccept: const {400, 403, 409},
         uiCard: 'supervisor-card',
         timeout: _supervisorActTimeout);
     final m = _asMap(_decode(res));
-    if (res.statusCode == 409 || res.statusCode == 400) {
+    if (res.statusCode == 409 && m['uncertain'] == true) return m;
+    if (res.statusCode == 409 || res.statusCode == 403 || res.statusCode == 400) {
       final why = m['reason'] ?? m['refused'] ?? m['error'];
-      throw ApiException(res.statusCode, why is String && why.isNotEmpty ? why : 'refused');
+      throw ApiException(res.statusCode, why is String && why.isNotEmpty ? why : 'refused', retired: m['retired'] == true);
     }
     return m;
   }
@@ -655,7 +665,7 @@ class ApiClient {
       // The server may wait on the tracker (1.5 s) and on a peer's create (15 s): the app
       // must not give up first and invite a second start of the same session.
     }, timeout: kMcStartTimeout));
-    if (r == null) throw const ApiException(0, 'Malformed server response');
+    if (r == null) throw const ApiException(0, malformedMessage);
     return r;
   }
 
@@ -680,7 +690,7 @@ class ApiClient {
       final why = m['reason'] ?? m['refused'] ?? m['error'];
       throw ApiException(res.statusCode, why is String && why.isNotEmpty ? why : 'refused');
     }
-    if (body is! Map<String, dynamic>) throw const ApiException(0, 'Malformed server response');
+    if (body is! Map<String, dynamic>) throw const ApiException(0, malformedMessage);
     return body;
   }
 
@@ -1443,7 +1453,7 @@ class ApiClient {
     try {
       return jsonDecode(res.body);
     } catch (_) {
-      throw const ApiException(0, 'Malformed server response');
+      throw const ApiException(0, malformedMessage);
     }
   }
 

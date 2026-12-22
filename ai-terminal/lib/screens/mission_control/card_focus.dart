@@ -1,7 +1,7 @@
 // #702 - the card a notification tap asked for: scrolled into view and outlined for a moment.
 //
 // Mission Control holds the target ([McCardFocus], above every view); each card drawn by
-// `mcWaitCard` sits in an [McFocusable], so the home, the older Now and the Running view all
+// `mcWaitCard` sits in an [McFocusable], so the home, an effort's page and a line's page all
 // show it the same way without each knowing about taps.
 
 import 'package:flutter/material.dart';

@@ -14,7 +14,8 @@ import '../../api/mc_models.dart';
 import '../../services/mc_feed.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_bottom_sheet.dart';
-import 'now_view.dart';
+import 'mc_cards.dart';
+import 'mc_projects.dart';
 import 'project_view.dart' show mcSubjectRows;
 import '../../services/ui_events.dart';
 

@@ -9,7 +9,7 @@ import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/card_decision.dart';
-import 'package:ai_terminal/screens/mission_control/now_view.dart';
+import 'package:ai_terminal/screens/mission_control/mc_cards.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +17,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/mc_cards_host.dart';
 
 const _a = ServerConfig(name: 'Alpha', baseUrl: 'http://alpha.test:7681', bearerToken: 'ta');
 
@@ -142,7 +144,7 @@ void main() {
     });
   });
 
-  group('Tell it from the Now screen', () {
+  group('Tell it from the card', () {
     late _Server server;
     late McFeed feed;
 
@@ -153,7 +155,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
-        home: Scaffold(body: McNowView(feed: feed, onAnswer: (_) {}, onOpenSession: (_) {})),
+        home: Scaffold(body: McCardsHost(feed: feed)),
       ));
       await feed.refresh();
       await tester.pump();

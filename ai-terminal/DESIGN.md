@@ -239,7 +239,7 @@ How today's source states map into the vocabulary (the table #705 implements):
 | Source (file) | `you` | `stuck` | `working` | `waiting` | `done` |
 |---|---|---|---|---|---|
 | Now pill `mcNowPillColor` (home_view) | `you` | `stuck` | `working`, any stage | `waiting` | - |
-| Mission state `mcEffortColor` (running_view) | `needs-you` | `stuck` | `moving` | `waiting`, other | - |
+| Mission state `mcEffortColor` (effort_screen) | `needs-you` | `stuck` | `moving` | `waiting`, other | - |
 | Board badge `mcBadgeColor` (board_view) | `you` | `suspect` | - | `legit`, `unknown` | - |
 | Sessions row `mcRowDot` (sessions_parts) | `needs-you` | `stuck` | `moving` | other | - |
 | Session status `StatusColor` (status_colors) | `waiting` | `api_error` | `working` | `idle`, `active`, capped | - |
@@ -247,7 +247,7 @@ How today's source states map into the vocabulary (the table #705 implements):
 | Attention `AttentionChip` (attention_chip) | `approval` | `apierror` | - | `idle` (its "Done" wording is retired: **Idle**) | - |
 | Kid dot `mcKidDot` (sessions_parts) | `asksYou` | - | `working` | other | - |
 | Check-in `CheckInChip` (reason_chip) | - | `stuck`, `lost` | - | other | - |
-| Idle class `mcIdleClassLabel` (running_view) | - | `stranded` | - | `waits-test`, `not-started` | `finished` |
+| Idle class `mcIdleClassLabel` (home_parts) | - | `stranded` | - | `waits-test`, `not-started` | `finished` |
 
 **Done (#705):** the Mission Control functions (`mcNowPillColor`, `mcEffortColor`, `mcBadgeColor`,
 `mcRowDot`, and `mcKidDot`) now read `WorkStatus` in `lib/theme/status_vocabulary.dart`, the one place that maps a

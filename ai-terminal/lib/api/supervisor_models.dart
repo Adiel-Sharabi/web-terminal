@@ -246,11 +246,27 @@ class OwnerRequest {
   /// which reason was read.
   final int? anyway;
 
+  /// #829 - the minutes Later puts it off; null from a server that does not say (no single Later then).
+  final int? later;
+
   bool get closing => state == 'closing';
   bool get stopped => state == 'stopped';
 
+  // #829 - what the card on Now and the pop-up both show, defined once.
+
+  /// What an Approve must name to close all the same; null when this Approve waives nothing.
+  int? get waive => stopped && said != null ? anyway : null;
+  String get approveLabel => waive != null ? 'Close anyway' : stopped ? 'Try again' : 'Approve';
+  String get dismissLabel => closing || stopped ? 'Keep it open' : 'Dismiss';
+  String get headingWords => closing ? 'Approved, closing' : stopped ? 'Not closed yet' : 'Waiting for your approval';
+  String get expiredWords => stopped ? 'Expired. The session stays open.' : 'Expired, nothing was done.';
+
+  /// The facts to show. With none served, the whole of [text] (the card's): an Azure DevOps change is only there.
+  List<({String label, String value})> factsOr(String text) =>
+      facts.isNotEmpty || text.isEmpty ? facts : [(label: 'Change', value: text)];
+
   const OwnerRequest({required this.title, this.facts = const [], this.note = '', this.expiresAt, this.decisions = const {'approve', 'dismiss'},
-      this.state, this.said, this.anyway});
+      this.state, this.said, this.anyway, this.later});
 
   /// Null without a title: the card is then shown as any other.
   static OwnerRequest? fromJson(dynamic j) {
@@ -270,6 +286,7 @@ class OwnerRequest {
       state: _str(j['state']),
       said: _str(j['said']),
       anyway: _ms(j['anyway']),
+      later: _int(j['later']),
     );
   }
 }

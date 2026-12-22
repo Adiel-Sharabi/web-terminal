@@ -17,7 +17,7 @@ import '../../api/models.dart';
 import '../../services/mc_feed.dart' show McFeed;
 import '../../services/mc_session_cards.dart';
 import '../../widgets/app_bottom_sheet.dart';
-import 'now_view.dart' show mcWaitCard;
+import 'mc_cards.dart' show mcWaitCard;
 import 'question_panel.dart';
 
 /// The header chip. [bannerBuilder] draws it (the session screen's own attention banner), so it looks

@@ -20,6 +20,7 @@ import '../api/api_client.dart';
 import '../util/device_name.dart';
 import 'app_config.dart';
 import 'notification_service.dart';
+import 'request_popup.dart';
 import 'session_repository.dart';
 
 /// Top-level FCM background handler. Runs in its own isolate when a data
@@ -86,10 +87,18 @@ class PushService {
   /// a 'clear' (another device opened/dismissed the session) must still cancel this
   /// device's OS notification (#2) - showFromPush's 'clear' branch cancels rather
   /// than posts; and the Claude-logins notice (#814) is about no session, so no
-  /// screen would say it.
+  /// screen would say it. A message about a request waiting for approval (#829) reads
+  /// the requests again at once, for its pop-up.
   @visibleForTesting
-  static Future<void> onForegroundData(Map<String, String> data, {void Function()? refresh}) {
+  static Future<void> onForegroundData(Map<String, String> data, {void Function()? refresh, void Function()? checkRequests}) {
     final kind = data['kind'];
+    if ((data['requestId'] ?? '').isNotEmpty) {
+      if (checkRequests != null) {
+        checkRequests();
+      } else {
+        unawaited(RequestPopup.instance.checkRequests());
+      }
+    }
     final done = kind == 'clear' || kind == kClaudeReloginKind
         ? NotificationService.showFromPush(data)
         : Future<void>.value();
