@@ -1296,3 +1296,28 @@ Detail that CLAUDE.md no longer carries; the operative rule stays there.
 - (under #418 DA1 / node-pty pin) Upgrading needs a worker-side CPR plan first. worker-blocking-prompt and worker-submit-cr snapshot INSIDE the hold (fixed sleeps): a reply must rework them.
 - (under #316 menu-state) ...so a false positive skips a prompt." (the restart hold's `canPrompt` gate on an `inMenu` session)
 - (under #147/#404 readiness) Every agent TUI folds a read into a paste and swallows a trailing CR (Claude from ~80 chars).
+
+## Claude 2.1.355 draws its footers in lower case (#835, 2026-12-22)
+
+Measured on the rig (`probe-trust-prompt.js capture` and `family`, outside every trusted folder; `probe-menu-state.js`).
+
+| screen | footer on 2.1.355 | matched before |
+|---|---|---|
+| folder trust (now titled `Trust this folder?`, same two rows) | `enter to confirm · esc to cancel` | no |
+| external CLAUDE.md imports | `enter to confirm · esc to disable` | no |
+| `/status`, `/usage` | `esc to close` | no |
+| `/config` | `esc to go back` | no |
+| `/model` | `esc to cancel` | no |
+| Agent View | `enter to return` | yes |
+
+With `/Enter to confirm/` `matchBlockingPrompt` returned null: the session read as ready, and a prompt's CR confirms
+`No, exit`. The footer is matched in either case now (the shape gates keep prose out). The panel footer takes `Esc`
+or `esc` with a fixed verb list; the list is what keeps the spinner's `esc to interrupt` out. Idle, both slash
+popups and a working turn do not read as a menu.
+
+Checked end to end: the worker, with `WT_AUTO_ANSWER_BLOCKING_PROMPT=1`, answered folder trust then imports, the
+session became ready and a prompt started a turn.
+
+- To provoke the imports dialog, import a file the user's own memory does not already load, or it is never asked.
+- The `family` mode's own walk can miss that second dialog (drawn before its read mark); the worker does not.
+- Not re-measured: the usage-limit selector (it needs a real cap; its pattern already ignores case).
