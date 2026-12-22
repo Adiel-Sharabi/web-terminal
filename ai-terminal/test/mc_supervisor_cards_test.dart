@@ -256,7 +256,9 @@ void main() {
       await tester.pump();
       expect(find.text(task), findsOneWidget);
       expect(_k('sup-approve'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1)); // the card grows over a moment, clipped meanwhile
       await tester.ensureVisible(more);
+      await tester.pump();
       await tester.tap(more);
       await tester.pump();
       expect(find.textContaining('THE END'), findsNothing);
