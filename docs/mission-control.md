@@ -625,13 +625,13 @@ answers), with `goal` = the task (from a description: the brief) and
 project's tracker (search open and closed items), or open one if none exists, and report it on the
 dashboard. Then do the task:`. #650: that first prompt rides in the command only when it fits there
 whole (the create route's 500 characters, nothing below dropped but runs of blanks); otherwise
-`autoCommand` = `<command>` alone (only with `paste: true`; without it that is the refusal above) and `firstPrompt` = the prompt, written as the person wrote it, which
-the companion pastes into the new session's compose bar for the person to send (never auto-sent);
-`firstPrompt` is null when it rode in the command. `<command>` is config `mc.startCommand`
+`autoCommand` = `<command>` alone (only with `paste` or `typed: true`; without them that is the refusal above) and `firstPrompt` = the prompt, written as the person wrote it, which
+the companion pastes into the new session's compose bar for the person to send (never auto-sent), or with `typed`
+the session's own server types; `firstPrompt` is null when it rode in the command or that server holds it. `<command>` is config `mc.startCommand`
 (letters, digits, space and `.:/\=_-` only), else `claude --dangerously-skip-permissions`. Text
 inside the quotes keeps letters and digits in any script and plain punctuation; every character a
 shell acts on inside double quotes (`` ` $ " \ ! % ^ & | < > ``) and every control character is
-dropped from the server's words (a tracker title); a brief that holds one goes to `firstPrompt` (with `paste: true`; without it the start is refused, naming the character). A restart hold on the chosen machine refuses as its create route does (503, here or on a peer).
+dropped from the server's words (a tracker title); a brief that holds one goes to `firstPrompt` (with `paste` or `typed: true`; without them the start is refused, naming the character). A restart hold on the chosen machine refuses as its create route does (503, here or on a peer).
 Binding: recorded at birth on the authority (`mc-state.json` `bindings`, by session id:
 `{project, subjects: [{key, ref}], hunt, server, at}`), and the MC caches are dropped, so the next
 `/api/mc/subjects` lists the session under each subject (`SessionRef.bound: true`,
@@ -662,7 +662,8 @@ and only while the supervisor is enabled there (the request is one of its cards)
   prompt once the agent is ready (`firstPrompt` on `POST /api/sessions`, #659; its line breaks become spaces, and it never touches a shell). When
   `mc.startCommand` starts no agent the server can tell is ready, only the command can carry it, and a task that cannot fit is a 400 when it is FILED
   (never after the owner's Approve). A machine whose server is older than #659 opens the session and types nothing: Approve then answers
-  `untyped: true` with the reason. `from` is the asking session; it must be in the supervisor's last scan (else 409), and
+  `untyped: true` with the reason, as the request's status does, and the owner is pushed. The owner is also pushed when a held first prompt
+  is dropped because its agent never became ready (30 minutes, not counting a restart hold or a usage freeze). `from` is the asking session; it must be in the supervisor's last scan (else 409), and
   the card hangs on it (it retires when that session is gone). `from` is the caller's own word, so
   the card also names the credential that filed it. The body is checked as `POST /api/mc/start`
   checks it, with the same 400s; **nothing starts**. It becomes the supervisor's card of class

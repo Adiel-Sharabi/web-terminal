@@ -24,6 +24,12 @@ test.beforeAll(async () => {
     req.resume();
     req.on('end', () => {
       hits.push(`${req.method} ${req.url}`);
+      // #834: the publisher session "records" a version that is none, so the publish fails after its DELETE.
+      if (req.method === 'POST' && req.url === '/api/sessions') {
+        fs.writeFileSync(path.join(dir, 'retro', 'artifact', 'published.json'), 'null');
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ id: ID }));
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       // The restart hold turns safe on the second poll of `status --wait`.
       if (req.url === '/api/maintenance/status') {
@@ -54,6 +60,8 @@ function run(args) {
     WT_CLUSTER_TOKENS_FILE: path.join(dir, 'cluster-tokens.json'),
     WT_CONFIG_FILE: path.join(dir, 'config.json'),
     WT_SESSION_PORT: String(server.address().port),
+    WT_RETRO_DIR: path.join(dir, 'retro'),
+    WT_FLEET_USAGE_DIR: path.join(dir, 'usage'),
   };
   return new Promise((resolve) => {
     const c = spawn(process.execPath, [path.join(SCRIPTS, args[0]), ...args.slice(1)], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -82,6 +90,16 @@ test('wt-maintenance.js status --wait answers 0 when the hold turns safe on its 
   expect(r.code).toBe(0);
 });
 
+test('retro-artifact.js --publish that fails after its requests ends with its own exit code', async () => {
+  fs.mkdirSync(path.join(dir, 'retro'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'retro', '2026-11-30.json'), JSON.stringify({ week: '2026-11-30', to: '2026-12-06', judgement: '', card: [] }));
+  hits = [];
+  const r = await run(['retro-artifact.js', '--publish', '--slug', 'abc12345-0000']);
+  expect(hits, 'the crash needs a second request').toHaveLength(2);
+  expect(r.stderr).toMatch(/^retro-artifact: no published version after .*\r?\n$/);
+  expect(r.code).toBe(1);
+});
+
 // duet-bridge.js is run by tests/duet-bridge-cli.spec.js, which checks its exit code against its --json answer.
 test('the CLIs that make several requests never call process.exit() after them', () => {
   const after = {
@@ -89,6 +107,7 @@ test('the CLIs that make several requests never call process.exit() after them',
     'wt-family.js': /^main\(\)\.then\(.*$/m,
     'cluster-relink.js': /^\(async \(\) => \{[\s\S]*$/m,
     'wt-maintenance.js': /^main\(\)\.then\(.*$/m,
+    'retro-artifact.js': /^if \(require\.main === module\) main\(\).*$/m,
   };
   for (const [file, tail] of Object.entries(after)) {
     const m = tail.exec(fs.readFileSync(path.join(SCRIPTS, file), 'utf8'));

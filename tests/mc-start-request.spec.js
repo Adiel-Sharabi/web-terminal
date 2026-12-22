@@ -177,6 +177,7 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
     const card = { id: 'abcd1234', cls: 'start', sessionId: FROM, server: 'Home', name: 'Duet bridge', text: c.text, at: NOW, start: c.start };
     const view = C.cardView(card, null);
     expect(view.request.facts.find((f) => f.label === 'Task').value).toBe(task);
+    expect(view.request.note).toContain('each line break becomes a space');
     expect(view.does).toContain(`to: ${task.replace(/\n/g, ' ')}. Asked by`);   // an app from before 1.154.0 reads this one
     // The one-line text says that it is a cut; what Approve runs is the server's own, never sent twice.
     expect(c.text).toContain(`... (${task.replace(/\s+/g, ' ').length} characters in all)`);
@@ -531,6 +532,11 @@ test.describe.serial('#763 a start request with full instructions: the server ty
     expect(ok.status(), await ok.text()).toBe(200);
     expect(await ok.json()).toMatchObject({ started: true, untyped: true, reason: expect.stringContaining('too old to type its task') });
     expect(peer.body.firstPrompt).toContain('THE END');
+    const id = (await r.json()).id;
+    expect(await (await X.asker.get(`/api/mc/start-request/${id}`)).json()).toMatchObject({ status: 'started', untyped: true });
+    // Decided, but never given: the card keeps every word of it.
+    const k = ((await (await X.owner.get('/api/supervisor/state')).json()).cards || []).find((c) => c.id === id);
+    expect(k.start.task).toBe(LONG);
   });
 });
 

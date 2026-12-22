@@ -444,8 +444,11 @@ async function family(cookie) {
   // dialog alone is what a bare fresh directory produces, which is why a capture of
   // this sibling did not exist. A one-line CLAUDE.md with an `@` pointing at an
   // absolute path outside the tree is the whole trigger.
-  fs.writeFileSync(path.join(cwd, 'CLAUDE.md'),
-    '# trust probe\n\n@C:/dev/claude-memory/GLOBAL-CLAUDE.md\n');
+  // A file of the probe's own, beside the project (`clean` removes `raw-*.txt`). One the user's own memory already
+  // imports is never asked about, so it cannot provoke the dialog.
+  const external = path.join(PROBE_PARENT, `raw-external-${Date.now().toString(36)}.txt`);
+  fs.writeFileSync(external, 'trust probe external import\n');
+  fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), `# trust probe\n\n@${external.split(String.fromCharCode(92)).join('/')}\n`);
   console.log(`cwd: ${cwd}\nblockingPrompts declared: ${!!cfg}`);
   const { id, term } = await openSession(cookie, { name: 'trust-family', cwd, autoCommand: 'claude' });
   const seen = [];
