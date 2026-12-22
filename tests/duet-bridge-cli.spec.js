@@ -1098,7 +1098,7 @@ test.describe('move installs the keeper where there is none (#846)', () => {
     w2.xps.keeperInstall = { exit: 1, lines: ['the boot task was not registered'] };
     const s2 = await w2.cli(['move', '--to', 'Xps']);
     expect(s2.code, s2.text).toBe(0);
-    expect(s2.text).toContain('warning: the keeper was not installed on Xps');
+    expect(s2.text).toContain('warning: the keeper install on Xps was not confirmed');
     expect(s2.text).toContain('the boot task was not registered');
     expect(s2.text).toContain('moved the bridge from Home to Xps');
   });
@@ -1130,7 +1130,7 @@ test.describe('install --from: the settings of a host that has a bridge (#846)',
     const got = JSON.parse(fs.readFileSync(w.lay().config, 'utf8'));
     expect(got.ado).toEqual({ mode: 'card' });
     expect(got.title).toBe('Duet of the house');
-    expect(r.text).toContain('they are not copied: set them by hand');
+    expect(r.text).toContain('are not copied, because a part of them could be a credential: set them by hand');
     expect(r.text).toContain('Azure DevOps reads are off');
     expect(`${r.stdout}${r.stderr}`).not.toContain(PAT);
   });
@@ -1182,6 +1182,9 @@ test.describe('Azure DevOps reads that are off are said (#820)', () => {
     const on = await w.cli(['status']);
     expect(on.text).toContain('Azure DevOps: reads on, mode card');
     expect(on.data.ado).toEqual({ mode: 'card', reads: true });
+    // `/c` is an option, not a file that is missing
+    w.writeConfig(w.home, { servers: [{ name: 'Home', url: w.home.url }], ado: { command: 'cmd', args: ['/c', 'npx', '-y', '@azure-devops/mcp', 'org'] } });
+    expect((await w.cli(['status'])).data.ado).toEqual({ mode: 'card', reads: true });
     config([path.join(w.dir, 'not-here.js')]);
     const gone = await w.cli(['check']);
     expect(gone.code, gone.text).toBe(0);

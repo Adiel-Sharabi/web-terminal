@@ -127,7 +127,7 @@ when it does not come back and how to switch `ado.mode` (Azure DevOps: `read`, `
 
 Per machine everything lives in `~/.wt-bridge/` (owner-only; `WT_BRIDGE_HOME` redirects it): `bridge.json`, the bridge's own
 `claude-home/` login, one scoped `bridge` token per entry server and the stop marker. **Tokens are minted by the owner**
-(`install` prints the command to run on each entry server) and are never printed, logged or copied by the script: `install --from` copies settings only, and leaves behind an `ado` command line that looks like it holds a credential. Without `ado.command` the bridge cannot READ Azure DevOps, and `install`, `check`, `start` and `status` say so. `start` checks
+(`install` prints the command to run on each entry server) and are never printed, logged or copied by the script: `install --from` copies settings only; an `ado` command line goes along only when every part of it is recognised (so a credential written into it stays behind). Without `ado.command` the bridge cannot READ Azure DevOps, and `install`, `check`, `start` and `status` say so. `start` checks
 everything first (usage freeze, ACLs, login, server versions, and that no other bridge runs anywhere: a server that does
 not answer blocks unless `--ignore-down <Name>` overrides it), takes a per-host lock, creates the session as a service
 session and then removes itself if another host won the race. `stop` writes the stop marker before it deletes, so

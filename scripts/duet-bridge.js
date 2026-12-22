@@ -163,7 +163,9 @@ const FILE_KEYS = { wtMcp: 'wt-mcp.json', mcp: 'mcp.json', settings: 'settings.j
 function adoWarnings(cfg) {
   const off = D.adoReadsOff(cfg);
   if (off) return [off];
-  const gone = [cfg.ado.command, ...cfg.ado.args].filter((v) => path.isAbsolute(v) && !exists(v));
+  // On Windows `/c` is "absolute" to path.isAbsolute and is an option: only a drive or a share path names a file there.
+  const names = (v) => (process.platform === 'win32' ? /^([A-Za-z]:[\\/]|\\\\)/.test(v) : path.isAbsolute(v));
+  const gone = [cfg.ado.command, ...cfg.ado.args].filter((v) => names(v) && !exists(v));
   return gone.length ? [`Azure DevOps reads will not work: "ado" in bridge.json names a file that is not on this machine (${clip(gone[0], 120)})`] : [];
 }
 
@@ -516,9 +518,17 @@ async function copyConfig(opts, out, lay) {
   const r = await callHost(h.host, self, 'config', opts);
   if (r.exit !== 0 || !r.data || !r.data.config) throw refuse([`could not read bridge.json from ${h.host} (is its checkout up to date?)`, ...r.lines].join('\n'));
   const { config, left } = D.carriedConfig(JSON.stringify(r.data.config)); // checked here too: what arrives is another machine's word
-  const hosts = D.parseBridgeConfig(JSON.stringify(config)).hosts;
+  const cfg = D.parseBridgeConfig(JSON.stringify(config));
+  const hosts = cfg.hosts;
   fs.writeFileSync(lay.config, `${JSON.stringify(config, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
   out.say(`wrote bridge.json with the settings of ${h.host}'s bridge (settings only: no token and no login is copied)`);
+  // What this machine will now do on that word: where its tokens go, and the program it runs.
+  out.say(`entry servers: ${cfg.servers.map((e) => `${e.name} = ${e.url}`).join(', ')}`);
+  if (cfg.ado.command) out.say(`Azure DevOps program: ${clip([cfg.ado.command, ...cfg.ado.args].join(' '), 200)}`);
+  for (const e of cfg.servers) {
+    const known = graph.servers.find((s) => String(s.name).toLowerCase() === e.name.toLowerCase() && s.url);
+    if (known && String(known.url).replace(/\/+$/, '').toLowerCase() !== e.url.toLowerCase()) out.say(`warning: the address bridge.json gives for ${e.name} is not the one this cluster knows it by: check it before you mint a token for it`);
+  }
   out.say(...[...(Array.isArray(r.data.left) ? r.data.left.map(String) : []), ...left].map((l) => `warning: ${l}`));
   if (hosts !== 'any' && !hosts.some((n) => n.toLowerCase() === self.toLowerCase())) out.say(`warning: "hosts" in bridge.json does not list ${self}: add it there, on every host, or a move to it is refused`);
 }
@@ -686,7 +696,7 @@ const VERBS = {
       const k = await callHost(to.host, self, 'keeper-install', { ...opts, host: null });
       out.data.keeper = k.exit === 0;
       if (k.exit === 0) out.say(`installed the keeper on ${to.host}`);
-      else sub(`warning: the keeper was not installed on ${to.host}, so nothing there restarts a bridge that ends; run "duet-bridge.js keeper-install" on it`, k);
+      else sub(`warning: the keeper install on ${to.host} was not confirmed; without a keeper nothing there restarts a bridge that ends. Look at "duet-bridge.js status --host ${to.host}", or run "duet-bridge.js keeper-install" on it`, k);
     }
     return 0;
   },

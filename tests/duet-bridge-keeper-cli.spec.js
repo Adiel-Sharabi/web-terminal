@@ -451,6 +451,23 @@ test.describe('markers and the freeze', () => {
     expect(q.heartbeat().frozen).toBe(true);
   });
 
+  test('#841: under a restart hold the keeper deletes nothing and posts nothing, never gives up, and starts once the hold is over', async () => {
+    const w = await makeWorld();
+    const own = w.stub.add({ gone: true }); // a restart would delete this row first
+    w.stub.hold = { reason: 'a restart is coming', startedAt: Date.now() };
+    w.stub.onCreate = () => w.claudeUp();
+    let underHold = null;
+    const r = await w.run(24, { hooks: { 14: () => { underHold = [w.stub.deletes().length, w.stub.posts().length]; w.stub.hold = null; } } });
+    expect(r.exit).toBe(0);
+    expect(underHold, 'deletes and posts while the hold was on').toEqual([0, 0]);
+    expect(w.stub.deletes().map((c) => c.path)).toEqual([`/api/sessions/${own.id}`]);
+    expect(w.stub.posts()).toHaveLength(1); // only after the hold: a held attempt is refunded, not counted toward giving up
+    for (const gave of ['gave-up-failures', 'gave-up-cap']) {
+      expect(K.MESSAGES[gave]).toBeTruthy();
+      expect(pushes(w).map((p) => p.message)).not.toContain(K.MESSAGES[gave]);
+    }
+  });
+
   test('15: frozen AND stopped, bridge dead: nothing at all, no push (the marker wins)', async () => {
     const w = await makeWorld();
     w.freezeOn();

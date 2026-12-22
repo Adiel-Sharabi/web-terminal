@@ -36,7 +36,9 @@ Do all of this before the move; only the move itself is quick.
    the machine's name must be on it.
 2. `node scripts/duet-bridge.js install --from <machine>`, naming a machine that has a bridge. It makes the folder and
    writes `bridge.json` with that machine's settings (title, model, entry servers, authority, hosts, ntfy, ado). No token
-   and no login is copied, and an `ado` command line that looks like it holds a credential is left behind and said. The
+   and no login is copied. The `ado` command line is copied only when every part of it is recognised (a program or script
+   path, a package name, a plain word, the usual options), so that a credential written into it stays behind; `install` says
+   when it did. The
    program `ado.command` names, and the credential that program reads, must be on this machine. For the first bridge of a
    cluster use `install --server Name=https://host.example` instead (one `--server` per entry server, up to two, in the
    SAME command: once `bridge.json` exists, `--server` and `--from` are ignored).
@@ -71,7 +73,7 @@ the keeper and any stop marker.
 | `usage freeze on this machine` | No bridge is started while the freeze holds. Lifting it is the owner's decision. |
 | The login is missing | Run `login` on that machine. |
 | The login has expired | Renew it on the Claude logins page, or run `login` on that machine. |
-| `token for <Name> refused` | Mint a new one with the command `install` prints (step 4). Delete the old token file first, or `install` prints nothing. |
+| `token for <Name> refused` | Mint a new one with the command `install` prints (step 3). Delete the old token file first, or `install` prints nothing. |
 | The bridge dies again and again | `logs/keeper.log` in the bridge folder. The keeper stops trying after three failed starts in a row. |
 
 **The old machine does not answer at all:** `move` needs to reach it. Use
