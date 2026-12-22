@@ -125,6 +125,8 @@ test.describe.serial('#777 filing: what is read, what is refused, what is never 
     const f = await K.filed({ op: 'update', id: 13, fields: { title: 'New "title"' }, comment: 'line one\nline two' });
     const card = await X.cardOf(f.id);
     expect(card).toMatchObject({ cls: 'ado-change', sessionId: null, title: 'Change Azure DevOps' });
+    // #829: the pop-up and the card head it with who asks.
+    expect(card.request.asker).toBe('e777f-asker');
     expect(card).not.toHaveProperty('askedBy');
     expect(card.text.split('\n')).toEqual(expect.arrayContaining([
       'Azure DevOps acme / Amadeus8Core, work item 13 Bug "Bug 13" (revision 2)', 'Title:', '  now:   "Bug 13"', '  after: "New \\"title\\""', '  > line one', '  > line two']));
@@ -268,6 +270,8 @@ test.describe.serial('#777 Approve: the one write, per op, and what a moved item
     const next = await X.cardOf(a.json.next);
     expect(next.text).toContain('Someone renamed');
     expect(next.text).toContain('(revision 3)');
+    // #829: shown again, it is still the same asker's.
+    expect(next.request.asker).toMatch(/-asker$/);
     expect((await K.status(a.json.next)).json.status).toBe('pending');
     const ok = await K.approve(a.json.next);
     expect(ok.json).toEqual({ applied: true, workItem: 14, rev: 4 });

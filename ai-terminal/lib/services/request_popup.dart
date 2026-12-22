@@ -31,6 +31,7 @@ String requestIdOf(McCard c) => c.id.startsWith(kSupervisorCardPrefix) ? c.id.su
 
 const String kRequestGoneWords = 'This request is no longer waiting.';
 const String kRequestExpiredWords = 'Expired, nothing was done.';
+const String kRequestUnreadWords = 'This request could not be read. It may still be waiting.';
 
 class RequestPopup extends ChangeNotifier {
   RequestPopup();
@@ -47,7 +48,12 @@ class RequestPopup extends ChangeNotifier {
 
   /// The request a tapped alert asked for, until it is shown or a read says it is not there.
   String? _wanted;
-  bool _wantedRead = false;
+
+  /// [McFeed.supervisorMark] of the read asked for by that tap; null until it is back.
+  int? _wantedMark;
+
+  /// The window's: its buttons are live. Android's Back is one of them.
+  bool armed = false;
 
   final Set<String> _announced = {};
   bool _disposed = false;
@@ -155,6 +161,7 @@ class RequestPopup extends ChangeNotifier {
   void close() {
     final c = _card;
     if (c != null && _busy(c.id)) return;
+    if (c == null) _wanted = null; // OK under a tapped request that is not there.
     if (c != null && _gone == null) {
       _closed?[c.id] = (c.expiresAt ?? now.add(const Duration(hours: 1))).millisecondsSinceEpoch;
       unawaited(_persist());
@@ -163,9 +170,10 @@ class RequestPopup extends ChangeNotifier {
     _sync();
   }
 
-  /// Android's Back: closes the pop-up; false when there was nothing to close.
+  /// Android's Back: closes the pop-up; false when there was nothing to close. Not before the buttons are live:
+  /// a Back already on its way was meant for the screen underneath, and would close a request unseen.
   bool closeForBack() {
-    if (!visible || (_card != null && _busy(_card!.id))) return false;
+    if (!visible || !armed || (_card != null && _busy(_card!.id))) return false;
     close();
     return true;
   }
@@ -174,7 +182,7 @@ class RequestPopup extends ChangeNotifier {
   void openFromTap(String requestId) {
     if (requestId.isEmpty) return;
     _wanted = '$kSupervisorCardPrefix$requestId';
-    _wantedRead = false;
+    _wantedMark = null;
     unawaited(_lookFor());
   }
 
@@ -232,10 +240,19 @@ class RequestPopup extends ChangeNotifier {
     if (_gone != null) _drop();
     _sync();
     if (_wanted != id) return;
-    await feed.checkRequests();
+    final read = feed.checkRequests();
+    final mark = feed.supervisorMark;
+    await read;
     if (!identical(_feed, feed) || _wanted != id) return;
-    _wantedRead = true;
+    _wantedMark = mark;
     _sync();
+    // Not there and not read: said, never a tap that does nothing. A later read still shows it.
+    if (_wanted == id && (_card == null || !_busy(_card!.id))) {
+      _drop();
+      final why = feed.message ?? feed.supervisorMessage ?? feed.homeMessage;
+      _gone = why == null ? kRequestUnreadWords : '$kRequestUnreadWords $why';
+      _notify();
+    }
   }
 
   void _sync() {
@@ -252,7 +269,7 @@ class RequestPopup extends ChangeNotifier {
       if (c != null && !_spent(wanted)) {
         _wanted = null;
         if (_card?.id != wanted) _show(c);
-      } else if (_wantedRead && known) {
+      } else if (_wantedMark != null && known && feed.supervisorReadSince(_wantedMark!)) {
         _wanted = null;
         _drop();
         _gone = kRequestGoneWords;
@@ -285,6 +302,8 @@ class RequestPopup extends ChangeNotifier {
       final next = _pending().firstOrNull;
       if (next != null) _show(next);
     }
+    // One a good read no longer lists is forgotten: back from Later it is new again.
+    if (known) _announced.removeWhere((id) => live(id) == null);
     for (final c in _pending()) {
       if (_announced.add(c.id)) onArrived?.call(c);
     }
@@ -299,7 +318,7 @@ class RequestPopup extends ChangeNotifier {
   }
 
   void _take(McCard fresh) {
-    if (fresh.what != _card!.what || fresh.title != _card!.title) _updated = true;
+    if (fresh.what != _card!.what || fresh.title != _card!.title || fresh.proposal?.text != _card!.proposal?.text) _updated = true;
     _card = fresh;
   }
 

@@ -9089,7 +9089,7 @@ app.post('/api/mc/ado-request', express.json({ limit: '16kb' }), async (req, res
     no = crowded();
     if (no) return res.status(no.status).json(no.json);
     const card = supCard({ cls: 'ado-change', n: null, server: getServerName(), text: mcAdoReq.cardText(ado, item), why: mcStartReq.askedWhy('ado-change', asker, req._wtAuth && req._wtAuth.label),
-      ado, askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity) });
+      ado, askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity), ...mcStartReq.askerFields(asker, req._wtAuth && req._wtAuth.label) });
     ownerPush(null, getServerName(), 'Azure DevOps request', mcAdoReq.doesOf(card).slice(0, 200), { request: mcStartReq.pushData(card) });
     res.status(202).json(mcAdoReq.statusOf(card, card.at));
   } catch (e) {
@@ -9213,7 +9213,7 @@ async function mcAdoApprove(k, req, res) {
   const moved = (cur) => {
     if (mcAdoReq.alreadyHolds(a, cur)) return retire('already holds this change', 'changed', 'The work item already holds this change, so nothing was written.');
     const ado = { ...a, rev: cur.rev };
-    const card = supCard({ cls: 'ado-change', n: null, server: k.server, text: mcAdoReq.cardText(ado, cur), why: k.why, ado, askedBy: k.askedBy, recard: true });
+    const card = supCard({ cls: 'ado-change', n: null, server: k.server, text: mcAdoReq.cardText(ado, cur), why: k.why, ado, askedBy: k.askedBy, asker: k.asker, askerId: k.askerId, recard: true });
     supRetireCard(k, 'changed since filed', { next: card.id });
     return pending('changed', 'The work item changed after the request was filed, so nothing was written. A new card shows the change against what it holds now.', { next: card.id, retired: true });
   };

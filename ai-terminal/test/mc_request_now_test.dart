@@ -158,6 +158,18 @@ void main() {
     await _done(tester);
   });
 
+  testWidgets('approving one does not let a second tap approve the one that moved up', (tester) async {
+    final server = _Server()..cards = [_request(), _request(id: 'r2', left: 40 * _min)];
+    await _pump(tester, server);
+    await _wake(tester);
+    await tester.tap(_on('r1', 'sup-approve'));
+    await _settle(tester);
+    await tester.tap(_on('r2', 'sup-approve'), warnIfMissed: false);
+    await _sent(tester);
+    expect(server.posts.map((p) => p.$1), ['/api/supervisor/cards/r1']);
+    await _done(tester);
+  });
+
   testWidgets('a list with no request is live at once', (tester) async {
     final server = _Server()..cards = [_advice()];
     await _pump(tester, server);

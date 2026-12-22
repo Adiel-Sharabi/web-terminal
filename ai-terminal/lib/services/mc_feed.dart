@@ -167,6 +167,9 @@ class McFeed extends ChangeNotifier {
   final Map<String, DateTime> _noSupervisor = {};
   DateTime? _supervisorAt;
   int _supervisorGen = 0;
+
+  /// The [_supervisorGen] the state held was asked at.
+  int _supervisorReadGen = -1;
   McHome? _shownHome;
 
   /// #729 - what was typed into a supervisor card's dialog and not taken by the server yet, by
@@ -195,6 +198,11 @@ class McFeed extends ChangeNotifier {
 
   McStatus get status => _status;
 
+  /// #829 - the last ask failed and what is shown is older ([message] says why). False for a cached answer
+  /// that is still being re-read.
+  bool get askFailed => _askFailed;
+  bool _askFailed = false;
+
   /// The last answer, kept through a failed refresh (with [message] saying why it is old).
   McNow? get now => _now;
 
@@ -215,6 +223,13 @@ class McFeed extends ChangeNotifier {
   /// #829 - whether [requests] rests on an answer: false before the supervisor was read, or once it was
   /// forgotten. A request missing from an unknown list is not "no longer waiting".
   bool get requestsKnown => _supervisor != null;
+
+  /// #829 - taken right after [checkRequests], it names that ask for [supervisorReadSince].
+  int get supervisorMark => _supervisorGen;
+
+  /// #829 - whether the supervisor was really read by an ask made at or after [mark]. A round whose home read
+  /// failed may leave the older answer in place, and that one says nothing of a request filed since.
+  bool supervisorReadSince(int mark) => _supervisorReadGen >= mark;
 
   /// #829 - the requests waiting for the owner right now, the soonest to expire first: what the pop-up
   /// shows. From the last supervisor answer (kept through a failed read); expired ones are left out.
@@ -472,8 +487,7 @@ class McFeed extends ChangeNotifier {
         final supGen = _supervisorGen;
         // #793 - from a server that sent a home last time it is asked now, beside the home and efforts still
         // arriving, not after them: a refresh waited one more round trip for it. Only once Now has answered,
-        // so a server that is not Mission Control's is never asked. It never throws: unused (the home failed
-        // this time) it is harmless.
+        // so a server that is not Mission Control's is never asked. It never throws.
         final early = _rawServer == sv.baseUrl && _rawHome != null && _supervisorDue()
             ? _readOptional(sv, _noSupervisor, c.supervisorState)
             : null;
@@ -481,13 +495,13 @@ class McFeed extends ChangeNotifier {
         final homeJson = await home;
         final effortsRead = _parsed(effortsJson, McEfforts.fromJson);
         final homeRead = _parsed(homeJson, McHome.fromJson);
-        final supRead = homeRead.$1 == null
-            ? null
-            : early != null
-                ? await early
-                : _supervisorDue()
-                    ? await _readOptional(sv, _noSupervisor, c.supervisorState)
-                    : null;
+        // #829: the early read is used even when the home failed this time: the last home is still drawn, and a
+        // request filed since is nowhere else.
+        final supRead = early != null
+            ? await early
+            : homeRead.$1 != null && _supervisorDue()
+                ? await _readOptional(sv, _noSupervisor, c.supervisorState)
+                : null;
         _applyEfforts(sv, effortsRead);
         _applyHome(sv, homeRead);
         if (supRead != null) _applySupervisor(sv, supRead, supGen);
@@ -509,7 +523,7 @@ class McFeed extends ChangeNotifier {
         // (it is read less often) or that failed says nothing of them.
         final fresh = supRead?.$1;
         if (fresh != null) {
-          for (final card in supervisorCardsOf(fresh, home: homeNow?.allCards ?? const [], now: clock())) {
+          for (final card in supervisorCardsOf(fresh, home: (homeNow ?? _home)?.allCards ?? const [], now: clock())) {
             listed[card.id] = card.saidAt;
           }
         } else {
@@ -726,6 +740,7 @@ class McFeed extends ChangeNotifier {
       _noSupervisor.remove(sv.baseUrl);
       _supervisor = state;
       _supervisorMessage = null;
+      _supervisorReadGen = gen;
     } else if (unsupported) {
       _supervisor = null;
       _supervisorMessage = null;
@@ -738,6 +753,7 @@ class McFeed extends ChangeNotifier {
     _supervisor = null;
     _supervisorMessage = null;
     _supervisorAt = null;
+    _supervisorReadGen = -1;
   }
 
   /// #729 - [_home] with the supervisor's cards in it.
@@ -750,6 +766,7 @@ class McFeed extends ChangeNotifier {
   void _fail(McStatus status, String message) {
     if (_now != null && status == McStatus.unreachable) {
       _message = message;
+      _askFailed = true;
       return;
     }
     _set(status, null, null, message);
@@ -757,6 +774,7 @@ class McFeed extends ChangeNotifier {
 
   void _set(McStatus status, McNow? now, ServerConfig? by, String? message) {
     _status = status;
+    _askFailed = false;
     _now = now;
     _servedBy = by;
     _message = message;

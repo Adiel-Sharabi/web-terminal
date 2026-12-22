@@ -133,7 +133,7 @@ class _McStateView extends StatelessWidget {
     final (icon, title) = switch (feed.status) {
       McStatus.loading => (null, ''),
       // Mission Control answered but sent no home. No reason yet: still reading (a cold launch's cache).
-      McStatus.ok when feed.homeMessage == null => (null, ''),
+      McStatus.ok when feed.homeMessage == null && !feed.askFailed => (null, ''),
       McStatus.ok when feed.homeUnsupported => (Icons.update, 'No Now view yet'),
       McStatus.ok => (Icons.cloud_off, 'Now could not be read'),
       McStatus.noServers => (Icons.dns_outlined, 'No server yet'),
@@ -153,7 +153,7 @@ class _McStateView extends StatelessWidget {
             key: ValueKey('mc-state-${ok ? 'noHome' : feed.status.name}'),
             icon: icon,
             title: title,
-            subtitle: ok ? feed.homeMessage : feed.message,
+            subtitle: ok ? (feed.homeMessage ?? feed.message) : feed.message,
           ),
           if (feed.status == McStatus.unreachable || (ok && !feed.homeUnsupported))
             Center(
@@ -312,9 +312,9 @@ class McHomeViewState extends State<McHomeView> {
                         const SizedBox(height: 8),
                         if (cards.isNotEmpty || todo) ...[
                           mcSectionTitle(context, 'Needs you', key: const ValueKey('mc-home-needs-title')),
-                          // #829 - a request arriving or leaving moves the cards under a finger on its way.
+                          // #829 - a request arriving, leaving or folding moves the cards under a finger on its way.
                           _ArmWhenMoved(
-                            stamp: [for (final c in _drawnRequests) c.id].join(' '),
+                            stamp: [for (final c in _drawnRequests) '${c.id}:${widget.feed.lives.of(c.id)?.state.name ?? ''}'].join(' '),
                             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: cards),
                           ),
                           // The person's own held to-dos.
@@ -774,8 +774,8 @@ class _McMessageDialogState extends State<McMessageDialog> {
   }
 }
 
-/// #829 - its cards take no tap for a moment after [stamp] (the requests on screen) changes: a request that
-/// arrives above them moves them under a finger or a click already on its way. A list that opens with no
+/// #829 - its cards take no tap for a moment after [stamp] (the requests on screen and how each stands)
+/// changes: a request that arrives above them, or folds, moves them under a finger or a click already on its way. A list that opens with no
 /// request is live at once.
 class _ArmWhenMoved extends StatefulWidget {
   const _ArmWhenMoved({required this.stamp, required this.child});

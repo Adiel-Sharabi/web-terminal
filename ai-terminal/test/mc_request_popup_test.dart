@@ -37,6 +37,13 @@ class _Server {
   final List<(String, Map<String, dynamic>)> posts = [];
   bool down = false;
 
+  /// Only the home fails; Now and the supervisor still answer.
+  bool homeDown = false;
+  bool supervisorDown = false;
+
+  /// The home answers 404: the supervisor is then not asked at all, and the older answer stays.
+  bool homeGone = false;
+
   /// The supervisor's state answers 404: the app forgets what it had read.
   bool forgotten = false;
   int skew = 0;
@@ -60,9 +67,12 @@ class _Server {
           if (down) return http.Response('{"error":"down"}', 500);
           if (path == '/api/mc/now') return http.Response(jsonEncode({'answerNow': const [], 'actions': const [], 'todo': const []}), 200);
           if (path == '/api/mc/home') {
+            if (homeDown) return http.Response('{"error":"down"}', 500);
+            if (homeGone) return http.Response('{"error":"Not found"}', 404);
             return http.Response(jsonEncode({'order': const [], 'projects': const [], 'now': {'rows': const [], 'counts': {'owed': 0}}}), 200);
           }
           if (path == '/api/supervisor/state') {
+            if (supervisorDown) return http.Response('{"error":"down"}', 500);
             if (forgotten) return http.Response('{"error":"Not found"}', 404);
             // As the server sends it: UTF-8 (a name or a message may be in Hebrew).
             return http.Response.bytes(utf8.encode(jsonEncode({'role': 'authority', 'enabled': true, 'now': _now + skew, 'cards': cards, 'cases': const []})), 200,
@@ -467,6 +477,10 @@ void main() {
   testWidgets('Back closes it without a decision, and there is nothing to close without one', (tester) async {
     final server = _Server([_request()]);
     final h = await _pump(tester, server);
+    // One already on its way when it appeared was meant for the screen underneath.
+    expect(h.popup.closeForBack(), isFalse);
+    expect(_key('req-popup'), findsOneWidget);
+    await _arm(tester);
     expect(h.popup.closeForBack(), isTrue);
     await tester.pumpAndSettle();
     expect(_key('req-popup'), findsNothing);
@@ -495,6 +509,113 @@ void main() {
     await _pump(tester, server);
     expect(_key('req-popup'), findsNothing);
   });
+
+  testWidgets('an Azure DevOps request shows the change itself, not only that there is one', (tester) async {
+    final change = {
+      ..._request(does: 'Approve adds this comment to work item 12.'),
+      'cls': 'ado-change',
+      'text': 'Comment, added to the history:\n  > ship it on Friday',
+    };
+    final server = _Server([change]);
+    final h = await _pump(tester, server);
+    expect(_text(tester, 'req-text'), contains('ship it on Friday'));
+    await _arm(tester);
+    server.cards = [{...change, 'text': 'Comment, added to the history:\n  > delete it'}];
+    await h.feed.checkRequests();
+    await tester.pump();
+    expect(_action(tester, 'req-approve'), isNull, reason: 'changed words disarm it');
+    expect(find.textContaining('Updated while you were looking'), findsOneWidget);
+  });
+
+  testWidgets('words the sentence already holds are not said twice', (tester) async {
+    await _pump(tester, _Server([{..._request(does: 'Approve types this: run the tests'), 'text': 'run the tests'}]));
+    expect(_key('req-text'), findsNothing);
+  });
+
+  testWidgets('a double-click on Approve does not take it back', (tester) async {
+    final server = _Server([_request()]);
+    await _pump(tester, server);
+    await _arm(tester);
+    await tester.tap(_key('req-approve'));
+    await tester.pump();
+    expect(_action(tester, 'req-undo'), isNull);
+    await tester.tap(_key('req-undo'), warnIfMissed: false);
+    await _send(tester);
+    expect(server.posts.map((p) => p.$2['decision']), ['approve']);
+  });
+
+  testWidgets('a tapped request is found when the home cannot be read', (tester) async {
+    final server = _Server([]);
+    final h = await _pump(tester, server);
+    server
+      ..homeDown = true
+      ..cards = [_request()];
+    h.popup.openFromTap('r1');
+    await tester.pumpAndSettle();
+    expect(_key('req-gone'), findsNothing);
+    expect(_text(tester, 'req-title'), startsWith('Duet bridge'));
+  });
+
+  testWidgets('a tapped request that cannot be read is never called gone, and shows once it can', (tester) async {
+    final server = _Server([]);
+    final h = await _pump(tester, server);
+    server
+      ..supervisorDown = true
+      ..cards = [_request()];
+    h.popup.openFromTap('r1');
+    await tester.pumpAndSettle();
+    expect(_text(tester, 'req-gone'), startsWith(kRequestUnreadWords));
+    server.supervisorDown = false;
+    await h.feed.checkRequests();
+    await tester.pumpAndSettle();
+    expect(_key('req-gone'), findsNothing);
+    expect(_text(tester, 'req-title'), startsWith('Duet bridge'));
+  });
+
+  testWidgets('a tapped request is never called gone on an answer from before the tap', (tester) async {
+    final server = _Server([]);
+    final h = await _pump(tester, server);
+    server.homeGone = true;
+    // The read that learns of the 404: from the next one on the supervisor is not asked at all.
+    await h.feed.checkRequests();
+    await tester.pumpAndSettle();
+    server.cards = [_request()];
+    h.popup.openFromTap('r1');
+    await tester.pumpAndSettle();
+    expect(_text(tester, 'req-gone'), startsWith(kRequestUnreadWords));
+  });
+
+  testWidgets('back from Later it is announced again', (tester) async {
+    final server = _Server([_request()]);
+    final popup = RequestPopup();
+    final told = <String>[];
+    popup.onArrived = (c) => told.add(c.id);
+    final h = await _pump(tester, server, popup: popup);
+    server.cards = [{..._request(), 'laterUntil': _now + 900000}];
+    await h.feed.checkRequests();
+    await tester.pumpAndSettle();
+    server.cards = [_request()];
+    await h.feed.checkRequests();
+    await tester.pumpAndSettle();
+    expect(told, ['sup-card:r1', 'sup-card:r1']);
+  });
+
+  for (final (name, answer) in [
+    ('a 502', http.Response('<html>Bad gateway</html>', 502)),
+    ('a 504', http.Response('{"error":"gateway timeout"}', 504)),
+    ('an unreadable answer', http.Response('<html>', 200)),
+  ]) {
+    testWidgets('$name does not say "Not approved": it may have gone through', (tester) async {
+      final server = _Server([_request()])..decide = (_) async => answer;
+      await _pump(tester, server);
+      await _arm(tester);
+      await tester.tap(_key('req-approve'));
+      await _send(tester);
+      expect(_text(tester, 'req-refusal'), contains('it may have gone through'));
+      expect(_text(tester, 'req-refusal'), isNot(contains('Not approved')));
+      expect(server.posts, hasLength(1));
+    });
+  }
 
   testWidgets('each request is announced once', (tester) async {
     final server = _Server([_request()]);

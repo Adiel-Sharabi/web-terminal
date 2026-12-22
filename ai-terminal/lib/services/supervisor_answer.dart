@@ -16,8 +16,9 @@ Future<SupervisorAnswer> sendSupervisorAnswer(McFeed feed, String cardId, String
     final why = feed.supervisorUncertainWhy[cardId];
     return (ok: true, say: 'Not confirmed: ${why ?? 'no answer came back, so it may not have arrived. Check the session.'}');
   } on ApiException catch (e) {
-    // The request went out and nothing came back: never "not approved".
-    if (e.isTransport && (e.message == ApiClient.timedOutMessage || e.message == 'Server unreachable')) {
+    // The request went out and no readable answer came back (a proxy's 502 or 504 included): never "not approved".
+    const lost = {ApiClient.timedOutMessage, ApiClient.malformedMessage, 'Server unreachable'};
+    if (e.status == 502 || e.status == 504 || (e.isTransport && lost.contains(e.message))) {
       return (ok: false, say: 'No answer (${e.message}): it may have gone through. Check before you try again.');
     }
     return (ok: false, say: '$failed: ${e.message}');

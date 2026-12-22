@@ -49,6 +49,20 @@ test.describe('#829 request pop-up: pure rules', () => {
     expect(later.pushes.find((p) => p.key === 'card|ab12cd34').request).toEqual(R.pushData(card('message')));
   });
 
+  test('back from Later is pushed at once: at night, through a kept ladder entry and past the gap', () => {
+    const back = card('message', { laterUntil: NOW + 15 * MIN });
+    const items = C.ownerItems({ cases: {}, cards: { a: back } }, NOW + 16 * MIN);
+    // The entry a partial scan kept while it was put off, pushed long ago.
+    const ladder = { 'card|ab12cd34': { firstAt: NOW, lastAt: NOW + 10 * MIN, n: 1, held: false, id: 's-target', server: 'alpha', told: true, own: true } };
+    for (const quiet of [false, true]) {
+      const plan = (l, at) => S.ownerPlan({ graph: { nodes: [], complete: false }, ladder: l, quiet, now: at, cfg: {}, extra: items, lastPushAt: at - MIN });
+      const first = plan(ladder, NOW + 16 * MIN);
+      expect(first.pushes.map((p) => p.key), `quiet ${quiet}`).toEqual(['card|ab12cd34']);
+      // Once: the next scan does not say it again.
+      expect(plan(first.ladder, NOW + 17 * MIN).pushes, `quiet ${quiet}`).toEqual([]);
+    }
+  });
+
   test('a pending request does not hold its session\'s own notification: it has another slot', () => {
     const items = C.ownerItems({ cases: {}, cards: { a: card('message') } }, NOW + MIN);
     const ladder = { 's-target|1': { firstAt: NOW - 30 * MIN, lastAt: NOW - 20 * MIN, n: 1, held: false, id: 's-target', server: 'alpha' } };

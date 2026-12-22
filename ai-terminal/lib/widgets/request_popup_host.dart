@@ -70,15 +70,18 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
   void _changed() {
     final p = _popup;
     final c = p.card;
-    final stamp = p.visible ? '${c?.id}|${c?.title}|${c?.what}|${p.sending != null}|${p.gone}' : null;
+    final stamp = p.visible ? '${c?.id}|${c?.title}|${c?.what}|${c?.proposal?.text}|${p.sending != null}|${p.gone}' : null;
     if (stamp != _stamp) {
       _stamp = stamp;
       _armed = false;
+      p.armed = false;
       _arm?.cancel();
       _arm = stamp == null
           ? null
           : Timer(kRequestArmDelay, () {
-              if (mounted) setState(() => _armed = true);
+              if (!mounted) return;
+              p.armed = true;
+              setState(() => _armed = true);
             });
     }
     if (stamp == null) {
@@ -139,6 +142,10 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
     final sending = p.sending;
     final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
     final warn = theme.textTheme.bodyMedium?.copyWith(color: AppColors.caution);
+    // The whole of what was filed, where the sentence above it does not already hold it: an Azure DevOps change
+    // is only there.
+    final text = c?.proposal?.text ?? '';
+    final filed = text.isNotEmpty && !(c?.what ?? '').contains(text) ? text : null;
     final expires = c?.expiresAt;
     final count = p.waiting;
     final meta = [
@@ -174,7 +181,13 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
                     margin: const EdgeInsets.only(top: 4),
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(color: AppColors.background, borderRadius: BorderRadius.circular(8)),
-                    child: DirectionalText(c!.what!, key: const ValueKey('req-what'), style: theme.textTheme.bodyMedium),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      DirectionalText(c!.what!, key: const ValueKey('req-what'), style: theme.textTheme.bodyMedium),
+                      if (filed != null) ...[
+                        const Divider(height: 16),
+                        DirectionalText(filed, key: const ValueKey('req-text'), style: theme.textTheme.bodyMedium),
+                      ],
+                    ]),
                   ),
                 ],
                 if (p.refusal != null) line(p.refusal!, key: const ValueKey('req-refusal'), style: warn),
@@ -204,7 +217,8 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
                 : sending != null
                     ? [
                         if (sending.state == McLife.answering)
-                          TextButton(key: const ValueKey('req-undo'), onPressed: p.undo, child: const Text('Take it back')),
+                          // Where Approve was: a double-click must not take back what it just did.
+                          TextButton(key: const ValueKey('req-undo'), onPressed: _when(p.undo), child: const Text('Take it back')),
                       ]
                     : [
                         TextButton(key: const ValueKey('req-close'), onPressed: _when(p.close), child: const Text('Close')),
