@@ -120,11 +120,13 @@ process.env.WT_RETRO_COMMAND = JSON.stringify([process.execPath, path.join(__dir
 // #351 - the spawn reaper's verdicts, and its classify window: 60 s, generous on purpose. A spec
 // that needs a viewer INSIDE the window has 60 s of slack on a host whose processes stall for
 // seconds at a time (a bare Node timer measured 8 s late on Home), and one that needs it PASSED
-// does not sleep for it - it moves the clock with POST /api/test/spawn-age/:id. The idle
-// threshold stays at its real value for the suite server's own sweep, so no other spec's
-// session is ever reaped.
+// does not sleep for it - it moves the clock with POST /api/test/spawn-age/:id.
 process.env.WT_SPAWNED_SESSIONS_FILE = path.join(__dirname, 'spawned-sessions.test.json');
 process.env.WT_SPAWN_CLASSIFY_MS = '60000';
+// The suite server's own sweep must not run inside a suite run: specs age sessions by hours, so
+// it would close one under the spec that aged it (the 5-minute tick did, on master CI,
+// 2026-12-22). A sweep in the suite is only ever a spec's POST /api/test/spawn-reaper-sweep.
+process.env.WT_SPAWN_SWEEP_EVERY_MS = String(24 * 60 * 60 * 1000);
 // #359 - the restart hold. A hold left in production's maintenance.json by a spec would
 // refuse every new session on the real server; reset per run like the above.
 process.env.WT_MAINTENANCE_FILE = path.join(__dirname, 'maintenance.test.json');
