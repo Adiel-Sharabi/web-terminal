@@ -11,10 +11,11 @@
 // notifications/cancelled) instead of adding the MCP SDK as a 4th runtime dependency of a
 // server whose cold restart is gated on check-deps.js. stdout carries the protocol only.
 //
-// It only ever sends GETs to the routes lib/wt-mcp-tools.js ALLOWED_GETS lists, and four POSTs: a
-// start REQUEST (wt_start, #739), a message REQUEST (wt_send, #756), a close REQUEST (wt_close, #772) and an Azure DevOps REQUEST
-// (wt_ado, #777; ALLOWED_POSTS), which the server files as cards for the owner and which start, type, close or write nothing until
-// the owner approves them in the app.
+// It only ever sends GETs to the routes lib/wt-mcp-tools.js ALLOWED_GETS lists, and five POSTs: a
+// start REQUEST (wt_start, #739), a message REQUEST (wt_send, #756), a close REQUEST (wt_close, #772), an Azure DevOps REQUEST
+// (wt_ado, #777) and a hot-restart REQUEST (wt_restart, #763; ALLOWED_POSTS), which the server files as cards for the owner and which
+// start, type, close, write or restart nothing until the owner approves them in the app, but for the two the owner may let the bridge
+// do without (lib/mc-no-approve.js: a message, a hot restart).
 //
 // TWO MODES, one code path (a "door" is the server one request goes to):
 //   LOCAL (default): the one door is this machine's server, with its bearer token (one labelled `client:wt-mcp` when there
@@ -304,7 +305,7 @@ async function wtWait(args, signal) {
   return done(T.waitResult(now, `timeout after ${timeoutSec} s: nothing met "${until}"` + (down.length ? `; ${down.join('; ')}` : '') + '. Now:'));
 }
 
-// ---------------------------------------------------------------- requests to the owner: wt_start (#739), wt_send (#756), wt_close (#772), wt_ado (#777)
+// ---------------------------------------------------------------- requests to the owner: wt_start (#739), wt_send (#756), wt_close (#772), wt_ado (#777), wt_restart (#763)
 
 /** [method] [path] on the Mission Control authority -> `{r, door, base}`: the answer, the door it came from and the proxy prefix
  *  that reached it ('' = that door's own server).
@@ -472,7 +473,14 @@ async function wtAdo(args, signal) {
     refusal: (r) => `the Azure DevOps request was NOT filed (HTTP ${r.status}): ${startError(r)}` }, signal));
 }
 
-const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRead, wt_wait: wtWait, wt_start: wtStart, wt_send: wtSend, wt_close: wtClose, wt_ado: wtAdo };
+async function wtRestart(args, signal) {
+  const ctx = context();
+  const a = T.restartArgs(args, SELF, ctx.remote);
+  return T.formatRestart(await askOwner(ctx, { kind: 'restart', tool: 'wt_restart', id: a.request, body: a.body, waitSec: a.waitSec,
+    refusal: (r) => `the restart request was NOT filed (HTTP ${r.status}): ${startError(r)}` }, signal));
+}
+
+const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRead, wt_wait: wtWait, wt_start: wtStart, wt_send: wtSend, wt_close: wtClose, wt_ado: wtAdo, wt_restart: wtRestart };
 
 // ---------------------------------------------------------------- protocol
 
@@ -522,7 +530,7 @@ async function onMessage(m) {
   if (!isRequest) return;   // other notifications (initialized, ...) and responses: nothing to answer
   const ctl = new AbortController();
   const name = m.method === 'tools/call' && m.params ? m.params.name : null;
-  ctl.wait = name === 'wt_wait' || name === 'wt_start' || name === 'wt_send' || name === 'wt_close' || name === 'wt_ado';
+  ctl.wait = ['wt_wait', 'wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart'].includes(name);
   if (name) inflight.set(m.id, ctl);
   try {
     const answer = await respond(m, ctl);

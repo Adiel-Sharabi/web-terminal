@@ -34,7 +34,7 @@ test.describe('#771 what is a request class', () => {
       expect(c.noun, cls).toMatch(/requests$/);
       expect(Number.isInteger(c.pending) && c.pending > 0, cls).toBe(true);
       expect(Number.isInteger(c.perHour) && c.perHour >= c.pending, cls).toBe(true);
-      expect(['started', 'delivered', 'closed', 'applied'], cls).toContain(c.key);
+      expect(['started', 'delivered', 'closed', 'applied', 'restarted'], cls).toContain(c.key);
       expect(c.word, cls).toMatch(/^[A-Za-z][A-Za-z ]*$/);
       expect(c.nothing, cls).toMatch(/^nothing was /);
       expect(c.unless, cls).toMatch(/^Nothing .* unless you approve\.$/);
@@ -189,7 +189,7 @@ test.describe('#771 one gate in source (a copy re-added anywhere fails here)', (
 // One FIXTURE per class in REQUEST_CLASSES: it files a request with the ASKER's bearer and says whether anything happened
 // (`acted`). A class added to the table without a fixture fails the first test; the walks below then prove, for each class, that
 // the credential that asked never approves and that a request past its hour is refused and retired.
-const ROUTE = { start: 'start-request', message: 'message-request', 'close-request': 'close-request', 'ado-change': 'ado-request' };
+const ROUTE = { start: 'start-request', message: 'message-request', 'close-request': 'close-request', 'ado-change': 'ado-request', 'restart-request': 'restart-request' };
 const TAG = 'walk-the-gate-tag';
 /** The rig options that point the server at the fake Azure DevOps [ado] (org `acme`); [env] is added to the rig's environment. */
 const adoRig = (ado, env = {}) => ({ config: { mc: { startCommand: 'echo', ado: { org: ado.org } } }, env: { WT_MC_ADO_URL: ado.url, WT_MC_ADO_PAT: ado.pat, ...env } });
@@ -223,6 +223,11 @@ function fixtures(X) {
       const before = X.ado.writes().length;
       const id = await filing('ado-change', { op: 'comment', id: 12, comment: 'walk the gate', from: X.from });
       return { id, acted: async () => X.ado.writes().length !== before };
+    },
+    // #763: this server itself; "acted" = it went down (it has no monitor here to bring it back).
+    'restart-request': async () => {
+      const id = await filing('restart-request', { server: 'alpha', from: X.from });
+      return { id, acted: async () => X.S.log().includes('Restart requested') };
     },
   };
 }

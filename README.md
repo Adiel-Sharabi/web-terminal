@@ -87,7 +87,7 @@ built to cost almost no tokens: deferred static tools, results capped at 6000 ch
 wait that blocks in the MCP process instead of re-checking in context. A box outside the cluster
 uses it in **remote mode**: `WT_MCP_CONFIG` names a file with one or two servers, each with its own
 bridge-grant token ([docs/MCP.md](docs/MCP.md)). `scripts/wt-gateway.js` offers the four read-only tools
-(and, with `WT_GATEWAY_REQUESTS=1`, the four that file a request for your Approve) over HTTP, to the owner's own
+(and, with `WT_GATEWAY_REQUESTS=1`, the five that file a request for your Approve) over HTTP, to the owner's own
 Microsoft sign-in only, for a small always-on server outside the cluster.
 
 **Close requests (#771)** — `POST /api/mc/close-request {session, from}` (a scoped credential may leave `from` out) lets an agent that may not close a session
@@ -95,6 +95,12 @@ itself ask the owner to: a Mission Control card on that session, and only the ow
 same gated close every close uses (done, closed out clean, idle, no draft, no live work), checked again at Approve.
 One request gate (`requestRefusal`) now covers start, message and close requests: the credential that asked never
 approves, and a request expires after an hour ([docs/mission-control.md](docs/mission-control.md)).
+
+**Restart requests, and what needs no Approve (#763)** — `POST /api/mc/restart-request {server, from}` (the MCP tool `wt_restart`) asks the owner for a
+hot restart of one server; its sessions keep running. Config `mc.withoutApprove: ["message", "hot-restart"]` (default: none) lets the Duet bridge
+send a message to a session and hot-restart a server with no Approve each time. Starting and closing sessions, cold restarts and Azure DevOps changes
+always need one, a message never answers a question or stands for the owner's word, and everything that went this way stays on
+record ([docs/mission-control.md](docs/mission-control.md)).
 
 **Azure DevOps requests (#777)** — `POST /api/mc/ado-request {op: create|update|comment, id, fields, state, comment, from}` (the MCP tool `wt_ado`) lets an agent
 that may not write to the tracker ask the owner to: the server reads the work item and files a Mission Control card with the

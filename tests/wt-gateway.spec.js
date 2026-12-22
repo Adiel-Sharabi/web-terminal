@@ -167,7 +167,7 @@ test('a wait ends before claude.ai cuts the call: over the cap and unset are the
 test('#763 the request tools join only when asked for, by name, and their wait ends in time too', () => {
   const names = (tools) => tools.map((t) => t.name).sort();
   expect(names(G.toolsOf(false))).toEqual(['wt_read', 'wt_session', 'wt_sessions', 'wt_wait']);
-  expect(names(G.toolsOf(true))).toEqual(['wt_ado', 'wt_close', 'wt_read', 'wt_send', 'wt_session', 'wt_sessions', 'wt_start', 'wt_wait']);
+  expect(names(G.toolsOf(true))).toEqual(['wt_ado', 'wt_close', 'wt_read', 'wt_restart', 'wt_send', 'wt_session', 'wt_sessions', 'wt_start', 'wt_wait']);
   for (const t of G.toolsOf(true).filter((x) => G.REQUEST_TOOLS.includes(x.name))) {
     expect(t.annotations.readOnlyHint, t.name).toBe(false); // Claude asks before it runs one
     expect(t.inputSchema.properties.waitSec.maximum, t.name).toBe(G.WAIT_CAP_SEC);

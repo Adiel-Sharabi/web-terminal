@@ -30,7 +30,10 @@ server's own peer proxy (`/cluster/<peer>/api/...`), so no peer credentials leav
 | `wt_close` | **Asks** the owner to close a finished session; closes nothing. `id` (8 or more characters; never `me`, never the asking session itself) files a request and waits up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and CLOSED`, `ended` (the session was already gone), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
 | `wt_ado` | **Asks** the owner to change an Azure DevOps work item; changes nothing itself. `op` is `create` (`type`, `title`, optional `fields`), `update` (`id`, `fields` and/or `state`, optional `comment`) or `comment` (`id`, `comment`); `project` defaults to the first allowed one. `fields` is an object with any of `title`, `description`, `reproSteps`, `acceptanceCriteria`, `assignedTo`, `tags`, `priority`. It files a request and waits up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one (never together with the op fields). The answer is `WAITING`, `APPROVED and APPLIED` (with the created id for a create), `CHANGED` (the item moved after filing, nothing was written; a new card `<next>` waits, check it with `request=<next>`), `REFUSED` (with the reason, cleaned), `UNCERTAIN` (it may have been written: look at the item before asking again), `DISMISSED`, `EXPIRED` or `WITHDRAWN`. |
 
-Nothing here closes a session, types into one, or writes to Azure DevOps without the owner.
+| `wt_restart` | **Asks** the owner for a HOT restart of one server (`machine`): newest version, sessions keep running. `request=<id>` checks an earlier one. It cannot ask for a cold restart. |
+
+Nothing here closes a session, types into one, restarts a server or writes to Azure DevOps without the owner. The owner may let the
+Duet bridge send messages and hot-restart with no Approve each time (config `mc.withoutApprove`, `docs/mission-control.md` "Without Approve").
 
 ### wt_close (#772): a request, never a close
 
@@ -60,7 +63,7 @@ through a peer (`lib/wt-grants.js`).
 
 ### wt_start (#739): a request, never a start
 
-`wt_start`, `wt_send`, `wt_close` and `wt_ado` are the four tools that are not read-only (`readOnlyHint` false, `destructiveHint` false).
+`wt_start`, `wt_send`, `wt_close`, `wt_ado` and `wt_restart` are the five tools that are not read-only (`readOnlyHint` false, `destructiveHint` false).
 `wt_start` sends ONE POST, `/api/mc/start-request` (`ALLOWED_POSTS`), and the server files it as a card on
 Mission Control's Now for the owner; **only the owner's Approve in the app runs Start work**, once, and
 never for the credential that asked (`docs/mission-control.md` "Start requests" in web-terminal).
@@ -81,7 +84,7 @@ So this process cannot start a session, and its own word that the owner agreed c
 - A refused project (400) lists the project ids (`GET /api/mc/projects`, first 12).
 - `uncertain`: the owner approved, but the machine did not answer in time and the session may exist
   (the card is closed; a second Approve is refused). The tool says to look with `wt_sessions`.
-- A read-only grant of this server (the #686 gateway's `read`) must not include `wt_start`, `wt_send`, `wt_close` or `wt_ado`.
+- A read-only grant of this server (the #686 gateway's `read`) must not include `wt_start`, `wt_send`, `wt_close`, `wt_ado` or `wt_restart`.
 - A task the launch command cannot carry is refused, never quietly rewritten (the refusal names the characters), and every tool
   refuses an argument it does not take, naming the ones it does.
 
@@ -131,7 +134,7 @@ set but empty, it is a refusal, never a fall-back to local.
   server itself cannot be reached.
 - **A refusal is never retried and never failed over:** a 401 or 403 means the token (the line names the config key to fix), and a
   redirect is refused, never followed. The token goes ONLY to its own server's origin, so a redirect cannot carry it elsewhere.
-- **Requests (`wt_start`, `wt_send`, `wt_close`, `wt_ado`) go to the Mission Control authority, directly, with no peer proxy.** Each
+- **Requests (`wt_start`, `wt_send`, `wt_close`, `wt_ado`, `wt_restart`) go to the Mission Control authority, directly, with no peer proxy.** Each
   entry is asked with its own token: with a pinned `authority` only that server is asked; else the one learnt earlier in this process first, then
   file order. A server that is not the authority answers `409 {role:'peer', authority}`; that must name the other entry (by address,
   then by name), or nothing is filed. Two servers that point at each other, or a pinned one that says it is not the authority, is a
@@ -177,7 +180,7 @@ network, with the caller's own Microsoft token. Nothing in this repo starts it: 
   Microsoft not answering is a 503, never a yes. All refusals come before the body is read.
 - **Read-only unless told otherwise.** Only tools marked `readOnlyHint` are listed or callable: `wt_sessions`, `wt_session`, `wt_read`, `wt_wait`.
   Mint its tokens with `--grant read`, so the servers refuse the rest as well.
-- **`WT_GATEWAY_REQUESTS=1` adds the four request tools** (`wt_start`, `wt_send`, `wt_close`, `wt_ado`), by name. Each files a card that waits for
+- **`WT_GATEWAY_REQUESTS=1` adds the five request tools** (`wt_start`, `wt_send`, `wt_close`, `wt_ado`, `wt_restart`), by name. Each files a card that waits for
   the owner's Approve in the app and does nothing itself; its tokens then need `--grant bridge` (a `read` token is refused by the server).
   A label that ends in `:duet-bridge` (`--label azure:duet-bridge`) makes the card say "Claude from Duet". Requests go to the Mission
   Control authority alone: while that machine is off, reading goes on through the other one and a request says that it could not be filed.
