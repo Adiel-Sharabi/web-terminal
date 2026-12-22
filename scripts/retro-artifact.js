@@ -127,6 +127,7 @@ async function main() {
   }
 }
 
-if (require.main === module) main().catch((e) => { console.error(`retro-artifact: ${e.message}`); process.exit(1); });
+// exitCode, never process.exit(): a publish fails after HTTP requests, and exiting then can abort node (#826)
+if (require.main === module) main().catch((e) => { console.error(`retro-artifact: ${e.message}`); process.exitCode = 1; });
 
 module.exports = { build, brief, publish, publisherTools, takeLock };

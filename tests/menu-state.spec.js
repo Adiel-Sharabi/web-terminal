@@ -33,6 +33,10 @@ const STARTUP_SETTLED = `${ESC}[>0q${ESC}[?u`;
 const STATUS_PANEL = `${at(2)}Status${at(9)}Config${at(16)}Usage\r\n\r\n${at(2)}${grey}Esc${at(7)}to${at(10)}cancel${ESC}[39m\r\n`;
 const CONFIG_PANEL = `${grey}Enter/↓ to select · ↑ to tabs · Esc to clear${ESC}[39m\r\n`;
 const AGENT_VIEW = `${grey} ·${at(27)}enter${at(33)}to${at(36)}return${at(43)}·${ESC}[39m\r\n`;
+// #835 - claude 2.1.355, off the rig: /status and /usage (CHA), /config and /model (plain spaces).
+const STATUS_2_1_355 = `${at(19)}${grey}esc${at(23)}to${at(26)}close${ESC}[39m\r\n`;
+const CONFIG_2_1_355 = `${grey}to navigate \u00b7 to switch tabs \u00b7 esc to go back${ESC}[39m\r\n`;
+const MODEL_2_1_355 = `${grey}enter to save \u00b7 esc to cancel\r\n`;
 const SPINNER = `${grey}✳ Thinking… (3s · esc to interrupt)${ESC}[39m\r\n`;
 
 test.describe('#316 the rule: panel footer vs composer, by order', () => {
@@ -46,7 +50,7 @@ test.describe('#316 the rule: panel footer vs composer, by order', () => {
   });
 
   test('every measured panel footer matches; the working spinner and near misses do not', () => {
-    for (const s of [STATUS_PANEL, CONFIG_PANEL, AGENT_VIEW]) expect(footer.test(s)).toBe(true);
+    for (const s of [STATUS_PANEL, CONFIG_PANEL, AGENT_VIEW, STATUS_2_1_355, CONFIG_2_1_355, MODEL_2_1_355]) expect(footer.test(s)).toBe(true);
     for (const s of [SPINNER, 'Press Esc again to clear', 'tab to cycle', 'escape to cancel']) expect(footer.test(s)).toBe(false);
   });
 

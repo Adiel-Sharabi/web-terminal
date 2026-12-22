@@ -475,3 +475,29 @@ test.describe('#430 the external-imports member', () => {
     expect(hit.key).toBe(DOWN);
   });
 });
+
+// #835 - claude 2.1.355 redrew the dialog: a new title, and the footer in LOWER CASE. Captured off the rig
+// (probe-trust-prompt.js capture, outside every trusted folder), 2026-12-22; the folder path is replaced.
+const TRUST_2_1_355 = [
+  `${at(2)}${ESC}[38;2;255;193;7m${ESC}[1mTrust${at(8)}this${at(13)}folder?${ESC}[22m${off}`,
+  '',
+  `${at(2)}${ESC}[1mC:${String.fromCodePoint(0x5c)}temp${String.fromCodePoint(0x5c)}probe${ESC}[22m`,
+  '',
+  `${at(2)}Files${at(8)}here${at(13)}can${at(17)}run${at(21)}code${at(26)}without${at(34)}asking.`,
+  '',
+  `${at(2)}${sgr}${CARET}${at(4)}No,${at(8)}exit${off}`,
+  `${at(4)}Yes,${at(9)}I${at(11)}trust${at(17)}this${at(22)}folder`,
+  '',
+  `${at(2)}${ESC}[38;2;168;168;168menter${at(8)}to${at(11)}confirm${at(19)}${String.fromCodePoint(0x00b7)}${at(21)}esc${at(25)}to${at(28)}cancel${off}`,
+].join('\r\n');
+
+test.describe('#835 the lower-case footer of claude 2.1.355', () => {
+  test('the dialog is recognised, and answered toward the trust row', () => {
+    const hit = matchBlockingPrompt(TRUST_2_1_355, CFG);
+    expect(hit).toMatchObject({ id: 'folder-trust', options: ['No, exit', 'Yes, I trust this folder'], cursor: 0, target: 1, key: DOWN, live: true });
+  });
+
+  test('NEGATIVE - the lower-case words alone, with no selector shape, are still not a dialog', () => {
+    expect(matchBlockingPrompt('  No, exit\r\n  Yes, I trust this folder\r\n enter to confirm \u00b7 esc to cancel', CFG)).toBeNull();
+  });
+});
