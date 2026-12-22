@@ -140,6 +140,17 @@ test.describe('#763 an approved message that waits (pure)', () => {
     }
   });
 
+  test('#763 a session that handed off takes no message: refused at filing, naming the one that goes on', () => {
+    expect(M.filingRefusal({ id: TO, handoffBlock: null, handedOff: null })).toBeNull();
+    expect(M.filingRefusal({ id: TO, handoffBlock: 'handoff', handedOff: null }), 'one still handing off is waited for').toBeNull();
+    const r = M.filingRefusal({ id: TO, handoffBlock: 'handed-off', handedOff: { to: FROM } });
+    expect(r).toMatchObject({ refused: 'handed-off', successor: FROM, error: expect.stringContaining(`it handed its work to ${FROM}`) });
+    const failed = M.filingRefusal({ id: TO, handoffBlock: 'handed-off', handedOff: null });
+    expect(failed).not.toHaveProperty('successor');
+    expect(failed.error).toContain('did not finish');
+    for (const why of M.LASTING) expect(M.waitsOut(why, NOW, NOW), why).toBe(false);
+  });
+
   test('what is waited out, for an hour from the press; an unknown refusal comes back at once', () => {
     for (const why of Object.keys(R.WAITS_FOR)) {
       expect(M.waitsOut(why, NOW, NOW + R.TTL_MS - 1), why).toBe(true);
@@ -470,12 +481,31 @@ test.describe.serial('#756 a message for another machine: never typed twice', ()
     expect(peer.prompts).toBe(n);
   });
 
-  test('#763 what cannot clear by itself comes back at the press, and can be approved again', async () => {
-    const id = await filed('its agent is gone');
-    peer.mode = 'refuse:agent-gone';
+  test('#763 a refusal nothing can clear ends the card at the first Approve: it says why once and never comes back', async () => {
+    for (const [code, says] of [['agent-gone', /^Not sent\. The agent in that session has exited.* The card was retired\.$/], ['handed-off', /^Not sent\. That session has already handed off to a new one\. The card was retired\.$/]]) {
+      const id = await filed(`ends with ${code}`);
+      peer.mode = `refuse:${code}`;
+      const r = await decide(id, { decision: 'approve' });
+      expect(r.status(), code).toBe(409);
+      expect(await r.json(), code).toMatchObject({ delivered: false, refused: code, retired: true, reason: expect.stringMatching(says) });
+      expect(await (await X.asker.get(`/api/mc/message-request/${id}`)).json(), code).toMatchObject({ status: 'withdrawn', reason: code });
+      const n = peer.prompts;
+      const again = await decide(id, { decision: 'approve' });
+      expect(again.status(), code).toBe(409);
+      await sleep(1500);
+      expect(peer.prompts, `${code}: never asked again`).toBe(n);
+      const cards = (await (await X.owner.get('/api/supervisor/state')).json()).cards;
+      expect(cards.filter((k) => k.id === id && !k.decision), `${code}: no card waits`).toEqual([]);
+    }
+  });
+
+  test('#763 what this server does not know comes back at the press, and can be approved again', async () => {
+    const id = await filed('an unknown answer');
+    peer.mode = 'refuse:something-new';
     const r = await decide(id, { decision: 'approve' });
     expect(r.status()).toBe(409);
-    expect(await r.json()).toMatchObject({ delivered: false, refused: 'agent-gone', reason: expect.stringMatching(/^Not sent\. The agent in that session has exited/) });
+    expect(await r.json()).toMatchObject({ delivered: false, refused: 'something-new' });
+    expect(await state(id)).toBe('pending');
     Object.assign(peer, { mode: 'ok', delayMs: 0 });
     expect(await (await decide(id, { decision: 'approve' })).json()).toMatchObject({ delivered: true });
   });

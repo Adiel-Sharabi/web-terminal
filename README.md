@@ -80,11 +80,13 @@ A long-lived session a keeper recreates and nobody attends (the Duet bridge) can
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
 that filters out the parts nobody wants spoken.
 
-**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session eight tools to
+**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session nine tools to
 list, read and wait on the sessions of every cluster machine, and to *ask* the owner to start a
 session, post one message to a session, close one or change an Azure DevOps work item (nothing runs until the owner approves on the phone),
 built to cost almost no tokens: deferred static tools, results capped at 6000 characters, and a
-wait that blocks in the MCP process instead of re-checking in context. A box outside the cluster
+wait that blocks in the MCP process instead of re-checking in context. One `wt_sessions overview` says what waits for you
+with the question itself, what is stuck, what finished and what was handed off to another session; `wt_read turn` reads one long
+reply whole. A box outside the cluster
 uses it in **remote mode**: `WT_MCP_CONFIG` names a file with one or two servers, each with its own
 bridge-grant token ([docs/MCP.md](docs/MCP.md)). `scripts/wt-gateway.js` offers the four read-only tools
 (and, with `WT_GATEWAY_REQUESTS=1`, the five that file a request for your Approve) over HTTP, to the owner's own
@@ -93,6 +95,7 @@ Microsoft sign-in only, for a small always-on server outside the cluster.
 **Close requests (#771)** — `POST /api/mc/close-request {session, from}` (a scoped credential may leave `from` out) lets an agent that may not close a session
 itself ask the owner to: a Mission Control card on that session, and only the owner's Approve closes it, through the
 same gated close every close uses (done, closed out clean, idle, no draft, no live work), checked again at Approve.
+A session that handed its work to a new one and stayed open can be asked for too, once the new one runs and nothing is under the old one.
 One request gate (`requestRefusal`) now covers start, message and close requests: the credential that asked never
 approves, and a request expires after an hour ([docs/mission-control.md](docs/mission-control.md)).
 

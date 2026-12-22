@@ -21,13 +21,13 @@ server's own peer proxy (`/cluster/<peer>/api/...`), so no peer credentials leav
 
 | tool | what it returns |
 |---|---|
-| `wt_sessions` | A header (machines up/down/needs-auth, version, usage freeze), then one line per session: machine, id, status, why it is not working, work items, running work. Filters: `machine`, `status`, `mine` (my children), `limit`. Probe sessions are hidden. Sessions that need the person sort first. `overview: true` gives a counts line, then NEEDS YOU, WORKING and OTHER, newest first, every group within the 6000-character cap (not with `status` or `limit`). |
-| `wt_session` | One session in about 15 lines: folder, status, reported wait, work items, children, running work, open asks, last prompt and last reply (its TL;DR when it has one). `id` takes a full id, a unique prefix or `me`. |
-| `wt_read` | The last turns of the transcript (default 6, max 16, one line each, page back with `before`), or the end of the terminal output (default 3000 chars) with escapes and spinner redraws removed. |
+| `wt_sessions` | A header (machines up/down/needs-auth, version, usage freeze), then one line per session: machine, id, status, why it is not working, work items, running work, how many questions it holds for the owner, whom it handed off to and how long it has been quiet. Filters: `machine`, `status` (the server's own, or a group below), `mine` (my children), `limit`. Probe sessions are hidden. Sessions that need the person sort first. `overview: true` gives a counts line, then the groups below that have a session, newest first, each question under its session, every group within the 6000-character cap (not with `status` or `limit`). `status: needs-you` shows the questions with their context, options and recommended one. |
+| `wt_session` | One session in about 15 lines: folder, status, reported wait, work items, children, running work, every open question in full (options, consequences, how long it has been open; the one open on its screen too, while an approval says only that a tool waits), whom it handed off to and what kept it open, last prompt and last reply (its TL;DR when it has one). What does not fit is numbered: `question: <n>` shows that one whole. `id` takes a full id, a unique prefix or `me`. |
+| `wt_read` | The last turns of the transcript (default 6, max 16, one line each, page back with `before`; each line carries its number, and `turn: <number>` returns that ONE turn whole, line breaks kept, in parts of 5600 characters: the first part gives the `at` and `part` for the next, so a turn added since cannot shift it), or the end of the terminal output (default 3000 chars) with escapes and spinner redraws removed. |
 | `wt_wait` | Blocks **inside the MCP process** until any of up to 20 sessions changes state (`change`), goes `idle`, `needs-you`, or is `gone`; returns only what changed, or a timeout (default 600 s, max 1800 s). |
 | `wt_start` | **Asks** the owner for a new session; starts nothing. `project` (id), `machine`, `task` (the full instructions, at most 5000 characters, line breaks included; control and hidden characters are refused) file a request and wait up to `waitSec` (default 25, max 600; the default stays far under the 120 s mark below, so an unanswered request ends in the same turn) for the answer inside the process; an unanswered one says `WAITING ... Check again: wt_start request=<id>`, and `request=<id>` checks an earlier one (not `wt_wait`, which takes session ids only). The answer is `WAITING`, `APPROVED and STARTED` (with the new session), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
-| `wt_send` | **Asks** the owner to send a message to a running session; types nothing. `id` (8 or more characters: a request that types is not filed on a shorter guess) and `text` (one line, at most 480 characters) file a request and wait up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and SENT` (and whether the owner used their own words), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
-| `wt_close` | **Asks** the owner to close a finished session; closes nothing. `id` (8 or more characters; never `me`, never the asking session itself) files a request and waits up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and CLOSED`, `ended` (the session was already gone), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
+| `wt_send` | **Asks** the owner to send a message to a running session; types nothing. `id` (8 or more characters: a request that types is not filed on a shorter guess) and `text` (one line, at most 480 characters) file a request (refused at once for a session that handed off, naming the one that took over) and wait up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and SENT` (and whether the owner used their own words), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
+| `wt_close` | **Asks** the owner to close a finished session; closes nothing. `id` (8 or more characters; never `me`, never the asking session itself; a session that handed off counts as finished once its successor runs and no session is under it) files a request and waits up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and CLOSED`, `ended` (the session was already gone), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
 | `wt_ado` | **Asks** the owner to change an Azure DevOps work item; changes nothing itself. `op` is `create` (`type`, `title`, optional `fields`), `update` (`id`, `fields` and/or `state`, optional `comment`) or `comment` (`id`, `comment`); `project` defaults to the first allowed one. `fields` is an object with any of `title`, `description`, `reproSteps`, `acceptanceCriteria`, `assignedTo`, `tags`, `priority`. It files a request and waits up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one (never together with the op fields). The answer is `WAITING`, `APPROVED and APPLIED` (with the created id for a create), `CHANGED` (the item moved after filing, nothing was written; a new card `<next>` waits, check it with `request=<next>`), `REFUSED` (with the reason, cleaned), `UNCERTAIN` (it may have been written: look at the item before asking again), `DISMISSED`, `EXPIRED` or `WITHDRAWN`. |
 
 | `wt_restart` | **Asks** the owner for a HOT restart of one server (`machine`): newest version, sessions keep running. `request=<id>` checks an earlier one. It cannot ask for a cold restart. |
@@ -93,7 +93,7 @@ So this process cannot start a session, and its own word that the owner agreed c
 - **Deferred, static tool list.** Claude Code loads only the tool names and the short server
   instructions; a schema is fetched when first used and does not break the prompt cache. The
   list never changes (`listChanged: false`): a changing up-front tool list would bust the cache.
-  The descriptions + instructions stay under `DESCRIPTION_BUDGET` characters (4300 with the eighth tool; `tests/wt-mcp-tools.spec.js`).
+  The descriptions + instructions stay under `DESCRIPTION_BUDGET` characters (5100 with nine tools and the views below; `tests/wt-mcp-tools.spec.js`).
 - **Small results.** Every result is at most 6000 characters; each tool's maximum is derived
   from that one constant and is tested to fit uncut.
 - **No polling in context.** Re-reading the context is most of the spend (88% in the
@@ -102,6 +102,24 @@ So this process cannot start a session, and its own word that the owner agreed c
 - **Nothing that spends.** It sends GETs to the routes `lib/wt-mcp-tools.js` `ALLOWED_GETS` lists
   (never `/digest`, which starts a model run on a GET) and four POSTs, the start REQUEST,
   the message REQUEST, the close REQUEST and the Azure DevOps REQUEST (`ALLOWED_POSTS`), which start, type, close and write nothing until the owner approves them.
+
+## The groups: what needs whom (#763)
+
+`groupOf` in `lib/wt-mcp-tools.js` is the ONE grouping, for the overview and the `status` filter (a plain list keeps its older, coarser order: needs you, working, the rest). The first that fits:
+
+| group | a session in it |
+|---|---|
+| `needs-you` | is stopped on the owner (an approval, a question, a menu or a start screen, a `you` wait), or HOLDS a question for them while it works on or after it finished (`brief.asks`), or its last reply may have asked one it did not report (`brief.possibleAsk`): the server's own rule, `waitsForOwner` |
+| `working` | runs a turn |
+| `handed-off` | gave its work to another session that runs, and stayed open (`lib/handed-off.js`), with no turn since |
+| `finished` | reported done, and nothing runs in it |
+| `stale` | nothing runs, nothing is reported done and nobody was asked, for 2 hours; or its agent exited; or its last turn never ended and it has been idle for 30 minutes (Esc, a cut, a hang); or the session that took over its work is gone |
+| other | waits on something of its own, resumes by itself after a usage limit, or is a plain shell or a service session |
+
+"Quiet" counts from the last turn or report, not from `lastActivity`, which also moves when someone opens the terminal.
+Until 0.7.0 `needs-you` saw only a session that had STOPPED: one that holds decisions and works on, which is how sessions are told to
+ask (#526), read as "0 need you" while four of them held questions. `wt_wait until: needs-you` still ends on a stop, and on a question
+that was not there when the wait began; one that already stood is named in the timeout line.
 
 ## Remote mode (#772)
 

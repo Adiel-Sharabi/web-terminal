@@ -701,7 +701,8 @@ not type into a session itself. Authority only, and only while the supervisor is
   checks it (one line, at most 511 bytes with its tag), and whatever Unicode draws as nothing, format characters
   and direction changes are refused, so what the owner reads is what is typed (a single LRM/RLM and whole emoji
   stay). Both sessions must be in the supervisor's last scan
-  (`from` 409, `session` 404); the supervisor's own session takes none (400). It becomes the supervisor's
+  (`from` 409, `session` 404, naming the successor when the session was replaced); the supervisor's own session takes none (400), and one that
+  handed off takes none ever again (409 `handed-off`, with `successor`: write to that one), so no card is made for it. It becomes the supervisor's
   card of class `message` ("Send a message", `does` holds the WHOLE text) on the session it is FOR, so it
   retires when that session is gone, and an `owner-wait` push. **Nothing is typed.** At most 5 wait at once
   and 30 are filed an hour (429), apart from the start requests' own allowance.
@@ -717,9 +718,13 @@ not type into a session itself. Authority only, and only while the supervisor is
     "Approved, waiting to send" and why (journal event `sending`, so a restart keeps it), the answer is 200 `{delivered: false,
     waiting: true, reason}`, and every scan tries again (`mcSendings`; it asks the session's server only when the scan shows it free).
     Dismiss takes it back. `GET` adds `approved: true, waitsFor: <code>` to `pending`.
-  - **It comes back once** (`send-stopped`, the card's `request.state` is `unsent`, `GET` adds `unsent: <code>`) when waiting cannot help (its
-    agent has exited, it handed off, an answer this server does not know) or an hour after the press: 409 when it shows at the press, the owner
+  - **It comes back once** (`send-stopped`, the card's `request.state` is `unsent`, `GET` adds `unsent: <code>`) when waiting cannot help (an
+    answer this server does not know) or an hour after the press: 409 when it shows at the press, the owner
     ladder's push when it shows later. Approve then sends the words the card shows (the owner's own, once they put them there), for another hour.
+  - **A refusal nothing can clear ends the card** (`LASTING`: it handed off, its agent has exited, its machine is not in the cluster list or
+    holds no token here): the press answers 409 with why and `retired: true`, `GET` reads `withdrawn` with the code, and it never comes back.
+    **Found 2026-12-22:** a message to a session that had handed off went to the owner as a card whose Approve could never work, and it came
+    back after every press; now it is refused when it is filed.
   - **Typed at most once.** `applying` is on disk before the request goes out, so a server that dies in the middle reads the card as
     `uncertain` at the next start (`settleApplying`, the Azure DevOps rule), and an answer that does not rule out that it was typed is
     `uncertain` too: neither is tried again. An approved message that ends this way with nobody at the screen, or whose session is gone or
@@ -746,7 +751,7 @@ A session closed on the owner's word: the start request's shape, for an agent th
   itself (400), the supervisor's own session (400), a service session (#770, the node's `service` field: 400 `service`), and an ANCESTOR of `from` through `parentId`/`leadId` (409
   `family`: closing the session that supervises you escapes that supervision; its own children are fine). Filing also
   refuses, in the close gate's own words, what cannot mend inside the hour without the session acting: not reporting
-  done (`not-done`), open questions (`open-asks`). Whose session it is bars nothing (#763): the owner's Approve is what closes it, and the
+  done (`not-done`), open questions (`open-asks`); for a hand-off's leftover, below. Whose session it is bars nothing (#763): the owner's Approve is what closes it, and the
   card says when it counts as their own. (`by: human` means that someone looked at it within two minutes of its start, which is what an
   owner who approved that start does, so the first session started from a request could not be asked to close.) It files whether or not the
   session has closed out yet: Approve checks again. It becomes the supervisor's card of class `close-request` ("Close it
@@ -773,6 +778,17 @@ A session closed on the owner's word: the start request's shape, for an agent th
     was read on: a session given new work since is `changed`, and a second reason (unsent text behind an open PR) comes back with its
     own words. A service, a restart hold and a hand-off are never waived, and the same request gate runs
     first, so the asker never says it. A peer from before 1.197.0 does not know the owner's word: the card says to update it.
+  - **A hand-off's leftover (#763).** A session whose hand-off ended `kept` (`lib/handed-off.js`: its successor came up, but its verdict said
+    something would be lost) can never report done or answer a close-out, because nothing types into it again, so it could not be closed from
+    a request at all, however long ago its work was taken over. It is judged by what is true NOW, not by what it said then (`handedOffRefusal`): its
+    successor, or the one that replaced it, is a live session (`successor-gone`), no live session names it as its lead (`live-child`), it
+    asks the owner nothing (`open-asks`: a decision, a `you` wait or an unreported question). A machine that did not answer the scan may hold a
+    child, so an approved close waits for it (`work-unknown`). The card shows whom it handed to, what kept it open, and whether it ran another
+    turn after it wrote its brief (the successor may not know of that one); Approve closes it at once, with no close-out asked, and its own
+    server looks again at the successor, the questions, running work, unsent text, a turn under way and a turn begun since (`changed`). One
+    whose agent was started again is no leftover. The supervisor itself never closes one.
+  - **A refusal nothing can clear ends the card (#763, `LASTING`).** Its machine runs an older version, is not in the cluster list, or this
+    server holds no token for it: Approve says so and retires the card. Before, such a card came back at every Approve with the same words.
   - Never "closed" unless it was. Its own server has no such session: decided `ended`. A timeout or cut connection: decided
     `uncertain` ("it may have closed, look before asking again"), never tried again. `service` retires the card. `send` and
     `tell` are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).
