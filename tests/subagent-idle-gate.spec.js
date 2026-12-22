@@ -221,6 +221,45 @@ test.describe('#61 — Stop while subagents are in flight', () => {
     expect(idleFrames(id)).toHaveLength(1);
   });
 
+  test('#833: a permission is answered only by the agent that asked for it', async () => {
+    const attention = async () => (await ctx.get(`/api/sessions/${id}/attention`)).json();
+    const bash = { tool_name: 'Bash', tool_input: { command: 'npm run deploy' } };
+    await sendHook(raw, id, 'UserPromptSubmit');
+    await sendHook(raw, id, 'SubagentStart', sub('a1'));
+    await sendHook(raw, id, 'PreToolUse', bash);
+    await sendHook(raw, id, 'PermissionRequest', bash);
+    // Another agent working, starting or finishing beside it answers nothing.
+    for (const [event, by] of [['PreToolUse', 'a1'], ['PostToolUse', 'a1'], ['SubagentStart', 'a2'], ['SubagentStop', 'a2']]) {
+      await sendHook(raw, id, event, sub(by, event.endsWith('ToolUse') ? { tool_name: 'Grep', tool_input: {} } : {}));
+      expect(await getStatus(ctx, id), `${event} of ${by}`).toBe('waiting');
+    }
+    await expect.poll(async () => (await attention()).kind).toBe('approval');
+    expect((await attention()).cleared, 'the notification stands').toBe(false);
+    await sendHook(raw, id, 'PostToolUse', bash);
+    expect(await getStatus(ctx, id)).toBe('working');
+    await expect.poll(async () => (await attention()).cleared).toBe(true);
+  });
+
+  test('#833: two agents ask - both must be answered; one that stops, or a new turn, ends its own', async () => {
+    const grep = { tool_name: 'Grep', tool_input: {} };
+    await sendHook(raw, id, 'UserPromptSubmit');
+    await sendHook(raw, id, 'SubagentStart', sub('a1'));
+    await sendHook(raw, id, 'SubagentStart', sub('a2'));
+    await sendHook(raw, id, 'PermissionRequest', sub('a1'));
+    await sendHook(raw, id, 'PermissionRequest', sub('a2'));
+    await sendHook(raw, id, 'PostToolUse', sub('a1', grep));
+    expect(await getStatus(ctx, id)).toBe('waiting');
+    await sendHook(raw, id, 'SubagentStop', sub('a2'));
+    expect(await getStatus(ctx, id), 'a1 still runs').toBe('working');
+    // The main agent's own request ends with its turn, and a new turn forgets every request.
+    await sendHook(raw, id, 'PermissionRequest');
+    await sendHook(raw, id, 'Stop'); // held: a1 runs
+    expect(await getStatus(ctx, id)).toBe('working');
+    await sendHook(raw, id, 'PermissionRequest', sub('a1'));
+    await sendHook(raw, id, 'UserPromptSubmit');
+    expect(await getStatus(ctx, id)).toBe('working');
+  });
+
   test('no subagents: Stop still goes idle and notifies (no regression)', async () => {
 
     await sendHook(raw, id, 'UserPromptSubmit');
