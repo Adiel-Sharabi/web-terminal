@@ -113,6 +113,7 @@ class Stub {
     let m;
     if (req.method === 'GET' && p === '/api/cluster/sessions') { if (this.onGraph) this.onGraph(); return send(200, this.graph()); }
     if (req.method === 'GET' && p === '/api/sessions') return send(200, this.rows.map((r) => ({ ...r })));
+    if (req.method === 'GET' && p === '/api/maintenance/status') return send(200, { hold: this.hold || null, safeToRestart: null, sessions: [] });
     if (req.method === 'POST' && p === '/api/sessions') {
       if (this.failCreate) { if (this.onFailCreate) this.onFailCreate(); return send(500, { error: 'boom' }); }
       const row = { id: uuid(), name: body.name, cwd: body.cwd, status: 'idle', agent: body.agent, service: body.service, agentReady: this.ready === true, blockedPrompt: null, spawn: { createdAt: Date.now() } };

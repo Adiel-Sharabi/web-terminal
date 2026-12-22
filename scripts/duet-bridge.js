@@ -159,6 +159,14 @@ function derivedFiles(cfg, lay) {
 }
 const FILE_KEYS = { wtMcp: 'wt-mcp.json', mcp: 'mcp.json', settings: 'settings.json', systemPrompt: 'system-prompt.md' };
 
+/** #820 - what is wrong with Azure DevOps reads on this host, as warnings (never a reason to refuse a start). */
+function adoWarnings(cfg) {
+  const off = D.adoReadsOff(cfg);
+  if (off) return [off];
+  const gone = [cfg.ado.command, ...cfg.ado.args].filter((v) => path.isAbsolute(v) && !exists(v));
+  return gone.length ? [`Azure DevOps reads will not work: "ado" in bridge.json names a file that is not on this machine (${clip(gone[0], 120)})`] : [];
+}
+
 // ---------------------------------------------------------------- this host: the preflight every start needs
 
 /** Everything that must hold on THIS host before a bridge starts or runs. -> {lay, cfg, claude, problems, warnings, willResume}. */
@@ -172,6 +180,7 @@ function preflight() {
   if (homeRef) problems.push(homeRef);
   let cfg = null;
   try { cfg = loadConfig(lay); } catch (e) { if (!(e instanceof D.BridgeRefusal)) throw e; problems.push(e.message); }
+  if (cfg) warnings.push(...adoWarnings(cfg));
   const cl = resolveClaude();
   if (cl.error) problems.push(cl.error);
   if (!homeRef && !exists(lay.home)) problems.push('the bridge folder does not exist on this host: run "duet-bridge.js install"');
@@ -317,12 +326,23 @@ const writeMarker = (lay, by, why) => writeAtomic(lay.stopped, `${JSON.stringify
 
 function remember(lay, graph, now) { writeAtomic(lay.seen, `${JSON.stringify(D.updateSeen(readJson(lay.seen) || {}, graph, now))}\n`); }
 
-/** The cluster half of a start's gate (versions, a bridge already listed, a server that does not answer): ONE function for `start`,
- *  `restart` and `check`, so the preflight a `move` asks of B sees exactly what B's own start will see. `{blockers, warnings}`; reads `seen`, writes nothing. */
-function clusterGate(graph, self, cfg, lay, { ignoreDown, except }) {
+/** Would this server refuse a new session for a restart hold (#359)? Its blocker, or null. A server that does not say is one too:
+ *  `restart` and `move` stop the old bridge before they create the new one, so an unknown is never read as "no hold" (#841). */
+async function holdBlocker(t, self) {
+  const r = await api(t, 'GET', '/api/maintenance/status', undefined, 20000);
+  if (r.status !== 200 || !r.json || !('hold' in r.json)) return `${self} did not say whether a restart hold is on (${reason(r)}): nothing is stopped or started on a guess`;
+  if (!r.json.hold) return null;
+  return `${self} is under a restart hold (${clip(r.json.hold.reason || 'no reason given', 120)}): it refuses new sessions until it restarts or the hold is cancelled`;
+}
+
+/** The server half of a start's gate (versions, a bridge already listed, a server that does not answer, a restart hold here): ONE function
+ *  for `start`, `restart` and `check`, so the preflight a `move` asks of B sees exactly what B's own start will see. `{blockers, warnings}`;
+ *  reads `seen`, writes nothing. */
+async function clusterGate(t, graph, self, cfg, lay, { ignoreDown, except }) {
   const ver = D.versionBlockers(graph.servers, { selfName: self, entryNames: cfg.servers.map((s) => s.name), entryUrls: cfg.servers.map((s) => s.url) });
   const blk = D.startBlockers(graph, { seen: readJson(lay.seen) || {}, ignoreDown, except });
-  return { blockers: [...ver.blockers, ...blk.blockers], warnings: [...ver.warnings, ...blk.warnings] };
+  const held = await holdBlocker(t, self);
+  return { blockers: [...ver.blockers, ...blk.blockers, ...(held ? [held] : [])], warnings: [...ver.warnings, ...blk.warnings] };
 }
 
 /** `start` (and the new-session half of `restart`): every check first, then the one POST, then the duplicate guard, then wait for readiness. */
@@ -339,7 +359,7 @@ async function startLocal(opts, out, { restart = false, guard = null } = {}) {
     const { graph, self } = await clusterGraph(t);
     const mine = D.bridgeRows(graph).filter((r) => r.server === self).map((r) => r.id);
     const except = [...new Set([...opts.except, ...(restart ? mine : [])])];
-    const gate = clusterGate(graph, self, cfg, lay, { ignoreDown: opts.ignoreDown, except });
+    const gate = await clusterGate(t, graph, self, cfg, lay, { ignoreDown: opts.ignoreDown, except });
     remember(lay, graph, Date.now());
     out.say(...gate.warnings.map((w) => `warning: ${w}`));
     if (gate.blockers.length) throw Object.assign(refusalOf(gate.blockers, 'a bridge cannot start while'), { skip: true }); // a peer's bridge, a server that does not answer: nothing was tried
@@ -463,6 +483,19 @@ async function hostOf(name) {
   return { graph, self, host: h.host, cfg };
 }
 
+/** What `move` says after the start on [to] failed (#847). A session left listed there (stuck, not ready, claude gone) refuses a start
+ *  elsewhere, so it is stopped first; a list that could not be read, or a [to] that does not answer, is never read as "nothing there". */
+async function bringBack(from, to, except) {
+  const back = `"duet-bridge.js start --host ${from}"`;
+  const first = `"duet-bridge.js stop --host ${to}" and then ${back}`;
+  let graph = null;
+  try { graph = (await clusterGraph(ownTarget())).graph; } catch (e) { if (!(e instanceof D.BridgeRefusal)) throw e; }
+  const answered = graph && graph.servers.some((s) => String(s.name) === to && !D.serverDown(s));
+  if (!answered) return `Whether a session was left on ${to} is not known: bring it back with ${first}`;
+  if (D.bridgeRows(graph).some((r) => r.server === to && !except.includes(r.id))) return `A bridge session is still listed on ${to}: keep the bridge there, or bring it back with ${first}`;
+  return `Bring it back with ${back}`;
+}
+
 /** A verb with `--host`: run it on that host and relay its answer; null = it is this host, run it here. */
 async function viaHost(verb, opts, out) {
   if (!opts.host) return null;
@@ -474,10 +507,50 @@ async function viaHost(verb, opts, out) {
   return r.exit;
 }
 
+/** #846 - `install --from`: the settings of [from]'s bridge.json, written as this host's. -> this host's cluster name. */
+async function copyConfig(opts, out, lay) {
+  const { graph, self } = await clusterGraph(ownTarget());
+  const h = D.hostCheck(opts.from, graph.servers.map((s) => String(s.name)), 'any');
+  if (h.error) throw refuse(h.error);
+  if (h.host === self) throw refuse('--from names this machine: name the one whose bridge.json you want');
+  const r = await callHost(h.host, self, 'config', opts);
+  if (r.exit !== 0 || !r.data || !r.data.config) throw refuse([`could not read bridge.json from ${h.host} (is its checkout up to date?)`, ...r.lines].join('\n'));
+  const { config, left } = D.carriedConfig(JSON.stringify(r.data.config)); // checked here too: what arrives is another machine's word
+  const hosts = D.parseBridgeConfig(JSON.stringify(config)).hosts;
+  fs.writeFileSync(lay.config, `${JSON.stringify(config, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+  out.say(`wrote bridge.json with the settings of ${h.host}'s bridge (settings only: no token and no login is copied)`);
+  out.say(...[...(Array.isArray(r.data.left) ? r.data.left.map(String) : []), ...left].map((l) => `warning: ${l}`));
+  if (hosts !== 'any' && !hosts.some((n) => n.toLowerCase() === self.toLowerCase())) out.say(`warning: "hosts" in bridge.json does not list ${self}: add it there, on every host, or a move to it is refused`);
+}
+
+/** The command that mints [server]'s token. It runs ON that server: for another machine the file is written there first and carried by hand. */
+function tokenInstructions(server, tp, here) {
+  const file = tp.replace(/\\/g, '/');
+  const create = (script, dest) => `node ${script} create --label ${D.TOKEN_LABEL} --grant bridge --days ${D.TOKEN_DAYS} --out ${dest}`;
+  if (here) return { lines: [`token for ${server} is missing: run this on this machine (the token is shown nowhere):`], command: create(D.shq(path.join(REPO, 'scripts', 'wt-scoped-token.js').replace(/\\/g, '/')), D.shq(file)), then: [] };
+  const temp = `"$HOME/duet-bridge-${server.replace(/[^A-Za-z0-9._-]/g, '-')}.token"`;
+  return {
+    lines: [`token for ${server} is missing: run this ON ${server}, in its web-terminal checkout (the token is shown nowhere):`],
+    command: create('scripts/wt-scoped-token.js', temp),
+    then: [`then copy that file over a private channel to ${file} on this machine, and delete it on ${server}`],
+  };
+}
+
 // ---------------------------------------------------------------- verbs
 
 const VERBS = {
+  /** #846: what `install --from` asks of the machine it copies. */
+  async config(opts, out) {
+    const lay = D.layout(bridgeHome());
+    const text = readText(lay.config);
+    if (text === null) throw refuse('no bridge.json on this machine');
+    out.data = D.carriedConfig(text);
+    out.say(JSON.stringify(out.data.config), ...out.data.left);
+    return 0;
+  },
+
   async install(opts, out) {
+    if (opts.from && opts.server.length) throw refuse('give --from or --server, not both');
     const lay = D.layout(bridgeHome());
     const homeRef = D.homeRefusal(lay.home, os.homedir(), REPO);
     if (homeRef) throw refuse(homeRef);
@@ -485,23 +558,27 @@ const VERBS = {
     const bad = [['the bridge folder', lay.home], ['the tokens folder', lay.tokens], ['claude-home', lay.claudeHome]].map(([w, p]) => [w, aclCheck(p, { dir: true })]).filter(([, v]) => !v.ok);
     if (bad.length) throw refuse(`${bad.map(([w, v]) => `${w} is not owner-only: ${v.why}`).join('; ')}`);
     out.say(`the bridge folder is ready and owner-only (${lay.home})`);
-    if (exists(lay.config)) out.say(opts.server.length ? 'bridge.json exists: left as it is, --server ignored' : 'bridge.json exists: left as it is');
+    if (exists(lay.config)) out.say(opts.server.length || opts.from ? `bridge.json exists: left as it is, ${opts.from ? '--from' : '--server'} ignored` : 'bridge.json exists: left as it is');
+    else if (opts.from) await copyConfig(opts, out, lay);
     else if (opts.server.length) {
       const servers = opts.server.map((s) => { const i = s.indexOf('='); return i < 1 ? { name: s, url: '' } : { name: s.slice(0, i), url: s.slice(i + 1) }; });
       const text = `${JSON.stringify({ servers }, null, 2)}\n`;
       D.parseBridgeConfig(text);
       fs.writeFileSync(lay.config, text, { flag: 'wx', mode: 0o600 });
       out.say('wrote bridge.json (add "model", "ado", "hosts" there; see bridge/bridge.example.json)');
-    } else out.say('no bridge.json yet: run install again with --server Name=URL, or copy bridge/bridge.example.json there');
+    } else out.say('no bridge.json yet: run install again with --from <machine that has a bridge> or --server Name=URL, or copy bridge/bridge.example.json there');
     out.data.tokenCommands = [];
     if (exists(lay.config)) {
-      for (const s of loadConfig(lay).servers) {
-        const tp = D.tokenPath(lay, s.name);
-        if (exists(tp)) continue;
-        const cmd = `node ${D.shq(path.join(REPO, 'scripts', 'wt-scoped-token.js').replace(/\\/g, '/'))} create --label ${D.TOKEN_LABEL} --grant bridge --days ${D.TOKEN_DAYS} --out ${D.shq(tp.replace(/\\/g, '/'))}`;
-        out.data.tokenCommands.push({ server: s.name, command: cmd });
-        out.say(`token for ${s.name} is missing: run this ON that server (the file must end up at that path; the token is shown nowhere):`, `  ${cmd}`);
+      const cfg = loadConfig(lay);
+      const missing = cfg.servers.filter((s) => !exists(D.tokenPath(lay, s.name)));
+      let self = ''; // unknown (no server running here yet): every server is then treated as another machine, which works there and here
+      if (missing.length) { try { self = (await clusterGraph(ownTarget())).self; } catch (e) { if (!(e instanceof D.BridgeRefusal)) throw e; } }
+      for (const s of missing) {
+        const how = tokenInstructions(s.name, D.tokenPath(lay, s.name), s.name.toLowerCase() === self.toLowerCase());
+        out.data.tokenCommands.push({ server: s.name, command: how.command });
+        out.say(...how.lines, `  ${how.command}`, ...how.then);
       }
+      out.say(...adoWarnings(cfg).map((w) => `warning: ${w}`));
     }
     return 0;
   },
@@ -533,13 +610,15 @@ const VERBS = {
     const problems = [...pre.problems];
     if (pre.cfg) {
       try {
-        const { graph, self } = await clusterGraph(ownTarget());
-        const gate = clusterGate(graph, self, pre.cfg, pre.lay, { ignoreDown: opts.ignoreDown, except: opts.except });
+        const t = ownTarget();
+        const { graph, self } = await clusterGraph(t);
+        const gate = await clusterGate(t, graph, self, pre.cfg, pre.lay, { ignoreDown: opts.ignoreDown, except: opts.except });
         warnings.push(...gate.warnings);
         problems.push(...gate.blockers);
       } catch (e) { if (!(e instanceof D.BridgeRefusal)) throw e; problems.push(e.message); }
     }
-    out.data = { ok: !problems.length, problems, warnings, willResume: pre.willResume };
+    const hb = readJson(pre.lay.keeperJson);
+    out.data = { ok: !problems.length, problems, warnings, willResume: pre.willResume, keeper: Boolean(hb) && !K.heartbeatStale(hb, Date.now()) };
     out.say(...warnings.map((w) => `warning: ${w}`), ...problems.map((p) => `problem: ${p}`));
     if (!problems.length) out.say(`this host is ready to run the bridge${pre.willResume ? ' (it resumes the saved conversation)' : ' (a new conversation)'}`);
     return problems.length ? 1 : 0;
@@ -583,7 +662,10 @@ const VERBS = {
     const stop = await callHost(from, self, 'stop', { ...opts, host: null, reason: `moved to ${to.host}` });
     if (stop.exit !== 0) { sub(`could not stop the bridge on ${from}; ${to.host} was not started`, stop); return 1; }
     const start = await callHost(to.host, self, 'start', { ...opts, host: null, except: exceptIds, readyMs: opts.readyMs || 75000 });
-    if (start.exit !== 0) { sub(`the bridge did not start on ${to.host}; it is stopped on ${from} too. Bring it back with "duet-bridge.js start --host ${from}"`, start); return 1; }
+    if (start.exit !== 0) {
+      sub(`the bridge did not start on ${to.host}; it is stopped on ${from} too. ${await bringBack(from, to.host, exceptIds)}`, start);
+      return 1;
+    }
     out.say(...start.lines);
     out.data = { from, to: to.host, ...start.data };
     let left = [];
@@ -599,6 +681,13 @@ const VERBS = {
       return 3;
     }
     out.say(`moved the bridge from ${from} to ${to.host}: a NEW Duet thread (the conversation and the login never leave ${from})`);
+    // #846: without a keeper nothing restarts a bridge whose claude ended. The move itself is done either way.
+    if (pre.data && pre.data.keeper === false) {
+      const k = await callHost(to.host, self, 'keeper-install', { ...opts, host: null });
+      out.data.keeper = k.exit === 0;
+      if (k.exit === 0) out.say(`installed the keeper on ${to.host}`);
+      else sub(`warning: the keeper was not installed on ${to.host}, so nothing there restarts a bridge that ends; run "duet-bridge.js keeper-install" on it`, k);
+    }
     return 0;
   },
 
@@ -630,6 +719,9 @@ const VERBS = {
     if (exists(lay.stopped)) { out.say(`stopped on purpose${atText(marker && marker.at)}${marker && marker.by ? ` by ${clip(marker.by, 40)}` : ''}: it stays down until "duet-bridge.js start"`); data.stopped = true; }
     const freeze = readFreeze(freezeFile());
     if (freeze) { out.say(`frozen: ${freeze.reason}. A running bridge keeps running; none is started while the freeze holds`); data.frozen = true; }
+    const ado = adoWarnings(cfg);
+    data.ado = { mode: cfg.ado.mode, reads: !ado.length };
+    out.say(...(ado.length ? ado : [`Azure DevOps: reads on, mode ${cfg.ado.mode}`]));
     const login = account.readConfigDirLogin(lay.claudeHome);
     if (!login) { out.say('login: none in claude-home (run "duet-bridge.js login")'); data.problems.push('login'); } else out.say(`login: ${login.plan || 'signed in'}${login.refreshExpiresAt ? `, ${D.daysLeft(login.refreshExpiresAt, now)} days left` : ''}`);
     const hb = readJson(lay.keeperJson); // #774: the keeper's heartbeat; a stale one means no keeper runs
@@ -713,9 +805,9 @@ async function runWrapper() {
 
 // ---------------------------------------------------------------- command line
 
-const USAGE = 'usage: duet-bridge.js install [--server Name=URL]... | login | start [--host X] [--ignore-down NAME]... | stop [--host X] | status [--host X] | restart [--host X] | move --to X [--host Y] | keep [--home DIR] | keeper-install [--home DIR] | keeper-uninstall [--home DIR]   (every verb takes --json)';
+const USAGE = 'usage: duet-bridge.js install [--from MACHINE | --server Name=URL...] | login | start [--host X] [--ignore-down NAME]... | stop [--host X] | status [--host X] | restart [--host X] | move --to X [--host Y] | keep [--home DIR] | keeper-install [--home DIR] | keeper-uninstall [--home DIR]   (every verb takes --json)';
 const OPTIONS = {
-  install: ['server'], login: [], start: ['host', 'ignore-down', 'ready-ms', 'except', 'remote-repo'], stop: ['host', 'reason', 'remote-repo'],
+  install: ['server', 'from', 'remote-repo'], config: [], login: [], start: ['host', 'ignore-down', 'ready-ms', 'except', 'remote-repo'], stop: ['host', 'reason', 'remote-repo'],
   status: ['host', 'remote-repo'], restart: ['host', 'ready-ms', 'ignore-down', 'remote-repo'], move: ['to', 'host', 'ready-ms', 'ignore-down', 'remote-repo'], run: [], check: ['ignore-down', 'except'], keep: ['home'], 'keeper-install': ['home'], 'keeper-uninstall': ['home'],
 };
 const REPEAT = new Set(['server', 'ignore-down', 'except']);
@@ -723,7 +815,7 @@ const REPEAT = new Set(['server', 'ignore-down', 'except']);
 function parseArgs(argv) {
   const verb = argv[0];
   if (!OPTIONS[verb]) return { error: argv.length ? `unknown verb "${clip(verb, 30)}"` : 'no verb' };
-  const o = { verb, json: false, host: null, to: null, server: [], ignoreDown: [], except: [], readyMs: 0, reason: '', remoteRepo: '' };
+  const o = { verb, json: false, host: null, to: null, from: null, server: [], ignoreDown: [], except: [], readyMs: 0, reason: '', remoteRepo: '' };
   for (let i = 1; i < argv.length; i++) {
     let a = argv[i];
     if (a === '--json') { o.json = true; continue; }
