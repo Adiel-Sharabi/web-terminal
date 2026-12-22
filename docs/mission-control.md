@@ -847,7 +847,7 @@ Every card of a request class carries `request` in `GET /api/supervisor/state` (
 value}], note, decisions, expiresAt}`. `title` is one sentence, who asks for what ("Claude from Duet asks to start a new session"); `facts` are
 the machine, the project and the whole task or message; `decisions` is what the class takes, and the app offers nothing else. "Claude from
 Duet" is read off the CREDENTIAL (the bridge's own token label), never off `from`, which is the caller's own word. The companion (1.154.0) draws such
-a card first on Now, framed as "Waiting for your approval" (a close can also read "Approved, closing" or "Not closed yet", a message "Approved, waiting to send" or "Not sent yet", from `state` and `said`; companion 1.157.0 for a message), never as a proposal of the supervisor; while the list holds still (#649) the pill
+a card first on Now, framed as "Waiting for your approval" (a close can also read "Approved, closing" or "Not closed yet", a message "Approved, waiting to send" or "Not sent yet", from `state` and `said`; companion 1.158.0 for a message), never as a proposal of the supervisor; while the list holds still (#649) the pill
 says that a request waits. A detail over 500 characters (a long task) shows its start with "Read all of it (N characters)" (companion 1.155.0; 1.154.0 shows it whole). Its phone push carries `ask` (`start`, `message`, `close`, `devops`), one word and no content.
 Found 2026-12-22: the first real start request read "The supervisor proposes: Start a session" below the sessions' cards, and was missed.
 

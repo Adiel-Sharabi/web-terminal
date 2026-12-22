@@ -291,6 +291,42 @@ class ApiClient {
     return token;
   }
 
+  /// What this server knows of the token this client holds (`GET /api/cluster/token`, #415).
+  ///
+  /// Asked of the server that MINTED the token - always [server] itself, never through the
+  /// cluster proxy, which refuses both token routes (`isProxiedTokenRoute`): the answer is
+  /// about the credential in the Authorization header and nothing else. A 401 means the
+  /// token is dead; a 404 is a server older than #415.
+  Future<TokenInfo> tokenInfo() async {
+    final body = _decode(await _send('GET', '/api/cluster/token'));
+    if (body is! Map || !body.containsKey('expires')) return const TokenInfo();
+    final e = body['expires'];
+    if (e == null) return const TokenInfo(neverExpires: true);
+    if (e is! num) return const TokenInfo();
+    return TokenInfo(expires: DateTime.fromMillisecondsSinceEpoch(e.toInt()));
+  }
+
+  /// Exchanges the token this client holds for a fresh one (`POST /api/cluster/token/renew`,
+  /// #415). The old token keeps working for the server's grace period, so a caller that dies
+  /// between this answer and saving it can ask again. The token comes back only if it LOOKS
+  /// like one the server mints (hex): it is about to be stored and sent as a header, and a
+  /// value of any other shape is refused, never trimmed into one.
+  Future<RenewedToken> renewToken() async {
+    final body = _decode(await _send('POST', '/api/cluster/token/renew'));
+    final token = body is Map ? body['token'] : null;
+    final expires = body is Map ? body['expires'] : null;
+    if (token is! String || !_serverTokenShape.hasMatch(token) || expires is! num) {
+      throw const ApiException(0, 'Malformed renew response');
+    }
+    return RenewedToken(
+      token: token,
+      expires: DateTime.fromMillisecondsSinceEpoch(expires.toInt()),
+    );
+  }
+
+  /// `lib/peer-tokens.js` TOKEN_SHAPE: what a token this cluster mints looks like.
+  static final RegExp _serverTokenShape = RegExp(r'^[0-9a-f]{32,256}$');
+
   // --- REST ---------------------------------------------------------------
 
   /// Fetches this server's sessions (`GET /api/sessions`), each tagged with
