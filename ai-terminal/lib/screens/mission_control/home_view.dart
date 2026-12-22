@@ -26,13 +26,11 @@ import 'package:flutter/material.dart';
 import 'card_focus.dart';
 
 import '../../api/mc_models.dart';
-import '../../services/mc_card_life.dart';
 import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
 import '../../widgets/empty_state.dart';
-import '../../widgets/request_popup_host.dart' show kRequestArmDelay;
 import '../../widgets/timed_snack_bar.dart';
 import '../../services/mc_sessions_actions.dart';
 import '../../services/mc_sessions_feed.dart';
@@ -237,9 +235,8 @@ class McHomeViewState extends State<McHomeView> {
   /// #649 - the home on screen, held while it shows a card.
   late final McHold<McHome> _hold =
       // A card put away (Later, the to-do list) is spent like an answered one: its folded row keeps its slot.
-      // #829 - requests are not held: they are drawn from the latest answer ([_requests]).
       McHold(
-          cards: (h) => h.allCards.where((c) => !c.isRequest),
+          cards: (h) => h.allCards,
           silent: (h) => h.silent,
           answered: (id) => widget.feed.wasAnswered(id) || mcPutAway(widget.feed.lives, id));
 
@@ -283,7 +280,7 @@ class McHomeViewState extends State<McHomeView> {
         // below them and are drawn from the latest answer, so nothing there waits behind the pill.
         final live = latest ?? sent;
         final liveHome = live.filtered(_query);
-        final cards = _needsYou(context, home, liveHome);
+        final cards = _needsYou(context, home);
         final todo = !_searching && nowData.todo.isNotEmpty;
         return Stack(children: [
           Positioned.fill(
@@ -312,11 +309,7 @@ class McHomeViewState extends State<McHomeView> {
                         const SizedBox(height: 8),
                         if (cards.isNotEmpty || todo) ...[
                           mcSectionTitle(context, 'Needs you', key: const ValueKey('mc-home-needs-title')),
-                          // #829 - a request arriving, leaving or folding moves the cards under a finger on its way.
-                          _ArmWhenMoved(
-                            stamp: [for (final c in _drawnRequests) '${c.id}:${widget.feed.lives.of(c.id)?.state.name ?? ''}'].join(' '),
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: cards),
-                          ),
+                          ...cards,
                           // The person's own held to-dos.
                           if (todo) ...[
                             McTodoSection(feed: widget.feed, todos: nowData.todo, onOpenSession: widget.onOpenSession, now: widget.now),
@@ -347,12 +340,15 @@ class McHomeViewState extends State<McHomeView> {
   Widget _latestPill(McHome? latest) {
     final label = mcHoldPillLabel(_hold.fresh(latest), _hold.done(latest));
     if (label == null) return const SizedBox.shrink();
+    // #763 - a request that arrived while the list holds still says what it is: it expires.
+    final asks = _hold.fresh(latest, where: (c) => c.isOpenRequest) > 0;
     return Center(
       child: ActionChip(
         key: const ValueKey('mc-home-latest'),
         elevation: 4,
         avatar: const Icon(Icons.arrow_upward, size: 16),
-        label: Text('$label - show the latest'),
+        backgroundColor: asks ? AppColors.cautionContainer : null,
+        label: Text(asks ? 'A request waits for your approval - show it' : '$label - show the latest'),
         tooltip: 'The list holds still while you answer; this shows what changed',
         onPressed: widget.feed.showLatest,
       ),
@@ -429,48 +425,8 @@ class McHomeViewState extends State<McHomeView> {
     );
   }
 
-  /// #829 - the request cards on screen, and the look ([McFeed.seenEpoch]) they were drawn in.
-  List<McCard> _drawnRequests = const [];
-  int? _drawnEpoch;
-
-  /// The request cards of the latest answer, soonest to expire first. One the person answered or put off
-  /// here keeps its folded row in place, like any card, until the latest list is asked for.
-  List<McCard> _requests(McHome latest) {
-    if (_drawnEpoch != widget.feed.seenEpoch) {
-      _drawnEpoch = widget.feed.seenEpoch;
-      _drawnRequests = const [];
-    }
-    final out = latest.requestsFirst;
-    final listed = {for (final c in out) c.id};
-    for (var i = 0; i < _drawnRequests.length; i++) {
-      final c = _drawnRequests[i];
-      final state = widget.feed.lives.of(c.id)?.state;
-      final mine = widget.feed.wasAnswered(c.id) || state == McLife.answering || state == McLife.sending || state == McLife.later;
-      if (!listed.contains(c.id) && mine) out.insert(i < out.length ? i : out.length, c);
-    }
-    return _drawnRequests = out;
-  }
-
-  /// Every card of the home, flat and each once ([McHome.cardsInOrder]): the requests from the [latest]
-  /// answer, the rest as [home] holds them.
-  List<Widget> _needsYou(BuildContext context, McHome home, McHome latest) => [
-        for (final c in _requests(latest)) _requestCard(context, c),
-        for (final c in home.cardsInOrder)
-          if (!c.isRequest) _card(context, c),
-      ];
-
-  Widget _requestCard(BuildContext context, McCard c) => Padding(
-        key: ValueKey('mc-home-cardbox-${c.id}'),
-        padding: const EdgeInsets.only(bottom: 10),
-        child: mcWaitCard(context, widget.feed, c,
-            onAnswer: widget.onAnswer,
-            onOpenSession: widget.onOpenSession,
-            now: widget.now,
-            slotKey: c.id,
-            held: true,
-            roomy: true,
-            phone: widget.phone),
-      );
+  /// Every card of the home, flat and each once ([McHome.cardsInOrder]).
+  List<Widget> _needsYou(BuildContext context, McHome home) => [for (final c in home.cardsInOrder) _card(context, c)];
 
   Widget _card(BuildContext context, McCard c) {
     // #661 - the place is the held answer's; what it draws follows the latest.
@@ -772,51 +728,4 @@ class _McMessageDialogState extends State<McMessageDialog> {
       ],
     );
   }
-}
-
-/// #829 - its cards take no tap for a moment after [stamp] (the requests on screen and how each stands)
-/// changes: a request that arrives above them, or folds, moves them under a finger or a click already on its way. A list that opens with no
-/// request is live at once.
-class _ArmWhenMoved extends StatefulWidget {
-  const _ArmWhenMoved({required this.stamp, required this.child});
-
-  final String stamp;
-  final Widget child;
-
-  @override
-  State<_ArmWhenMoved> createState() => _ArmWhenMovedState();
-}
-
-class _ArmWhenMovedState extends State<_ArmWhenMoved> {
-  Timer? _arm;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.stamp.isNotEmpty) _disarm();
-  }
-
-  @override
-  void didUpdateWidget(_ArmWhenMoved old) {
-    super.didUpdateWidget(old);
-    if (old.stamp != widget.stamp) _disarm();
-  }
-
-  /// Built right after this, so the timer needs no setState to start.
-  void _disarm() {
-    _arm?.cancel();
-    _arm = Timer(kRequestArmDelay, () {
-      if (mounted) setState(() => _arm = null);
-    });
-  }
-
-  @override
-  void dispose() {
-    _arm?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      IgnorePointer(key: const ValueKey('mc-needs-arm'), ignoring: _arm != null, child: widget.child);
 }

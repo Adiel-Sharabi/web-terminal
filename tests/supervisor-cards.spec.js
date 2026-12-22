@@ -333,6 +333,11 @@ test.describe('#771 a close-request card', () => {
     expect(JSON.stringify(v)).not.toContain(R.askerKey('scoped:duet-bridge'));
     // It is recomputed per view: the same card, another state, another sentence.
     expect(cases.cardView(req(), node({ composerDraft: { since: 1, release: null } })).does).toContain('unsent text in its box: yes');
+    // #763: a session with no clean close-out cannot be closed yet. The card says so before the press, and the refusal says what clears it.
+    expect(v.does).not.toContain('refused until');
+    for (const closeout of [null, { askedAt: 1, state: 'blocked', at: 5, left: 'a PR' }]) {
+      expect(cases.cardView(req(), node({ closeout })).does).toContain(closeout ? 'Approve shows you what before it closes' : 'Approve first asks it whether anything is left open');
+    }
     // A session the last scan does not hold: the card says so (Approve refuses until it shows).
     const gone = cases.cardView(req(), null);
     expect(gone.does).toContain('not in the last scan');

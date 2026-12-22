@@ -360,11 +360,10 @@ class McCard {
   /// from `GET /api/supervisor/state` ([supervisorCardsOf]); null on every card of Mission Control's own.
   /// Answered by the supervisor's routes, never by typing into the session from here.
   final SupervisorCard? proposal;
-  final SupervisorCase? supCase;
 
-  /// #829 - when a request card dies, on this device's clock ([SupervisorCard.request]); null on every
-  /// other card.
+  /// #763 - until when a request ([isRequest]) can be approved, on this device's clock; null: not said.
   final DateTime? expiresAt;
+  final SupervisorCase? supCase;
 
   const McCard({
     required this.id,
@@ -398,11 +397,14 @@ class McCard {
     this.expiresAt,
   });
 
-  /// #829 - someone asks for the owner's approval (the server says so, [SupervisorCard.request]).
-  bool get isRequest => proposal?.request != null;
-
   /// #729 - a supervisor's card or case, not one of Mission Control's waits.
   bool get isSupervisor => proposal != null || supCase != null;
+
+  /// #763 - an agent's request that waits for the person's Approve: shown first, and never as the supervisor's.
+  bool get isRequest => proposal?.request != null;
+
+  /// A request that waits for the person: not one they approved that now closes by itself.
+  bool get isOpenRequest => isRequest && !proposal!.request!.closing;
 
   /// Null when it has no id: a card that cannot be addressed cannot be parked or answered.
   static McCard? fromJson(dynamic json) {
@@ -2172,21 +2174,13 @@ class McHome {
 
   Set<String> get cardIds => {for (final c in allCards) c.id};
 
-  /// Every card of the home, flat and each once, in the order Now shows them: the requests waiting for
-  /// approval (#829, the soonest to expire first: they die in an hour), then the owed ones in the server's
-  /// [order], then the supervisor's (#729), then the rest (possible asks, maybe-answered) in the order the
-  /// home places them.
-  /// #829 - the request cards, the soonest to expire first (one without a time last).
-  List<McCard> get requestsFirst {
-    final out = [for (final c in supervisor) if (c.isRequest) c].indexed.toList();
-    out.sort((a, b) {
-      final x = a.$2.expiresAt, y = b.$2.expiresAt;
-      final by = x == null || y == null ? (x == null ? (y == null ? 0 : 1) : -1) : x.compareTo(y);
-      return by != 0 ? by : a.$1.compareTo(b.$1);
-    });
-    return [for (final e in out) e.$2];
-  }
+  /// #763 - the requests that wait for the person's Approve, oldest first.
+  List<McCard> get requests => [for (final c in supervisor) if (c.isRequest) c];
 
+  /// Every card of the home, flat and each once, in the order Now shows them: the requests that wait for an
+  /// Approve (#763: they expire, and a card between others is missed), the owed ones in the
+  /// server's [order], then the supervisor's (#729), then the rest (possible asks, maybe-answered) in the
+  /// order the home places them.
   List<McCard> get cardsInOrder {
     final all = allCards;
     final byId = <String, McCard>{};
@@ -2195,7 +2189,7 @@ class McHome {
     }
     final placed = <String>{};
     return [
-      for (final c in [...requestsFirst, for (final id in order) ?byId[id], ...supervisor, ...all])
+      for (final c in [...requests, for (final id in order) ?byId[id], ...supervisor, ...all])
         if (placed.add(c.id)) c,
     ];
   }

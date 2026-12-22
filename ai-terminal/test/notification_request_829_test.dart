@@ -1,4 +1,4 @@
-// #829 - the phone alert of a request waiting for approval: it says who asks for what (the push is
+// #829 - the phone alert of a request waiting for approval: it says what is asked (the push is
 // content-free), has its own notification that no other push of the session replaces, is taken back by its
 // own clear, and its tap opens the pop-up without leaving the screen the person is on.
 import 'package:ai_terminal/main.dart' show handleNotificationTap;
@@ -14,8 +14,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const _channel = MethodChannel('dexterous.com/flutter/local_notifications');
 
-Map<String, String> _push(String kind, {String id = 'ab12', String session = 's1', String ts = '100', String cls = 'start', Map<String, String> more = const {}}) =>
-    {'kind': kind, 'sessionId': session, 'serverName': 'Home', 'ts': ts, 'origin': 'https://home.test', 'requestId': id, 'requestClass': cls, 'askerId': 'asker-1', ...more};
+Map<String, String> _push(String kind, {String id = 'ab12', String session = 's1', String ts = '100', String ask = 'start', Map<String, String> more = const {}}) =>
+    {'kind': kind, 'sessionId': session, 'serverName': 'Home', 'ts': ts, 'origin': 'https://home.test', 'requestId': id, 'ask': ask, 'askerId': 'asker-1', ...more};
 
 class _Popup extends RequestPopup {
   final List<String> opened = [];
@@ -43,12 +43,11 @@ void main() {
   });
   tearDown(() => NotificationService.readAttention = realReader);
 
-  test('it says who asks for what, in its own slot, with no button', () async {
-    await NotificationService.updateNameCache({NotificationService.nameCacheKey('asker-1'): 'Duet bridge'});
+  test('it says what is asked, in its own slot, with no button', () async {
     await NotificationService.showFromPush(_push('owner-wait'));
     final n = of('show').single;
     expect(n['title'], 'Home');
-    expect(n['body'], 'Duet bridge asks to start a session');
+    expect(n['body'], 'Claude asks to start a new session. Approve or dismiss.');
     expect((n['platformSpecifics'] as Map)['tag'], 'wt-req-ab12');
     expect((n['platformSpecifics'] as Map)['actions'], isNull);
     expect(n['id'], NotificationService.notifKey('req-ab12').id);
@@ -56,10 +55,19 @@ void main() {
     expect(NotificationService.tapFromPayload(n['payload'] as String), const NotificationTap('s1', 'owner-wait', requestId: 'ab12'));
   });
 
+  test('a message or a close names the session it is about, never the one that asked', () async {
+    await NotificationService.updateNameCache({
+      NotificationService.nameCacheKey('asker-1'): 'Duet bridge',
+      NotificationService.nameCacheKey('s1'): 'Build',
+    });
+    await NotificationService.showFromPush(_push('owner-wait', ask: 'close'));
+    expect(of('show').single['body'], 'Claude asks to close Build. Approve or dismiss.');
+  });
+
   test('a request about no session is shown all the same, and its tap is valid', () async {
-    await NotificationService.showFromPush(_push('owner-wait', session: '', cls: 'ado-change'));
+    await NotificationService.showFromPush(_push('owner-wait', session: '', ask: 'devops'));
     final n = of('show').single;
-    expect(n['body'], 'A session asks to change Azure DevOps');
+    expect(n['body'], 'Claude asks to change Azure DevOps. Approve or dismiss.');
     expect(NotificationService.tapFromPayload(n['payload'] as String), const NotificationTap('', 'owner-wait', requestId: 'ab12'));
   });
 

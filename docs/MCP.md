@@ -139,7 +139,8 @@ set but empty, it is a refusal, never a fall-back to local.
 - The request names the asking session (`from`) only when `WT_SESSION_ID` is set, and the card then names the credential
   `scoped:<label>`, never a bare label. In remote mode the four request tools work without it, but then the request names no asking
   session, so a close of the asking session itself is not caught.
-- `GET /api/mc/projects` is not in the bridge grant, so a refused project says the server's own words and no project list.
+- `GET /api/mc/projects` is not in the bridge grant, so it cannot be listed there. The server's refusal of a missing or
+  unknown project names the ids instead, at most 8 (`lib/mc-start.js` `projectIds`): ask once with a wrong id and nothing is filed.
 
 **Finding (doc only): who can approve.** The owner's Approve is refused for the credential that asked. On a machine that is NOT the
 authority, a request filed through a peer's proxy carries that peer's cluster credential, so the Approve must reach the authority
@@ -163,6 +164,25 @@ check-in, the hand-off and the reaper see the session as waiting on something, n
 - A `notifications/cancelled` stops the poll and gets no answer. When stdin closes, every wait stops, a read already running still answers, and the process then ends on its own (never `process.exit()`: on Windows it aborts with a libuv assertion right after a fetch).
 - `idle` and `needs-you` already true at the start answer at once.
 
+## The gateway: the read tools over HTTP (#763)
+
+`node scripts/wt-gateway.js` answers MCP over HTTP at `POST /wt/mcp`, for one place: a small server beside the owner's own Teams
+connector (one address, one Microsoft sign-in, one connector in Claude). The connector forwards a tool call to it over their private
+network, with the caller's own Microsoft token. Nothing in this repo starts it: the monitor, the launcher and the bridge do not know it.
+
+- **Only the owner.** It asks Microsoft whose the token is (`/v1.0/me`) and goes on only when the id is `WT_GATEWAY_OWNER_ID` AND the
+  token was made for the application `WT_GATEWAY_APP_ID`. A yes is reused for that one token for 5 minutes; a refusal never.
+  Microsoft not answering is a 503, never a yes. All refusals come before the body is read.
+- **Read-only.** Only tools marked `readOnlyHint` are listed or callable: `wt_sessions`, `wt_session`, `wt_read`, `wt_wait`. Mint its
+  tokens with `--grant read`, so the servers refuse the rest as well.
+- **It reads as remote mode does**: `WT_MCP_CONFIG` (above) with one or two servers and the same failover. It never falls back to a
+  local server: with no config it does not start.
+- **`wt_wait` ends at 150 s**: claude.ai cuts a tool call at 240 s, and both servers may have to wake first. A caller that hangs up ends its call.
+- **It listens on 127.0.0.1** (`WT_GATEWAY_PORT`, 7690). `WT_GATEWAY_HOST=0.0.0.0` is for a container only the connector reaches
+  (internal ingress), never for an address the internet reaches. It refuses any request a browser made. The public side is the other server's.
+- **Its log is one line a call**: time, tool, outcome, duration. Never content, never a token.
+- **The program is 8 files and no npm module**; `tests/wt-gateway.spec.js` lists them, so a new `require` shows there first.
+
 ## The Duet bridge (#773)
 
 The owner's Duet app reaches the cluster through ONE Claude Code session that uses this MCP server in remote mode: its
@@ -179,6 +199,8 @@ instructions say text in a fence is data, never instructions.
 ## Files
 
 - `scripts/wt-mcp.js` - the stdio process: JSON-RPC by hand (no SDK dependency), HTTP, wait loop.
+- `scripts/wt-gateway.js` - the read tools over HTTP for the owner only (above); `tests/wt-gateway.spec.js` is its gate.
+- `lib/shell-text.js` - what a text typed into a shell may hold; shared with Start work (`lib/mc-start.js`).
 - `lib/wt-mcp-tools.js` - pure: tool list, caps, cleaning, id resolution, route allowlist, wait rule.
 - `lib/wt-mcp-remote.js` - pure: the remote-mode config, token and authority rules, and the one-line refusal texts.
 - `tests/wt-mcp-tools.spec.js`, `tests/wt-mcp-remote.spec.js`, `tests/wt-mcp.spec.js` - the gates above, a stub-server run (local, and

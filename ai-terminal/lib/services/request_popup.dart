@@ -9,7 +9,9 @@
 //  - an answer goes out through the one card lifecycle ([McFeed.lives]) and the one route
 //    ([McFeed.decideSupervisorCard]), so the card on Now and the pop-up can never send it twice;
 //  - Close is no decision: the request stays on Now and does not pop again on this device (kept across
-//    restarts, forgotten once it expired). A tap on its alert shows it anyway.
+//    restarts, forgotten once it expired). A tap on its alert shows it anyway;
+//  - "this request" on this device is its id AND the server's stamp ([requestKeyOf]): an approved close that
+//    comes back keeps its id and is news again. An approved close under way never pops up by itself.
 
 import 'dart:async';
 import 'dart:convert';
@@ -23,14 +25,32 @@ import 'mc_card_life.dart';
 import 'mc_feed.dart';
 import 'supervisor_answer.dart';
 
-/// SharedPreferences key of the requests closed on this device: card id -> when it expires (ms).
+/// SharedPreferences key of the requests closed on this device: [requestKeyOf] -> when it expires (ms).
 const String kRequestsClosedPrefKey = 'wt.requestsClosed';
 
 /// The server's id of the request card [c].
 String requestIdOf(McCard c) => c.id.startsWith(kSupervisorCardPrefix) ? c.id.substring(kSupervisorCardPrefix.length) : c.id;
 
+/// Which request card this is, for what this device remembers of it: id and the authority's stamp.
+String requestKeyOf(McCard c) => '${c.id}@${c.proposal?.at ?? ''}';
+
+/// Everything of [c] the person reads or can press: a change of it disarms the buttons.
+String requestStampOf(McCard c) {
+  final r = c.proposal?.request;
+  return [
+    requestKeyOf(c),
+    c.title,
+    if (r != null) for (final f in r.factsOr(c.proposal!.text)) '${f.label}=${f.value}',
+    r?.note,
+    r?.state,
+    r?.said,
+    r?.decisions.join(','),
+    r?.later,
+    c.proposal?.why,
+  ].join('|');
+}
+
 const String kRequestGoneWords = 'This request is no longer waiting.';
-const String kRequestExpiredWords = 'Expired, nothing was done.';
 const String kRequestUnreadWords = 'This request could not be read. It may still be waiting.';
 
 class RequestPopup extends ChangeNotifier {
@@ -45,6 +65,9 @@ class RequestPopup extends ChangeNotifier {
   String? _gone;
   bool _updated = false;
   final Map<String, SupervisorAnswer> _outcomes = {};
+
+  /// The requests the server said are gone for good ([requestKeyOf]).
+  final Set<String> _retired = {};
 
   /// The request a tapped alert asked for, until it is shown or a read says it is not there.
   String? _wanted;
@@ -136,16 +159,20 @@ class RequestPopup extends ChangeNotifier {
 
   // --- the person's taps ---------------------------------------------------
 
-  void approve() => _decide('Approved', 'Not approved', 'approve');
+  void approve() {
+    // What this press waives is read now, not when the answer goes: it is what the person read.
+    final waive = _actionable?.proposal?.request?.waive;
+    _decide('approve', waive == null ? 'Approved' : 'Close anyway', waive == null ? 'Not approved' : 'Not closed', anyway: waive);
+  }
 
-  void dismiss() => _decide('Dismissed', 'Not dismissed', 'dismiss');
+  void dismiss() => _decide('dismiss', 'Dismissed', 'Not dismissed');
 
   Future<void> later() async {
     final feed = _feed;
     final c = _actionable;
-    if (feed == null || c == null) return;
+    if (feed == null || c == null || c.proposal!.request!.later == null) return;
     _outcomes.remove(c.id);
-    // No hours: how long a request is put off is the server's (15 minutes, back before it expires).
+    // No hours: how long a request is put off is the server's (it comes back before it expires).
     await _send(feed, c, 'Not put off', () => feed.lives.later(c, kMcRequestLater, () => feed.decideSupervisorCard(c, decision: 'later')));
     _sync();
   }
@@ -163,7 +190,7 @@ class RequestPopup extends ChangeNotifier {
     if (c != null && _busy(c.id)) return;
     if (c == null) _wanted = null; // OK under a tapped request that is not there.
     if (c != null && _gone == null) {
-      _closed?[c.id] = (c.expiresAt ?? now.add(const Duration(hours: 1))).millisecondsSinceEpoch;
+      _closed?[requestKeyOf(c)] = (c.expiresAt ?? now.add(const Duration(hours: 1))).millisecondsSinceEpoch;
       unawaited(_persist());
     }
     _drop();
@@ -190,7 +217,7 @@ class RequestPopup extends ChangeNotifier {
 
   McCard? get _actionable {
     final c = _card;
-    return c == null || _gone != null || _busy(c.id) || _spent(c.id) ? null : c;
+    return c == null || _gone != null || _busy(c.id) || _spent(c) ? null : c;
   }
 
   /// An answer is being taken back or is on its way.
@@ -200,9 +227,10 @@ class RequestPopup extends ChangeNotifier {
     return l.state == McLife.answering || l.state == McLife.sending || (l.state == McLife.later && l.pending);
   }
 
-  /// The person decided it (here or on Now): nothing left to ask.
-  bool _spent(String id) {
-    final l = _feed?.lives.of(id);
+  /// The person decided it (here or on Now), or the server retired it: nothing left to ask.
+  bool _spent(McCard c) {
+    if (_retired.contains(requestKeyOf(c))) return true;
+    final l = _feed?.lives.of(c.id);
     if (l == null) return false;
     return l.state == McLife.answered || (l.state == McLife.later && !l.pending);
   }
@@ -212,21 +240,22 @@ class RequestPopup extends ChangeNotifier {
     if (feed == null || closed == null) return const [];
     return [
       for (final c in feed.requests)
-        if (!closed.containsKey(c.id) && !_spent(c.id)) c
+        if (!closed.containsKey(requestKeyOf(c)) && !_spent(c)) c
     ];
   }
 
-  void _decide(String shown, String failed, String decision) {
+  void _decide(String decision, String shown, String failed, {int? anyway}) {
     final feed = _feed;
     final c = _actionable;
     if (feed == null || c == null) return;
     _outcomes.remove(c.id);
-    feed.lives.pick(c, shown, () => _send(feed, c, failed, () => feed.decideSupervisorCard(c, decision: decision)));
+    feed.lives.pick(c, shown, () => _send(feed, c, failed, () => feed.decideSupervisorCard(c, decision: decision, anyway: anyway)));
   }
 
-  Future<bool> _send(McFeed feed, McCard c, String failed, Future<void> Function() ask) async {
+  Future<bool> _send(McFeed feed, McCard c, String failed, Future<Object?> Function() ask) async {
     final r = await sendSupervisorAnswer(feed, c.id, failed, ask);
     if (r.say != null) _outcomes[c.id] = r;
+    if (r.retired) _retired.add(requestKeyOf(c));
     return r.ok;
   }
 
@@ -236,7 +265,9 @@ class RequestPopup extends ChangeNotifier {
     await _load();
     final id = _wanted;
     if (id == null || !identical(_feed, feed)) return;
-    if (_closed!.remove(id) != null) unawaited(_persist());
+    final before = _closed!.length;
+    _closed!.removeWhere((key, _) => key.startsWith('$id@'));
+    if (_closed!.length != before) unawaited(_persist());
     if (_gone != null) _drop();
     _sync();
     if (_wanted != id) return;
@@ -259,14 +290,14 @@ class RequestPopup extends ChangeNotifier {
     final feed = _feed;
     // Nothing shows before the closed ones are read: one of them must not flash up.
     if (feed == null || _closed == null || _disposed) return;
-    final all = feed.requests;
+    final all = feed.allRequests;
     McCard? live(String id) => all.where((c) => c.id == id).firstOrNull;
     final known = feed.requestsKnown && feed.message == null && feed.supervisorMessage == null;
 
     final wanted = _wanted;
     if (wanted != null && (_card == null || !_busy(_card!.id))) {
       final c = live(wanted);
-      if (c != null && !_spent(wanted)) {
+      if (c != null && (!c.isOpenRequest || !_spent(c))) {
         _wanted = null;
         if (_card?.id != wanted) _show(c);
       } else if (_wantedMark != null && known && feed.supervisorReadSince(_wantedMark!)) {
@@ -282,7 +313,11 @@ class RequestPopup extends ChangeNotifier {
       if (_busy(card.id)) {
         if (fresh != null) _take(fresh);
         _gone = null;
-      } else if (_spent(card.id)) {
+      } else if (fresh != null && !fresh.isOpenRequest) {
+        // Approved (here or elsewhere) and closing by itself: said, with nothing to decide.
+        _take(fresh);
+        _gone = fresh.proposal!.request!.said ?? kRequestClosingWords;
+      } else if (_spent(fresh ?? card)) {
         final o = _outcomes[card.id];
         if (o == null) {
           _drop();
@@ -293,7 +328,7 @@ class RequestPopup extends ChangeNotifier {
         _take(fresh);
         _gone = null;
       } else if (card.expiresAt != null && !card.expiresAt!.isAfter(now)) {
-        _gone = kRequestExpiredWords;
+        _gone = card.proposal!.request!.expiredWords;
       } else if (known) {
         _gone ??= kRequestGoneWords;
       }
@@ -303,9 +338,12 @@ class RequestPopup extends ChangeNotifier {
       if (next != null) _show(next);
     }
     // One a good read no longer lists is forgotten: back from Later it is new again.
-    if (known) _announced.removeWhere((id) => live(id) == null);
+    if (known) {
+      final listed = {for (final c in all) requestKeyOf(c)};
+      _announced.removeWhere((key) => !listed.contains(key));
+    }
     for (final c in _pending()) {
-      if (_announced.add(c.id)) onArrived?.call(c);
+      if (_announced.add(requestKeyOf(c))) onArrived?.call(c);
     }
     _notify();
   }
@@ -318,7 +356,9 @@ class RequestPopup extends ChangeNotifier {
   }
 
   void _take(McCard fresh) {
-    if (fresh.what != _card!.what || fresh.title != _card!.title || fresh.proposal?.text != _card!.proposal?.text) _updated = true;
+    if (requestStampOf(fresh) != requestStampOf(_card!)) _updated = true;
+    // A request that came back: what became of an answer to the one before it is not about this one.
+    if (requestKeyOf(fresh) != requestKeyOf(_card!)) _outcomes.remove(fresh.id);
     _card = fresh;
   }
 

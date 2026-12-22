@@ -1,6 +1,5 @@
-// #829 - a request waiting for approval on Now: first in Needs you and never held behind "show the latest",
-// headed by who asks for what, with only the actions a request has, and nothing takes a tap for a moment
-// when the cards move under it.
+// #829, #763 - a request waiting for approval on Now: first in Needs you, held like any card (the pill says it
+// is there), with the server's words and only the decisions it takes.
 import 'dart:convert';
 
 import 'package:ai_terminal/api/api_client.dart';
@@ -20,16 +19,26 @@ const _a = ServerConfig(name: 'Alpha', baseUrl: 'http://alpha.test:7681', bearer
 int get _now => DateTime.now().millisecondsSinceEpoch;
 const _min = 60000;
 
-Map<String, dynamic> _request({String id = 'r1', int left = 30 * _min, bool canSend = false}) => {
+final int _at = _now - 30 * _min;
+
+Map<String, dynamic> _request({String id = 'r1', int left = 30 * _min, bool send = false, int? later = 15}) => {
       'id': id,
       'cls': 'message',
       'server': 'Alpha',
       'sessionId': 's-9',
       'name': 'target',
       'text': 'run the tests',
-      'at': _now + left - 60 * _min,
-      'does': 'Approve types the message.',
-      'request': {'asker': 'Duet bridge', 'on': 'Alpha', 'expiresAt': _now + left, 'canSend': canSend},
+      'at': _at,
+      'request': {
+        'ask': 'message',
+        'title': 'Duet bridge asks to send a message to "target"',
+        'facts': [
+          {'label': 'Message', 'value': 'run the tests'},
+        ],
+        'decisions': ['approve', if (send) 'send', 'later', 'dismiss'],
+        'expiresAt': _now + left,
+        'later': ?later,
+      },
     };
 
 Map<String, dynamic> _advice() => {
@@ -69,8 +78,6 @@ class _Server {
 }
 
 Finder _k(String key) => find.byKey(ValueKey(key));
-Finder _on(String id, String key) => find.descendant(of: _k('sup-card-sup-card:$id'), matching: _k(key));
-
 Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 6; i++) {
     await tester.pump(const Duration(milliseconds: 100));
@@ -105,8 +112,6 @@ Future<void> _read(WidgetTester tester, _Server server) async {
   await _settle(tester);
 }
 
-Future<void> _wake(WidgetTester tester) => tester.pump(const Duration(seconds: 2));
-
 Future<void> _sent(WidgetTester tester) async {
   await tester.pump(kMcUndoWindow + const Duration(milliseconds: 100));
   await _settle(tester);
@@ -120,13 +125,13 @@ Future<void> _done(WidgetTester tester) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('it says who asks for what and how long is left, with only a request\'s actions', (tester) async {
+  testWidgets('it says what is asked and how long is left, with only a request\'s actions', (tester) async {
     final server = _Server()..cards = [_request()];
     await _pump(tester, server);
-    expect(find.text('Duet bridge asks to send a message'), findsOneWidget);
-    expect(find.textContaining('The supervisor proposes'), findsNothing);
-    expect(find.text('needs approval'), findsOneWidget);
-    expect(find.textContaining('min left'), findsOneWidget);
+    expect(find.text('Duet bridge asks to send a message to "target"'), findsOneWidget);
+    expect(find.textContaining('supervisor'), findsNothing);
+    expect(find.text('Waiting for your approval'), findsOneWidget);
+    expect(find.textContaining('Expires in'), findsOneWidget);
     expect(_k('sup-approve'), findsOneWidget);
     expect(_k('sup-dismiss'), findsOneWidget);
     expect(_k('sup-edit'), findsNothing);
@@ -135,54 +140,39 @@ void main() {
   });
 
   testWidgets('your own words are offered only where the server takes them', (tester) async {
-    final server = _Server()..cards = [_request(canSend: true)];
+    final server = _Server()..cards = [_request(send: true)];
     await _pump(tester, server);
     expect(find.text('Edit, then send'), findsOneWidget);
     await _done(tester);
   });
 
-  testWidgets('one that arrives shows at once above the cards being held, and none takes a tap for a moment', (tester) async {
+  testWidgets('one that arrives waits behind the pill like any card, and the pill says so', (tester) async {
     final server = _Server()..cards = [_advice()];
     await _pump(tester, server);
     server.cards = [_advice(), _request()];
     await _read(tester, server);
-    expect(_k('sup-card-sup-card:r1'), findsOneWidget);
-    expect(tester.getTopLeft(_k('sup-card-sup-card:r1')).dy, lessThan(tester.getTopLeft(_k('sup-card-sup-card:k1')).dy));
-    // A tap already on its way lands on a card that just moved: nothing.
-    await tester.tap(_on('k1', 'sup-approve'), warnIfMissed: false);
-    await tester.tap(_on('r1', 'sup-approve'), warnIfMissed: false);
-    await _sent(tester);
-    await tester.tap(_on('r1', 'sup-dismiss'), warnIfMissed: false);
-    await _sent(tester);
-    expect(server.posts.map((p) => p.$2['decision']), ['dismiss']);
-    await _done(tester);
-  });
-
-  testWidgets('approving one does not let a second tap approve the one that moved up', (tester) async {
-    final server = _Server()..cards = [_request(), _request(id: 'r2', left: 40 * _min)];
-    await _pump(tester, server);
-    await _wake(tester);
-    await tester.tap(_on('r1', 'sup-approve'));
+    expect(_k('sup-card-sup-card:r1'), findsNothing);
+    expect(find.text('A request waits for your approval - show it'), findsOneWidget);
+    server.feed.showLatest();
     await _settle(tester);
-    await tester.tap(_on('r2', 'sup-approve'), warnIfMissed: false);
-    await _sent(tester);
-    expect(server.posts.map((p) => p.$1), ['/api/supervisor/cards/r1']);
+    expect(tester.getTopLeft(_k('sup-card-sup-card:r1')).dy, lessThan(tester.getTopLeft(_k('sup-card-sup-card:k1')).dy));
     await _done(tester);
   });
 
-  testWidgets('a list with no request is live at once', (tester) async {
-    final server = _Server()..cards = [_advice()];
+  testWidgets('h. an Azure DevOps change has no facts: the card shows the whole of it', (tester) async {
+    final card = _request();
+    card['text'] = 'Comment, added to the history:\n  > ship it on Friday';
+    (card['request'] as Map)['facts'] = const [];
+    final server = _Server()..cards = [card];
     await _pump(tester, server);
-    await tester.tap(_k('sup-approve'));
-    await _sent(tester);
-    expect(server.posts, hasLength(1));
+    expect(find.text('Change'), findsOneWidget);
+    expect(find.textContaining('ship it on Friday'), findsOneWidget);
     await _done(tester);
   });
 
   testWidgets('an answered one keeps its row when the server drops it, until the latest is asked for', (tester) async {
     final server = _Server()..cards = [_request()];
     await _pump(tester, server);
-    await _wake(tester);
     await tester.tap(_k('sup-approve'));
     server.cards = [];
     await _sent(tester);
@@ -194,10 +184,21 @@ void main() {
     await _done(tester);
   });
 
+  testWidgets('g. a server that says no Later keeps the hours menu', (tester) async {
+    final server = _Server()..cards = [_request(later: null)];
+    await _pump(tester, server);
+    await tester.tap(_k('sup-later'));
+    await _settle(tester);
+    expect(_k('sup-later-1'), findsOneWidget);
+    expect(server.posts, isEmpty);
+    await tester.tapAt(const Offset(1, 1));
+    await _settle(tester);
+    await _done(tester);
+  });
+
   testWidgets('Later asks for no hours, says when it is back, and returns as a Later that ended', (tester) async {
     final server = _Server()..cards = [_request()];
     await _pump(tester, server);
-    await _wake(tester);
     await tester.tap(_k('sup-later'));
     await _settle(tester);
     expect(server.posts.single.$2, {'decision': 'later'});
@@ -211,7 +212,6 @@ void main() {
   testWidgets('a Later in force says when it is back', (tester) async {
     final server = _Server()..cards = [_request()];
     await _pump(tester, server);
-    await _wake(tester);
     await tester.tap(_k('sup-later'));
     server.cards = [];
     await _settle(tester);

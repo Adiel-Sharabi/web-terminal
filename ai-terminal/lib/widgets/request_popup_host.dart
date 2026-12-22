@@ -13,11 +13,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../screens/mission_control/supervisor_card.dart' show mcExpiry;
 import '../services/mc_card_life.dart';
 import '../services/request_popup.dart';
 import '../theme/app_theme.dart';
-import '../util/request_words.dart';
 import 'directional_text.dart';
+import 'request_facts.dart';
 
 /// How long the buttons stay dead after the pop-up appears or changes.
 const Duration kRequestArmDelay = Duration(seconds: 1);
@@ -70,7 +71,7 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
   void _changed() {
     final p = _popup;
     final c = p.card;
-    final stamp = p.visible ? '${c?.id}|${c?.title}|${c?.what}|${c?.proposal?.text}|${p.sending != null}|${p.gone}' : null;
+    final stamp = p.visible ? '${c == null ? '' : requestStampOf(c)}|${p.sending != null}|${p.gone}' : null;
     if (stamp != _stamp) {
       _stamp = stamp;
       _armed = false;
@@ -142,16 +143,12 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
     final sending = p.sending;
     final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
     final warn = theme.textTheme.bodyMedium?.copyWith(color: AppColors.caution);
-    // The whole of what was filed, where the sentence above it does not already hold it: an Azure DevOps change
-    // is only there.
-    final text = c?.proposal?.text ?? '';
-    final filed = text.isNotEmpty && !(c?.what ?? '').contains(text) ? text : null;
-    final expires = c?.expiresAt;
+    final r = c?.proposal?.request;
     final count = p.waiting;
     final meta = [
-      'Waiting for your approval',
-      if (gone == null && expires != null) requestTimeLeft(expires, p.now),
-      if (count > 1) '1 of $count',
+      r?.headingWords ?? 'Waiting for your approval',
+      if (gone == null) ?mcExpiry(c?.expiresAt, now: p.now),
+      if (gone == null && count > 1) '1 of $count',
     ].join(' · ');
     Widget line(String words, {Key? key, TextStyle? style}) =>
         Padding(padding: const EdgeInsets.only(top: 8), child: DirectionalText(words, key: key, style: style));
@@ -173,22 +170,19 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
                 Text(meta, key: const ValueKey('req-meta'), style: muted),
                 if (c?.title != null) line(c!.title!, key: const ValueKey('req-title'), style: theme.textTheme.titleMedium),
                 if (p.updated && gone == null) line('Updated while you were looking: read it again.', style: warn),
-                if (gone == null && c?.what != null) ...[
-                  const SizedBox(height: 8),
-                  Text('What Approve does', style: muted),
+                if (gone == null && r != null) ...[
+                  if (r.stopped && r.said != null) line(r.said!, key: const ValueKey('req-said'), style: warn),
+                  const SizedBox(height: 2),
                   // The asker's own words: kept inside this box.
                   Container(
-                    margin: const EdgeInsets.only(top: 4),
-                    padding: const EdgeInsets.all(8),
+                    key: const ValueKey('req-facts'),
+                    margin: const EdgeInsets.only(top: 6),
+                    padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
                     decoration: BoxDecoration(color: AppColors.background, borderRadius: BorderRadius.circular(8)),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      DirectionalText(c!.what!, key: const ValueKey('req-what'), style: theme.textTheme.bodyMedium),
-                      if (filed != null) ...[
-                        const Divider(height: 16),
-                        DirectionalText(filed, key: const ValueKey('req-text'), style: theme.textTheme.bodyMedium),
-                      ],
-                    ]),
+                    child: RequestFacts(r.factsOr(c!.proposal!.text)),
                   ),
+                  if (r.note.isNotEmpty) line(r.note, key: const ValueKey('req-note'), style: muted),
+                  if ((c.proposal!.why ?? '').isNotEmpty) line(c.proposal!.why!, key: const ValueKey('req-why'), style: muted),
                 ],
                 if (p.refusal != null) line(p.refusal!, key: const ValueKey('req-refusal'), style: warn),
                 if (p.cannotReach != null) line(p.cannotReach!, key: const ValueKey('req-unreachable'), style: warn),
@@ -222,9 +216,13 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
                       ]
                     : [
                         TextButton(key: const ValueKey('req-close'), onPressed: _when(p.close), child: const Text('Close')),
-                        TextButton(key: const ValueKey('req-later'), onPressed: _when(() => unawaited(p.later())), child: const Text('Later')),
-                        TextButton(key: const ValueKey('req-dismiss'), onPressed: _when(p.dismiss), child: const Text('Dismiss')),
-                        FilledButton(key: const ValueKey('req-approve'), onPressed: _when(p.approve), child: const Text('Approve')),
+                        // Only what the server takes on this one.
+                        if (r != null && r.decisions.contains('later') && r.later != null)
+                          TextButton(key: const ValueKey('req-later'), onPressed: _when(() => unawaited(p.later())), child: const Text('Later')),
+                        if (r != null && r.decisions.contains('dismiss'))
+                          TextButton(key: const ValueKey('req-dismiss'), onPressed: _when(p.dismiss), child: Text(r.dismissLabel)),
+                        if (r != null && r.decisions.contains('approve'))
+                          FilledButton(key: const ValueKey('req-approve'), onPressed: _when(p.approve), child: Text(r.approveLabel)),
                       ],
           ),
         ]),

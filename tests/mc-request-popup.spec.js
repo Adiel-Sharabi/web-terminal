@@ -9,12 +9,12 @@ const C = require('../lib/supervisor-cases');
 const S = require('../lib/supervisor');
 const fcm = require('../lib/fcm');
 const { sleep, until } = require('./supervisor-rig');
-const { bootRig } = require('./mc-request-rig');
+const { bootRig, DONE } = require('./mc-request-rig');
 
 const NOW = 1_800_000_000_000;
 const MIN = 60 * 1000;
 const card = (cls, extra = {}) => ({ id: 'ab12cd34', cls, sessionId: 's-target', server: 'alpha', name: 'the target', text: 't',
-  why: 'w', at: NOW, askedBy: 'h', asker: 'Duet bridge', askerId: 's-asker', ...extra });
+  why: 'w', at: NOW, askedBy: 'h', asker: { name: 'Duet bridge', duet: true }, askerId: 's-asker', ...extra });
 const RESERVED = /^(from$|notification$|message_type$|google|gcm)/;
 
 test.describe('#829 request pop-up: pure rules', () => {
@@ -26,13 +26,13 @@ test.describe('#829 request pop-up: pure rules', () => {
     expect(at(70)).toBeNull();
   });
 
-  test('a request card says who asks, which machine, until when, and whether your own words may replace it', () => {
+  test('a request card carries what the pop-up shows and offers, and no other card does', () => {
     for (const cls of Object.keys(R.REQUEST_CLASSES)) {
       const v = C.cardView(card(cls, cls === 'start' ? { start: { server: 'beta' } } : { ado: {} }), null);
-      expect(v.request, cls).toEqual({ asker: 'Duet bridge', on: cls === 'start' ? 'beta' : 'alpha', expiresAt: NOW + R.TTL_MS, canSend: cls === 'message' });
+      expect(v.request, cls).toMatchObject({ ask: R.REQUEST_CLASSES[cls].ask, expiresAt: NOW + R.TTL_MS, later: 15, decisions: R.REQUEST_CLASSES[cls].decisions });
       expect(v.askedBy, cls).toBeUndefined();
     }
-    for (const cls of ['wake', 'close', 'spawn']) expect(C.cardView(card(cls), null).request, cls).toBeUndefined();
+    for (const cls of ['wake', 'close', 'spawn']) expect(C.cardView(card(cls), null).request, cls).toBeNull();
   });
 
   test('a reminder of a request is the request alert again, not a plain "waits on you"', () => {
@@ -66,6 +66,23 @@ test.describe('#829 request pop-up: pure rules', () => {
     }
   });
 
+  test('a close under way is silent and cannot be put off; one that stopped is a request again, alerted and clocked from then', () => {
+    const closing = card('close-request', { closing: NOW + MIN });
+    expect(C.ownerItems({ cases: {}, cards: { a: closing } }, NOW + 2 * MIN)).toEqual([]);
+    expect(R.laterUntil(closing, NOW + 2 * MIN)).toBeNull();
+    const stopped = card('close-request', { stopped: { at: NOW + 70 * MIN, said: 'Not closed: it says something is still open: a test', why: 'blocked', anyway: true, seen: false, waive: [] } });
+    const items = C.ownerItems({ cases: {}, cards: { a: stopped } }, NOW + 71 * MIN);
+    expect(items[0].request).toEqual(R.pushData(stopped));
+    expect(items[0].request.expiresAt).toBe(NOW + 70 * MIN + R.TTL_MS);
+    expect(items[0]).toMatchObject({ urgent: true, loud: true });
+    // Under the owner's own press it is not said again at once, until a Later brings it back.
+    const seen = { ...stopped, stopped: { ...stopped.stopped, seen: true } };
+    expect(C.ownerItems({ cases: {}, cards: { a: seen } }, NOW + 71 * MIN)[0]).toMatchObject({ told: true });
+    const back = { ...seen, laterUntil: NOW + 86 * MIN };
+    expect(C.ownerItems({ cases: {}, cards: { a: back } }, NOW + 80 * MIN)).toEqual([]);
+    expect(C.ownerItems({ cases: {}, cards: { a: back } }, NOW + 87 * MIN)[0]).toMatchObject({ urgent: true, loud: true, again: NOW + 86 * MIN });
+  });
+
   test('a pending request does not hold its session\'s own notification: it has another slot', () => {
     const items = C.ownerItems({ cases: {}, cards: { a: card('message') } }, NOW + MIN);
     const ladder = { 's-target|1': { firstAt: NOW - 30 * MIN, lastAt: NOW - 20 * MIN, n: 1, held: false, id: 's-target', server: 'alpha' } };
@@ -77,7 +94,7 @@ test.describe('#829 request pop-up: pure rules', () => {
     for (const cls of Object.keys(R.REQUEST_CLASSES)) {
       const m = fcm.buildFcmMessage('owner-wait', { serverName: 'alpha', sessionId: cls === 'ado-change' ? null : 's-target', ts: NOW + 40 * MIN,
         deepLink: '', token: 't', ...R.pushData(card(cls)) }).message;
-      expect(m.data).toMatchObject({ kind: 'owner-wait', requestId: 'ab12cd34', requestClass: cls, askerId: 's-asker' });
+      expect(m.data).toMatchObject({ kind: 'owner-wait', requestId: 'ab12cd34', ask: R.REQUEST_CLASSES[cls].ask, askerId: 's-asker' });
       for (const [k, v] of Object.entries(m.data)) {
         expect(typeof v, k).toBe('string');
         expect(k).not.toMatch(RESERVED);
@@ -130,13 +147,14 @@ test.describe.serial('#829 request pop-up: a real authority', () => {
     seen.length = 0;
     const id = await file('run the tests again');
     const k = await X.cardOf(id);
-    expect(k.request).toEqual({ asker: 'w829-asker', on: 'alpha', expiresAt: k.at + R.TTL_MS, canSend: true });
+    expect(k.request).toMatchObject({ ask: 'message', expiresAt: k.at + R.TTL_MS, decisions: R.REQUEST_CLASSES.message.decisions });
+    expect(k.asker).toEqual({ name: 'w829-asker', duet: false });
     await until(async () => { await drain(); return about(id, 'owner-wait').length > 0; }, 'the alert');
     await sleep(2500);
     await drain();
     const alerts = seen.filter((m) => m.data.kind === 'owner-wait' && m.data.sessionId === to);
     expect(alerts.length).toBeGreaterThan(0);
-    for (const m of alerts) expect(m.data).toMatchObject({ requestId: id, requestClass: 'message', askerId: from });
+    for (const m of alerts) expect(m.data).toMatchObject({ requestId: id, ask: 'message', askerId: from });
     const later = await X.decide('owner', id, { decision: 'later' });
     expect(later.status(), await later.text()).toBe(200);
     expect((await later.json()).laterUntil).toBeLessThanOrEqual(k.request.expiresAt - 5 * MIN);
@@ -144,5 +162,20 @@ test.describe.serial('#829 request pop-up: a real authority', () => {
     seen.length = 0;
     expect((await X.decide('owner', id, { decision: 'dismiss' })).status()).toBe(200);
     await until(async () => { await drain(); return about(id, 'clear').length > 0; }, 'the alert is taken back on Dismiss');
+  });
+
+  test('an approved close that is under way takes the alert back: there is nothing left to decide', async () => {
+    test.setTimeout(120_000);
+    await X.turn(to, DONE);
+    await X.inScan(to);
+    await until(async () => (await X.node(to))?.wait?.on === 'done', 'the finished turn in the scan');
+    const r = await X.c.asker.post('/api/mc/close-request', { data: { session: to, from } });
+    expect(r.status(), await r.text()).toBe(202);
+    const id = (await r.json()).id;
+    await until(async () => { await drain(); return about(id, 'owner-wait').length > 0; }, 'the alert');
+    seen.length = 0;
+    const d = await X.decide('owner', id, { decision: 'approve' });
+    expect(await d.json()).toMatchObject({ closed: false, closing: true });
+    await until(async () => { await drain(); return about(id, 'clear').length > 0; }, 'the alert is taken back while it closes');
   });
 });

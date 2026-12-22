@@ -43,7 +43,10 @@ class ApiException implements Exception {
   final String message;
 
   /// Creates an API exception.
-  const ApiException(this.status, this.message);
+  const ApiException(this.status, this.message, {this.retired = false});
+
+  /// #829 - the server said that what was acted on is gone for good: there is nothing to try again.
+  final bool retired;
 
   /// True when the failure was transport-level (unreachable/timeout), i.e.
   /// [status] is `0`.
@@ -436,9 +439,11 @@ class ApiClient {
   /// thrown with its plain-words `reason` (an older server: its bare `refused` code). A 400
   /// (a text the gated prompt refuses) is thrown with the server's error; a 403 (#829: the
   /// credential that asked cannot approve its own request) with its reason. A 409 that says
-  /// `uncertain` is no refusal - it may have happened - so it is returned. Returns the answer.
+  /// `uncertain` is no refusal - it may have happened - so it is returned. A refusal of a card the
+  /// server retired says so ([ApiException.retired]). Returns the answer.
+  /// [anyway] (#763, a close that came back) closes all the same: [OwnerRequest.anyway] as served.
   Future<Map<String, dynamic>> decideSupervisorCard(String id,
-      {required String decision, String? text, String? note, bool? dontAsk, num? hours}) async {
+      {required String decision, String? text, String? note, bool? dontAsk, num? hours, int? anyway}) async {
     final res = await _send('POST', '/api/supervisor/cards/${Uri.encodeComponent(id)}',
         body: {
           'decision': decision,
@@ -446,6 +451,7 @@ class ApiClient {
           'note': ?note,
           'dontAsk': ?dontAsk,
           'hours': ?hours,
+          'anyway': ?anyway,
         },
         alsoAccept: const {400, 403, 409},
         uiCard: 'supervisor-card',
@@ -454,7 +460,7 @@ class ApiClient {
     if (res.statusCode == 409 && m['uncertain'] == true) return m;
     if (res.statusCode == 409 || res.statusCode == 403 || res.statusCode == 400) {
       final why = m['reason'] ?? m['refused'] ?? m['error'];
-      throw ApiException(res.statusCode, why is String && why.isNotEmpty ? why : 'refused');
+      throw ApiException(res.statusCode, why is String && why.isNotEmpty ? why : 'refused', retired: m['retired'] == true);
     }
     return m;
   }

@@ -9,7 +9,6 @@ import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/api/supervisor_models.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/supervisor_answer.dart';
-import 'package:ai_terminal/util/request_words.dart';
 import 'package:ai_terminal/util/supervisor_cards.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -23,14 +22,13 @@ const _hour = 3600000;
 
 /// A request card as `GET /api/supervisor/state` sends it; [left] is how long it still lives, on the
 /// authority's clock, which is [skew] ahead of this device's.
-Map<String, dynamic> _request({String id = 'r1', String cls = 'start', int left = _hour ~/ 2, int skew = 0, String? asker = 'Duet bridge'}) => {
+Map<String, dynamic> _request({String id = 'r1', String cls = 'start', int left = _hour ~/ 2, int skew = 0, String asker = 'Duet bridge'}) => {
       'id': id,
       'cls': cls,
       'server': 'Alpha',
       'name': 'Duet bridge',
       'at': _now + skew + left - _hour,
-      'does': 'Approve starts a new session on Alpha.',
-      'request': {'asker': asker, 'on': 'Beta', 'expiresAt': _now + skew + left, 'canSend': false},
+      'request': {'title': '$asker asks to start a new session', 'decisions': ['approve', 'later', 'dismiss'], 'expiresAt': _now + skew + left, 'later': 15},
     };
 
 Map<String, dynamic> _advice({String id = 'k1'}) =>
@@ -39,7 +37,8 @@ Map<String, dynamic> _advice({String id = 'k1'}) =>
 Map<String, dynamic> _state(List<Map<String, dynamic>> cards, {int skew = 0}) =>
     {'role': 'authority', 'enabled': true, 'now': _now + skew, 'cards': cards, 'cases': const []};
 
-McFeed _feed(List<Map<String, dynamic>> Function() cards, {int skew = 0, bool Function()? fails, void Function()? onState, Future<http.Response> Function(http.Request)? decide}) => McFeed(
+McFeed _feed(List<Map<String, dynamic>> Function() cards, {int skew = 0, bool Function()? fails, void Function()? onState, Future<http.Response> Function(http.Request)? decide, DateTime Function()? clock}) => McFeed(
+      clock: clock ?? DateTime.now,
       servers: () => const [_a],
       client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
         final path = req.url.path;
@@ -60,26 +59,11 @@ McFeed _feed(List<Map<String, dynamic>> Function() cards, {int skew = 0, bool Fu
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('each request class is said in plain words, and an unknown one still asks for approval', () {
-    expect(requestSentence('Duet bridge', 'start'), 'Duet bridge asks to start a session');
-    expect(requestPhrase('message'), 'asks to send a message');
-    expect(requestPhrase('close-request'), 'asks to close a session');
-    expect(requestPhrase('ado-change'), 'asks to change Azure DevOps');
-    expect(requestSentence(null, 'something-new'), 'A session asks for your approval');
-  });
-
-  test('the time left is rounded down and says when it is over', () {
-    final now = DateTime(2026, 12, 22, 12);
-    expect(requestTimeLeft(now.add(const Duration(minutes: 53, seconds: 59)), now), '53 min left');
-    expect(requestTimeLeft(now.add(const Duration(seconds: 40)), now), 'less than a minute left');
-    expect(requestTimeLeft(now, now), 'expired');
-  });
-
-  test('a request is headed by who asks and what, on the machine it acts on; advice is not', () {
+  test('a request is headed by the server\'s sentence; advice is not', () {
     final state = SupervisorState.fromJson(_state([_request(), _advice()]), receivedAt: DateTime.now())!;
     final cards = supervisorCardsOf(state);
     final request = cards.firstWhere((c) => c.isRequest);
-    expect(request.title, 'Duet bridge asks to start a session · Beta');
+    expect(request.title, 'Duet bridge asks to start a new session');
     expect(request.expiresAt, isNotNull);
     final advice = cards.firstWhere((c) => !c.isRequest);
     expect(advice.title, 'The supervisor proposes: Wake it with a fact · Build');
@@ -148,6 +132,22 @@ void main() {
     expect(feed.supervisorMessage, contains('could not be read'));
   });
 
+  test('a. an expired request can still be dismissed, and nothing else', () async {
+    var ahead = Duration.zero;
+    final posts = <String>[];
+    final feed = _feed(() => [_request()], clock: () => DateTime.now().add(ahead), decide: (req) async {
+      posts.add((jsonDecode(req.body) as Map)['decision'] as String);
+      return http.Response('{"delivered":true}', 200);
+    });
+    addTearDown(feed.dispose);
+    await feed.refresh();
+    final card = feed.requests.single;
+    ahead = const Duration(hours: 2);
+    await expectLater(feed.decideSupervisorCard(card, decision: 'approve'), throwsA(isA<ApiException>()));
+    await feed.decideSupervisorCard(card, decision: 'dismiss');
+    expect(posts, ['dismiss']);
+  });
+
   group('what became of an answer', () {
     Future<(SupervisorAnswer, McFeed)> answer(Future<http.Response> Function(http.Request) decide) async {
       final feed = _feed(() => [_request()], decide: decide);
@@ -157,6 +157,20 @@ void main() {
       final r = await sendSupervisorAnswer(feed, card.id, 'Not approved', () => feed.decideSupervisorCard(card, decision: 'approve'));
       return (r, feed);
     }
+
+    test('c. an approved close that is not closed is no error and says the server\'s reason', () async {
+      for (final flag in ['closing', 'ended']) {
+        final (r, feed) = await answer((_) async => http.Response('{"closed":false,"$flag":true,"reason":"Why $flag."}', 200));
+        expect(r.ok, isTrue);
+        expect(r.say, 'Why $flag.');
+        expect(feed.supervisorRefused, isEmpty);
+      }
+    });
+
+    test('a refusal is kept on the card, whoever sent the answer', () async {
+      final (r, feed) = await answer((_) async => http.Response('{"reason":"Beta is frozen."}', 409));
+      expect(feed.supervisorRefused.values, [r.say]);
+    });
 
     test('taken', () async {
       final (r, _) = await answer((_) async => http.Response('{"delivered":true}', 200));

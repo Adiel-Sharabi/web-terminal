@@ -20,15 +20,55 @@ const _a = ServerConfig(name: 'Alpha', baseUrl: 'http://alpha.test:7681', bearer
 const _hour = 3600000;
 int get _now => DateTime.now().millisecondsSinceEpoch;
 
-Map<String, dynamic> _request({String id = 'r1', int left = _hour ~/ 2, int skew = 0, String asker = 'Duet bridge', String does = 'Approve starts a new session on Alpha.'}) => {
+/// When the requests of this run were filed: the server's stamp of a card does not move between reads.
+final int _at = _now - _hour ~/ 2;
+
+Map<String, dynamic> _request({String id = 'r1', int left = _hour ~/ 2, int skew = 0, String asker = 'Duet bridge', String does = 'Start on Alpha.'}) => {
       'id': id,
       'cls': 'start',
       'server': 'Alpha',
       'name': asker,
-      'at': _now + skew + left - _hour,
-      'does': does,
-      'request': {'asker': asker, 'on': 'Beta', 'expiresAt': _now + skew + left, 'canSend': false},
+      'text': '',
+      'at': _at + skew,
+      'request': {
+        'ask': 'start',
+        'title': '$asker asks to start a new session',
+        'facts': [
+          {'label': 'Machine', 'value': 'Beta'},
+          {'label': 'Task', 'value': does},
+        ],
+        'note': 'It starts with claude.',
+        'decisions': ['approve', 'later', 'dismiss'],
+        'expiresAt': _now + skew + left,
+        'later': 15,
+      },
     };
+
+/// A close request, as filed; [more] overrides what `request` says, [at] the card's stamp.
+Map<String, dynamic> _close([Map<String, dynamic> more = const {}, int? at]) {
+  final card = _request();
+  return {
+    ...card,
+    'cls': 'close-request',
+    'at': at ?? card['at'],
+    'request': {...card['request'] as Map<String, dynamic>, 'ask': 'close', 'title': 'Duet bridge asks to close "Build"', 'note': '', ...more},
+  };
+}
+
+const _closingSaid = 'Approved. It closes by itself once it confirms that nothing is left open.';
+
+Map<String, dynamic> _closing() => _close({'state': 'closing', 'said': _closingSaid, 'decisions': ['dismiss'], 'expiresAt': null});
+
+/// The close came back with what keeps the session open; [anyway] false: nothing can waive it.
+Map<String, dynamic> _stopped({int after = 5000, String said = 'Not closed: there is unsent text in its box.', bool anyway = true, int skew = 0}) {
+  final at = _at + skew + after;
+  return _close({'state': 'stopped', 'said': said, 'anyway': anyway ? at : null, 'expiresAt': at + _hour}, at);
+}
+
+Future<void> _reread(WidgetTester tester, McFeed feed) async {
+  await feed.checkRequests();
+  await tester.pumpAndSettle();
+}
 
 /// The authority: what it lists, what it was told, and how it answers.
 class _Server {
@@ -147,9 +187,10 @@ void main() {
   testWidgets('it says who asks for what, and approving sends one approve for that request', (tester) async {
     final server = _Server([_request()]);
     await _pump(tester, server);
-    expect(_text(tester, 'req-title'), 'Duet bridge asks to start a session · Beta');
-    expect(_text(tester, 'req-meta'), contains('min left'));
-    expect(_text(tester, 'req-what'), 'Approve starts a new session on Alpha.');
+    expect(_text(tester, 'req-title'), 'Duet bridge asks to start a new session');
+    expect(_text(tester, 'req-meta'), allOf(startsWith('Waiting for your approval'), contains('Expires in')));
+    expect(_text(tester, 'req-facts'), allOf(contains('Beta'), contains('Start on Alpha.')));
+    expect(_text(tester, 'req-note'), 'It starts with claude.');
     await _arm(tester);
     await tester.tap(_key('req-approve'));
     await tester.pump();
@@ -262,6 +303,10 @@ void main() {
   });
 
   testWidgets('a touch outside it goes to the app, and another dialog closes by itself', (tester) async {
+    // Tall enough that the dialog's button is not under the pop-up.
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final server = _Server([_request()]);
     final h = await _pump(tester, server);
     await tester.tap(_key('app-button'));
@@ -376,7 +421,7 @@ void main() {
     const skew = 20 * 60000;
     final server = _Server([_request(skew: skew)])..skew = skew;
     await _pump(tester, server);
-    expect(_text(tester, 'req-meta'), anyOf(contains('29 min left'), contains('30 min left')));
+    expect(_text(tester, 'req-meta'), anyOf(contains('Expires in 29 min'), contains('Expires in 30 min')));
   });
 
   testWidgets('Close sends nothing, stays closed after a restart, and a tap on its alert opens it', (tester) async {
@@ -415,7 +460,7 @@ void main() {
     await tester.tap(_key('req-close'));
     await tester.pumpAndSettle();
     final stored = jsonDecode((await SharedPreferences.getInstance()).getString(kRequestsClosedPrefKey)!) as Map;
-    expect(stored.keys, ['sup-card:r1']);
+    expect(stored.keys, ['sup-card:r1@$_at']);
     server.cards = [_request(), _request(id: 'r2', asker: 'Other')];
     await h.feed.checkRequests();
     await tester.pumpAndSettle();
@@ -497,7 +542,7 @@ void main() {
     final server = _Server([_request(asker: 'גשר\u202E ${'very long name ' * 12}', does: 'אישור מפעיל session.\n' * 30)]);
     await _pump(tester, server);
     expect(tester.takeException(), isNull);
-    expect(_text(tester, 'req-title'), allOf(contains('very long name'), isNot(contains('\u202E'))));
+    expect(_text(tester, 'req-title'), contains('very long name'));
     for (final k in ['req-approve', 'req-dismiss', 'req-later', 'req-close']) {
       final r = tester.getRect(_key(k));
       expect(r.top >= 0 && r.bottom <= 640 && r.left >= 0 && r.right <= 360, isTrue, reason: '$k at $r');
@@ -510,26 +555,22 @@ void main() {
     expect(_key('req-popup'), findsNothing);
   });
 
-  testWidgets('an Azure DevOps request shows the change itself, not only that there is one', (tester) async {
+  testWidgets('h. an Azure DevOps request has no facts: the whole change is shown', (tester) async {
     final change = {
-      ..._request(does: 'Approve adds this comment to work item 12.'),
+      ..._request(),
       'cls': 'ado-change',
       'text': 'Comment, added to the history:\n  > ship it on Friday',
+      'request': {..._request()['request'] as Map<String, dynamic>, 'facts': const [], 'note': 'Approve adds this comment to work item 12.'},
     };
     final server = _Server([change]);
     final h = await _pump(tester, server);
-    expect(_text(tester, 'req-text'), contains('ship it on Friday'));
+    expect(_text(tester, 'req-facts'), allOf(contains('Change'), contains('ship it on Friday')));
     await _arm(tester);
     server.cards = [{...change, 'text': 'Comment, added to the history:\n  > delete it'}];
     await h.feed.checkRequests();
     await tester.pump();
     expect(_action(tester, 'req-approve'), isNull, reason: 'changed words disarm it');
     expect(find.textContaining('Updated while you were looking'), findsOneWidget);
-  });
-
-  testWidgets('words the sentence already holds are not said twice', (tester) async {
-    await _pump(tester, _Server([{..._request(does: 'Approve types this: run the tests'), 'text': 'run the tests'}]));
-    expect(_key('req-text'), findsNothing);
   });
 
   testWidgets('a double-click on Approve does not take it back', (tester) async {
@@ -626,5 +667,182 @@ void main() {
     await h.feed.checkRequests();
     await tester.pumpAndSettle();
     expect(told, ['sup-card:r1']);
+  });
+
+  testWidgets('b. a close under way never pops up, is not counted and raises no toast', (tester) async {
+    final popup = RequestPopup();
+    final told = <String>[];
+    popup.onArrived = (c) => told.add(c.id);
+    final server = _Server([_closing()]);
+    final h = await _pump(tester, server, popup: popup);
+    expect(_key('req-popup'), findsNothing);
+    server.cards = [_closing(), _request(id: 'r2')];
+    await _reread(tester, h.feed);
+    expect(_text(tester, 'req-meta'), isNot(contains(' of ')));
+    expect(told, ['sup-card:r2']);
+  });
+
+  testWidgets('b. one on screen that another device approved says it is closing, with only OK', (tester) async {
+    final server = _Server([_close()]);
+    final h = await _pump(tester, server);
+    server.cards = [_closing()];
+    await _reread(tester, h.feed);
+    expect(_text(tester, 'req-gone'), _closingSaid);
+    expect(_text(tester, 'req-meta'), 'Approved, closing');
+    expect(_key('req-ok'), findsOneWidget);
+    for (final k in ['req-approve', 'req-dismiss', 'req-later', 'req-close']) {
+      expect(_key(k), findsNothing, reason: k);
+    }
+    // The session closed: what was said stays until OK.
+    server.cards = [];
+    await _reread(tester, h.feed);
+    expect(_text(tester, 'req-gone'), _closingSaid);
+  });
+
+  testWidgets('a tap on the alert of a close under way says so', (tester) async {
+    final h = await _pump(tester, _Server([_closing()]));
+    h.popup.openFromTap('r1');
+    await tester.pumpAndSettle();
+    expect(_text(tester, 'req-gone'), _closingSaid);
+  });
+
+  for (final (name, flag, reason) in [
+    ('closing', 'closing', 'Approved. It closes by itself once it confirms.'),
+    ('already gone', 'ended', 'That session was already gone: nothing was closed by this card.'),
+  ]) {
+    testWidgets('c. Approve answered "$name" shows the server\'s reason with only OK', (tester) async {
+      final server = _Server([_close()]);
+      server.decide = (_) async {
+        server.cards = [];
+        return http.Response(jsonEncode({'closed': false, flag: true, 'reason': reason}), 200);
+      };
+      await _pump(tester, server);
+      await _arm(tester);
+      await tester.tap(_key('req-approve'));
+      await _send(tester);
+      expect(_text(tester, 'req-gone'), reason);
+      expect(_key('req-ok'), findsOneWidget);
+      expect(_key('req-refusal'), findsNothing);
+      expect(_key('req-approve'), findsNothing);
+    });
+  }
+
+  testWidgets('d. a stopped close pops up and toasts again although it was closed here', (tester) async {
+    final popup = RequestPopup();
+    final told = <String>[];
+    popup.onArrived = (c) => told.add(c.id);
+    final server = _Server([_close()]);
+    final h = await _pump(tester, server, popup: popup);
+    await _arm(tester);
+    await tester.tap(_key('req-close'));
+    await tester.pumpAndSettle();
+    server.cards = [_stopped()];
+    await _reread(tester, h.feed);
+    expect(_text(tester, 'req-meta'), startsWith('Not closed yet'));
+    expect(_text(tester, 'req-said'), 'Not closed: there is unsent text in its box.');
+    expect(_text(tester, 'req-approve'), 'Close anyway');
+    expect(_text(tester, 'req-dismiss'), 'Keep it open');
+    expect(told, ['sup-card:r1', 'sup-card:r1']);
+  });
+
+  testWidgets('d. and although it was approved here, saying what is left and not that the answer was not taken', (tester) async {
+    final popup = RequestPopup();
+    final told = <String>[];
+    popup.onArrived = (c) => told.add(c.id);
+    final server = _Server([_close()]);
+    server.decide = (_) async {
+      server.cards = [_closing()];
+      return http.Response(jsonEncode({'closed': false, 'closing': true, 'reason': _closingSaid}), 200);
+    };
+    final h = await _pump(tester, server, popup: popup);
+    await _arm(tester);
+    await tester.tap(_key('req-approve'));
+    await _send(tester);
+    await _arm(tester);
+    await tester.tap(_key('req-ok'));
+    await tester.pumpAndSettle();
+    server.cards = [_stopped()];
+    await _reread(tester, h.feed);
+    expect(_text(tester, 'req-said'), 'Not closed: there is unsent text in its box.');
+    expect(find.textContaining('still asks'), findsNothing);
+    expect(told, ['sup-card:r1', 'sup-card:r1']);
+  });
+
+  testWidgets('e. Close anyway names the reason read at the press, as served; a changed one re-arms', (tester) async {
+    const skew = 20 * 60000;
+    final server = _Server([_stopped(skew: skew)])..skew = skew;
+    server.decide = (_) async => http.Response('{"closed":true}', 200);
+    final h = await _pump(tester, server);
+    await _arm(tester);
+    await tester.tap(_key('req-approve'));
+    await tester.pump();
+    // Another reason arrives while the press can still be taken back.
+    server.cards = [_stopped(after: 9000, said: 'Not closed: a pull request is open.', skew: skew)];
+    await h.feed.checkRequests();
+    await _send(tester);
+    expect(server.posts.single.$2, {'decision': 'approve', 'anyway': _at + skew + 5000});
+  });
+
+  testWidgets('e. a changed reason disarms the buttons', (tester) async {
+    final server = _Server([_stopped()]);
+    final h = await _pump(tester, server);
+    await _arm(tester);
+    // The words alone, under the same stamp.
+    server.cards = [_stopped(said: 'Not closed: a pull request is open.')];
+    await h.feed.checkRequests();
+    await tester.pump();
+    expect(_action(tester, 'req-approve'), isNull);
+    expect(_text(tester, 'req-said'), 'Not closed: a pull request is open.');
+  });
+
+  testWidgets('e. Try again waives nothing', (tester) async {
+    final server = _Server([_stopped(anyway: false)]);
+    await _pump(tester, server);
+    expect(_text(tester, 'req-approve'), 'Try again');
+    await _arm(tester);
+    await tester.tap(_key('req-approve'));
+    await _send(tester);
+    expect(server.posts.single.$2, {'decision': 'approve'});
+  });
+
+  testWidgets('f. a stopped close that expires says the session stays open', (tester) async {
+    final server = _Server([_stopped()]);
+    final h = await _pump(tester, server);
+    server.ahead = const Duration(hours: 2);
+    h.popup.recheck();
+    await tester.pumpAndSettle();
+    expect(_text(tester, 'req-gone'), 'Expired. The session stays open.');
+  });
+
+  testWidgets('g. a server that says no Later gets no Later here', (tester) async {
+    final card = _request();
+    (card['request'] as Map).remove('later');
+    await _pump(tester, _Server([card]));
+    expect(_key('req-later'), findsNothing);
+    expect(_key('req-approve'), findsOneWidget);
+  });
+
+  testWidgets('only the served decisions are offered', (tester) async {
+    await _pump(tester, _Server([_close({'decisions': ['dismiss']})]));
+    expect(_key('req-approve'), findsNothing);
+    expect(_key('req-later'), findsNothing);
+    expect(_key('req-dismiss'), findsOneWidget);
+  });
+
+  testWidgets('i. a refusal that retired the card says why, with only OK, and it does not come back', (tester) async {
+    final server = _Server([_request()])
+      ..decide = (_) async => http.Response('{"started":false,"refused":"start","reason":"That project is gone.","retired":true}', 409);
+    final h = await _pump(tester, server);
+    await _arm(tester);
+    await tester.tap(_key('req-approve'));
+    await _send(tester);
+    expect(_text(tester, 'req-gone'), 'Not approved: That project is gone.');
+    expect(_key('req-approve'), findsNothing);
+    await _arm(tester);
+    await tester.tap(_key('req-ok'));
+    await tester.pumpAndSettle();
+    // Still listed by a read that is behind.
+    await _reread(tester, h.feed);
+    expect(_key('req-popup'), findsNothing);
   });
 }

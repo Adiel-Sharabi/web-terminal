@@ -16,10 +16,17 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
-  WhatsNewEntry('1.154.0', [
-    'A request that waits for your Approve (start a session, send a message, close a session, change Azure DevOps) now pops up over whatever screen you are on: who asks, which machine, how long is left, with Approve, Dismiss, Later (15 minutes) and Close. It never takes a key from the terminal, and its buttons wake a second after it appears.',
-    'Its phone notification says who asks for what, and tapping it opens the pop-up. On Now these cards come first and show at once, without "show the latest".',
+  WhatsNewEntry('1.155.0', [
+    'A request that waits for your Approve (start a session, send a message, close a session, change Azure DevOps) now pops up over whatever screen you are on: what is asked, the details, how long is left, with the same choices as its card on Now, and Close. It never takes a key from the terminal, and its buttons wake a second after it appears. (It needs server 1.198.0.)',
+    'Tapping its phone notification opens the pop-up. An approved close that something stops pops up again and says what is left.',
     'The two old screens behind Now are gone. Now is the one view; with a server too old for it, it says so.',
+  ]),
+  WhatsNewEntry('1.154.0', [
+    'One Approve now closes a session. If it has not confirmed yet that nothing is left open, it is asked at once and closes by itself; the card says "Approved, closing" meanwhile, and "Keep it open" takes it back.',
+    'If something is left (an open pull request, unsent text, running work), the card says what it is and you choose: close anyway, or keep it open.',
+    'When Claude, from Duet or from another session, asks to start a session, to write to one, to close one or to change an Azure DevOps item, its card now comes first on Now, framed, and says who asks for what: the machine, the project, the whole task and how long it can still be approved. It is no longer shown as a proposal of the supervisor. Approve and Dismiss work as before. (It needs server 1.195.0.)',
+    'When Approve or Dismiss is refused, the card keeps saying why. Before, the reason showed for a few seconds and the card just came back.',
+    'The phone now also tells you when such a request asks for a new session or an Azure DevOps change; before, that notice was dropped without showing. Tapping it opens the card.',
   ]),
   WhatsNewEntry('1.153.0', [
     'Phone notifications now say what is asked: the session and its machine on top, then the question with its options (the recommended one marked), or what a finished session did. The words are read from your own server; Google still never sees them.',

@@ -98,10 +98,10 @@ class McHold<T extends Object> {
   }
 
   /// How many cards [latest] lists that no slot holds.
-  int fresh(T? latest) {
+  int fresh(T? latest, {bool Function(McCard card)? where}) {
     if (latest == null || _shown == null) return 0;
     final mine = {for (final h in _slots.values) h.card.id};
-    return {for (final c in cards(latest)) c.id}.difference(mine).length;
+    return {for (final c in cards(latest)) if (where == null || where(c)) c.id}.difference(mine).length;
   }
 
   /// How many held cards [latest] no longer has (answered, or moved on).

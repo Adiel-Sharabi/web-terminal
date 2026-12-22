@@ -21,7 +21,6 @@ import 'services/prefs_file_guard.dart';
 import 'services/push_service.dart';
 import 'services/request_popup.dart';
 import 'services/server_store.dart';
-import 'util/request_words.dart';
 import 'widgets/request_popup_host.dart';
 import 'services/cluster_discovery.dart';
 import 'services/resource_monitor.dart';
@@ -62,7 +61,7 @@ void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? fo
     return;
   }
   nav.popUntil((route) => route.isFirst);
-  (focus ?? McFocus.instance).request(tap.sessionId, kind: tap.kind, toSession: !tap.summary);
+  (focus ?? McFocus.instance).request(tap.sessionId, kind: tap.kind, toSession: !tap.summary && tap.sessionId.isNotEmpty);
 }
 
 /// FCM push + local notifications are mobile-only (firebase_messaging has no
@@ -206,7 +205,7 @@ class _AiTerminalAppState extends State<AiTerminalApp>
       // #829 - a request that starts waiting while the window is not in front raises one toast.
       RequestPopup.instance.onArrived = (card) {
         if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) return;
-        unawaited(NotificationService.showRequest(requestId: requestIdOf(card), title: 'AiTerminal', body: card.title ?? requestSentence(null, null)));
+        unawaited(NotificationService.showRequest(requestId: requestIdOf(card), title: 'AiTerminal', body: card.title ?? 'A request waits for your Approve'));
       };
       // Issue #20: a toast clicked while the app was CLOSED cold-launches it.
       // The foreground stream above only covers taps while running; the

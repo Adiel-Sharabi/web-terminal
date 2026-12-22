@@ -182,6 +182,10 @@ class McFeed extends ChangeNotifier {
   /// #829 - what the server said of an unconfirmed one ("look on that machine before asking again"),
   /// by card id; absent when it said nothing.
   final Map<String, String> supervisorUncertainWhy = {};
+
+  /// #763 - why the server refused the last answer to a card that still waits, by card id: the card keeps
+  /// saying it, since a card that only comes back reads as a button that does nothing.
+  final Map<String, String> supervisorRefused = {};
   ServerConfig? _servedBy;
   String? _message;
   DateTime? _at;
@@ -231,15 +235,26 @@ class McFeed extends ChangeNotifier {
   /// failed may leave the older answer in place, and that one says nothing of a request filed since.
   bool supervisorReadSince(int mark) => _supervisorReadGen >= mark;
 
-  /// #829 - the requests waiting for the owner right now, the soonest to expire first: what the pop-up
-  /// shows. From the last supervisor answer (kept through a failed read); expired ones are left out.
+  /// #829 - the requests waiting for the owner right now, the soonest to expire first (one without a time
+  /// last): what the pop-up shows. Not an approved close that is under way.
   List<McCard> get requests {
+    final out = allRequests.where((c) => c.isOpenRequest).indexed.toList();
+    out.sort((a, b) {
+      final x = a.$2.expiresAt, y = b.$2.expiresAt;
+      final by = x == null || y == null ? (x == null ? (y == null ? 0 : 1) : -1) : x.compareTo(y);
+      return by != 0 ? by : a.$1.compareTo(b.$1);
+    });
+    return [for (final e in out) e.$2];
+  }
+
+  /// #829 - every request card of the last supervisor answer (kept through a failed read), the closing ones
+  /// too; expired ones are left out.
+  List<McCard> get allRequests {
     final now = clock();
-    final out = [
+    return [
       for (final c in supervisorCardsOf(_supervisor, now: now))
         if (c.isRequest && (c.expiresAt == null || c.expiresAt!.isAfter(now))) c
     ];
-    return McHome(supervisor: out).requestsFirst;
   }
 
   /// #829 - reads the supervisor's cards again now (a push said a request waits or ended). Not
@@ -418,6 +433,9 @@ class McFeed extends ChangeNotifier {
 
   /// #702 - the first card Now shows for [sessionId], in screen order; null: none.
   McCard? cardForSession(String sessionId) {
+    final home = this.home;
+    // #763 - a tap about no session is about a request that hangs on none.
+    if (sessionId.isEmpty) return home?.requests.where((c) => c.sessionId == null).firstOrNull;
     for (final c in home?.cardsInOrder ?? const <McCard>[]) {
       if (c.sessionId == sessionId) return c;
     }
@@ -810,24 +828,26 @@ class McFeed extends ChangeNotifier {
   /// #729 - decides the supervisor's card [card] ([McCard.proposal]) on the authority: `approve`,
   /// `dismiss`, `send` ([text]), `tell` ([note], [dontAsk]) or `later` ([hours]). The server can refuse;
   /// its reason is thrown ([ApiClient.decideSupervisorCard]).
-  Future<void> decideSupervisorCard(McCard card,
-      {required String decision, String? text, String? note, bool? dontAsk, int? hours}) async {
+  Future<Map<String, dynamic>> decideSupervisorCard(McCard card,
+      {required String decision, String? text, String? note, bool? dontAsk, int? hours, int? anyway}) async {
     supervisorUnconfirmed.remove(card.id);
     supervisorUncertainWhy.remove(card.id);
-    // #829 - a request that died (inside the Take it back window too) is not answered.
+    // #829 - a request that died (inside the Take it back window too) is not answered. Dismiss always goes:
+    // the server takes it whatever the time (a close under way has none).
     final expires = card.expiresAt;
-    if (expires != null && !expires.isAfter(clock())) {
+    if (decision != 'dismiss' && expires != null && !expires.isAfter(clock())) {
       _supervisorActed();
-      throw const ApiException(409, 'Expired, nothing was done');
+      throw ApiException(409, card.proposal?.request?.expiredWords ?? 'Expired, nothing was done.');
     }
     try {
-      final r = await _authority().decideSupervisorCard(card.proposal!.id, decision: decision, text: text, note: note, dontAsk: dontAsk, hours: hours);
+      final r = await _authority().decideSupervisorCard(card.proposal!.id, decision: decision, text: text, note: note, dontAsk: dontAsk, hours: hours, anyway: anyway);
       if (r['uncertain'] == true) {
         supervisorUnconfirmed.add(card.id);
         final why = r['reason'];
         if (why is String && why.isNotEmpty) supervisorUncertainWhy[card.id] = why;
       }
       if (decision != 'later') answered(card);
+      return r;
     } finally {
       _supervisorActed();
     }

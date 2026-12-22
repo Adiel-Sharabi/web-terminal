@@ -737,18 +737,29 @@ A session closed on the owner's word: the start request's shape, for an agent th
 - `GET /api/mc/close-request/:id` -> `{id, server, session, status}`: `pending` (with `expiresAt`), `closed`, `ended`
   (the session was gone or replaced, with `reason`: nothing was closed by this card), `uncertain`, `dismissed`, `expired`,
   or `withdrawn` (with `reason`). Never the card text; another class's id is a 404.
-- **Approve** is the gated close, no new rule: the server reads the session from the LATEST scan (up to an hour passes
-  after filing) and sends its clean close-out's `at` as it stands now, never one stored at filing, and the session's own
-  server re-checks `closeRefusal` at the kill. A session that is working, holds a draft, has a live child or live work, or
-  has no clean close-out is refused in the gate's words (409, the card stays pending); `owner` (the owner opened it after
-  filing) and `service` (#770: it was flagged a service after filing) also retire the card, as that cannot change back. Not in the last scan: 409 `not-in-scan`, pending. Its own
-  server answering that it has no such session: decided `ended` (`{closed: false, ended: true}`), never "closed". A
-  machine that is unreachable or has no stored token: 409, "nothing was closed", pending. A timeout or cut connection:
-  decided `uncertain` ("it may have closed, look before asking again"). A server error: 409, pending. `send` and `tell`
-  are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).
-- **v1 closes only what the gate closes today**: an agent-opened session that reported done and closed out clean. It
-  exists to close one NOW (the supervisor's own R5 `close` card waits `askAfterMs`). Whether the owner's Approve may
-  override `not-done`/`not-clean` is an owner decision, a flag on `closeRefusal`, not built.
+- **One Approve is enough (#763, the owner's rule, 2026-12-22).** The press is recorded at once and the close is tried on the
+  session as the LATEST scan shows it (`closeStep`): a clean close-out's `at` goes to the gated close, and the session's own
+  server re-checks `closeRefusal` at the kill, with the owner's word on it (`owner: {waive: [], turnAt}`: a viewer, a favorite mark and
+  recent typing no longer keep it; unfinished work does). With no close-out yet, the session is ASKED at once, whoever has it open.
+  - **What clears by itself is waited out** (`WAITS`): asked and not answered yet, finishing a turn, not in the last scan, its
+    machine unreachable, a restart hold, its usage limit. The card then says "Approved, closing" (journal event `closing`, so a
+    restart keeps it), Approve answers 200 `{closed: false, closing: true}`, and every scan tries again (`mcClosings`). Dismiss
+    ("Keep it open") takes the approval back, and the supervisor's own close leaves that session alone for a day (`keptOpen`).
+  - **What is unfinished comes back once** (`close-stopped`), 409 when it shows at the press, the owner ladder's push when it shows later: what the
+    session says is open, unsent text, running work, an open child session, decisions it holds, a question on its screen, no answer in
+    `supervisor.closeout.closingMin` (15). The card says which, and offers "Close anyway" or "Keep it open". `anyway` is the `at` of
+    the reason the owner read (409 `changed` when another stands). It waives ONLY what was read (`waivedBy`), and only on the turn it
+    was read on: a session given new work since is `changed`, and a second reason (unsent text behind an open PR) comes back with its
+    own words. A service, a restart hold, a hand-off and a session no agent opened are never waived, and the same request gate runs
+    first, so the asker never says it. A peer from before 1.197.0 does not know the owner's word: the card says to update it.
+  - Never "closed" unless it was. Its own server has no such session: decided `ended`. A timeout or cut connection: decided
+    `uncertain` ("it may have closed, look before asking again"), never tried again. `owner` and `service` retire the card. `send` and
+    `tell` are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).
+  - The request's hour stops while it is closing, and starts again when it comes back. `GET` adds `closing: true` or `stopped: <code>` to
+    `pending`, never the session's words.
+  - **Found 2026-12-22:** a test session was approved for ten minutes and never closed. Approve needed a clean close-out, only R5 asks
+    for one, and R5 asks nothing of a session with any socket on it (`doneIdle`, a phone in the background counts), so it waited for an
+    answer to a question that was never put. Read in the code; the session was closed by hand before it could be seen live.
 - **What confines an asker.** `from` is the caller's own word, so the family check guards an honest mistake, not a
   boundary; the boundary is the owner's Approve plus the gate, and the asker key (the caller that filed it never approves).
   An R5 `close` card may stand on the same session: approving either closes it, and the other retires on the next scans.
@@ -809,6 +820,16 @@ The server holds ONE Azure DevOps account (the supervisor's token, `mc.ado.org` 
 - **What confines an asker.** The boundary is the owner's Approve, the allow-lists, and the account's own rights; `from` is the
   caller's word. A read-only grant of the MCP server (`wt_ado` is not read-only) must leave the tool out (docs/MCP.md).
 
+## A request as the owner sees it (#763) - `requestView` in `lib/mc-start-request.js`
+
+Every card of a request class carries `request` in `GET /api/supervisor/state` (null on every other card): `{ask, title, facts: [{label,
+value}], note, decisions, expiresAt}`. `title` is one sentence, who asks for what ("Claude from Duet asks to start a new session"); `facts` are
+the machine, the project and the whole task or message; `decisions` is what the class takes, and the app offers nothing else. "Claude from
+Duet" is read off the CREDENTIAL (the bridge's own token label), never off `from`, which is the caller's own word. The companion (1.154.0) draws such
+a card first on Now, framed as "Waiting for your approval" (a close can also read "Approved, closing" or "Not closed yet", from `state` and `said`), never as a proposal of the supervisor; while the list holds still (#649) the pill
+says that a request waits. Its phone push carries `ask` (`start`, `message`, `close`, `devops`), one word and no content.
+Found 2026-12-22: the first real start request read "The supervisor proposes: Start a session" below the sessions' cards, and was missed.
+
 ## The request gate (#771) - `requestRefusal` in `lib/mc-start-request.js`
 
 Start, message, close and Azure DevOps requests share ONE table (`REQUEST_CLASSES`: allowance, the answer key a refusal reads
@@ -819,23 +840,24 @@ or either identity unknown -> 403 `refused: 'asker'`. No class keeps a copy; a c
 (`tests/mc-request-gate.spec.js` walks every class through the route and reads `server.js` for a second copy).
 `from` may be left out only by a scoped credential (#769; a full bearer or the cookie still sends it): a close or message
 card then hangs on its target, a start card on no session (`sessionId: null`, `server` where it would start; only Approve,
-Dismiss, expiry or "no longer valid" retire it; an app older than the pop-up (#829) drops its alert, which names no session), and "asked by" names the credential's
+Dismiss, expiry or "no longer valid" retire it; the phone says what is asked and a tap opens the card, companion 1.154.0; an older companion drops a push that names no session, and an ntfy tap opens the old web app, which has no such card), and "asked by" names the credential's
 label instead of a session.
 
 ### What a waiting request owes the pop-up (#829)
 
 A request must reach the owner wherever they are, not wait in a list. The server's part:
 
-- The card in `GET /api/supervisor/state` carries `request: {asker, on, expiresAt, canSend}` (`requestView`): who asks (the caller's own
-  word), the machine Approve acts on, when it dies, and whether the owner's own words may replace it. No other card has the field.
-- The phone alert stays `kind: owner-wait` (an older app drops an unknown kind) and adds `requestId`, `requestClass`, `askerId` -
-  ids and a class, never the request's words. It has its own collapse key (`request-<id>`), so no other push of the session
+- The card in `GET /api/supervisor/state` carries `request` (`requestView`, #763): the pop-up shows its title, facts and note, offers
+  only its `decisions` (Later only when the card names `later`, the minutes it puts it off), and counts down to its `expiresAt` (null while an approved close is under way). No other card has it.
+- The phone alert stays `kind: owner-wait` (an older app drops an unknown kind) and adds `requestId` and `askerId` beside `ask` -
+  ids and one word, never the request's words. It has its own collapse key (`request-<id>`), so no other push of the session
   replaces it, and it lives no longer than the request.
 - It is sent at filing, at once. One still undecided is said again by the supervisor's ladder after `pushAfterMin` (#830),
   in the same slot. A request has that slot of its own, so it holds no session's notification.
-- Approve, Dismiss, expiry and Later each send a `clear` naming `requestId`.
+- Approve, Dismiss, expiry, Later and an approved close that is under way each send a `clear` naming `requestId`. A close that
+  stopped is alerted again (at once unless it stopped under the owner's own press), with its new expiry.
 - **Later** on a request is 15 minutes and always ends 5 minutes before the expiry (`laterUntil`), whatever `hours` a client
-  sends; too close to the expiry it answers 409.
+  sends; too close to the expiry, or on a close under way, it answers 409.
 
 The companion's part:
 
@@ -844,8 +866,8 @@ The companion's part:
   first. It never takes a key and its buttons wake a second after anything on it changes. Close is no decision: it does not pop
   again on that device. Only a successful read says a request is "no longer waiting". An answer goes through the card's one
   lifecycle and route, so Now and the pop-up never send it twice.
-- **Now**: requests lead "Needs you", headed by who asks for what, and are never held behind "show the latest"; the list takes
-  no tap for a second when a request arrives above it.
+- **Now**: requests lead "Needs you" (#763). Like every card they are held still while one is being answered, with a
+  "show it" pill; the pop-up is what shows a new one at once.
 - **Alerts**: the phone words one from the class and the asker's cached name, in the request's own notification; a tap opens
   the pop-up where the person is. A desktop not in front raises one toast per request.
 
