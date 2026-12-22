@@ -32,23 +32,30 @@ void notificationTapBackground(NotificationResponse response) {
   // Intentionally minimal — the launch payload is read on next app start.
 }
 
+/// #823 - the id of the "Notify level" button on a phone notification.
+const String kNotifyLevelActionId = 'notify-level';
+
 /// A tapped notification: the session it is about and the kind of push that raised it
 /// (`approval`, `owner-wait`, ...). The kind decides where the tap goes (#492).
 class NotificationTap {
-  const NotificationTap(this.sessionId, this.kind);
+  const NotificationTap(this.sessionId, this.kind, {this.pickLevel = false});
   final String sessionId;
+
+  /// #823 - the "Notify level" button was pressed, not the notification itself.
+  final bool pickLevel;
 
   /// Null for a payload from before the kind was carried.
   final String? kind;
 
   @override
-  bool operator ==(Object other) => other is NotificationTap && other.sessionId == sessionId && other.kind == kind;
+  bool operator ==(Object other) =>
+      other is NotificationTap && other.sessionId == sessionId && other.kind == kind && other.pickLevel == pickLevel;
 
   @override
-  int get hashCode => Object.hash(sessionId, kind);
+  int get hashCode => Object.hash(sessionId, kind, pickLevel);
 
   @override
-  String toString() => 'NotificationTap($sessionId, $kind)';
+  String toString() => 'NotificationTap($sessionId, $kind${pickLevel ? ', pickLevel' : ''})';
 }
 
 /// Creates channels and renders notifications from FCM payloads.
@@ -208,6 +215,7 @@ class NotificationService {
             tag: tag,
             groupKey: 'wt_group_$serverName',
             autoCancel: true,
+            actions: actionsFor(count: count),
             styleInformation: BigTextStyleInformation(body),
           ),
         ),
@@ -218,6 +226,16 @@ class NotificationService {
       // A malformed/partial push must never crash the background isolate.
     }
   }
+
+  /// #823 - the buttons of a phone notification. A held summary ([count] > 1) is
+  /// about many sessions, so it has none. The notification stays after a press: what
+  /// it reports is still unread.
+  @visibleForTesting
+  static List<AndroidNotificationAction> actionsFor({int? count}) => [
+        if (count == null || count <= 1)
+          const AndroidNotificationAction(kNotifyLevelActionId, 'Notify level',
+              showsUserInterface: true, cancelNotification: false),
+      ];
 
   /// The (id, tag) a session's notification is posted AND cancelled under.
   /// Centralized so `show*` and [cancelForSession] target the exact same OS
@@ -301,7 +319,8 @@ class NotificationService {
       await init();
       final details = await _plugin.getNotificationAppLaunchDetails();
       if (details?.didNotificationLaunchApp ?? false) {
-        return tapFromPayload(details!.notificationResponse?.payload);
+        final r = details!.notificationResponse;
+        return tapFromPayload(r?.payload, actionId: r?.actionId);
       }
     } catch (_) {/* ignore */}
     return null;
@@ -310,7 +329,7 @@ class NotificationService {
   // --- internals ----------------------------------------------------------
 
   static void _onForegroundTap(NotificationResponse response) {
-    final tap = tapFromPayload(response.payload);
+    final tap = tapFromPayload(response.payload, actionId: response.actionId);
     if (tap != null && !_tapController.isClosed) {
       _tapController.add(tap);
     }
@@ -328,7 +347,7 @@ class NotificationService {
   /// under the same conditions as [sessionIdFromPayload]; a missing or non-string kind
   /// reads as null.
   @visibleForTesting
-  static NotificationTap? tapFromPayload(String? payload) {
+  static NotificationTap? tapFromPayload(String? payload, {String? actionId}) {
     final id = _sessionIdFromPayload(payload);
     if (id == null) return null;
     String? kind;
@@ -336,7 +355,7 @@ class NotificationService {
       final j = jsonDecode(payload!);
       if (j is Map && j['kind'] is String) kind = j['kind'] as String;
     } catch (_) {/* ignore */}
-    return NotificationTap(id, kind);
+    return NotificationTap(id, kind, pickLevel: actionId == kNotifyLevelActionId);
   }
 
   static String? _sessionIdFromPayload(String? payload) {

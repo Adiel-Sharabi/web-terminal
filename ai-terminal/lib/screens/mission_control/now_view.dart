@@ -1261,6 +1261,11 @@ class _McAnswerCardState extends State<McAnswerCard> {
       child: InkWell(
         // #571: a tap opens the card's full context (the chevron still unfolds it in place). #662: on the
         // phone face the full context is ONE expand: a tap unfolds it in place (More context stays under More).
+        // #823 - long-press / right-click: the session's notify level, as on a Sessions row.
+        onLongPress: c.sessionId == null ? null : () => openNotifyControl(context, sessionId: c.sessionId, serverName: c.server),
+        onSecondaryTapUp: c.sessionId == null
+            ? null
+            : (d) => openNotifyControl(context, sessionId: c.sessionId, serverName: c.server, at: d.globalPosition),
         onTap: gone
             ? null
             : _phoneFace && _expandable
@@ -1932,6 +1937,11 @@ class McActionCard extends StatelessWidget {
       child: InkWell(
         // #571: a tap opens the card's full context.
         onTap: ctx == null || gone ? null : () => McCardContextSheet.open(context, card: c, port: ctx, now: now),
+        // #823 - long-press / right-click: the session's notify level, as on a Sessions row.
+        onLongPress: c.sessionId == null ? null : () => openNotifyControl(context, sessionId: c.sessionId, serverName: c.server),
+        onSecondaryTapUp: c.sessionId == null
+            ? null
+            : (d) => openNotifyControl(context, sessionId: c.sessionId, serverName: c.server, at: d.globalPosition),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

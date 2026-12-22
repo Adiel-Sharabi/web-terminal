@@ -4447,13 +4447,25 @@ class _SessionScreenState extends State<SessionScreen>
         // title is Expanded, not Flexible-inside-a-min-Row, so it claims the
         // whole bar rather than only what a shrink-wrapped Row asked for.
         titleSpacing: 0,
-        title: Row(
-          children: [
-            const SizedBox(width: 4),
-            StatusDot(status: status),
-            const SizedBox(width: 8),
-            Expanded(child: Text(displayName, overflow: TextOverflow.ellipsis)),
-          ],
+        // #823 - long-press / right-click on the name opens the notify level, like the bell.
+        title: Builder(
+          builder: (anchor) {
+            void openLevel() => openNotifyLevelAt(anchor, session, onChanged: SessionRepository.instance.refresh);
+            return GestureDetector(
+              key: const ValueKey('session-title'),
+              behavior: HitTestBehavior.opaque,
+              onLongPress: openLevel,
+              onSecondaryTap: openLevel,
+              child: Row(
+                children: [
+                  const SizedBox(width: 4),
+                  StatusDot(status: status),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(displayName, overflow: TextOverflow.ellipsis)),
+                ],
+              ),
+            );
+          },
         ),
         actions: [
           // #758: the notification level is one tap from the header, not only in the overflow.
