@@ -136,6 +136,10 @@ class ServerStore {
     final file = _sharedPrefs;
     if (file == null) return;
     await init();
+    if (_unsaved.isNotEmpty) {
+      await _editFile(file, (_) => null); // another try, and it takes the stored list over too
+      return;
+    }
     try {
       _adopt((await file.read())[_fileKey]);
     } catch (_) {/* unreadable now: keep what we hold, the next round asks again */}
@@ -173,19 +177,20 @@ class ServerStore {
     });
   }
 
-  /// Replaces the server at [index] with [config]. Any other entry that would
-  /// collide with the updated base URL is dropped so uniqueness holds. Persists
-  /// and emits. Throws [RangeError] if [index] is out of range.
+  /// Replaces [opened], the server as the caller read it before the user began editing, with
+  /// [config]. Any other entry that would collide with the updated base URL is dropped so
+  /// uniqueness holds. Persists and emits.
   ///
-  /// A token the caller left as it was is not an edit: the one stored now stays, which another
-  /// window may have renewed since this one read the list (#845).
-  Future<void> update(int index, ServerConfig config) async {
-    _checkIndex(index);
+  /// [opened] and not a position: the list can change while a form is open - another window's
+  /// change arrives by itself (#845) - and a position would then name another server. It also says
+  /// what the user did NOT touch: a token still equal to the one the form opened with is not an
+  /// edit, so the one stored now stays, which may have been renewed since.
+  Future<void> update(ServerConfig opened, ServerConfig config) async {
+    final old = _normalize(opened);
     final c = _normalize(config);
     if (c.baseUrl.isEmpty) {
       throw ArgumentError.value(config.baseUrl, 'config.baseUrl', 'must not be empty');
     }
-    final old = _servers[index];
     await _commit((list) {
       final next = <ServerConfig>[];
       var found = false;
@@ -204,11 +209,10 @@ class ServerStore {
     });
   }
 
-  /// Removes the server at [index]. Persists and emits. Throws [RangeError] if
-  /// [index] is out of range.
-  Future<void> removeAt(int index) async {
-    _checkIndex(index);
-    final url = _servers[index].baseUrl;
+  /// Removes [server], found by its base URL (see [update] for why not by position). Persists and
+  /// emits.
+  Future<void> remove(ServerConfig server) async {
+    final url = _normUrl(server.baseUrl);
     await _commit((list) => [
           for (final s in list)
             if (s.baseUrl != url) s,
@@ -249,8 +253,16 @@ class ServerStore {
   /// for; a peer it could not authenticate to should simply be omitted rather
   /// than passed with an empty token, or it would be stored unusable.
   ///
+  /// [startedFrom] is the list the caller began its round with, network calls ago. A token goes in
+  /// only while the entry still holds the one it held then, as in [replaceToken]: one renewed or
+  /// typed meanwhile, here or in another window (#845), stays.
+  ///
   /// Returns true when anything changed, so callers can avoid a pointless emit.
-  Future<bool> syncDiscovered(List<ServerConfig> discovered) async {
+  Future<bool> syncDiscovered(
+    List<ServerConfig> discovered, {
+    List<ServerConfig>? startedFrom,
+  }) async {
+    final startToken = {for (final s in startedFrom ?? const <ServerConfig>[]) _normUrl(s.baseUrl): s.bearerToken};
     final advertised = <String, ServerConfig>{};
     for (final d in discovered) {
       final c = _normalize(d).copyWith(origin: ServerOrigin.cluster);
@@ -269,10 +281,10 @@ class ServerStore {
         }
         final fresh = advertised[existing.baseUrl];
         if (fresh == null) continue; // left the cluster -> drop it
+        final moved = startedFrom != null && startToken[existing.baseUrl] != existing.bearerToken;
         next.add(existing.copyWith(
           name: fresh.name.isEmpty ? existing.name : fresh.name,
-          bearerToken:
-              fresh.bearerToken.isEmpty ? existing.bearerToken : fresh.bearerToken,
+          bearerToken: moved ? existing.bearerToken : fresh.bearerToken,
           origin: ServerOrigin.cluster,
         ));
         kept.add(existing.baseUrl);
@@ -417,7 +429,7 @@ class ServerStore {
   static const String _fileKey = '${SharedPrefsStore.keyPrefix}$storageKey';
 
   /// Changes the user made that could not be saved. The list held is always the stored one with
-  /// these on top, and the next save that works includes them.
+  /// these on top, and the next save that works includes them ([syncFromDisk] sees to one).
   final List<_ListChange> _unsaved = [];
 
   /// Applies [change] to the list on disk, in one step no other window can come between, and takes
@@ -426,8 +438,12 @@ class ServerStore {
   Future<bool> _editFile(SharedJsonFile file, _ListChange change, {bool keepUnsaved = false}) async {
     String? stored;
     var changed = false;
-    final late = List<_ListChange>.of(_unsaved);
+    var late = const <_ListChange>[];
     final saved = await file.edit((json) {
+      // Taken here, not when the edit was asked for: one ahead of it in the queue may have saved
+      // them by now, and a second time would put them on top of what came after.
+      late = List.of(_unsaved);
+      _unsaved.clear();
       final raw = json[_fileKey];
       stored = raw is String ? raw : null;
       final base = _tryDecode(stored) ?? _servers;
@@ -439,10 +455,10 @@ class ServerStore {
       return true;
     });
     if (saved) {
-      _unsaved.removeWhere(late.contains);
       _adopt(stored);
       return changed;
     }
+    _unsaved.insertAll(0, late);
     final kept = keepUnsaved ? change(_servers) : null;
     if (kept == null) return false;
     _unsaved.add(change);
@@ -463,12 +479,6 @@ class ServerStore {
     if (_sameList(list, _servers)) return;
     _servers = list;
     _emit();
-  }
-
-  void _checkIndex(int index) {
-    if (index < 0 || index >= _servers.length) {
-      throw RangeError.index(index, _servers, 'index');
-    }
   }
 
   Future<SharedPreferences> _prefsInstance() async =>

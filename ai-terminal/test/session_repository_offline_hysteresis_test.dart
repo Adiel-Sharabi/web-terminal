@@ -395,8 +395,8 @@ void main() {
 
       final round = repo.refresh();
       await repo.sessions.first.timeout(const Duration(seconds: 3));
-      await store.removeAt(
-          store.servers.indexWhere((s) => s.baseUrl == _slow.baseUrl));
+      await store.remove(
+          store.servers.firstWhere((s) => s.baseUrl == _slow.baseUrl));
       gate.complete();
       await round;
 

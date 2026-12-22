@@ -157,11 +157,11 @@ class SettingsScreen extends StatelessWidget {
                         ],
                       ),
                       onTap: () =>
-                          _openEditor(context, index: i, existing: server),
+                          _openEditor(context, existing: server),
                       trailing: IconButton(
                         icon: const Icon(Icons.delete_outline),
                         tooltip: 'Remove server',
-                        onPressed: () => _confirmRemove(context, i, server),
+                        onPressed: () => _confirmRemove(context, server),
                       ),
                     );
                   },
@@ -183,7 +183,6 @@ class SettingsScreen extends StatelessWidget {
 
   Future<void> _confirmRemove(
     BuildContext context,
-    int index,
     ServerConfig server,
   ) async {
     final confirmed = await showDialog<bool>(
@@ -210,13 +209,12 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
     if (confirmed == true) {
-      await _store.removeAt(index);
+      await _store.remove(server);
     }
   }
 
   Future<void> _openEditor(
     BuildContext context, {
-    int? index,
     ServerConfig? existing,
   }) {
     return showAppBottomSheet<void>(
@@ -226,7 +224,6 @@ class SettingsScreen extends StatelessWidget {
       builder: (context) => _ServerEditorSheet(
         store: _store,
         probe: _probe,
-        index: index,
         existing: existing,
       ),
     );
@@ -239,15 +236,11 @@ class _ServerEditorSheet extends StatefulWidget {
   const _ServerEditorSheet({
     required this.store,
     required this.probe,
-    this.index,
     this.existing,
   });
 
   final ServerStore store;
   final ProbeFn probe;
-
-  /// The server's index in `store.servers`, or `null` when adding a new one.
-  final int? index;
 
   /// The server being edited, or `null` when adding a new one.
   final ServerConfig? existing;
@@ -410,8 +403,8 @@ class _ServerEditorSheetState extends State<_ServerEditorSheet> {
       _error = null;
     });
     try {
-      if (widget.index != null) {
-        await widget.store.update(widget.index!, draft);
+      if (widget.existing != null) {
+        await widget.store.update(widget.existing!, draft);
       } else {
         await widget.store.add(draft);
       }
@@ -426,7 +419,7 @@ class _ServerEditorSheetState extends State<_ServerEditorSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isEditing = widget.index != null;
+    final isEditing = widget.existing != null;
 
     return Padding(
       padding: EdgeInsets.only(

@@ -83,7 +83,11 @@ class SharedJsonFile {
         final json = await _load();
         var changed = false;
         for (final e in batch) {
-          if (e.change(json)) changed = true;
+          try {
+            if (e.change(json)) changed = true;
+          } catch (_) {
+            e.threw = true; // its own failure, not that of the saves it shares a write with
+          }
         }
         if (changed) await _replace(json);
         saved = true;
@@ -94,7 +98,7 @@ class SharedJsonFile {
       await lock?.release();
     }
     for (final e in batch) {
-      e.done.complete(saved);
+      e.done.complete(saved && !e.threw);
     }
   }
 
@@ -144,6 +148,7 @@ class _Edit {
   _Edit(this.change);
   final bool Function(Map<String, Object> json) change;
   final Completer<bool> done = Completer<bool>();
+  bool threw = false;
 }
 
 /// How long to wait for another window's save (milliseconds, normally).
@@ -218,11 +223,13 @@ class SettingsLock {
     }
   }
 
+  /// Never throws: the work is done by now, and the queue behind it must go on.
   Future<void> release() async {
     try {
       await _file.unlock();
-    } finally {
-      await _file.close(); // closing lets go too, so a failed unlock cannot keep it
-    }
+    } catch (_) {/* closing lets go too */}
+    try {
+      await _file.close();
+    } catch (_) {/* nothing left to do; the OS lets go when the process ends */}
   }
 }

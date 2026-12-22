@@ -122,9 +122,12 @@ void main() {
 
     test('an edit that throws reports failure and later saves still work', () async {
       final f = open();
-      expect(await f.edit((_) => throw StateError('bug')), isFalse);
+      final bad = f.edit((_) => throw StateError('bug'));
+      final beside = f.edit(put('b', 2)); // in the same write
+      expect(await bad, isFalse);
+      expect(await beside, isTrue);
       expect(await f.edit(put('a', 1)), isTrue);
-      expect(onDisk(), {'a': 1});
+      expect(onDisk(), {'b': 2, 'a': 1});
     });
 
     test('first run: no file reads as empty and creates nothing; a save creates the folder', () async {
@@ -246,6 +249,63 @@ void main() {
       final again = await SharedPreferences.getInstance();
       expect(again.getStringList('l'), ['a', 'b']);
       expect(again.getDouble('d'), 1.5);
+    });
+
+    test('reload while a value is being set keeps the value', () async {
+      live.writeAsStringSync('{"flutter.draft":"old"}');
+      final p = await SharedPreferences.getInstance();
+      final reload = p.reload();
+      final set = p.setString('draft', 'typed');
+      await reload;
+      expect(p.getString('draft'), 'typed');
+      await set;
+      expect(onDisk(), {'flutter.draft': 'typed'});
+    });
+
+    test('reload shows what another window saved', () async {
+      live.writeAsStringSync('{"flutter.a":1}');
+      final p = await SharedPreferences.getInstance();
+      await SharedPrefsStore(open()).setValue('Int', 'flutter.a', 2);
+      await p.reload();
+      expect(p.getInt('a'), 2);
+    });
+
+    test('a value that could not be saved goes in with the next save, unless it was set again', () async {
+      live.writeAsStringSync('{"flutter.gone":1}');
+      final p = await SharedPreferences.getInstance();
+      final lock = await SettingsLock.tryTake(live.path);
+      expect(await Future.wait([p.setString('a', '1'), p.setString('b', '1'), p.remove('gone')]),
+          everyElement(isFalse));
+      await p.reload();
+      expect(p.getString('a'), '1', reason: 'still what the app works with');
+      expect(p.containsKey('gone'), isFalse);
+      await lock!.release();
+      expect(await p.setString('b', '2'), isTrue);
+      expect(onDisk(), {'flutter.a': '1', 'flutter.b': '2'});
+      await SharedPrefsStore(open()).setValue('String', 'flutter.a', 'other window');
+      await p.setString('b', '3');
+      expect(onDisk()['flutter.a'], 'other window', reason: 'saved once, not put back for ever');
+    }, skip: _windowsOnly);
+
+    test('it is still kept when the save it went along with fails too', () async {
+      live.writeAsStringSync('{}');
+      final p = await SharedPreferences.getInstance();
+      final scanner = live.openSync(); // can be read, cannot be replaced
+      try {
+        expect(await p.setString('a', '1'), isFalse);
+        expect(await p.setString('b', '1'), isFalse);
+      } finally {
+        scanner.closeSync();
+      }
+      expect(await p.setString('c', '1'), isTrue);
+      expect(onDisk(), {'flutter.a': '1', 'flutter.b': '1', 'flutter.c': '1'});
+    }, skip: _windowsOnly);
+
+    test('a number JSON cannot hold is refused alone', () async {
+      final p = await SharedPreferences.getInstance();
+      expect(await Future.wait([p.setDouble('d', double.nan), p.setInt('i', 1)]), [false, true]);
+      expect(await p.setInt('i', 2), isTrue);
+      expect(onDisk(), {'flutter.i': 2});
     });
 
     test('clear and getAll keep to their prefix and allow list', () async {

@@ -117,15 +117,25 @@ void main() {
       const xps = ServerConfig(name: 'XPS', baseUrl: 'http://xps:7681', bearerToken: 'x');
       await inWindow(detached, (s) => s.add(xps));
       expect(tokensOnDisk(), {'Office': 'new', 'Home': 'home', 'XPS': 'x'});
-      await inWindow(detached, (s) => s.removeAt(2));
+      await inWindow(detached, (s) => s.remove(s.servers[2]));
       expect(tokensOnDisk(), {'Office': 'new', 'Home': 'home'});
     });
 
     test('by a cluster round started from the old list', () async {
       final (main, detached) = await renewed();
+      final start = detached.servers;
       await inWindow(main, (s) => s.replaceToken(_home.baseUrl, 'home-new', expected: 'home'));
-      expect(await inWindow(detached, (s) => s.syncDiscovered([_home.copyWith(name: 'Home 2')])), isTrue);
-      expect(tokensOnDisk()['Office'], 'new');
+      expect(
+          await inWindow(detached,
+              (s) => s.syncDiscovered([_home.copyWith(name: 'Home 2')], startedFrom: start)),
+          isTrue);
+      expect(tokensOnDisk(), {'Office': 'new', 'Home 2': 'home-new'});
+
+      // A token minted for an entry nobody has touched since is what the round is for.
+      final again = detached.servers;
+      await inWindow(detached,
+          (s) => s.syncDiscovered([_home.copyWith(bearerToken: 'minted')], startedFrom: again));
+      expect(tokensOnDisk(), {'Office': 'new', 'Home': 'minted'});
     });
   });
 
@@ -194,23 +204,37 @@ void main() {
   group('editing a server from a window with an old list', () {
     test('a token left alone keeps the renewed one; a typed one wins', () async {
       final (_, w) = await renewed();
-      await inWindow(w, (s) => s.update(0, _office.copyWith(name: 'Work')));
+      await inWindow(w, (s) => s.update(s.servers[0], _office.copyWith(name: 'Work')));
       expect(tokensOnDisk(), {'Work': 'new', 'Home': 'home'});
-      await inWindow(w, (s) => s.update(0, _office.copyWith(name: 'Work', bearerToken: 'typed')));
+      await inWindow(w, (s) => s.update(s.servers[0], _office.copyWith(name: 'Work', bearerToken: 'typed')));
       expect(tokensOnDisk(), {'Work': 'typed', 'Home': 'home'});
     });
 
-    test('the server meant is found by its URL, not by its place in a list that has moved', () async {
+    test('the form was open while the renewed token arrived: saving it does not put the old one back', () async {
+      final (_, w) = await renewed();
+      final opened = w.servers[0];
+      await inWindow(w, (s) => s.syncFromDisk());
+      await inWindow(w, (s) => s.update(opened, opened.copyWith(name: 'Work')));
+      expect(tokensOnDisk(), {'Work': 'new', 'Home': 'home'});
+    });
+
+    test('the list moved while a form or a question was open: the server meant is the one changed', () async {
+      const xps = ServerConfig(name: 'XPS', baseUrl: 'http://xps:7681', bearerToken: 'x');
+      write([_office, _home, xps]);
       final a = await window(), b = await window();
-      await inWindow(a, (s) => s.removeAt(0)); // Office is gone, Home is now first
-      await inWindow(b, (s) => s.update(1, _home.copyWith(name: 'Home PC')));
-      expect(tokensOnDisk(), {'Home PC': 'home'});
+      final asked = b.servers[1];
+      await inWindow(a, (s) => s.remove(_office));
+      await inWindow(b, (s) => s.syncFromDisk());
+      await inWindow(b, (s) => s.update(asked, asked.copyWith(name: 'Home PC')));
+      expect(tokensOnDisk(), {'Home PC': 'home', 'XPS': 'x'});
+      await inWindow(b, (s) => s.remove(asked));
+      expect(tokensOnDisk(), {'XPS': 'x'});
     });
 
     test('a server removed in another window meanwhile comes back when it is saved here', () async {
       final a = await window(), b = await window();
-      await inWindow(a, (s) => s.removeAt(0));
-      await inWindow(b, (s) => s.update(0, _office.copyWith(name: 'Work')));
+      await inWindow(a, (s) => s.remove(s.servers[0]));
+      await inWindow(b, (s) => s.update(s.servers[0], _office.copyWith(name: 'Work')));
       expect(tokensOnDisk(), {'Home': 'home', 'Work': 'old'});
     });
   });
@@ -225,18 +249,59 @@ void main() {
       expect(tokensOnDisk()['Office'], 'old');
     }, skip: Platform.isWindows ? false : 'Windows locks');
 
-    test('what the user typed keeps working, outlives a sync, and goes in with the next save', () async {
+    test('what the user typed keeps working and goes in with the next save', () async {
       final w = await window();
       const xps = ServerConfig(name: 'XPS', baseUrl: 'http://xps:7681', bearerToken: 'x');
       await whileUnsavable(() => inWindow(w, (s) => s.add(xps)));
       expect(tokens(w).keys, contains('XPS'));
       expect(tokensOnDisk().keys, isNot(contains('XPS')));
-      await inWindow(w, (s) => s.syncFromDisk());
-      expect(tokens(w).keys, contains('XPS'));
       await inWindow(w, (s) => s.replaceToken(_office.baseUrl, 'new', expected: 'old'));
       expect(tokensOnDisk(), {'Office': 'new', 'Home': 'home', 'XPS': 'x'});
-      await inWindow(w, (s) => s.removeAt(2));
+      await inWindow(w, (s) => s.remove(s.servers[2]));
       expect(tokensOnDisk().keys, isNot(contains('XPS')), reason: 'saved once, not put back for ever');
+      expect(tokens(w), tokensOnDisk());
+    }, skip: Platform.isWindows ? false : 'Windows locks');
+
+    test('the next sync saves it by itself, with what another window did meanwhile', () async {
+      final w = await window(), other = await window();
+      const xps = ServerConfig(name: 'XPS', baseUrl: 'http://xps:7681', bearerToken: 'x');
+      await whileUnsavable(() async {
+        await inWindow(w, (s) => s.add(xps));
+        await inWindow(w, (s) => s.syncFromDisk());
+        expect(tokens(w).keys, contains('XPS'));
+      });
+      await inWindow(other, (s) => s.replaceToken(_office.baseUrl, 'new', expected: 'old'));
+      await inWindow(w, (s) => s.syncFromDisk());
+      expect(tokensOnDisk(), {'Office': 'new', 'Home': 'home', 'XPS': 'x'});
+      expect(tokens(w), tokensOnDisk());
+    }, skip: Platform.isWindows ? false : 'Windows locks');
+
+    test('it survives a second save that fails after the list was already worked out', () async {
+      final w = await window();
+      const xps = ServerConfig(name: 'XPS', baseUrl: 'http://xps:7681', bearerToken: 'x');
+      final scanner = live.openSync(); // can be read, cannot be replaced
+      try {
+        await inWindow(w, (s) => s.add(xps));
+        await inWindow(w, (s) => s.syncFromDisk());
+      } finally {
+        scanner.closeSync();
+      }
+      expect(tokensOnDisk().keys, isNot(contains('XPS')));
+      await inWindow(w, (s) => s.syncFromDisk());
+      expect(tokensOnDisk(), {'Office': 'old', 'Home': 'home', 'XPS': 'x'});
+    }, skip: Platform.isWindows ? false : 'Windows locks');
+
+    test('it is not put on top of a change made after it', () async {
+      final w = await window();
+      await whileUnsavable(() => inWindow(w, (s) => s.add(_office.copyWith(bearerToken: 'typed'))));
+      expect(tokensOnDisk()['Office'], 'old');
+      await inWindow(w, (s) async {
+        final renewal = s.replaceToken(_office.baseUrl, 'renewed', expected: 'typed');
+        s.updateServerName(_home.baseUrl, 'Home PC'); // queued behind it, before it is done
+        expect(await renewal, isTrue);
+        await files[s]!.file.read();
+      });
+      expect(tokensOnDisk(), {'Office': 'renewed', 'Home PC': 'home'});
       expect(tokens(w), tokensOnDisk());
     }, skip: Platform.isWindows ? false : 'Windows locks');
   });
