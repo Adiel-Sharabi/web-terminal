@@ -653,8 +653,10 @@ Start work that waits for the owner: an agent that may not start a session itsel
 bridge, which reads untrusted text) asks, and only the owner's Approve starts it. Authority only,
 and only while the supervisor is enabled there (the request is one of its cards).
 
-- `POST /api/mc/start-request` `{project, server, task, from}` -> **202**
-  `{id, status: 'pending', expiresAt, server, project}`. No other field is taken (no work items: a
+- `POST /api/mc/start-request` `{project, server, task, model, from}` -> **202**
+  `{id, status: 'pending', expiresAt, server, project}`. `model` may be left out; given, it is a model name (`fable`, `opus`, a full id;
+  `lib/model-flag.js`) placed in `mc.startCommand` as `--model`, shown on the card, and refused (400) when that command starts no claude or names
+  another model itself. No other field is taken (no work items: a
   tracker title would ride into the new session's prompt and the card could not show it). `task`
   is the full instructions, at most 5000 characters, line breaks included; control, hidden and direction-changing
   characters are refused, so what the owner reads is what runs. It becomes the start's `brief` with `typed: true` (no one is there to
@@ -696,7 +698,7 @@ and only while the supervisor is enabled there (the request is one of its cards)
 A message to a running session that waits for the owner: the start request's shape, for an agent that may
 not type into a session itself. Authority only, and only while the supervisor is enabled there.
 
-- `POST /api/mc/message-request` `{session, text, from}` -> **202** `{id, status: 'pending', expiresAt,
+- `POST /api/mc/message-request` `{session, text, answer, from}` -> **202** `{id, status: 'pending', expiresAt,
   server, session: {sessionId, name}}`. Full ids, no other field. `text` is checked as the gated prompt
   checks it (one line, at most 511 bytes with its tag), and whatever Unicode draws as nothing, format characters
   and direction changes are refused, so what the owner reads is what is typed (a single LRM/RLM and whole emoji
@@ -872,24 +874,39 @@ keep running in the worker). A cold restart ends sessions and is never one of th
 ## Without Approve (#763) - `lib/mc-no-approve.js`
 
 Config `mc.withoutApprove` on the authority: what the owner lets the **Duet bridge** do with no Approve per request. A list, empty by
-default, of `"message"` (a message to a running session) and `"hot-restart"`; no other value does anything. A start, a close and an Azure
-DevOps change always wait for Approve, and so does every request of any caller but the bridge's own scoped token (`scoped` and a label
-that ends in `duet-bridge`; never the caller's own word).
+default, of four names, each its own switch: `"message"` (a message to a running session), `"hot-restart"`, `"start"` (a new session) and
+`"close"` (closing a finished one). No other value does anything: a cold restart cannot be asked for at all, an Azure DevOps change always waits
+for Approve, and so does every request of any caller but the bridge's own scoped token (`scoped` and a label that ends in `duet-bridge`;
+never the caller's own word). The list is read at each request, and again at each try of one under way: a word taken out stops both.
+
+**One that cannot be done ENDS.** Its card retires with the reason, `GET` answers `withdrawn` with `reason` (a code) and `said` (the server's
+sentence, which may quote the session), and the bridge reads it. It never becomes a question for the owner, and nothing about it is pushed
+to a phone: they said these need no Approve. (Until 1.204.0 a message that could not go came back as a card.)
 
 - **A message** is typed at once, or by the scan as soon as its session can take it, for an hour (`sending`, as after an Approve). It goes
   through the gated prompt with every refusal intact (the full typing quiet period too: nobody pressed anything): never into a permission
   prompt, a question, a menu or a person's unsent text.
-- **It never passes for the owner's word.** It is typed under `DUET_PROMPT_TAG` ("[web-terminal Duet, not the owner's approval]"), and a
-  session that waits on the OWNER (`wait.on: you`, a decision it holds in `asks`, or a question its last reply put without reporting it:
-  `waitsForOwner` in `lib/session-brief.js`) gets it only by Approve: at filing
-  it is an ordinary request; when the wait appears later, the message comes back unsent (`owner-wait`), in the last scan and again in the
-  session's own server right before typing. A text too long for the longer tag is an ordinary request too.
-- **What this does not prevent:** the message is an instruction to an agent, and the agent acts with the powers it already has. A session
-  that runs without a permission prompt per command can be told to do what this list would not let the bridge ask for. The bridge
-  reads text that other people wrote. That is the risk the owner takes with `"message"`; the list is the switch: a message
-  still waiting for its session when the word leaves the list comes back to the owner.
+- **It never passes for the owner's word.** It is typed under `DUET_PROMPT_TAG` ("[web-terminal Duet, not the owner's approval]"). A session that
+  is idle but waits on the OWNER (`wait.on: you`, a decision it holds in `asks`, or a question its last reply put without reporting it:
+  `waitsForOwner` in `lib/session-brief.js`) gets it under `DUET_ASK_PROMPT_TAG` ("[web-terminal Duet, NOT the owner's answer: your question to them
+  stays open]"), chosen by the session's own server right before typing (`promptFor` in `lib/safe-prompt.js`). A tagged prompt is a system turn, so it
+  clears no wait and marks no ask as answered (what the owner DID answer is sent with `answer: true`: an ordinary request, typed as their word once they
+  approve); a question that only the last reply put stays noted through that turn too. A text too long
+  for the tag it needs is an ordinary request at filing, and ends (`owner-wait`) when the wait appears later. (Until 1.204.0 such a session took
+  nothing from the bridge without Approve, so one idle behind a question could not be told anything.)
+- **A start** runs at once, through the same check and the same start as Approve. Its agent is told that Claude in the Duet app wrote the task,
+  that the owner has not read it, and to ask them before anything that cannot be undone. `applying` is on disk first, so a server that dies in
+  the middle reads it as `uncertain`, never starts it twice.
+- **A close** is the approved close of "Close requests", with every check: finished, closed out clean (merged, nothing left; the session is asked
+  first when it has not said so), idle, no unsent text, nothing running, no child. What Approve adds beyond the checks is the owner's word, and
+  nobody gave it here: a **favorite**, a session whose close they **dismissed** before, and a hand-off's leftover that may hold **unsaved** work
+  (something but its last turn kept it open, or it ran a turn since) are ordinary requests that wait (`ownersCall` in `lib/mc-close-request.js`), and recent typing in it
+  is waited out. A terminal that is only open somewhere does not keep it: the app keeps terminals open in the background.
+- **What this does not prevent:** the message, or the task, is an instruction to an agent, and the agent acts with the powers it already has. A
+  session that runs without a permission prompt per command can be told to do what this list would not let the bridge ask for. The bridge
+  reads text that other people wrote. That is the risk the owner takes with `"message"` and `"start"`; the list is the switch.
 - **Record.** The card stays, decided, with `withoutApprove: true`; the supervisor's feed says "Without your Approve: ..."; the log has
-  `card-without-approve`; `GET` answers `withoutApprove: true`. The allowances are the requests' own (30 messages, 20 restarts an hour), and with no
+  `card-without-approve`; `GET` answers `withoutApprove: true`. The allowances are the requests' own (30 messages, 20 restarts, 20 closes, 10 starts an hour), and with no
   Approve one server restarts at most once in three minutes.
 
 ## A request as the owner sees it (#763) - `requestView` in `lib/mc-start-request.js`

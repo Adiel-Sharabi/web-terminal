@@ -19,7 +19,7 @@ test.describe('token budget', () => {
   });
 
   test('the budget is pinned: raising it needs a reason beside the number (7th tool wt_close #772 and wt_ado #777, 8th: both, 9th wt_restart #763; then the questions, stale and handed-off views and a turn read whole, #763)', () => {
-    expect(T.DESCRIPTION_BUDGET).toBe(5100);
+    expect(T.DESCRIPTION_BUDGET).toBe(5200);
   });
 
   test('exactly nine tools: four read-only, and wt_start (#739), wt_send (#756), wt_close (#772), wt_ado (#777) and wt_restart (#763), which only ask the owner; destructive in none', () => {
@@ -852,6 +852,41 @@ test.describe('wt_sessions overview and machine (#772)', () => {
     expect(out.split('\n').filter((l) => l.startsWith(T.FENCE_OPEN)).length).toBe(1);
     expect(out.endsWith('\n' + T.FENCE_CLOSE)).toBe(true);
   });
+  test('#763 wt_send says when the text is the owner\'s own answer', () => {
+    const id = '11111111-2222-4333-8444-555555555555';
+    expect(T.sendArgs({ id: 'x', text: 't', answer: true }, id)).toMatchObject({ answer: true });
+    for (const answer of [undefined, false]) expect(T.sendArgs({ id: 'x', text: 't', answer }, id)).not.toHaveProperty('answer');
+    expect(() => T.sendArgs({ id: 'x', text: 't', answer: 'yes' }, id)).toThrow(/answer must be true/);
+  });
+
+  test('#763 wt_start may name the model; it goes with the request and never with request=<id>', () => {
+    const id = '11111111-2222-4333-8444-555555555555';
+    const a = { project: 'p', machine: 'M', task: 't' };
+    expect(T.startArgs({ ...a, model: ' fable ' }, id).body).toEqual({ project: 'p', server: 'M', task: 't', model: 'fable', from: id });
+    expect(T.startArgs(a, id).body).not.toHaveProperty('model');
+    for (const model of ['', ' ', 5, null]) expect(() => T.startArgs({ ...a, model }, id), String(model)).toThrow(/model must be a model name/);
+    expect(() => T.startArgs({ request: '0a1b2c3d', model: 'opus' }, id)).toThrow(/not both/);
+  });
+
+  test('#763 the overview says what is used of each Claude account, and where: the newest reading of any machine on it, never an older account\'s', () => {
+    const now = 1_000_000_000_000;
+    const srv = (name, login, usage) => ({ name, online: true, claudeLogin: login, usage: usage ? { claude: usage } : undefined });
+    const servers = [
+      srv('M1', { label: 'work', since: null, saved: [{ label: 'work' }, { label: 'home', cappedUntil: now + 3 * 3600e3 }], autoSwitch: 'on' }, { fiveH: 41.6, sevenD: 62, ts: now - 5 * 60e3 }),
+      srv('M2', { label: 'Work', since: 1, saved: [], autoSwitch: 'off' }, { fiveH: 44, sevenD: 63, ts: now - 60e3 }),
+      srv('M3', { label: 'third', since: now - 1000, saved: [], autoSwitch: 'held' }, { fiveH: 99, sevenD: 99, ts: now - 2000 }),
+      { name: 'M4', online: false },
+    ];
+    const l = T.accountsLine(servers, now);
+    expect(l).toBe('Claude accounts: work (on M1 M2): used 44% of 5 h, 63% of the week, 1m ago | home (saved, in use nowhere): no fresh reading, week spent for 3h more | '
+      + 'third (on M3): no fresh reading | switches by itself near the weekly limit: M1; paused: M3');
+    expect(T.accountsLine([{ name: 'old' }], now)).toBe(null);
+    const sessions = Array.from({ length: 60 }, (_, i) => ({ id: `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`, name: 'n'.repeat(80), status: 'working', server: 'M1', lastActivity: now }));
+    const out = T.formatOverview({ servers, sessions }, null, { overview: true }, null, now);
+    expect(out.split('\n')[2]).toBe(l);
+    expect(out.length).toBeLessThanOrEqual(6000);
+  });
+
   test('status and limit are refused (overview lists every group); machine and mine still apply', () => {
     const data = { servers, sessions: [mk(1, { server: 'MachineA' }), mk(2, { server: 'MachineB' })] };
     expect(() => T.formatOverview(data, null, { status: 'idle' }, null)).toThrow(/overview lists every group/);

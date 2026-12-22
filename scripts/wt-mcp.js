@@ -448,7 +448,7 @@ async function wtSend(args, signal) {
   if (!a.request) {
     const read = await reading(ctx, signal, async (door) => T.resolveId((await cluster(door, signal)).sessions || [], a.id, SELF, 8).id);
     note = read.note;
-    body = { session: read.out, text: a.text, ...(a.from ? { from: a.from } : {}) };
+    body = { session: read.out, text: a.text, ...(a.answer ? { answer: true } : {}), ...(a.from ? { from: a.from } : {}) };
   }
   const st = await askOwner(ctx, { kind: 'message', tool: 'wt_send', id: a.request, body, waitSec: a.waitSec,
     refusal: (r) => `the message request was NOT filed (HTTP ${r.status}): ${startError(r)}` }, signal);

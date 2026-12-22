@@ -100,10 +100,11 @@ One request gate (`requestRefusal`) now covers start, message and close requests
 approves, and a request expires after an hour ([docs/mission-control.md](docs/mission-control.md)).
 
 **Restart requests, and what needs no Approve (#763)** — `POST /api/mc/restart-request {server, from}` (the MCP tool `wt_restart`) asks the owner for a
-hot restart of one server; its sessions keep running. Config `mc.withoutApprove: ["message", "hot-restart"]` (default: none) lets the Duet bridge
-send a message to a session and hot-restart a server with no Approve each time. Starting and closing sessions, cold restarts and Azure DevOps changes
-always need one, a message never answers a question or stands for the owner's word, and everything that went this way stays on
-record ([docs/mission-control.md](docs/mission-control.md)).
+hot restart of one server; its sessions keep running. Config `mc.withoutApprove: ["message", "hot-restart", "start", "close"]` (default: none; each name its own switch) lets the Duet bridge
+message a session, hot-restart a server, start a session and close a finished one with no Approve each time. Azure DevOps changes
+always need one and a cold restart cannot be asked for. A message never stands for the owner's word: into a session that waits for their answer it says that it is not that
+answer, and the question stays open. A favorite, or a session whose close you dismissed, still asks you first. Everything that went this way stays on
+record, and one that cannot be done ends with its reason instead of asking you ([docs/mission-control.md](docs/mission-control.md)).
 
 **Azure DevOps requests (#777)** — `POST /api/mc/ado-request {op: create|update|comment, id, fields, state, comment, from}` (the MCP tool `wt_ado`) lets an agent
 that may not write to the tracker ask the owner to: the server reads the work item and files a Mission Control card with the
