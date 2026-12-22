@@ -170,8 +170,10 @@ its inputs.
   the phone. The existing approval and API-error pushes stay as they are.
 - **A new push kind, `owner-wait`,** through the existing `pushNotify` (FCM data-only or
   ntfy). The phone shows it on a new channel, between "approval" and "idle" in importance.
-  - It fires when a wait on the owner starts.
-  - It repeats every `remindEveryMin` (120) during the day.
+  - It fires once a wait on the owner has stood `pushAfterMin` (10), buzzing at most once in
+    `pushGapMin` (30). Measured before (#830): about 130 pushes a day, a third of them repeats, and
+    39 of 90 waits over within 10 minutes.
+  - It repeats every `remindEveryMin` (daily) during the day.
   - It is deduplicated per session and per wait: a new report restarts the ladder, and an
     answer stops it.
 - **Quiet hours** are nights (`supervisor.quietHours`, default `22:00-08:00` local time),

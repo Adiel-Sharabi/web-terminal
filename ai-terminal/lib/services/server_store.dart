@@ -100,6 +100,19 @@ class ServerStore {
     _emit();
   }
 
+  /// #830 - the configured server at [baseUrl] as stored now, or null: for the push isolate, which
+  /// has no app and may outlive an edit of the list. Reads only; never seeds.
+  static Future<ServerConfig?> storedServer(String baseUrl) async {
+    final url = _normUrl(baseUrl);
+    if (url.isEmpty) return null;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    for (final s in _decode(prefs.getString(storageKey) ?? '[]')) {
+      if (s.baseUrl == url) return s;
+    }
+    return null;
+  }
+
   /// Adds [config], or updates the existing server with the same (normalized)
   /// base URL in place. Persists and emits.
   Future<void> add(ServerConfig config) async {

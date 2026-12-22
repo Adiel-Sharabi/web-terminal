@@ -124,7 +124,7 @@ test.describe('attention record pure logic', () => {
     expect(r).toEqual({
       id: 'sess-1', serverName: 'Home',
       kind: null, reason: null, name: null, at: null, cleared: null,
-      lastMessage: '',
+      lastMessage: '', summary: '', asked: '',
     });
     // Absent lastMessage coerces to '' so the companion never gets undefined.
     expect(np.buildAttentionResponse({ id: 'x', serverName: 'Y' }).lastMessage).toBe('');
@@ -136,8 +136,29 @@ test.describe('attention record pure logic', () => {
     expect(r).toEqual({
       id: 'sess-2', serverName: 'Office',
       kind: 'approval', reason: 'needs approval', name: 'Drone', at: 999, cleared: false,
-      lastMessage: 'hi there',
+      lastMessage: 'hi there', summary: '', asked: '',
     });
+  });
+
+  test('#830 `asked` rides only on an approval that still stands; `summary` on any record', () => {
+    const r = (kind, cleared) => np.buildAttentionResponse({ lastAttention: { ...np.makeAttention(kind), cleared }, asked: 'Which?', summary: 'S' });
+    expect(r('approval', false)).toMatchObject({ asked: 'Which?', summary: 'S' });
+    expect(r('approval', true).asked).toBe('');
+    expect(r('idle', false)).toMatchObject({ asked: '', summary: 'S' });
+  });
+
+  test('#830 the words of a push: the question, its options, the recommended one', () => {
+    expect(np.ownerWaitText({ what: 'a pick' })).toBe('Waiting on you: a pick');
+    expect(np.ownerWaitText({})).toBe('Waiting on you');
+    expect(np.ownerWaitText({ what: 'x', ask: { question: 'Ship it?', options: ['Yes', 'No'], recommended: 0 } }))
+      .toBe('Waiting on you: Ship it?\n- Yes (recommended)\n- No');
+    expect(np.ownerSummaryText('3 things wait on you', [{ name: 'a', what: 'x' }, { name: '', what: '' }], 3))
+      .toBe('3 things wait on you\n- a: x\n- session\n- and 1 more');
+    const q = (n) => ({ questions: Array.from({ length: n }, (_, i) => ({ question: `Q${i + 1}?`, options: [{ label: 'A' }, { label: 'B' }] })) });
+    expect(np.approvalText(q(1), 'Bash')).toBe('Q1?\n- A\n- B');
+    expect(np.approvalText(q(3), null)).toBe('Q1?\n- A\n- B\nand 2 more questions');
+    expect(np.approvalText(null, 'Bash · deploy')).toBe('Wants to run: Bash · deploy');
+    expect(np.approvalText(null, null)).toBe('');
   });
 
   test('buildAttentionResponse: cleared flag is reflected (and coerced to a real boolean)', () => {

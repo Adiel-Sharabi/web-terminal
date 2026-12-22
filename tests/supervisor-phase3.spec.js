@@ -347,14 +347,14 @@ test.describe('#468 escalations and cards reach the owner', () => {
   test('ownerPlan pushes an escalation by day, holds it at night, then one summary', () => {
     const graph = graphOf();
     const extra = [{ key: 'case|c1', id: id(1), server: 'alpha', name: 'w', what: 'Q?', at: T0 }];
-    const day = sup.ownerPlan({ graph, ladder: {}, quiet: false, now: T0, cfg: sup.supervisorConfig(null), extra });
+    const day = sup.ownerPlan({ graph, ladder: {}, quiet: false, now: T0, cfg: sup.supervisorConfig({ pushAfterMin: 0, pushGapMin: 0 }), extra });
     expect(day.pushes.map((p) => p.key)).toEqual(['case|c1']);
-    const night = sup.ownerPlan({ graph, ladder: {}, quiet: true, now: T0, cfg: sup.supervisorConfig(null), extra });
+    const night = sup.ownerPlan({ graph, ladder: {}, quiet: true, now: T0, cfg: sup.supervisorConfig({ pushAfterMin: 0, pushGapMin: 0 }), extra });
     expect(night.pushes).toEqual([]);
-    const morning = sup.ownerPlan({ graph, ladder: night.ladder, quiet: false, now: T0 + 8 * 60 * MIN, cfg: sup.supervisorConfig(null), extra });
+    const morning = sup.ownerPlan({ graph, ladder: night.ladder, quiet: false, now: T0 + 8 * 60 * MIN, cfg: sup.supervisorConfig({ pushAfterMin: 0, pushGapMin: 0 }), extra });
     expect(morning.summary).toMatchObject({ count: 1 });
     // without the extra item there is nothing to push (the mutation that proves it is the extra)
-    expect(sup.ownerPlan({ graph, ladder: {}, quiet: false, now: T0, cfg: sup.supervisorConfig(null) }).pushes).toEqual([]);
+    expect(sup.ownerPlan({ graph, ladder: {}, quiet: false, now: T0, cfg: sup.supervisorConfig({ pushAfterMin: 0, pushGapMin: 0 }) }).pushes).toEqual([]);
   });
 
   test('the morning summary says what the night shift did', () => {
