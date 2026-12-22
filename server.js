@@ -9178,7 +9178,7 @@ async function mcCloseStep(k, { by, anyway = false, seen = true }) {
   if (read || s.close) {
     c = await supervisorClose({ id: k.sessionId, server: k.server, ...(s.close ? { closeoutAt: s.close } : {}), owner: { waive: read ? read.waive : [], turnAt: read ? read.turnAt : null } });
   } else if (s.ask !== undefined) {
-    const d = await closeoutAsk({ key: `closeout|${n.id}|${s.ask}`, id: n.id, server: n.server, expectWaitAt: s.ask }, 'asked to close out: you approved closing it');
+    const d = await closeoutAsk({ key: `closeout|${n.id}|${s.ask}`, id: n.id, server: n.server, expectWaitAt: s.ask, owner: true }, 'asked to close out: you approved closing it');
     c = d.gone ? { gone: true } : { why: d.delivered || d.uncertain ? 'asked' : d.why };
   }
   if (c.closed) { settle('closed'); return { closed: true }; }
@@ -9230,7 +9230,11 @@ async function mcSendStep(k, { by, words = null, ui = null, uiSrc = null, retry 
   const text = words || mcStartReq.messageWords(k);
   const own = Boolean(words || k.words);
   const keep = words ? { words } : {};
-  let why = retry ? mcMessageReq.scanBlock(n) : null;
+  // Not in the last scan (its machine sleeps or is off): waited for, never asked - a machine that does not answer reads as "may have been typed".
+  let why = retry || !n ? mcMessageReq.scanBlock(n) : null;
+  // The hour is over: not typed now, however free the session is (this server may have been off since the press).
+  const over = Boolean(k.sending) && !mcMessageReq.waitsOut(k.sending.why, k.sending.at, now);
+  if (over) why = k.sending.why;
   if (!why) {
     if (!casesEvent({ event: 'applying', cardId: k.id })) {
       supCases.foldCases([{ event: 'unapplied', cardId: k.id, at: Date.now() }], _disp.state);
@@ -9241,6 +9245,7 @@ async function mcSendStep(k, { by, words = null, ui = null, uiSrc = null, retry 
       .catch((e) => { console.error(`[mc] message: ${e && e.message}`); return { uncertain: true }; });
     if (d.delivered || d.uncertain || d.mayHaveLanded) {
       const outcome = d.delivered ? 'delivered' : 'uncertain';
+      if (retry && !d.delivered) mcSendLost(k, 'may not have arrived: its machine did not answer. Look at the session before sending it again.');
       casesEvent({ event: 'decided', cardId: k.id, decision: own ? 'send' : 'approve', by, outcome });
       supervisorLog({ event: own ? 'card-sent' : 'card-approved', cardId: k.id, id: k.sessionId, outcome, ...(own ? { bytes: Buffer.byteLength(text, 'utf8') } : {}) });
       supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: own ? 'owner' : 'message', text, outcome, caseId: k.caseId });
@@ -9263,6 +9268,11 @@ async function mcSendStep(k, { by, words = null, ui = null, uiSrc = null, retry 
   casesEvent({ event: 'send-stopped', cardId: k.id, why, said: reason, seen: !retry, ...keep });
   supervisorLog({ event: 'card-send-stopped', cardId: k.id, id: k.sessionId, server: k.server, why });
   return { why, reason };
+}
+
+/** The owner approved message [k] and it ended with nobody at the screen, not sent or not known to be: said once, by a push. */
+function mcSendLost(k, what) {
+  ownerPush(k.sessionId, k.server, k.name, `The message you approved for "${supCases.oneLine(k.name || String(k.sessionId || '').slice(0, 8), 60)}" ${what}`);
 }
 
 /** Each scan: every approved message still waiting for its session is tried again. One that comes back is the owner's again, and the
@@ -10258,6 +10268,7 @@ async function gatedPrompt(id, body, by, ui = null) {
   };
   if (_gatedPromptBusy.has(id)) return refuse('busy');
   _gatedPromptBusy.add(id);
+  let typed = false;
   try {
     const { sessions } = await workerClient.rpc('listSessions');
     if (!sessions.some((s) => s.id === id)) return { status: 404, json: { error: 'session not found' } };
@@ -10276,6 +10287,7 @@ async function gatedPrompt(id, body, by, ui = null) {
     if (((getBriefEntry(id) || {}).turnAt || null) !== ((row.brief && row.brief.turnAt) || null)) return refuse('not-idle');
     // typePrompt refuses a draft too (#479, its backstop): name it, never as an outage.
     if (!typePrompt(id, p.prompt)) return composerHasDraft(id) ? refuse('draft') : refuse('worker-unavailable', 503);
+    typed = true;
     // #469 - the ask is state on this server's brief: the row carries it to the authority, and
     // the answer route (wt-closeout.js) fills it in.
     if (p.template === 'closeout') setBriefEntry(id, { ...(getBriefEntry(id) || briefLib.emptyEntry()), closeout: closeoutLib.askedRecord(Date.now()) });
@@ -10299,6 +10311,7 @@ async function gatedPrompt(id, body, by, ui = null) {
   } catch (e) {
     if (/not found/i.test(e.message)) return { status: 404, json: { error: 'session not found' } };
     console.error(`gated prompt failed: ${e.message}`);
+    if (typed) return { status: 200, json: { delivered: true } }; // the bookkeeping behind it failed, not the typing: never typed again
     return { status: 500, json: { error: 'Failed to prompt session' } };
   } finally { _gatedPromptBusy.delete(id); }
 }
@@ -10813,16 +10826,20 @@ function casesLoad() {
   _disp.loaded = true;
   try { supCases.foldCases(workItemLog.readLines(SUPERVISOR_CASES_FILE), _disp.state); } catch (e) { console.error(`[supervisor] cases read: ${e.message}`); }
   // #777, #763: an Azure DevOps write, or an approved message, begun and never decided is one the server died in: settled ONCE here, never per live event.
-  supCases.settleApplying(_disp.state);
+  for (const id of supCases.settleApplying(_disp.state)) {
+    const k = _disp.state.cards[id];
+    if (k.cls === 'message') mcSendLost(k, 'may not have arrived: this server restarted while sending it. Look at the session before sending it again.');
+  }
 }
 /** Append one case event and apply it to what is held. True when the line reached the journal (#777: the write-ahead must). */
 function casesEvent(e) {
   const line = { at: Date.now(), ...e };
+  const waited = e.event === 'sending' && Boolean((_disp.state.cards[e.cardId] || {}).sending); // its alert is cleared already
   let written = true;
   try { workItemLog.appendLines(SUPERVISOR_CASES_FILE, [line], { maxBytes: journalLib.MAX_BYTES }); } catch (err) { written = false; console.error(`[supervisor] cases write: ${err.message}`); }
   supCases.foldCases([line], _disp.state);
   // #829 - a request that was decided, retired, put off, or approved and under way has nothing left to alert about.
-  const k = e.cardId && ['decided', 'retired', 'later', 'closing', 'sending'].includes(e.event) ? _disp.state.cards[e.cardId] : null;
+  const k = e.cardId && !waited && ['decided', 'retired', 'later', 'closing', 'sending'].includes(e.event) ? _disp.state.cards[e.cardId] : null;
   if (k && mcStartReq.isRequest(k)) {
     fcmDispatch('clear', { id: '', serverName: k.server || getServerName(), clears: 'owner-wait', request: { requestId: k.id } })
       .catch((err) => console.error('FCM request clear failed:', err.message));
@@ -11121,6 +11138,7 @@ function supTellTarget() {
 /** #498 - retire card [k]: it can no longer apply ([reason]: its session is gone or replaced). */
 function supRetireCard(k, reason, extra = {}) {
   if (!k || k.decision) return;
+  if (k.sending) mcSendLost(k, `was not sent: ${reason === 'session replaced' ? 'the session was replaced by a new one' : 'the session is gone'}.`);
   casesEvent({ event: 'retired', cardId: k.id, reason, ...extra });
   supervisorLog({ event: 'card-retired', cardId: k.id, id: k.sessionId, server: k.server, reason });
 }
@@ -11565,7 +11583,7 @@ async function closeoutClose(c, n, by) {
 /** Type the close-out question into one session, [a] `{key, id, server, expectWaitAt}`: the supervisor's own ask (R5), or the
  *  one an approved close request makes at once (#763). Counted and logged the same, so neither asks what the other did. */
 async function closeoutAsk(a, text = 'asked to close out') {
-  const d = await supervisorDeliver({ id: a.id, server: a.server, template: 'closeout', expectWaitAt: a.expectWaitAt });
+  const d = await supervisorDeliver({ id: a.id, server: a.server, template: 'closeout', expectWaitAt: a.expectWaitAt, ...(a.owner ? { owner: true } : {}) });
   if (!(d.delivered || d.uncertain)) return d;
   const now = Date.now();
   _co.done.add(a.key);

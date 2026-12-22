@@ -71,6 +71,7 @@ test.describe('#756 message request rules (lib/mc-message-request.js)', () => {
     const max = R.REQUEST_CLASSES.message;
     expect(R.rateRefusal(cards('message', max.pending), NOW, 'message')).toContain('message requests already wait');
     expect(R.rateRefusal(cards('message', max.pending - 1), NOW, 'message')).toBeNull();
+    expect(R.rateRefusal(cards('message', max.pending, { sending: { at: NOW, why: 'draft' } }), NOW, 'message')).toBeNull(); // approved: they wait for a session, not for the owner
     expect(R.rateRefusal(cards('message', max.perHour, { decision: 'dismiss' }), NOW, 'message')).toContain('in the last hour');
     expect(R.rateRefusal(cards('start', R.PER_HOUR_MAX, { decision: 'dismiss' }), NOW, 'message')).toBeNull();
     expect(R.rateRefusal(cards('message', max.perHour), NOW)).toBeNull();
@@ -157,7 +158,7 @@ const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claud
 const TAG = '[web-terminal supervisor]';
 
 /** One isolated authority with an asking session and a target "agent" that ran one turn and is idle. */
-async function boot756(label, portBase, { env = {}, peerUrl = null, checkIn = { typingQuietMin: 0.01, deliverMs: 1000 } } = {}) {
+async function boot756(label, portBase, { env = {}, peerUrl = null, journal = null, checkIn = { typingQuietMin: 0.01, deliverMs: 1000 } } = {}) {
   const port = portBase + Math.floor(Math.random() * 40);
   const url = `http://127.0.0.1:${port}`;
   const askerTok = crypto.randomBytes(32).toString('hex');
@@ -168,6 +169,10 @@ async function boot756(label, portBase, { env = {}, peerUrl = null, checkIn = { 
   const t = (name) => ({ label: name, created: Date.now(), expires: Date.now() + 3600e3 });
   fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [askerTok]: t('client:wt-mcp'), [ownerTok]: t('companion') }));
   fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), JSON.stringify(peerUrl ? { [peerUrl]: { token: 'x', name: 'beta' } } : {}));
+  if (journal) {
+    fs.mkdirSync(path.join(dir, 'handoffs'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'handoffs', 'supervisor-cases.jsonl'), journal.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  }
   const S = await startServer(dir, port, label, { WT_SUPERVISOR_DISPATCHER_CMD: LAUNCH, WT_SUPERVISOR_MINUTE_MS: '300', ...env });
   const asker = await bearer(S.base, askerTok);
   const owner = await bearer(S.base, ownerTok);
@@ -504,5 +509,38 @@ test.describe.serial('#756 a message for another machine: never typed twice', ()
     expect(await done.json()).toMatchObject({ delivered: true });
     expect(await state(id)).toBe('sent');
     expect(peer.prompts).toBe(n + 1);
+  });
+});
+
+test.describe.serial('#763 a server that was off since the owner approved', () => {
+  test.setTimeout(150000);
+  const FAR = '3b0e1d2c-3a4b-4c5d-8e6f-7a8b9c0d1e2f';
+  const AWAY = '4b0e1d2c-3a4b-4c5d-8e6f-7a8b9c0d1e2f';
+  let X; let peer;
+  const at = Date.now() - 2 * R.TTL_MS;
+  const card = (id, sessionId) => ({ event: 'card', at, card: { id, cls: 'message', sessionId, server: 'beta', name: 'w756-far', text: `old words ${id}`, at, askedBy: 'x' } });
+  const state = async (id) => (await (await X.asker.get(`/api/mc/message-request/${id}`)).json());
+  test.beforeAll(async () => {
+    peer = await fakePeer(FAR);
+    X = await boot756('c756o', 18670, { peerUrl: peer.url, journal: [
+      card('aaaa0001', FAR), { event: 'sending', cardId: 'aaaa0001', by: 'companion', why: 'not-idle', at },
+      card('aaaa0002', FAR), { event: 'sending', cardId: 'aaaa0002', by: 'companion', why: 'not-idle', at }, { event: 'applying', cardId: 'aaaa0002', at },
+      { ...card('aaaa0003', AWAY), at: Date.now(), card: { ...card('aaaa0003', AWAY).card, at: Date.now(), server: 'gamma' } }] }); // a machine no scan reads: never proven gone
+    await until(async () => ((await (await X.owner.get('/api/supervisor/state')).json()).sessions || []).some((n) => n.id === FAR), 'the far session in the scan');
+  });
+  test.afterAll(async () => { await stop756(X); try { await peer.close(); } catch { /* gone */ } });
+
+  test('an approval over an hour old is not typed into a session that is free now: it comes back; one cut off while typing is never repeated', async () => {
+    await until(async () => (await state('aaaa0001')).unsent === 'not-idle', 'the old approval back with the owner');
+    expect((await state('aaaa0002')).status).toBe('uncertain');
+    await sleep(2500);
+    expect(peer.prompts).toBe(0);
+  });
+
+  test('a session whose machine is off: Approve waits for it, and asks nothing of a machine that cannot answer', async () => {
+    const r = await X.owner.post('/api/supervisor/cards/aaaa0003', { data: { decision: 'approve' } });
+    expect(await r.json()).toMatchObject({ waiting: true, reason: expect.stringContaining('its machine does not answer') });
+    expect(await state('aaaa0003')).toMatchObject({ approved: true, waitsFor: 'not-in-scan' });
+    expect(peer.prompts).toBe(0);
   });
 });

@@ -149,7 +149,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         'edit',
         (kept) => McTextDialog(
           title: c.types ? 'Edit, then send' : 'Write to $_name',
-          explain: 'Typed into "$_name" as you write it here, instead of ${c.request == null ? 'what the supervisor proposed' : 'what was asked'}. It is refused if the session is busy or has unsent text in its box.',
+          explain: 'Typed into "$_name" as you write it here, instead of ${c.request == null ? 'what the supervisor proposed' : 'what was asked'}. ${c.request == null ? 'It is refused if the session is busy or has unsent text in its box.' : 'If the session is busy, it goes by itself as soon as it can.'}',
           action: 'Send to $_name',
           initial: kept?.text ?? (c.types ? c.text : ''),
           hint: 'Your message to $_name',

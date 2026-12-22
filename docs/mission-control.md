@@ -722,7 +722,8 @@ not type into a session itself. Authority only, and only while the supervisor is
     ladder's push when it shows later. Approve then sends the words the card shows (the owner's own, once they put them there), for another hour.
   - **Typed at most once.** `applying` is on disk before the request goes out, so a server that dies in the middle reads the card as
     `uncertain` at the next start (`settleApplying`, the Azure DevOps rule), and an answer that does not rule out that it was typed is
-    `uncertain` too: neither is tried again.
+    `uncertain` too: neither is tried again. An approved message that ends this way with nobody at the screen, or whose session is gone or
+    replaced before it was sent, is told to the owner by a push (`mcSendLost`). One whose hour ran out while this server was off comes back unsent.
   - The same gate runs first: the credential that asked is refused (403, `refused: 'asker'`), and so is a press after the hour (409,
     `refused: 'expired'`). `tell` is refused (400): it would type the asker's words to the supervisor as the owner's. One decision runs at a
     time: while it does, another on the card is refused `busy` (409), and the scan does not retire it. **Later** is 15 minutes (#829).
