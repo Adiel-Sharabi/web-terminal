@@ -98,4 +98,5 @@ async function main() {
   return 2;
 }
 
-main().then((c) => process.exit(c), (e) => { console.error(`wt-family: ${e.message}`); process.exit(1); });
+// #826: exitCode, never process.exit() right after fetch (libuv abort, Windows node 24).
+main().then((c) => { process.exitCode = c; }, (e) => { console.error(`wt-family: ${e.message}`); process.exitCode = 1; });
