@@ -6,6 +6,7 @@
 const { test, expect, request: pwRequest } = require('@playwright/test');
 const { startServer, bearer } = require('./supervisor-rig');
 const link = require('../lib/claude-relogin-link');
+const claudeAccount = require('../lib/claude-account');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -154,6 +155,40 @@ test.describe('the signed link on two clustered servers', () => {
     expect((await post({ machine: 5, email: 'x' })).status()).toBe(400);
     expect((await post({})).status()).toBe(400);
     await c.dispose();
+  });
+
+  // Dropping the route's \`target\` would restart the HOST login of the same email: here only the bridge's renewal
+  // may be restarted, so without it the answer is "not listed".
+  test('a restart under the link carries the target: the bridge row, not the host of the same email', async () => {
+    const store = claudeAccount.paths(path.join(dirA, 'home')).store;
+    const seed = (name, state) => {
+      fs.mkdirSync(path.join(store, name), { recursive: true });
+      fs.writeFileSync(path.join(store, name, 'state.json'), JSON.stringify({ v: 1, email: 'dual@example.com', attempt: 1, createdAt: Date.now() - 1000, finishedAt: Date.now() - 500, ...state }));
+    };
+    seed('relogin-spec-host', { target: 'host', phase: 'installed' });
+    seed('relogin-spec-bridge', { target: 'bridge', phase: 'expired' });
+    const t = mint('rig-a');
+    const c = await anon(A.base);
+    const post = async (data) => {
+      const r = await c.post('/api/claude-account/relogin/link-restart', { headers: { [link.HEADER]: t }, data, maxRedirects: 0 });
+      return { status: r.status(), error: (await r.json()).error };
+    };
+    expect(await post({ machine: 'rig-a', email: 'dual@example.com' })).toEqual({ status: 409, error: 'that renewal is not listed' });
+    const bridge = await post({ machine: 'rig-a', email: 'dual@example.com', target: 'bridge' });
+    expect(bridge.status).toBe(409); // it got to the start, which this rig cannot do (no claude command)
+    expect(bridge.error).not.toBe('that renewal is not listed');
+    expect((await post({ machine: 'rig-a', email: 'dual@example.com', target: 'nonsense' })).status).toBe(400);
+    fs.rmSync(path.join(store, 'relogin-spec-host'), { recursive: true, force: true });
+    fs.rmSync(path.join(store, 'relogin-spec-bridge'), { recursive: true, force: true });
+    await c.dispose();
+  });
+
+  test('a "could not start" notice (nothing waiting) is sent without a link', async () => {
+    await ctxA.get('/api/push/ntfy-test-sink'); await ctxA.get('/api/push/test-sink'); // drain
+    expect((await ctxA.post('/api/test/relogin-notify', { data: { ceilingAt: 0 } })).status()).toBe(200);
+    const ntfy = (await (await ctxA.get('/api/push/ntfy-test-sink')).json()).items.filter((i) => i.kind === 'claude-relogin');
+    expect(ntfy).toHaveLength(1);
+    expect(ntfy[0].click).toBeFalsy();
   });
 
   test('the actor mints for a signed-in client only when a renewal waits, and judges a link for the PC that opened it', async () => {

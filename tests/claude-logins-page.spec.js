@@ -235,3 +235,20 @@ test('a bridge renewal with no bridge login listed still shows as the bridge', a
   await page.goto(`${LOCAL}/claude-logins`);
   await expect(page.locator('.row')).toContainText('Duet bridge');
 });
+
+test('under the signed link, Restart on the bridge row names the bridge and Restart on the host row does not', async ({ page }) => {
+  const { calls } = await setup(page, LOCAL, () => overview({
+    machines: [{
+      name: 'm1', reachable: true, supported: true, logins: [login('L', 'a@example.com', 2)],
+      relogins: [relogin('a@example.com', 'expired'), relogin('a@example.com', 'expired', { target: 'bridge' })],
+    }],
+  }));
+  await page.goto(`${LOCAL}/claude-logins?t=abc.def`);
+  const rows = page.locator('.row');
+  await rows.nth(1).getByRole('button', { name: 'Restart' }).click();
+  await rows.nth(0).getByRole('button', { name: 'Restart' }).click();
+  await expect.poll(() => calls.posts.length).toBe(2);
+  expect(calls.posts.map((p) => p.path)).toEqual(['/api/claude-account/relogin/link-restart', '/api/claude-account/relogin/link-restart']);
+  expect(calls.posts[0].body).toEqual({ machine: 'm1', email: 'a@example.com', target: 'bridge' });
+  expect(calls.posts[1].body).toEqual({ machine: 'm1', email: 'a@example.com' });
+});

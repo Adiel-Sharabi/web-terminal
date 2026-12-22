@@ -5,7 +5,7 @@
 const { test, expect } = require('@playwright/test');
 const link = require('../lib/claude-relogin-link');
 const {
-  pickActor, noActorReason, autoPlan, noticeDecision, createOrchestrator, planRenewal, dayKey, NotListed, WRONG_ACCOUNT_PER_DAY,
+  pickActor, noActorReason, autoPlan, noticeDecision, createOrchestrator, planRenewal, dayKey, NotListed, WRONG_ACCOUNT_PER_DAY, MORNING_HOUR,
 } = require('../lib/claude-relogin-cluster');
 const { createPeerReads } = require('../lib/peer-reads');
 
@@ -204,8 +204,10 @@ test.describe('noticeDecision (D3)', () => {
 function cluster(spec) {
   const state = {};
   const starts = [];
+  const relayCalls = [];
+  const logs = [];
   for (const [name, s] of Object.entries(spec)) {
-    state[name] = { name, logins: s.logins, relogins: s.relogins || [], canNotify: s.canNotify !== false, auto: s.auto !== false, frozen: !!s.frozen, down: !!s.down, ntfy: [] };
+    state[name] = { name, logins: s.logins, relogins: s.relogins || [], canNotify: s.canNotify !== false, auto: s.auto !== false, frozen: !!s.frozen, down: !!s.down, refuse: s.refuse || null, ntfy: [] };
   }
   const clock = { now: NOW };
   const view = (name) => ({
@@ -216,6 +218,7 @@ function cluster(spec) {
     const st = state[name];
     const live = st.relogins.find((r) => r.email.toLowerCase() === email.toLowerCase() && ['starting', 'waiting', 'delivered', 'verifying'].includes(r.phase));
     if (live) return live;
+    if (st.refuse) throw new Error(st.refuse);
     starts.push({ machine: name, email, at: clock.now });
     st.relogins = st.relogins.filter((r) => r.email.toLowerCase() !== email.toLowerCase());
     const r = { email, phase: 'waiting', attempt: 1, createdAt: clock.now, ceilingAt: clock.now + 8 * HOUR, port: 4000 + starts.length, url: 'https://claude.com/x' };
@@ -238,8 +241,8 @@ function cluster(spec) {
         if (route.endsWith('/start')) return { ok: true, status: 200, json: { state: start(peer.name, body.email) } };
         return { ok: true, status: 200, json: {} };
       },
-      relay: { ensure: async () => [], status: () => [] },
-      now: () => clock.now, reads: createPeerReads(), log: () => {},
+      relay: { ensure: async (targets) => { relayCalls.push(targets); return []; }, status: () => [] },
+      now: () => clock.now, reads: createPeerReads(), log: (m) => logs.push(m),
       autoEnabled: () => state[name].auto,
       quiet: () => !!clock.quiet,
       includeContent: () => true,
@@ -247,7 +250,7 @@ function cluster(spec) {
       notify: async (n) => { notices.push({ by: name, at: clock.now, ...n }); },
     });
   }
-  return { orchs, state, starts, notices, clock, autoStates };
+  return { orchs, state, starts, notices, clock, autoStates, relayCalls, logs };
 }
 
 test.describe('autoTick (the actor)', () => {
@@ -407,7 +410,7 @@ test.describe('autoTick (the actor)', () => {
 
 // ------------------------------------------------------------------------------------------ restartListed (D5, edge 9)
 test.describe('restartListed: the only write a link may do', () => {
-  test('restarts a listed renewal with restart:true; another machine or email is refused', async () => {
+  test('restarts a listed renewal with restart:false (an approved login is never wiped); another machine or email is refused', async () => {
     const calls = [];
     const orch = createOrchestrator({
       self: { name: 'Home' },
@@ -420,7 +423,7 @@ test.describe('restartListed: the only write a link may do', () => {
       relay: { ensure: async () => [], status: () => [] }, now: () => NOW, reads: createPeerReads(), log: () => {},
     });
     await orch.restartListed({ machine: 'Home', email: 'A@x.com' });
-    expect(calls).toEqual([{ email: 'A@x.com', restart: true }]);
+    expect(calls).toEqual([{ email: 'A@x.com', restart: false }]);
     await expect(orch.restartListed({ machine: 'Home', email: 'zzz@x.com' })).rejects.toBeInstanceOf(NotListed);
     await expect(orch.restartListed({ machine: 'Nowhere', email: 'a@x.com' })).rejects.toBeInstanceOf(NotListed);
     await expect(orch.restartListed({ machine: 'Office', email: 'a@x.com' })).rejects.toBeInstanceOf(NotListed); // listed on Home, not Office
@@ -488,11 +491,78 @@ test.describe("the Duet bridge is its own login to the actor and the link", () =
     const c = solo({ relogins: [R("a@x.com", "installed")], bridgeRelogins: [R("a@x.com", "expired")] });
     await expect(c.orch.restartListed({ machine: "Home", email: "a@x.com" })).rejects.toBeInstanceOf(NotListed);
     await c.orch.restartListed({ machine: "Home", email: "a@x.com", target: "bridge" });
-    expect(c.calls).toEqual([{ email: "a@x.com", restart: true, target: "bridge" }]);
+    expect(c.calls).toEqual([{ email: "a@x.com", restart: false, target: "bridge" }]);
   });
 
   test("the notice says which wait is the bridge", () => {
     const n = noticeDecision({ machines: [M("Home", [], [R("a@x.com", "waiting", { target: "bridge" })])], now: NOW });
     expect(n.message).toContain("Duet bridge on Home");
+  });
+});
+
+// ------------------------------------------------------------------------------------------ the final review's findings (PR #813)
+test.describe('the tick, after the final review', () => {
+  test('it never binds a relay (a port it cannot bind would restart an attempt approved on another PC)', async () => {
+    const c = cluster({ Home: { logins: [L('a@x.com', 3)] }, Office: { logins: [L('b@x.com', 3)] } });
+    await c.orchs.Home.autoTick();
+    expect(c.starts).toHaveLength(2);
+    expect(c.relayCalls).toEqual([]);
+    await c.orchs.Home.overview(); // the page's own read is what binds
+    expect(c.relayCalls.length).toBeGreaterThan(0);
+  });
+
+  test('a wrong-account approval is restarted even when that login is not itself within alertDays', async () => {
+    const c = cluster({ Home: { logins: [L('a@x.com', 20)], relogins: [R('a@x.com', 'wrong-account', { finishedAt: NOW - HOUR })] } });
+    await c.orchs.Home.autoTick();
+    expect(c.starts.map((s) => s.email)).toEqual(['a@x.com']);
+  });
+
+  test('nothing starts before the morning hour, whatever the quiet hours say', async () => {
+    const c = cluster({ Home: { logins: [L('a@x.com', 1)] } });
+    for (const hour of [0, 7]) {
+      c.clock.now = new Date(2026, 5, 16, hour, 30, 0, 0).getTime();
+      expect(await c.orchs.Home.autoTick()).toMatchObject({ acted: false, why: 'before the morning hour' });
+    }
+    expect(c.starts).toEqual([]);
+    c.clock.now = new Date(2026, 5, 16, MORNING_HOUR, 0, 0, 0).getTime();
+    expect((await c.orchs.Home.autoTick()).acted).toBe(true);
+    expect(c.starts).toHaveLength(1);
+  });
+
+  test('every start refused: it is logged, and ONE notice says so, without a link', async () => {
+    const c = cluster({ Home: { logins: [L('a@x.com', 3)], refuse: 'the claude command was not found' } });
+    await c.orchs.Home.autoTick();
+    c.clock.now += 5 * 60 * 1000;
+    await c.orchs.Home.autoTick();
+    expect(c.logs.filter((m) => /start refused on Home for a@x\.com: the claude command/.test(m)).length).toBeGreaterThan(0);
+    expect(c.notices).toHaveLength(1);
+    expect(c.notices[0]).toMatchObject({ problem: true, ceilingAt: 0, title: 'Claude logins could not start' });
+    expect(c.notices[0].message).toContain('Home: a@x.com (the start was refused)');
+    // it did not use up the day's notice: once a start works, the one with the click still goes out
+    c.state.Home.refuse = null;
+    c.clock.now += 5 * 60 * 1000;
+    await c.orchs.Home.autoTick();
+    expect(c.notices).toHaveLength(2);
+    expect(c.notices[1]).toMatchObject({ problem: false, title: 'Claude logins need your click' });
+  });
+
+  test('every due login frozen: a notice goes out; nothing due: none', async () => {
+    const c = cluster({ Home: { logins: [L('a@x.com', 3)], frozen: true } });
+    await c.orchs.Home.autoTick();
+    expect(c.starts).toEqual([]);
+    expect(c.notices).toHaveLength(1);
+    expect(c.notices[0].message).toContain('Home: a@x.com (usage freeze)');
+    const d = cluster({ Home: { logins: [L('a@x.com', 20)], frozen: true } });
+    await d.orchs.Home.autoTick();
+    expect(d.notices).toEqual([]);
+  });
+
+  test('a waiting notice also names what could not start, and includeContent off names nothing', () => {
+    const waiting = [M('Home', [], [R('a@x.com', 'waiting')])];
+    const problems = [{ machine: 'Office', email: 'b@x.com', why: 'the start was refused' }];
+    expect(noticeDecision({ machines: waiting, now: NOW, problems }).message).toContain('Could not start: Office: b@x.com');
+    const quiet = noticeDecision({ machines: [M('Home', [])], now: NOW, problems, includeContent: false });
+    expect(quiet.send).toBe(true);
+    expect(quiet.message).not.toMatch(/b@x\.com|Office/);
   });
 });

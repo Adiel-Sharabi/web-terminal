@@ -938,11 +938,15 @@ that can renew and have a registered push device, the first by name (case-insens
 nobody (for example no machine has a push device). **When it starts:** every 5 minutes (and once
 90 s after boot) the actor looks; when a login on any reachable machine is within `alertDays` of its
 deadline or past it, it starts every login in the `windowDays` window, so the clicks come in one
-sitting a month. It starts nothing during quiet hours (`supervisor.quietHours`; the first tick after
-them does), nothing on a machine under a usage freeze (the notice says so; a manual Renew still
+sitting a month. This covers the Duet bridge's login too, as its own login beside the host's. It
+starts nothing before 08:00 (the actor's own clock) or during quiet hours (`supervisor.quietHours`; the
+first tick after both does), nothing on a machine under a usage freeze (the notice says so; a manual Renew still
 works), and never while a renewal is already waiting or verifying. A renewal that ended expired,
 refused, failed or cancelled is started again the next day, not sooner; a **wrong-account** approval
-is restarted at once, at most twice per login a day. **The notice:** one a day, through your own push
+is restarted at once (from 08:00), at most twice per login a day, whether or not that login is itself
+within `alertDays`. When logins are due and nothing reached a waiting approval (every start refused, or
+the machines frozen), a "could not start" notice goes out instead, once a day and without a link; a
+refused start is logged. **The notice:** one a day, through your own push
 (FCM wake, plus ntfy when the provider sends it; kind `claude-relogin`), naming the accounts and
 machines to click, and which machines were not reachable or under a freeze ("not started"). **The
 link:** the ntfy tap target is `http://127.0.0.1:<port>/claude-logins?t=<signed link>`, which opens
@@ -950,7 +954,8 @@ the page on the PC that taps it, so the relay for the approvals binds on that PC
 HMAC-signed and purpose-bound, ends with the latest waiting renewal and never more than 12 h after it
 was minted, and only the machine that minted it judges it (another PC asks it through the cluster
 token; nothing secret is copied, and clock skew cannot matter). It opens the page, its overview and
-a **Restart** of a renewal the overview lists, and nothing else: it is read from a header, never
+a **Restart** of a renewal the overview lists (an already approved login is tested again, not thrown
+away), and nothing else: it is read from a header, never
 sets a cookie, and every other route refuses it. The page strips it from the address bar. No link
 goes into ntfy when `ntfy.includeContent` is false, and none into FCM, a log or a push record. An
 expired or invalid link shows a plain "this link has expired" page. A signed-in client (the
