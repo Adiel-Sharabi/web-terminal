@@ -240,6 +240,45 @@ test.describe('#61 — Stop while subagents are in flight', () => {
     await expect.poll(async () => (await attention()).cleared).toBe(true);
   });
 
+  const permissionNotice = { notification_type: 'permission_prompt', message: 'Claude needs your permission' };
+
+  test('#833: as Claude sends it - the hook names who asks, the unnamed Notification alerts, once', async () => {
+    const created = await ctx.post('/api/sessions', { data: { name: `Ask833-${Date.now()}`, agent: 'claude', autoCommand: 'echo claude' } });
+    const sid = (await created.json()).id;
+    const attention = async () => (await ctx.get(`/api/sessions/${sid}/attention`)).json();
+    const alerts = () => frames.map((f) => f.notification || f).filter((n) => n && n.type === 'approval_needed' && n.sessionId === sid);
+    const bash = { tool_name: 'Bash', tool_input: { command: 'npm run deploy' } };
+    try {
+      await sendHook(raw, sid, 'UserPromptSubmit');
+      await sendHook(raw, sid, 'SubagentStart', sub('a1'));
+      await sendHook(raw, sid, 'PreToolUse', sub('a1', bash));
+      await sendHook(raw, sid, 'PermissionRequest', sub('a1', bash));
+      expect(await getStatus(ctx, sid)).toBe('waiting');
+      await new Promise((r) => setTimeout(r, 300));
+      expect(alerts(), 'answered at once, it alerts nobody').toHaveLength(0);
+      await sendHook(raw, sid, 'Stop'); // the main agent ends its turn: it does not end the subagent's request
+      expect(await getStatus(ctx, sid)).toBe('waiting');
+      await sendHook(raw, sid, 'Notification', permissionNotice);
+      await expect.poll(() => alerts().length).toBe(1);
+      expect((await attention()).asked).toContain('npm run deploy');
+      await sendHook(raw, sid, 'PreToolUse', { tool_name: 'Read', tool_input: {} }); // the main agent beside it
+      expect(await getStatus(ctx, sid)).toBe('waiting');
+      // Approved: the subagent's own tool ends it, though the Notification named nobody.
+      await sendHook(raw, sid, 'PostToolUse', sub('a1', bash));
+      expect(await getStatus(ctx, sid)).toBe('working');
+      await expect.poll(async () => (await attention()).cleared).toBe(true);
+    } finally { await ctx.delete(`/api/sessions/${sid}`); }
+  });
+
+  test('#833: without the hook installed nobody is named, and any tool event answers as before', async () => {
+    await sendHook(raw, id, 'UserPromptSubmit');
+    await sendHook(raw, id, 'SubagentStart', sub('a1'));
+    await sendHook(raw, id, 'Notification', permissionNotice);
+    expect(await getStatus(ctx, id)).toBe('waiting');
+    await sendHook(raw, id, 'PostToolUse', sub('a1', { tool_name: 'Bash', tool_input: {} }));
+    expect(await getStatus(ctx, id)).toBe('working');
+  });
+
   test('#833: two agents ask - both must be answered; one that stops, or a new turn, ends its own', async () => {
     const grep = { tool_name: 'Grep', tool_input: {} };
     await sendHook(raw, id, 'UserPromptSubmit');

@@ -2630,13 +2630,16 @@ async function processHookEvent(id, rawEvent, claudeSessionId, body) {
   }
 
   // #830 - which tool asks for permission, for the notification's words: named by the PermissionRequest hook
-  // itself, never guessed from the last tool that ran (a subagent's may run beside it). Any later event of the
-  // main agent drops it; the permission Notification that follows the request does not.
+  // itself, never guessed from the last tool that ran (a subagent's may run beside it). Dropped by a new prompt
+  // or a later event of the agent that ASKED (#833: the main agent's Stop says nothing about a subagent's
+  // request); the permission Notification that follows the request does not.
+  const _asker = agentId || 'main';
   if (rawEvent === 'PermissionRequest') {
-    _nstate(id).approvalTool = _tool ? `${agentId ? 'Subagent: ' : ''}${briefLib.describeTool(_tool, body.tool_input)}` : null;
-  } else if (!agentId && ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'].includes(rawEvent)) {
+    _nstate(id).approvalTool = _tool ? { by: _asker, text: `${agentId ? 'Subagent: ' : ''}${briefLib.describeTool(_tool, body.tool_input)}` } : null;
+  } else {
     const ns = _notifyState.get(id);
-    if (ns) ns.approvalTool = null;
+    if (ns && ns.approvalTool && (rawEvent === 'UserPromptSubmit'
+      || (ns.approvalTool.by === _asker && ['PreToolUse', 'PostToolUse', 'Stop', 'SubagentStop'].includes(rawEvent)))) ns.approvalTool = null;
   }
 
   let event = rawEvent;
@@ -2682,7 +2685,8 @@ async function processHookEvent(id, rawEvent, claudeSessionId, body) {
   // three minutes after its worker. `undefined` is dropped by JSON, so the field simply
   // does not arrive and the worker keeps what it had.
   return workerClient.rpc('hookEvent',
-    { id, event, claudeSessionId, prompt, agentId, questionPending: questionSignal });
+    { id, event, claudeSessionId, prompt, agentId, questionPending: questionSignal,
+      askNamed: rawEvent === 'PermissionRequest' }); // #833 - not the Notification, which names no agent
 }
 
 // --- #298 sessions dashboard: one BRIEF per session -----------------------------
@@ -4438,7 +4442,8 @@ function saveMaint() {
 const machineBootAt = () => Date.now() - Math.round(os.uptime() * 1000);
 const maintRowsOf = (sessions) => Object.fromEntries(sessions.map((s) => [s.id, s]));
 // The worker row plus the one server-side fact the rules read (a pending question).
-const maintRowOf = (row) => ({ ...row, ...serviceFields(row.id), waitingFor: sessionWaitingFor(row) }); // #770: the hold's verdict reads `service`
+// #844 - an agent that exited left a shell: it is judged as one, and nothing is ever typed into it.
+const maintRowOf = (row) => ({ ...row, ...(row.agent && sessionAgentGone(row) ? { agent: null } : {}), ...serviceFields(row.id), waitingFor: sessionWaitingFor(row) }); // #770: the hold's verdict reads `service`
 // Every change to the hold goes through here: read _maint.hold at the moment of the
 // change (never a copy taken before an await), apply one pure step, save if it moved.
 function maintUpdate(step) {
@@ -13053,7 +13058,7 @@ app.get('/api/sessions/:id/attention', (req, res) => {
     lastAttention: st.lastAttention || _remoteAttention.get(req.params.id),
     lastMessage: transcript.lastAssistantText(st.transcriptPath),
     summary: tldr ? supCases.oneLine(tldr, 400) : '',
-    asked: notifyPush.approvalText(st.pendingQuestion, st.approvalTool),
+    asked: notifyPush.approvalText(st.pendingQuestion, st.approvalTool && st.approvalTool.text),
   }));
 });
 

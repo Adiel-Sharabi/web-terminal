@@ -1949,6 +1949,8 @@ function resetSubagentTracking(session) {
 // beside each other, so a tool event answers only its own agent's request; any other one
 // used to move the session off 'waiting' and take the approval's notification off the phone
 // while the approval still stood (#236's rule for a question, applied to a permission).
+// Only the PermissionRequest hook names the asker; the Notification that follows it never
+// does, so it adds nobody: with no named asker any tool event answers, as before.
 // Claude fires no hook when a permission is rejected and the turn ends there: the asker is
 // then forgotten by the next prompt, an idle flip or its SubagentStop.
 const MAIN_AGENT = 'main';
@@ -2753,8 +2755,13 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
     }
     case 'PermissionRequest':
       session.status = 'waiting';
-      permissionAskers(session).add(agentId || MAIN_AGENT);
       cancelPendingIdle(session);
+      if (opts && opts.askNamed) {
+        permissionAskers(session).add(agentId || MAIN_AGENT);
+        session._askAnnounced = !agents.announcesPermission(sessionAgent(session));
+        if (!session._askAnnounced) break; // its own Notification follows and alerts
+      } else if (session._askAnnounced && permissionAskers(session).size) break; // already alerted
+      else session._askAnnounced = true;
       notifyType = 'approval_needed';
       // The agent's own label from the registry — this event now reaches the phone for
       // Codex too, and a Codex approval that says "Claude needs your approval" sends
@@ -2937,7 +2944,7 @@ const rpcHandlers = {
     const session = sessions.get(requireUuid(params.id));
     if (!session) throw new Error('session not found');
     return handleHook(session, params.event, params.claudeSessionId, params.prompt, params.agentId,
-      { questionPending: params.questionPending });
+      { questionPending: params.questionPending, askNamed: params.askNamed === true });
   },
 
   // #69 — server.js calls this whenever sessionMetrics() learns (or loses) this

@@ -621,9 +621,16 @@ Detail that CLAUDE.md no longer carries; the operative rule stays there.
 
 Found 2026-12-22 while testing #830: with a permission on screen, a subagent's `PreToolUse` moved the session
 `waiting` -> `working`, and `statusEndsAttention` then took the approval's notification off the phone. #236 guards a
-QUESTION (`questionPending`); a plain permission had no such fact. The worker now keeps `permissionAskers` (an
-`agent_id`, or the main agent), filled by `PermissionRequest`: a tool event removes only its own agent, a
-`SubagentStop` or the main `Stop` ends its own request, a new prompt, an Esc and an idle flip forget all of them.
+QUESTION (`questionPending`); a plain permission had no such fact.
+
+**What Claude sends (measured 2026-12-22 on 2.1.355, a real permission of the main agent and of a subagent):** the
+`PermissionRequest` hook at once, with `tool_name`, `tool_input` and, for a subagent, its `agent_id`; 6 s later a
+`Notification` (`permission_prompt`) with neither. The fleet had only the Notification installed, so WHO asked was
+unknowable; `scripts/install-hooks.js` now installs both. The hook records the asker in the worker's
+`permissionAskers` and sets `waiting`; the Notification stays the one alert (provider field `permissionNotice`), so a
+permission answered within 6 s alerts nobody. A tool event removes only its own agent, a `SubagentStop` or the main
+`Stop` ends its own request, a new prompt and an idle flip forget all of them. Without the hook nobody is recorded and
+any tool event answers, as before.
 
 Known limits, accepted: a permission REJECTED by the person fires no hook, so beside a running subagent the session
 reads `waiting` until the next prompt or idle event; an APPROVED long command reads `waiting` until its
