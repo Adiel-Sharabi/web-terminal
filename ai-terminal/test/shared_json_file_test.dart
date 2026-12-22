@@ -301,6 +301,16 @@ void main() {
       expect(onDisk(), {'flutter.a': '1', 'flutter.b': '1', 'flutter.c': '1'});
     }, skip: _windowsOnly);
 
+    test('clear also drops what was waiting to be saved', () async {
+      final p = await SharedPreferences.getInstance();
+      final lock = await SettingsLock.tryTake(live.path);
+      expect(await p.setString('a', '1'), isFalse);
+      await lock!.release();
+      await p.clear();
+      await p.setString('b', '1');
+      expect(onDisk(), {'flutter.b': '1'});
+    }, skip: _windowsOnly);
+
     test('a number JSON cannot hold is refused alone', () async {
       final p = await SharedPreferences.getInstance();
       expect(await Future.wait([p.setDouble('d', double.nan), p.setInt('i', 1)]), [false, true]);

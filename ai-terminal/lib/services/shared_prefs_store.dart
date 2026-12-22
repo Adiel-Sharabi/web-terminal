@@ -73,6 +73,7 @@ class SharedPrefsStore extends SharedPreferencesStorePlatform {
 
   @override
   Future<bool> clearWithParameters(ClearParameters parameters) => file.edit((json) {
+        _unsaved.removeWhere((key, _) => _matches(parameters.filter, key));
         final before = json.length;
         json.removeWhere((key, _) => _matches(parameters.filter, key));
         return json.length != before;
