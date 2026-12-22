@@ -765,4 +765,5 @@ async function main(argv) {
 const kit = { D, Out, bridgeHome, startLocal, clusterGraph, ownTarget, loadConfig, tokenSelf, api, readJson, readText, writeAtomic, rmIf, isAlive, sleep };
 module.exports = { ...kit, main, parseArgs, execute, VERBS };
 
-if (require.main === module) main(process.argv.slice(2)).then((code) => process.exit(code), (e) => { process.stderr.write(`duet-bridge: ${scrub(e && e.message)}\n`); process.exit(1); });
+// #826: exitCode, never process.exit() - on Windows (node 24) exiting right after a second fetch aborts in libuv (0xC0000409).
+if (require.main === module) main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => { process.stderr.write(`duet-bridge: ${scrub(e && e.message)}\n`); process.exitCode = 1; });
