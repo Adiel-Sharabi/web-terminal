@@ -20,7 +20,7 @@ const NOW = 1_800_000_000_000;
 test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
   test('the request takes project, server, task and from, nothing else; task is the brief, never pasted', () => {
     const ok = R.parseRequest({ project: 'p', server: 'Home', task: '  fix the build  ', from: FROM.toUpperCase() });
-    expect(ok).toEqual({ value: { start: { project: 'p', server: 'Home', brief: 'fix the build', paste: false }, from: FROM } });
+    expect(ok).toEqual({ value: { start: { project: 'p', server: 'Home', brief: 'fix the build', paste: false, typed: true }, from: FROM } });
     // Anything Start work would take beyond these (a mission, a line, a hunt, a name, paste) is refused, named.
     for (const k of ['subjects', 'mission', 'line', 'hunt', 'name', 'paste', 'brief', 'cwd', 'autoCommand']) {
       expect(R.parseRequest({ project: 'p', server: 'h', task: 't', from: FROM, [k]: 'x' }).error).toContain(`unknown field "${k}"`);
@@ -30,6 +30,26 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
     expect(R.parseRequest({ project: 'p', server: 'h', task: '  ', from: FROM }).error).toContain('task is required');
     expect(R.parseRequest({ project: 'p', server: 'h', task: 'x'.repeat(R.TASK_MAX + 1), from: FROM }).error).toContain(`at most ${R.TASK_MAX}`);
     expect(R.parseRequest(null).error).toBeTruthy();
+  });
+
+  // #763: the first real rollout request was refused at 200 characters; its instructions ran to thousands.
+  test('a task holds full instructions: thousands of characters, line breaks and any script; nothing the card could not show', () => {
+    const parse = (task) => R.parseRequest({ project: 'p', server: 'h', task, from: FROM });
+    const steps = `1. Update "alpha" first.\r\n\r\n2. Run \`npm test\` & stop if it fails!\n\tשלום`;
+    expect(parse(steps).value.start.brief).toBe('1. Update "alpha" first.\n\n2. Run `npm test` & stop if it fails!\n\tשלום');
+    // The longest task in a 3-byte script still fits the route's 16 kB body.
+    const longest = String.fromCodePoint(0x4e00).repeat(R.TASK_MAX);
+    expect(parse(longest).value.start.brief).toBe(longest);
+    expect(Buffer.byteLength(JSON.stringify({ project: 'p'.repeat(40), server: 'h'.repeat(100), task: longest, from: FROM }))).toBeLessThan(16 * 1024);
+    for (const cp of [0x1b, 0x00, 0x9b, 0x200b, 0x202e, 0x2028, 0xfeff]) {
+      expect(parse(`run the tests${String.fromCodePoint(cp)}now`).error, cp.toString(16)).toContain('hidden');
+    }
+  });
+
+  test('one line of a long task says that it is cut, and how long the whole is', () => {
+    expect(R.taskLine('fix\n the  build')).toBe('fix the build');
+    expect(R.taskLine('x'.repeat(200))).toBe('x'.repeat(200));
+    expect(R.taskLine('x'.repeat(3000), 120)).toBe(`${'x'.repeat(120)}... (3000 characters in all)`);
   });
 
   test('rate: at most PENDING_MAX waiting (an expired one does not count), at most PER_HOUR_MAX filed in an hour', () => {
@@ -108,25 +128,71 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
     expect(C.CLASSES).not.toContain('start');
   });
 
+  // #763: the owner missed the first request from Duet: it read as one more proposal of the supervisor.
+  test('a request says for itself who asks for what, where and until when; nothing else is a request', () => {
+    const checked = { project: 'p', projectName: 'Widgets', server: 'Home', command: 'claude --x' };
+    const card = (n, label) => {
+      const c = R.cardOf({ brief: 'fix the build', project: 'p', server: 'Home', paste: false }, checked, n, label);
+      return C.cardView({ id: 'abcd1234', cls: 'start', sessionId: n ? n.id : null, server: 'Home', name: n ? n.name : null, text: c.text, at: NOW, start: c.start, asker: c.asker, askedBy: 'ffff' }, null).request;
+    };
+    expect(card(null, 'client:duet-bridge')).toEqual({ ask: 'start', title: 'Claude from Duet asks to start a new session',
+      facts: [{ label: 'Machine', value: 'Home' }, { label: 'Project', value: 'Widgets' }, { label: 'Task', value: 'fix the build' }],
+      note: 'It starts with claude --x, with no approval per command.', decisions: ['approve', 'later', 'dismiss'], expiresAt: NOW + R.TTL_MS, later: 15 });
+    // The label the bridge kit mints (lib/duet-bridge.js TOKEN_LABEL) is the one the card knows it by.
+    expect(card(null, `scoped:${require('../lib/duet-bridge').TOKEN_LABEL}`).title).toContain('Claude from Duet');
+    // `from` is the caller's own word: a session that calls itself the bridge is named, never taken for it.
+    expect(card({ id: FROM, name: 'duet-bridge' }, 'client:wt-mcp').title).toBe('"duet-bridge" asks to start a new session');
+    expect(card(null, null).title).toBe('An agent asks to start a new session');
+
+    const view = (over) => C.cardView({ id: 'abcd1234', sessionId: FROM, server: 'Home', name: 'parser', text: 'run the tests', at: NOW, asker: { name: 'x', duet: true }, ...over }, null);
+    const message = view({ cls: 'message' }).request;
+    expect(message).toMatchObject({ ask: 'message', title: 'Claude from Duet asks to send a message to "parser"', facts: [{ label: 'Machine', value: 'Home' }, { label: 'Message', value: 'run the tests' }] });
+    expect(message.decisions).toContain('send');
+    const close = view({ cls: 'close-request' });
+    expect(close.request).toMatchObject({ ask: 'close', title: 'Claude from Duet asks to close "parser"', note: close.does });
+    for (const cls of ['wake', 'close', 'spawn', 'owner']) expect(view({ cls }).request, cls).toBeNull();
+    for (const c of Object.values(R.REQUEST_CLASSES)) expect(typeof c.ask).toBe('string');
+  });
+
+  // #772: a task that ends in its own full stop made the card read "to: fix the build.." (the sentence dot came on top).
+  test('the card does not double the full stop of a task that ends in one', () => {
+    const checked = { project: 'p', projectName: 'Widgets', server: 'Home', command: 'claude --dangerously-skip-permissions' };
+    const does = (brief) => C.cardView({ id: 'abcd1234', cls: 'start', sessionId: FROM, server: 'Home', name: 'Duet bridge', text: 't', at: NOW,
+      start: R.cardOf({ brief, project: 'p', server: 'Home', paste: false }, checked, { id: FROM, name: 'Duet bridge' }).start, askedBy: 'ffff' }, null).does;
+    for (const brief of ['fix the build.', 'fix the build...', 'fix the build. . ']) {
+      expect(does(brief), brief).toContain('to: fix the build. Asked by');
+      expect(does(brief), brief).not.toContain('..');
+    }
+    expect(does('fix the build')).toContain('to: fix the build. Asked by');
+  });
+
   test('what the owner reads is all that runs: the longest task shows whole, on the card and in what Approve does', () => {
-    const task = 'Fix the build, then check each machine and report: '.repeat(10).slice(0, R.TASK_MAX).trim();
-    expect(task.length).toBeGreaterThan(450);
+    const task = 'Fix the build, then check each machine and report:\n'.repeat(200).slice(0, R.TASK_MAX - 4).trim() + ' END';
+    expect(task.length).toBeGreaterThan(R.TASK_MAX - 60);
     const p = R.parseRequest({ project: 'p', server: 'Home', task, from: FROM });
     const checked = { project: 'p', projectName: 'Widgets', server: 'Home', command: 'claude --dangerously-skip-permissions' };
     const c = R.cardOf(p.value.start, checked, { id: FROM, name: 'Duet bridge' });
     // The brief Approve runs is the card's task, character for character.
     expect(c.start.task).toBe(c.start.body.brief);
-    expect(c.text.endsWith(task)).toBe(true);
-    const view = C.cardView({ id: 'abcd1234', cls: 'start', sessionId: FROM, server: 'Home', name: 'Duet bridge', text: c.text, at: NOW, start: c.start }, null);
-    expect(view.does).toContain(`to: ${task}. Asked by`);
+    const card = { id: 'abcd1234', cls: 'start', sessionId: FROM, server: 'Home', name: 'Duet bridge', text: c.text, at: NOW, start: c.start };
+    const view = C.cardView(card, null);
+    expect(view.request.facts.find((f) => f.label === 'Task').value).toBe(task);
+    expect(view.request.note).toContain('each line break becomes a space');
+    expect(view.does).toContain(`to: ${task.replace(/\n/g, ' ')}. Asked by`);   // an app from before 1.154.0 reads this one
+    // The one-line text says that it is a cut; what Approve runs is the server's own, never sent twice.
+    expect(c.text).toContain(`... (${task.replace(/\s+/g, ' ').length} characters in all)`);
+    expect(JSON.parse(JSON.stringify(view)).start).not.toHaveProperty('body');
+    expect(card.start.body.brief).toBe(task);
+    // Decided, it is history: a list of a hundred such cards stays small.
+    expect(JSON.stringify(C.cardView({ ...card, decision: 'approve', outcome: 'started' }, null)).length).toBeLessThan(2500);
   });
 });
 
-/** One isolated authority (its own lease authority, supervisor on, a project `widgets`, Start work running `echo`)
+/** One isolated authority (its own lease authority, supervisor on, a project `widgets`, Start work running [startCommand])
  *  for the end-to-end specs, with an asking session in its scan. [peerUrl]: a second machine named `beta` in its
  *  cluster. [env]: more server environment (a usage-freeze file here is REQUIRED by a spec that freezes: the default
  *  is the real one). */
-async function boot739(label, portBase, { peerUrl = null, env = {} } = {}) {
+async function boot739(label, portBase, { peerUrl = null, env = {}, startCommand = 'echo' } = {}) {
   const port = portBase + Math.floor(Math.random() * 40);
   const url = `http://127.0.0.1:${port}`;
   const askerTok = crypto.randomBytes(32).toString('hex');
@@ -137,7 +203,7 @@ async function boot739(label, portBase, { peerUrl = null, env = {} } = {}) {
     serverName: 'alpha', publicUrl: url, cluster: [{ name: 'alpha', url }, ...(peerUrl ? [{ name: 'beta', url: peerUrl }] : [])],
     leases: { authority: 'alpha' }, supervisor: {},
     projects: [{ id: 'widgets', name: 'Widgets', match: { repos: ['acme/widgets'], paths: [projectDir] } }],
-    mc: { startCommand: 'echo' },
+    mc: { startCommand },
   };
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(cfg));
   const t = (name) => ({ label: name, created: Date.now(), expires: Date.now() + 3600e3 });
@@ -171,9 +237,15 @@ async function deadPeer() {
  *  'error500' a server error, 'garbage' a 200 that names no session, 'hold' its restart hold (503). */
 async function fakePeer() {
   let creates = 0;
-  const peer = { mode: 'error500' };
+  const peer = { mode: 'error500', body: null };
   const srv = http.createServer((req, res) => {
     if (req.method === 'POST' && req.url.split('?')[0] === '/api/sessions') creates++;
+    // 'old': it opens the session and knows nothing of `firstPrompt` (a server older than #659).
+    if (peer.mode === 'old') {
+      let raw = '';
+      req.on('data', (d) => { raw += d; });
+      return void req.on('end', () => { if (raw) peer.body = JSON.parse(raw); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ id: crypto.randomUUID(), name: 'x' })); });
+    }
     if (peer.mode === 'garbage') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('not json'); }
     const hold = peer.mode === 'hold';
     res.writeHead(hold ? 503 : 500, { 'Content-Type': 'application/json' });
@@ -181,6 +253,16 @@ async function fakePeer() {
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   return Object.assign(peer, { url: `http://127.0.0.1:${srv.address().port}`, creates: () => creates, close: () => new Promise((r) => { srv.closeAllConnections?.(); srv.close(() => r()); }) });
+}
+/** A stand-in for Claude in the project folder, launched as `./claude`: ready after a moment, it writes down its launch
+ *  arguments, then the ONE line submitted to it. */
+function fakeClaude(projectDir) {
+  const file = path.join(projectDir, 'claude');
+  fs.writeFileSync(file, ['#!/usr/bin/env bash', "printf 'ARGS[%s]' \"$*\" > args.txt", 'sleep 1',
+    "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'", 'IFS= read -r line', "printf 'GOT[%s]' \"$line\" > got.txt", ''].join('\n'));
+  fs.chmodSync(file, 0o755);
+  return { read: (name) => { try { return fs.readFileSync(path.join(projectDir, name), 'utf8'); } catch { return null; } },
+    clear: () => { for (const f of ['args.txt', 'got.txt']) fs.rmSync(path.join(projectDir, f), { force: true }); } };
 }
 const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
 
@@ -220,7 +302,7 @@ test.describe.serial('#739 a start request end to end: nothing starts until the 
     await anon.dispose();
     const bad = await ask(body({ project: 'nope' }));
     expect(bad.status()).toBe(400);
-    expect((await bad.json()).error).toContain('no project "nope"');
+    expect((await bad.json()).error).toMatch(/no project "nope".*\. The ids are: /);   // #763: the asker may not read the list
     const machine = await ask(body({ server: 'ghost' }));
     expect(machine.status()).toBe(400);
     expect((await machine.json()).error).toContain('no machine named "ghost"');
@@ -285,7 +367,7 @@ test.describe.serial('#739 a start request end to end: nothing starts until the 
     const before = (await state()).cards.length;
     const long = await ask(body({ task: 'x'.repeat(400) }));
     expect(long.status()).toBe(400);
-    expect((await long.json()).error).toContain('too long');
+    expect((await long.json()).error).toContain('starts no agent the server can type it into');   // `echo` here
     expect((await state()).cards.length).toBe(before);
     // A task that fits is filed as usual.
     const ok = await ask(body({ task: 'y'.repeat(100) }));
@@ -391,6 +473,70 @@ test.describe.serial('#739 a start request end to end: nothing starts until the 
     }
     expect(refused, 'a 429 within 12 more requests').toBeTruthy();
     expect(refused.error).toContain('in the last hour');
+  });
+});
+
+test.describe.serial('#763 a start request with full instructions: the server types them once the agent is ready', () => {
+  test.setTimeout(120000);
+  let X; let agent; let peer;
+  const started = [];
+  const LONG = `1. Update "alpha" first & read the log.\n2. Never run \`rm -rf $HOME\`; stop if a check fails!\n${'Then check the next machine and say what you saw. '.repeat(60)}\nשלום, THE END`;
+  const ask = (data) => X.asker.post('/api/mc/start-request', { data: { project: 'widgets', server: 'alpha', from: X.from, ...data } });
+  const approve = (id) => X.owner.post(`/api/supervisor/cards/${id}`, { data: { decision: 'approve' } });
+  test.beforeAll(async () => {
+    peer = await fakePeer();
+    X = await boot739('c763l', 18420, { peerUrl: peer.url, startCommand: './claude' });
+    agent = fakeClaude(X.projectDir);
+  });
+  test.afterAll(async () => { await stop739(X, started); try { await peer.close(); } catch { /* gone */ } });
+
+  test('Approve opens the agent alone, then every word of the task is typed as its first prompt', async () => {
+    agent.clear();
+    const r = await ask({ task: LONG });
+    expect(r.status(), await r.text()).toBe(202);
+    const id = (await r.json()).id;
+    const k = ((await (await X.owner.get('/api/supervisor/state')).json()).cards || []).find((c) => c.id === id);
+    expect(k.request.facts.find((f) => f.label === 'Task').value).toBe(LONG);
+    const ok = await approve(id);
+    expect(ok.status(), await ok.text()).toBe(200);
+    const j = await ok.json();
+    expect(j).not.toHaveProperty('untyped');
+    started.push(j.sessionId);
+    await X.owner.post('/api/test/agent-process', { data: { id: j.sessionId, found: true } });
+    await until(async () => agent.read('got.txt') !== null, 'the task typed and submitted', 30000);
+    expect(agent.read('args.txt'), 'nothing of it went through the shell').toBe('ARGS[]');
+    // eslint-disable-next-line no-control-regex
+    const got = agent.read('got.txt').replace(/\x1b\[20[01]~/g, '');
+    expect(got.startsWith('GOT[Work in project Widgets.')).toBe(true);
+    expect(got.endsWith(`Then do the task: ${LONG.replace(/\n/g, ' ')}]`)).toBe(true);
+  });
+
+  test('a short plain task still rides in the launch command, and nothing is typed', async () => {
+    agent.clear();
+    const r = await ask({ task: 'fix the build' });
+    const ok = await approve((await r.json()).id);
+    expect(ok.status(), await ok.text()).toBe(200);
+    const id = (await ok.json()).sessionId;
+    started.push(id);
+    await X.owner.post('/api/test/agent-process', { data: { id, found: true } });
+    await until(async () => agent.read('args.txt') !== null, 'the launch', 20000);
+    expect(agent.read('args.txt')).toMatch(/^ARGS\[Work in project Widgets\. .*Then do the task: fix the build\]$/);
+    await new Promise((res) => setTimeout(res, 4000));
+    expect(agent.read('got.txt')).toBeNull();
+  });
+
+  test('a machine whose server is too old to type it: started, and it says that the task was not given', async () => {
+    peer.mode = 'old';
+    const r = await ask({ server: 'beta', task: LONG });
+    const ok = await approve((await r.json()).id);
+    expect(ok.status(), await ok.text()).toBe(200);
+    expect(await ok.json()).toMatchObject({ started: true, untyped: true, reason: expect.stringContaining('too old to type its task') });
+    expect(peer.body.firstPrompt).toContain('THE END');
+    const id = (await r.json()).id;
+    expect(await (await X.asker.get(`/api/mc/start-request/${id}`)).json()).toMatchObject({ status: 'started', untyped: true });
+    // Decided, but never given: the card keeps every word of it.
+    const k = ((await (await X.owner.get('/api/supervisor/state')).json()).cards || []).find((c) => c.id === id);
+    expect(k.start.task).toBe(LONG);
   });
 });
 

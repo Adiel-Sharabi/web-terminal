@@ -15,10 +15,12 @@
 // the latest answer shows on Refresh, a pull, the "N new" pill or coming back to Mission Control.
 // A card is the same card every Mission Control screen shows ([mcWaitCard], here `roomy`), and a row
 // opens its work item's page, or its mission's ([McEffortScreen]) when it holds no item.
-// An authority without the home keeps the Running view - see [McFeed.home].
+// With no home to draw (an authority without it, or not read) it says why - see [McFeed.home].
 // #513 - Missions is a grouping of In progress, not a tab: "Work items" (one row per live work item, above)
 // or "Missions" (one row per session the person started, [McMissionRows]). Needs you stays flat and first
 // either way: what waits on the person never moves below what runs on its own.
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'card_focus.dart';
@@ -28,10 +30,12 @@ import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
+import '../../widgets/empty_state.dart';
+import '../../widgets/timed_snack_bar.dart';
 import '../../services/mc_sessions_actions.dart';
 import '../../services/mc_sessions_feed.dart';
-import 'now_view.dart';
-import 'running_view.dart';
+import 'mc_cards.dart';
+import 'home_parts.dart';
 import 'sessions_home_view.dart' show McMissionRows;
 import 'since_strip.dart';
 
@@ -72,6 +76,97 @@ Future<void> mcRefreshNow(McFeed feed, McNowMissions? missions) => Future.wait([
       feed.refresh(show: true),
       if (missions != null && missions.grouped) missions.feed.refresh(force: true, show: true),
     ]);
+
+/// #793 - what a refresh came to, in one line: `Up to date`, or why not (the stale banner's reason).
+String mcRefreshOutcome(McFeed feed) {
+  final why = feed.message ?? feed.homeMessage;
+  return why == null ? 'Up to date' : 'Not refreshed: $why';
+}
+
+/// #793 - the Refresh button on Now. It used to fire and say nothing, so a press could not be told from no
+/// press: it now turns into a spinner while the read is out ([mcRefreshNow]) and then says what came of it.
+/// A press while one is out does nothing more.
+class McRefreshButton extends StatefulWidget {
+  const McRefreshButton({super.key, required this.feed, this.missions});
+  final McFeed feed;
+  final McNowMissions? missions;
+
+  @override
+  State<McRefreshButton> createState() => _McRefreshButtonState();
+}
+
+class _McRefreshButtonState extends State<McRefreshButton> {
+  bool _busy = false;
+
+  Future<void> _refresh() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await mcRefreshNow(widget.feed, widget.missions);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (mounted) showTimedSnackBar(context, mcRefreshOutcome(widget.feed), duration: const Duration(seconds: 2));
+  }
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        key: const ValueKey('mc-refresh'),
+        tooltip: _busy ? 'Refreshing' : 'Refresh',
+        onPressed: _busy ? null : () => unawaited(_refresh()),
+        icon: _busy
+            ? const SizedBox(
+                key: ValueKey('mc-refresh-busy'), width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.refresh),
+      );
+}
+
+/// What Now shows while it has no home to draw: loading, or why there is none.
+class _McStateView extends StatelessWidget {
+  const _McStateView({required this.feed});
+  final McFeed feed;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, title) = switch (feed.status) {
+      McStatus.loading => (null, ''),
+      // Mission Control answered but sent no home. No reason yet: still reading (a cold launch's cache).
+      McStatus.ok when feed.homeMessage == null && !feed.askFailed => (null, ''),
+      McStatus.ok when feed.homeUnsupported => (Icons.update, 'No Now view yet'),
+      McStatus.ok => (Icons.cloud_off, 'Now could not be read'),
+      McStatus.noServers => (Icons.dns_outlined, 'No server yet'),
+      McStatus.unsupported => (Icons.update, 'No Mission Control yet'),
+      McStatus.notListed => (Icons.add_link, 'Mission Control is on another server'),
+      McStatus.unreachable => (Icons.cloud_off, 'Mission Control is not reachable'),
+    };
+    if (icon == null) return const Center(child: CircularProgressIndicator());
+    final ok = feed.status == McStatus.ok;
+    return RefreshIndicator(
+      onRefresh: feed.refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          const SizedBox(height: 48),
+          EmptyState(
+            key: ValueKey('mc-state-${ok ? 'noHome' : feed.status.name}'),
+            icon: icon,
+            title: title,
+            subtitle: ok ? (feed.homeMessage ?? feed.message) : feed.message,
+          ),
+          if (feed.status == McStatus.unreachable || (ok && !feed.homeUnsupported))
+            Center(
+              child: TextButton.icon(
+                key: const ValueKey('mc-retry'),
+                onPressed: feed.refresh,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Try again'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
 
 /// #662, #705 - a Now row's pill colour is its status's colour (one vocabulary).
 Color mcNowPillColor(String pill) => workStatusOfNowPill(pill).color;
@@ -177,9 +272,9 @@ class McHomeViewState extends State<McHomeView> {
       listenable: widget.feed,
       builder: (context, _) {
         final latest = widget.feed.home;
-        final sent = _hold.take(latest, widget.feed.seenEpoch);
         final nowData = widget.feed.now;
-        if (sent == null || nowData == null) return const Center(child: CircularProgressIndicator());
+        final sent = latest == null ? null : _hold.take(latest, widget.feed.seenEpoch);
+        if (sent == null || nowData == null) return _McStateView(feed: widget.feed);
         final home = sent.filtered(_query);
         // Only the cards are held (#649): the counts, the In progress rows and the rest sit beside or
         // below them and are drawn from the latest answer, so nothing there waits behind the pill.
@@ -206,7 +301,7 @@ class McHomeViewState extends State<McHomeView> {
                         McSinceStrip(feed: widget.feed, now: widget.now),
                         if (widget.feed.message != null) McStaleBanner(message: widget.feed.message!, at: widget.feed.receivedAt),
                         if (widget.feed.homeMessage != null)
-                          McStaleBanner(message: widget.feed.homeMessage!, at: widget.feed.receivedAt),
+                          McStaleBanner(message: widget.feed.homeMessage!, at: widget.feed.homeReceivedAt ?? widget.feed.receivedAt),
                         if (widget.feed.supervisorMessage != null)
                           McStaleBanner(message: widget.feed.supervisorMessage!),
                         // #708: which machine is old or unreachable, one chip each (the generic note it replaces).
@@ -245,12 +340,15 @@ class McHomeViewState extends State<McHomeView> {
   Widget _latestPill(McHome? latest) {
     final label = mcHoldPillLabel(_hold.fresh(latest), _hold.done(latest));
     if (label == null) return const SizedBox.shrink();
+    // #763 - a request that arrived while the list holds still says what it is: it expires.
+    final asks = _hold.fresh(latest, where: (c) => c.isOpenRequest) > 0;
     return Center(
       child: ActionChip(
         key: const ValueKey('mc-home-latest'),
         elevation: 4,
         avatar: const Icon(Icons.arrow_upward, size: 16),
-        label: Text('$label - show the latest'),
+        backgroundColor: asks ? AppColors.cautionContainer : null,
+        label: Text(asks ? 'A request waits for your approval - show it' : '$label - show the latest'),
         tooltip: 'The list holds still while you answer; this shows what changed',
         onPressed: widget.feed.showLatest,
       ),

@@ -5,7 +5,9 @@ import 'dart:io';
 
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/models.dart';
+import 'package:ai_terminal/screens/mission_control/home_view.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -29,7 +31,10 @@ void main() {
   McFeed feed(List<ServerConfig> servers) => McFeed(
         servers: () => servers,
         client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
-          if (req.url.path == '/api/mc/efforts' || req.url.path == '/api/mc/home') return _json({'error': 'Not found'}, 404);
+          if (req.url.path == '/api/mc/efforts' || req.url.path == '/api/mc/home') {
+            if (status[sv.baseUrl] == 0) throw const SocketException('down');
+            return _json({'error': 'Not found'}, 404);
+          }
           asked.add(sv.name);
           final st = status[sv.baseUrl] ?? 404;
           if (st == 0) throw const SocketException('down');
@@ -56,6 +61,34 @@ void main() {
     expect(f.receivedAt!.difference(at).inSeconds.abs(), lessThan(2), reason: 'the age is the cached time');
     expect(f.message, contains('No server answered'), reason: 'the failed read says why the answer is old');
     expect(f.now, isNotNull, reason: 'a failed read keeps it');
+  });
+
+  testWidgets('a cached answer with no home and a server that does not answer says why, not a spinner', (tester) async {
+    SharedPreferences.setMockInitialValues({kMcCacheKey: _cache(_a.baseUrl, DateTime.now())});
+    status = {_a.baseUrl: 0};
+    final f = feed([_a]);
+    addTearDown(f.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: McHomeView(
+          feed: f,
+          onAnswer: (_) {},
+          onOpenSession: (_) {},
+          onOpenEffort: (_) {},
+          onOpenSubject: (_) {},
+          onOpenLine: (_) {},
+          onStartWork: (_, _) {},
+        ),
+      ),
+    ));
+    await f.refresh();
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.textContaining('No server answered'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mc-retry')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 
   test('the remembered authority is asked first, though a down server is listed before it', () async {

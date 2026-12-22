@@ -52,6 +52,7 @@ import '../widgets/session_action_sheet.dart';
 import '../widgets/resource_stats.dart';
 import '../widgets/server_badge.dart';
 import '../widgets/session_card.dart';
+import 'mission_control/session_cards_chip.dart' show McSessionCardsBadge;
 import '../widgets/session_family.dart';
 import '../widgets/status_dot.dart';
 import 'journal_screen.dart';
@@ -271,12 +272,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
       onSelect(session);
       return;
     }
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            SessionScreen(sessionId: session.id, initialSession: session),
-      ),
-    );
+    pushSessionScreen(context, session.id, initialSession: session);
   }
 
   void _openWorkBoard() {
@@ -301,7 +297,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
   }
 
   /// The Supervisor (#475), placed and opened as the journal is.
-  void _openSupervisor() => openSupervisor(Navigator.of(context), showInPane: widget.onShowSupervisor, openSession: _openSession);
+  void _openSupervisor() => openSupervisor(context, showInPane: widget.onShowSupervisor, openSession: _openSession);
 
   /// The supervisor's journal (#466): the detail pane in a split, a pushed route on a phone.
   void _openJournal() {
@@ -423,6 +419,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
           ? null
           : () => showFamilySheet(context, sessionId: session.id, onOpen: _openSession),
       dragHandle: buildReorderDragHandle(context, reorderIndex),
+      // #805 - the Mission Control cards count: from the same filter as the session header's chip.
+      cardsBadge: McSessionCardsBadge(sessionId: session.id, server: session.server),
     );
   }
 

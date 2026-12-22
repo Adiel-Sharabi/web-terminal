@@ -55,6 +55,17 @@
   var lost = false;
   var busy = false;
   var polling = false;
+  // #797: opened from the notice's signed link (?t=...): the token lives only in this page's memory, goes in a header (never a
+  // cookie), and leaves the address bar at once. It may read the overview and restart a listed renewal, nothing else.
+  var linkToken = null;
+  try {
+    var q = new URLSearchParams(location.search);
+    if (q.has('t')) {
+      linkToken = q.get('t');
+      q.delete('t');
+      history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q.toString() : ''));
+    }
+  } catch (e) { linkToken = null; }
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -110,9 +121,11 @@
   }
 
   async function post(path, body) {
+    var headers = { 'Content-Type': 'application/json' };
+    if (linkToken) headers['X-Relogin-Link'] = linkToken;
     var res = await fetch(API + path, {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      method: 'POST', credentials: linkToken ? 'omit' : 'same-origin',
+      headers: headers, body: JSON.stringify(body)
     });
     var json = null;
     try { json = await res.json(); } catch (e) { json = null; }
@@ -135,7 +148,11 @@
 
   function addRow(parent, machine, login, r, relayFailed) {
     var row = el('div', 'row');
+    var bridge = !!((r && r.target === 'bridge') || (login && login.target === 'bridge'));
+    // a request and a relay key name the target only for the bridge; without it they mean the host
+    var who = function (o) { if (bridge) o.target = 'bridge'; return o; };
     row.appendChild(el('span', 'mname', machine.name));
+    if (bridge) row.appendChild(el('span', 'muted', 'Duet bridge'));
     row.appendChild(daysCell(login));
     if (r) {
       row.appendChild(el('span', '', phaseText(r)));
@@ -154,15 +171,19 @@
       }
       if (r.error) row.appendChild(el('span', 'err', r.error));
       if (r.phase === 'wrong-account' || r.code === 'wrong-account' || r.code === 'wrong-org') {
-        row.appendChild(actionButton('Restart', 'renew', { only: [{ machine: machine.name, email: r.email }], force: true }));
+        row.appendChild(el('span', 'note', 'Approved as the wrong account. Switch claude.ai to ' + r.email + ' and click Authorize again (a fresh link is waiting if the server restarted it).'));
+        row.appendChild(linkToken ? actionButton('Restart', 'link-restart', who({ machine: machine.name, email: r.email }))
+          : actionButton('Restart', 'renew', { only: [who({ machine: machine.name, email: r.email })], force: true }));
+      } else if (linkToken && ['expired', 'refused', 'failed', 'cancelled'].indexOf(r.phase) >= 0) {
+        row.appendChild(actionButton('Restart', 'link-restart', who({ machine: machine.name, email: r.email })));
       }
-      if (['starting', 'waiting', 'delivered'].indexOf(r.phase) >= 0) {
-        row.appendChild(actionButton('Cancel', 'cancel', { machine: machine.name, email: r.email }));
+      if (!linkToken && ['starting', 'waiting', 'delivered'].indexOf(r.phase) >= 0) {
+        row.appendChild(actionButton('Cancel', 'cancel', who({ machine: machine.name, email: r.email })));
       }
       var notes = [r.result && r.result.warning, r.movesProblem, r.cleanupNote, r.verify && r.verify.note];
       notes.forEach(function (n) { if (n) row.appendChild(el('span', 'note', n)); });
     }
-    var rf = relayFailed[machine.name + '|' + String((r && r.email) || (login && login.email) || '').toLowerCase()];
+    var rf = relayFailed[machine.name + '|' + (bridge ? 'bridge|' : '') + String((r && r.email) || (login && login.email) || '').toLowerCase()];
     if (rf) row.appendChild(el('span', 'err', 'this PC cannot listen for the approval: ' + rf));
     parent.appendChild(row);
   }
@@ -203,15 +224,15 @@
         if (!byAcct[k]) { byAcct[k] = { email: l.email, label: l.label, org: l.organization, rows: [] }; order.push(k); }
         if (!byAcct[k].label && l.label) byAcct[k].label = l.label;
         if (!byAcct[k].org && l.organization) byAcct[k].org = l.organization;
-        seen[k] = true;
-        byAcct[k].rows.push({ m: m, login: l, r: latest(m, k) });
+        seen[rowKey(l, k)] = true;
+        byAcct[k].rows.push({ m: m, login: l, r: latest(m, k, l.target) });
       });
       (m.relogins || []).forEach(function (r) {
         var k = String(r.email || '').toLowerCase();
-        if (!k || seen[k]) return;
-        seen[k] = true;
+        if (!k || seen[rowKey(r, k)]) return;
+        seen[rowKey(r, k)] = true;
         if (!byAcct[k]) { byAcct[k] = { email: r.email, label: '', org: r.organization, rows: [] }; order.push(k); }
-        byAcct[k].rows.push({ m: m, login: null, r: latest(m, k) });
+        byAcct[k].rows.push({ m: m, login: null, r: latest(m, k, r.target) });
       });
     });
     order.forEach(function (k) {
@@ -220,7 +241,7 @@
       box.appendChild(el('h2', '', 'Sign in to claude.ai as ' + g.email + ' first'));
       var sub = [g.label, g.org].filter(Boolean).join(' / ');
       if (sub) box.appendChild(el('p', 'muted', sub));
-      box.appendChild(el('p', 'muted', 'click Authorize only if the page says Signed in as ' + g.email));
+      box.appendChild(el('p', 'muted', 'Sign in to claude.ai as ' + g.email + ' in this browser, then click each Authorize below.'));
       g.rows.forEach(function (x) { addRow(box, x.m, x.login, x.r, relayFailed); });
       groups.appendChild(box);
     });
@@ -228,10 +249,13 @@
     $('stamp').textContent = data.at ? 'Updated ' + rel(data.at) : '';
   }
 
-  function latest(m, k) {
+  // one row per (machine, target, email): the Duet bridge usually holds the host's email
+  function rowKey(x, k) { return (x.target === 'bridge' ? 'bridge|' : '') + k; }
+
+  function latest(m, k, target) {
     var best = null;
     (m.relogins || []).forEach(function (r) {
-      if (String(r.email || '').toLowerCase() !== k) return;
+      if (String(r.email || '').toLowerCase() !== k || (r.target === 'bridge') !== (target === 'bridge')) return;
       if (!best || (toMs(r.createdAt) || 0) >= (toMs(best.createdAt) || 0)) best = r;
     });
     return best;
@@ -241,7 +265,9 @@
     if (polling) return;
     polling = true;
     try {
-      var res = await fetch(API + 'overview', { credentials: 'same-origin', cache: 'no-store' });
+      var res = await fetch(API + 'overview', linkToken
+        ? { credentials: 'omit', cache: 'no-store', headers: { 'X-Relogin-Link': linkToken } }
+        : { credentials: 'same-origin', cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       data = await res.json();
       lost = false;
@@ -252,6 +278,7 @@
     render();
   }
 
+  if (linkToken) { $('renew').parentNode.style.display = 'none'; }
   $('renew').addEventListener('click', async function () {
     if (busy) return;
     busy = true;

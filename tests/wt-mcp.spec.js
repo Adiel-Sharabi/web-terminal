@@ -49,7 +49,7 @@ async function startStub(state) {
     for await (const c of req) text += c;
     reqs.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: text ? JSON.parse(text) : undefined });
     const json = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-    if (state.http) { const done = state.http(req, text ? JSON.parse(text) : undefined, json); if (done) return; }
+    if (state.http) { const done = state.http(req, text ? JSON.parse(text) : undefined, json, res); if (done) return; }
     if (req.url === '/api/cluster/sessions') return json(200, { sessions: state.cluster(), servers: [{ name: 'Stub', url: null, online: true, version: '9.9.9 (x)' }] });
     if (req.url === '/api/usage-freeze') return json(200, { frozen: false });
     if (req.url === '/api/sessions') { const v = state.local(); return v === 500 ? json(500, { error: 'worker' }) : json(200, v); }
@@ -91,7 +91,7 @@ test.describe('wt-mcp over stdio (stub server)', () => {
     const b = (await mcp.ask('initialize', { protocolVersion: '1999-01-01' }).p).result;
     expect(b.protocolVersion).toBe(require('../lib/wt-mcp-tools').PROTOCOL_VERSIONS[0]);
     const list = (await mcp.ask('tools/list', {}).p).result;
-    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send']);
+    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close', 'wt_ado']);
   });
 
   test('one version: serverInfo.version and the first line of wt_sessions both read WT_MCP_VERSION', async () => {
@@ -446,5 +446,570 @@ test.describe('wt-mcp against the real test server', () => {
     const gone = await waiting;
     expect(gone.content[0].text).toContain('gone (closed)');
     sessionId = null;
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// #772: remote mode. The stdio process reads ONLY the file WT_MCP_CONFIG names and talks to one or two SCOPED doors (stub
+// servers that answer 401 without their own token and 403 on any route outside the bridge grant, as the real server does).
+// A local stub with its own api-tokens.json token sits beside them: it must see no request, and no door may see its token.
+// ---------------------------------------------------------------------------------------------------------------------
+const crypto = require('crypto');
+const net = require('net');
+const grants = require('../lib/wt-grants');
+const T = require('../lib/wt-mcp-tools');
+
+const newToken = () => 'wts_' + crypto.randomBytes(32).toString('base64url');
+
+/** A stub that behaves as a scoped door: 401 without its own token, 403 outside the bridge grant, then [state.hook], then the stub routes. */
+async function startDoor(state, token) {
+  const gate = (req, body, json, res) => {
+    if (req.headers.authorization !== `Bearer ${token}`) return json(401, { error: 'bad token' }) || true;
+    if (!grants.isAllowed(['bridge'], req.method, req.url)) return json(403, { error: 'not in the grant' }) || true;
+    return state.hook ? state.hook(req, body, json, res) : false;
+  };
+  return startStub(new Proxy(state, { get: (t, k) => (k === 'http' ? gate : t[k]) }));
+}
+
+/** A port nothing listens on (a connect is refused at once). */
+async function deadPort() {
+  const s = net.createServer();
+  await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  const port = /** @type {any} */ (s.address()).port;
+  await new Promise((r) => s.close(r));
+  return port;
+}
+
+/** A WT_MCP_CONFIG file for [entries] ({name, port, token}); [extra] = more top-level keys (`authority`). -> its path. */
+function remoteConfig(entries, extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-mcp-remote-'));
+  const servers = entries.map((e, i) => {
+    const tf = path.join(dir, `token${i}.txt`);
+    fs.writeFileSync(tf, e.token + '\n');
+    return { name: e.name, url: `http://127.0.0.1:${e.port}`, tokenFile: tf };
+  });
+  const file = path.join(dir, 'wt-mcp.json');
+  fs.writeFileSync(file, JSON.stringify({ servers, ...extra }));
+  return file;
+}
+
+test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
+  const REQ = '0a1b2c3d';
+  const TOK_A = newToken();
+  const TOK_B = newToken();
+  const ROWS = [row(ID_A, 'working', 'working'), row(ID_B, 'idle'), row(SELF, 'working', 'working')];
+  let sa; let sb; let sl; let A; let B; let L; let mcp;
+  const origin = (s) => `http://127.0.0.1:${s.port}`;
+  const posts = (s) => s.reqs.filter((q) => q.method === 'POST');
+  const spawnRemote = ({ entries, extra, env } = /** @type {any} */ ({})) => {
+    const file = remoteConfig(entries || [{ name: 'Alpha', port: A.port, token: TOK_A }, { name: 'Beta', port: B.port, token: TOK_B }], extra);
+    mcp = startMcp({
+      WT_MCP_CONFIG: file, WT_SESSION_PORT: String(L.port), WT_MCP_POLL_MS: '40', WT_MCP_START_POLL_MS: '40', WT_SESSION_ID: SELF,
+      WT_API_TOKENS_FILE: tokenFile({ localtok: { label: 'client:wt-mcp', created: new Date().toISOString(), expires: future(24) } }), ...env,
+    });
+    return file;
+  };
+  /** The owner's inbox on a door: files one [kind] request (202 {id}, its body kept in [posted]) and answers its status from [statuses] (the last repeats). */
+  const inbox = (kind, statuses, posted = []) => (req, body, json) => {
+    if (req.method === 'POST' && req.url === `/api/mc/${kind}-request`) { posted.push(body); return json(202, { id: REQ, status: 'pending' }) || true; }
+    if (req.url === `/api/mc/${kind}-request/${REQ}`) return json(200, statuses.length > 1 ? statuses.shift() : statuses[0]) || true;
+    return false;
+  };
+  /** A door that is only a peer: every Mission Control route answers 409 naming [target] as the authority. */
+  const peerOf = (target, name) => (req, body, json) => (req.url.startsWith('/api/mc/')
+    ? json(409, { role: 'peer', authority: { name, url: origin(target) } }) || true : false);
+  const STARTED = { id: REQ, server: 'Home', project: 'web-terminal', status: 'started', session: { sessionId: ID_B, server: 'Home', name: 'a new one' } };
+  const ASK = { project: 'web-terminal', machine: 'Home', task: 'Fix the login page spacing', waitSec: 20 };
+
+  test.beforeEach(async () => {
+    sa = { cluster: () => ROWS, local: () => ROWS };
+    sb = { cluster: () => ROWS, local: () => ROWS };
+    sl = { cluster: () => [], local: () => [] };
+    A = await startDoor(sa, TOK_A);
+    B = await startDoor(sb, TOK_B);
+    L = await startStub(sl);
+  });
+  test.afterEach(async () => {
+    try { mcp.child.kill(); } catch {}
+    // Whatever the case: the local server is never asked, and no door ever sees another door's token or the api-tokens.json token.
+    expect(L.reqs, 'the local server is never asked in remote mode').toHaveLength(0);
+    expect(A.reqs.filter((q) => q.auth === `Bearer ${TOK_B}` || q.auth === 'Bearer localtok'), 'foreign token sent to Alpha').toEqual([]);
+    expect(B.reqs.filter((q) => q.auth === `Bearer ${TOK_A}` || q.auth === 'Bearer localtok'), 'foreign token sent to Beta').toEqual([]);
+    await A.close(); await B.close(); await L.close();
+  });
+
+  test('a missing, empty, unreadable or garbage WT_MCP_CONFIG is one plain refusal, never a fall back to the local server', async () => {
+    const garbage = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wt-mcp-bad-')), 'x.json');
+    fs.writeFileSync(garbage, 'this is not json');
+    const local = tokenFile({ localtok: { label: 'client:wt-mcp', created: new Date().toISOString(), expires: future(24) } });
+    for (const [cfg, want] of [['', /WT_MCP_CONFIG is set but names no file/], [path.join(os.tmpdir(), 'wt-mcp-no-such-file.json'), /cannot read the config file/], [garbage, /JSON/]]) {
+      mcp = startMcp({ WT_MCP_CONFIG: cfg, WT_SESSION_PORT: String(L.port), WT_API_TOKENS_FILE: local, WT_SESSION_ID: SELF });
+      for (const [tool, args] of [['wt_sessions', {}], ['wt_start', ASK]]) {
+        const r = await mcp.call(tool, args);
+        expect(r.isError, `${cfg} ${tool}`).toBe(true);
+        expect(r.content[0].text, `${cfg} ${tool}`).toMatch(want);
+        expect(r.content[0].text.split('\n').length).toBe(1);
+      }
+      mcp.child.kill();
+    }
+  });
+
+  test('reads go to the first server with its own token; the second is not asked', async () => {
+    spawnRemote();
+    const text = (await mcp.call('wt_sessions', {})).content[0].text;
+    const lines = text.split('\n');
+    expect(lines[0]).toBe(`wt-mcp ${T.WT_MCP_VERSION}`);
+    expect(text).not.toContain('note:');
+    expect(A.reqs.length).toBeGreaterThan(0);
+    expect(A.reqs.every((q) => q.method === 'GET' && q.auth === `Bearer ${TOK_A}`)).toBe(true);
+    expect(B.reqs).toHaveLength(0);
+  });
+
+  test('a down first server is skipped with ONE note as the second line, and the read comes from the second with its own token', async () => {
+    const dead = await deadPort();
+    sb.hook = (req, body, json) => (req.url.endsWith('/transcript?limit=6') ? json(200, { messages: [{ role: 'assistant', text: 'hello from Beta', toolUses: [] }] }) || true : false);
+    spawnRemote({ entries: [{ name: 'Alpha', port: dead, token: TOK_A }, { name: 'Beta', port: B.port, token: TOK_B }] });
+    const s = (await mcp.call('wt_sessions', {})).content[0].text.split('\n');
+    expect(s[0]).toBe(`wt-mcp ${T.WT_MCP_VERSION}`);
+    expect(s[1]).toBe('note: Alpha unreachable, read from Beta');
+    const r = (await mcp.call('wt_read', { id: ID_A.slice(0, 8) })).content[0].text;
+    expect(r.split('\n')[1]).toBe('note: Alpha unreachable, read from Beta');
+    expect(r).toContain('hello from Beta');
+    expect(B.reqs.every((q) => q.auth === `Bearer ${TOK_B}`)).toBe(true);
+  });
+
+  test('a server that answers 5xx is skipped like a down one', async () => {
+    sa.hook = (req, body, json) => json(502, { error: 'bad gateway' }) || true;
+    spawnRemote();
+    const s = (await mcp.call('wt_sessions', {})).content[0].text.split('\n');
+    expect(s[1]).toBe('note: Alpha unreachable, read from Beta');
+    expect(B.reqs.length).toBeGreaterThan(0);
+  });
+
+  test('both servers down: ONE plain line, no stack', async () => {
+    spawnRemote({ entries: [{ name: 'Alpha', port: await deadPort(), token: TOK_A }, { name: 'Beta', port: await deadPort(), token: TOK_B }] });
+    for (const [tool, args] of [['wt_sessions', {}], ['wt_read', { id: ID_A.slice(0, 8) }], ['wt_wait', { ids: [ID_A] }]]) {
+      const r = await mcp.call(tool, args);
+      expect(r.isError, tool).toBe(true);
+      expect(r.content[0].text, tool).toBe(`${tool}: no server answered (Alpha, Beta): nothing could be read; try again in a minute`);
+    }
+  });
+
+  test('a refused token (401 or 403) is said once, names the config key, reads once and never fails over', async () => {
+    for (const via of ['401', '403']) {
+      A.reqs.length = 0;
+      if (via === '403') sa.hook = (req, body, json) => json(403, { error: 'no' }) || true;
+      spawnRemote({ entries: [{ name: 'Alpha', port: A.port, token: via === '401' ? newToken() : TOK_A }, { name: 'Beta', port: B.port, token: TOK_B }] });
+      const r = await mcp.call('wt_read', { id: ID_A.slice(0, 8) });
+      expect(r.isError, via).toBe(true);
+      expect(r.content[0].text, via).toContain('the bridge token was refused by Alpha: fix servers[0].tokenFile');
+      expect(r.content[0].text, via).not.toMatch(/\/api\/|rule/);
+      expect(A.reqs, via + ': no retry loop').toHaveLength(1);
+      expect(B.reqs, via + ': a refusal is a config fault, not an outage').toHaveLength(0);
+      mcp.child.kill();
+    }
+  });
+
+  // A session on a PEER is read through the entry server's proxy (/cluster/...): its status is the peer's, not the entry server's.
+  const PEER_ROW = { ...row(ID_A, 'working', 'working'), server: 'Peer', serverUrl: 'https://peer.example' };
+  const proxied = (q) => q.url.startsWith('/cluster/');
+
+  test('a 401 the entry server passes on from a PEER is not "the bridge token was refused": it is the peer\'s, said plainly, no failover', async () => {
+    sa.cluster = () => [PEER_ROW];
+    sa.hook = (req, body, json) => (proxied(req) ? json(401, { error: 'Not authenticated to remote server' }) || true : false);
+    spawnRemote();
+    const r = await mcp.call('wt_read', { id: ID_A.slice(0, 8) });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('answered HTTP 401 (a peer behind Alpha)');
+    expect(r.content[0].text).not.toMatch(/token was refused|fix servers\[/);
+    expect(B.reqs, 'the peer\'s answer is no outage: the other server is not asked').toHaveLength(0);
+    // The entry server's own door was probed once (list, the proxied read, the probe): it accepted the token.
+    expect(A.reqs.filter((q) => q.url === '/api/cluster/sessions')).toHaveLength(2);
+  });
+
+  test('a 502 through the entry server from a PEER is the peer\'s: never "no server answered", never a skip note', async () => {
+    sa.cluster = () => [PEER_ROW];
+    sa.hook = (req, body, json) => (proxied(req) ? json(502, { error: 'peer down' }) || true : false);
+    spawnRemote();
+    const r = await mcp.call('wt_read', { id: ID_A.slice(0, 8) });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('answered HTTP 502 (a peer behind Alpha)');
+    expect(r.content[0].text).not.toMatch(/no server answered|unreachable/);
+    expect(B.reqs).toHaveLength(0);
+  });
+
+  test('a 401 on a peer route while the entry server ALSO refuses the token (revoked after the list) is still "the bridge token was refused"', async () => {
+    sa.cluster = () => [PEER_ROW];
+    let lists = 0;
+    sa.hook = (req, body, json) => {
+      if (req.url === '/api/cluster/sessions' && ++lists > 1) return json(401, { error: 'revoked' }) || true;
+      return proxied(req) ? json(401, { error: 'x' }) || true : false;
+    };
+    spawnRemote();
+    const r = await mcp.call('wt_read', { id: ID_A.slice(0, 8) });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('the bridge token was refused by Alpha: fix servers[0].tokenFile');
+    expect(B.reqs).toHaveLength(0);
+  });
+
+  test('a redirect is never followed (the token could leave for another origin) and is said once', async () => {
+    sa.hook = (req, body, json, res) => { res.writeHead(302, { Location: `${origin(B)}${req.url}` }); res.end(); return true; };
+    spawnRemote();
+    const r = await mcp.call('wt_read', { id: ID_A.slice(0, 8) });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('Alpha answered with a redirect, which is refused');
+    expect(r.content[0].text).toContain('servers[0].url');
+    expect(A.reqs).toHaveLength(1);
+    expect(B.reqs, 'the redirect target is never asked').toHaveLength(0);
+  });
+
+  test('wt_wait goes on at the second server when the first dies mid-wait, and says so', async () => {
+    let polls = 0;
+    sa.hook = (req) => { if (req.url === '/api/sessions' && ++polls > 1) { req.socket.destroy(); return true; } return false; };
+    sa.local = () => [row(ID_A, 'working', 'working')];
+    sb.cluster = () => [row(ID_A, 'working', 'working')];
+    sb.local = () => [row(ID_A, 'idle', 'done')];
+    spawnRemote();
+    const text = (await mcp.call('wt_wait', { ids: [ID_A], until: 'idle', timeoutSec: 30 })).content[0].text;
+    expect(text).toContain('[idle]');
+    expect(text.split('\n')[1]).toBe('note: Alpha unreachable, continuing on Beta');
+    expect(B.reqs.some((q) => q.url === '/api/sessions' && q.auth === `Bearer ${TOK_B}`)).toBe(true);
+  });
+
+  test('a token that is refused mid-wait ends the wait with that one line', async () => {
+    let polls = 0;
+    sa.hook = (req, body, json) => (req.url === '/api/sessions' && ++polls > 1 ? json(401, { error: 'revoked' }) || true : false);
+    sa.local = () => [row(ID_A, 'working', 'working')];
+    spawnRemote();
+    const r = await mcp.call('wt_wait', { ids: [ID_A], until: 'idle', timeoutSec: 30 });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('the bridge token was refused by Alpha');
+  });
+
+  test('a cancelled remote wait gets no answer and stops polling', async () => {
+    sa.local = () => [row(ID_A, 'working', 'working')];
+    spawnRemote();
+    const { id } = mcp.ask('tools/call', { name: 'wt_wait', arguments: { ids: [ID_A], timeoutSec: 60 } });
+    await new Promise((r) => setTimeout(r, 300));
+    mcp.write({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'test' } });
+    await new Promise((r) => setTimeout(r, 300));
+    const polls = A.reqs.filter((q) => q.url === '/api/sessions').length;
+    expect(polls).toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(A.reqs.filter((q) => q.url === '/api/sessions').length).toBe(polls);
+    expect(mcp.seen.some((m) => m.id === id)).toBe(false);
+  });
+
+  test('wt_start: the authority is LEARNT from a 409, the POST goes to that server with ITS token only, and the next call goes straight there', async () => {
+    const posted = [];
+    sa.hook = peerOf(B, 'Beta');
+    sb.hook = inbox('start', [{ id: REQ, status: 'pending', server: 'Home', expiresAt: Date.now() + 3600000 }, STARTED], posted);
+    spawnRemote();
+    const r = await mcp.call('wt_start', { project: 'web-terminal', machine: 'Home', task: 'Fix the login page spacing' });   // no waitSec: the default wait sees the flip
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toContain('APPROVED and STARTED');
+    expect(posts(A)).toHaveLength(1);           // the 409 that taught the authority
+    expect(posts(B)).toHaveLength(1);
+    expect(posts(B)[0].auth).toBe(`Bearer ${TOK_B}`);
+    expect(posted[0]).toEqual({ project: 'web-terminal', server: 'Home', task: 'Fix the login page spacing', from: SELF });
+    expect(B.reqs.every((q) => q.auth === `Bearer ${TOK_B}`)).toBe(true);
+    const r2 = await mcp.call('wt_start', { ...ASK, task: 'Second task' });
+    expect(r2.isError).toBeFalsy();
+    expect(posts(A), 'cached: the second call never asks Alpha').toHaveLength(1);
+    expect(posts(B)).toHaveLength(2);
+  });
+
+  test('wt_start without WT_SESSION_ID files with no `from` (a remote bridge is not a web-terminal session)', async () => {
+    const posted = [];
+    sa.hook = inbox('start', [STARTED], posted);
+    spawnRemote({ env: { WT_SESSION_ID: '' } });
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBeFalsy();
+    expect(posted).toHaveLength(1);
+    expect('from' in posted[0]).toBe(false);
+  });
+
+  test('the authority that answered for itself is remembered too: once Alpha is back, the next call still asks Beta first', async () => {
+    const posted = [];
+    sa.hook = peerOf(B, 'Beta');
+    sb.hook = inbox('start', [STARTED], posted);
+    const file = spawnRemote({ entries: [{ name: 'Alpha', port: await deadPort(), token: TOK_A }, { name: 'Beta', port: B.port, token: TOK_B }] });
+    expect((await mcp.call('wt_start', ASK)).isError).toBeFalsy();   // Alpha refused the connection: Beta answered, as the authority itself
+    expect(posts(B)).toHaveLength(1);
+    fs.copyFileSync(remoteConfig([{ name: 'Alpha', port: A.port, token: TOK_A }, { name: 'Beta', port: B.port, token: TOK_B }]), file);   // the file is re-read on every call: Alpha is back
+    expect((await mcp.call('wt_start', { ...ASK, task: 'Second task' })).isError).toBeFalsy();
+    expect(A.reqs, 'remembered: Alpha is never asked').toHaveLength(0);
+    expect(posts(B)).toHaveLength(2);
+  });
+
+  test('wt_ado (#777): filed at the authority a 409 names, with ITS token only; without WT_SESSION_ID it names no `from`; the answer is the server\'s status in words', async () => {
+    const posted = [];
+    sa.hook = peerOf(B, 'Beta');
+    sb.hook = inbox('ado', [{ id: REQ, status: 'applied', op: 'update', project: 'Proj', workItem: 42, rev: 7 }], posted);
+    spawnRemote({ env: { WT_SESSION_ID: '' } });
+    const r = await mcp.call('wt_ado', { op: 'update', id: 42, state: 'Committed' });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toContain('APPROVED and APPLIED');
+    expect(posted).toEqual([{ op: 'update', id: 42, state: 'Committed' }]);
+    expect(posts(B)[0].auth).toBe(`Bearer ${TOK_B}`);
+    expect(posts(A)[0].auth, 'Alpha was asked first and said who the authority is').toBe(`Bearer ${TOK_A}`);
+  });
+
+  test('wt_ado: a down authority says nothing was filed (or "may or may not" when the POST may have left), in words that name Azure DevOps', async () => {
+    spawnRemote({ entries: [{ name: 'Alpha', port: await deadPort(), token: TOK_A }], extra: undefined });
+    const r = await mcp.call('wt_ado', { op: 'comment', id: 42, comment: 'hello' });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('the owner\'s inbox is unreachable, nothing was filed');
+  });
+
+  test('wt_send and wt_close without WT_SESSION_ID file with no `from` either', async () => {
+    const sent = [];
+    const closed = [];
+    const pending = () => [{ id: REQ, status: 'pending', server: 'Home', expiresAt: Date.now() + 3600000 }];
+    sa.hook = (req, body, json) => inbox('message', pending(), sent)(req, body, json) || inbox('close', pending(), closed)(req, body, json);
+    spawnRemote({ env: { WT_SESSION_ID: '' } });
+    expect((await mcp.call('wt_send', { id: ID_B.slice(0, 8), text: 'hello', waitSec: 0 })).isError).toBeFalsy();
+    expect((await mcp.call('wt_close', { id: ID_B.slice(0, 8), waitSec: 0 })).isError).toBeFalsy();
+    expect(sent).toEqual([{ session: ID_B, text: 'hello' }]);
+    expect(closed).toEqual([{ session: ID_B }]);
+    expect('from' in sent[0] || 'from' in closed[0]).toBe(false);
+  });
+
+  test('a 2xx answer that cannot be read never says "NOT filed": it may have been', async () => {
+    let mode = 'text';
+    sa.hook = (req, body, json, res) => {
+      if (req.method !== 'POST') return false;
+      if (mode === 'text') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('thanks'); } else json(202, { status: 'pending' });
+      return true;
+    };
+    spawnRemote();
+    for (const m of ['text', 'noid']) {
+      mode = m;
+      const r = await mcp.call('wt_start', ASK);
+      expect(r.isError, m).toBe(true);
+      expect(r.content[0].text, m).toContain('may or may not have been filed; ask the owner before filing again');
+      expect(r.content[0].text, m).not.toContain('NOT filed');
+    }
+    expect(posts(A)).toHaveLength(2);
+  });
+
+  test('a server that names ITSELF as the authority while saying it is a peer is a disagreement: refused, asked once, nothing filed', async () => {
+    sa.hook = peerOf(A, 'Alpha');
+    spawnRemote();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('the servers do not agree on where the owner\'s inbox is: refused. Nothing was filed');
+    expect(posts(A)).toHaveLength(1);
+    expect(posts(B)).toHaveLength(0);
+  });
+
+  test('two servers that each say the OTHER is the authority are a disagreement: refused, each asked once, nothing filed', async () => {
+    sa.hook = peerOf(B, 'Beta');
+    sb.hook = peerOf(A, 'Alpha');
+    spawnRemote();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('the servers do not agree on where the owner\'s inbox is: refused. Nothing was filed');
+    expect(posts(A)).toHaveLength(1);
+    expect(posts(B)).toHaveLength(1);
+  });
+
+  test('a pinned authority that says "not me" is a disagreement: refused, nothing filed, the named server is not asked', async () => {
+    sa.hook = peerOf(B, 'Beta');
+    spawnRemote({ extra: { authority: origin(A) } });
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('the servers do not agree on where the owner\'s inbox is: refused. Nothing was filed');
+    expect(B.reqs).toHaveLength(0);
+  });
+
+  test('a pinned authority is asked first, even when it is the second entry', async () => {
+    const posted = [];
+    sb.hook = inbox('start', [STARTED], posted);
+    spawnRemote({ extra: { authority: origin(B) } });
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBeFalsy();
+    expect(A.reqs, 'the pin goes straight to Beta').toHaveLength(0);
+    expect(posted).toHaveLength(1);
+  });
+
+  test('an authority that is not one of the entry servers: refused, nothing filed, no other server is asked with the POST', async () => {
+    sa.hook = (req, body, json) => (req.url.startsWith('/api/mc/') ? json(409, { role: 'peer', authority: { name: 'Gamma', url: 'http://127.0.0.1:9' } }) || true : false);
+    spawnRemote();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('not one of the entry servers in the config: add it under servers. Nothing was filed');
+    expect(posts(B)).toHaveLength(0);
+  });
+
+  test('an authority that cannot be reached: "nothing was filed", and nothing is sent anywhere else', async () => {
+    const dead = await deadPort();
+    sa.hook = (req, body, json) => (req.url.startsWith('/api/mc/') ? json(409, { role: 'peer', authority: { name: 'Beta', url: `http://127.0.0.1:${dead}` } }) || true : false);
+    spawnRemote({ entries: [{ name: 'Alpha', port: A.port, token: TOK_A }, { name: 'Beta', port: dead, token: TOK_B }] });
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('the owner\'s inbox is unreachable, nothing was filed');
+    expect(posts(A)).toHaveLength(1);
+  });
+
+  test('a first server that refuses the connection is skipped for a POST (nothing left): the filing goes to the second', async () => {
+    const posted = [];
+    sb.hook = inbox('start', [STARTED], posted);
+    spawnRemote({ entries: [{ name: 'Alpha', port: await deadPort(), token: TOK_A }, { name: 'Beta', port: B.port, token: TOK_B }] });
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBeFalsy();
+    expect(posted).toHaveLength(1);
+  });
+
+  test('a POST that may have reached the server (the connection is cut after it) is NEVER sent again, to it or to the other', async () => {
+    sa.hook = (req) => { if (req.method === 'POST') { req.socket.destroy(); return true; } return false; };
+    spawnRemote();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain('may or may not have been filed; ask the owner before filing again');
+    expect(posts(A)).toHaveLength(1);
+    expect(posts(B)).toHaveLength(0);
+  });
+
+  test('the task: thousands of characters are filed as written; what it may hold is the server\'s to refuse, in its words', async () => {
+    const posted = [];
+    sa.hook = inbox('start', [STARTED], posted);
+    spawnRemote();
+    const task = `1. Say "hi" & run \`npm test\`.\n2. ${'Then check the next one. '.repeat(150)}\nTHE END`;
+    expect((await mcp.call('wt_start', { ...ASK, task })).isError).toBeFalsy();
+    expect(posted[0].task).toBe(task);
+    sa.hook = (req, body, json) => (req.method === 'POST' ? json(400, { error: 'task must be at most 500 characters' }) || true : false);
+    const r = await mcp.call('wt_start', { ...ASK, task });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/NOT filed \(HTTP 400\).*at most 500 characters/);
+  });
+
+  test('a refused project says the server\'s words and asks nothing else (a bridge may not read the project list)', async () => {
+    sa.hook = (req, body, json) => (req.method === 'POST' ? json(400, { error: 'no project "nope": add it under Projects in Settings first' }) || true : false);
+    spawnRemote();
+    const r = await mcp.call('wt_start', { ...ASK, project: 'nope' });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/NOT filed \(HTTP 400\).*no project "nope"/);
+    expect(A.reqs.filter((q) => q.url === '/api/mc/projects')).toHaveLength(0);
+  });
+
+  test('a status read is tried again on a 502 (502, 502, 200 -> the answer) and never on a refused token', async () => {
+    let n = 0;
+    sa.hook = (req, body, json) => (req.url === `/api/mc/start-request/${REQ}` ? (++n < 3 ? json(502, { error: 'bad gateway' }) : json(200, STARTED)) || true : false);
+    spawnRemote();
+    const ok = await mcp.call('wt_start', { request: REQ });
+    expect(ok.isError).toBeFalsy();
+    expect(ok.content[0].text).toContain('APPROVED and STARTED');
+    expect(A.reqs.filter((q) => q.url === `/api/mc/start-request/${REQ}`)).toHaveLength(3);
+    mcp.child.kill();
+    A.reqs.length = 0;
+    spawnRemote({ entries: [{ name: 'Alpha', port: A.port, token: newToken() }, { name: 'Beta', port: B.port, token: TOK_B }] });
+    const refused = await mcp.call('wt_start', { request: REQ });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain('the bridge token was refused by Alpha');
+    expect(A.reqs).toHaveLength(1);
+  });
+
+  test('a status read that is refused after the request was filed says it WAS filed and how to check', async () => {
+    sa.hook = (req, body, json) => {
+      if (req.method === 'POST') return json(202, { id: REQ, status: 'pending' }) || true;
+      return req.url === `/api/mc/start-request/${REQ}` ? json(401, { error: 'revoked' }) || true : false;
+    };
+    spawnRemote();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain(`request ${REQ} was filed, but reading its status failed`);
+    expect(r.content[0].text).toContain(`wt_start request=${REQ}`);
+    expect(A.reqs.filter((q) => q.url === `/api/mc/start-request/${REQ}`)).toHaveLength(1);
+  });
+
+  test('request=<unknown id>: the authority says 404, the line says nothing was filed by this call, and it reads once', async () => {
+    sa.hook = (req, body, json) => (req.url === `/api/mc/start-request/${REQ}` ? json(404, { error: 'no such start request' }) || true : false);
+    spawnRemote();
+    const r = await mcp.call('wt_start', { request: REQ });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain(`no start request ${REQ} on the owner's inbox (cleared, or never filed). Nothing was filed by this call`);
+    expect(r.content[0].text).not.toMatch(/was filed,/);
+    expect(A.reqs).toHaveLength(1);
+  });
+
+  test('wt_close: files ONE request for the resolved session, waits, and reports APPROVED and CLOSED without the session-written name', async () => {
+    const posted = [];
+    sa.hook = inbox('close', [{ id: REQ, status: 'pending', server: 'Home', session: { sessionId: ID_B, name: 'SECRET-NAME' }, expiresAt: Date.now() + 3600000 },
+      { id: REQ, status: 'closed', server: 'Home', session: { sessionId: ID_B, name: 'SECRET-NAME' } }], posted);
+    spawnRemote();
+    const r = await mcp.call('wt_close', { id: ID_B.slice(0, 8) });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toContain('APPROVED and CLOSED');
+    expect(r.content[0].text).not.toContain('SECRET-NAME');
+    expect(posted).toEqual([{ session: ID_B, from: SELF }]);
+    expect(posts(A)[0].auth).toBe(`Bearer ${TOK_A}`);
+  });
+
+  test('wt_close: unanswered reads WAITING with the id; the service refusal and a duplicate come through in the server\'s words', async () => {
+    sa.hook = inbox('close', [{ id: REQ, status: 'pending', server: 'Home', session: { sessionId: ID_B }, expiresAt: Date.now() + 3600000 }]);
+    spawnRemote();
+    const p = (await mcp.call('wt_close', { id: ID_B.slice(0, 8), waitSec: 0 })).content[0].text;
+    expect(p).toContain('Nothing was closed');
+    expect(p).toContain(`wt_close request=${REQ}`);
+    mcp.child.kill();
+    sa.hook = (req, body, json) => (req.method === 'POST' ? json(400, { error: 'that is a service session: the owner closes it by hand' }) || true : false);
+    spawnRemote();
+    const svc = await mcp.call('wt_close', { id: ID_B.slice(0, 8) });
+    expect(svc.isError).toBe(true);
+    expect(svc.content[0].text).toContain('the close request was NOT filed (HTTP 400): that is a service session: the owner closes it by hand');
+    mcp.child.kill();
+    sa.hook = (req, body, json) => (req.method === 'POST' ? json(409, { error: 'a close request for that session already waits', id: REQ }) || true : false);
+    spawnRemote();
+    const dup = await mcp.call('wt_close', { id: ID_B.slice(0, 8) });
+    expect(dup.isError).toBe(true);
+    expect(dup.content[0].text).toMatch(/NOT filed \(HTTP 409\): a close request for that session already waits. Check it: wt_close request=0a1b2c3d$/);
+  });
+
+  test('wt_close: a session cannot close itself, and a short prefix is no write: no POST either way', async () => {
+    sa.hook = inbox('close', [STARTED]);
+    spawnRemote();
+    for (const [args, want] of [[{ id: 'me' }, /cannot ask to close itself/], [{ id: SELF }, /cannot ask to close itself/], [{ id: ID_B.slice(0, 4) }, /a write needs at least 8 characters of the id \(got 4\)/]]) {
+      const r = await mcp.call('wt_close', args);
+      expect(r.isError, JSON.stringify(args)).toBe(true);
+      expect(r.content[0].text, JSON.stringify(args)).toMatch(want);
+    }
+    expect(posts(A)).toHaveLength(0);
+  });
+
+  test('wt_send: a prefix under 8 characters is refused, and a longer one is resolved and filed', async () => {
+    const posted = [];
+    sa.hook = inbox('message', [{ id: REQ, status: 'pending', server: 'Home', expiresAt: Date.now() + 3600000 }], posted);
+    spawnRemote();
+    const bad = await mcp.call('wt_send', { id: ID_B.slice(0, 4), text: 'hello' });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toMatch(/a write needs at least 8 characters of the id \(got 4\)/);
+    expect(posts(A)).toHaveLength(0);
+    const ok = await mcp.call('wt_send', { id: ID_B.slice(0, 8), text: 'hello', waitSec: 0 });
+    expect(ok.isError).toBeFalsy();
+    expect(posted).toEqual([{ session: ID_B, text: 'hello', from: SELF }]);
+  });
+
+  test('wt_sessions overview lists NEEDS YOU, WORKING and OTHER in one block', async () => {
+    sa.cluster = () => [row(ID_A, 'working', 'working'), row(ID_B, 'idle'), row(SELF, 'waiting', 'you')];
+    spawnRemote();
+    const t = (await mcp.call('wt_sessions', { overview: true })).content[0].text;
+    expect(t).toContain('3 session(s): 1 need you, 1 working, 1 other');
+    expect(t.indexOf('NEEDS YOU (1)')).toBeLessThan(t.indexOf('WORKING (1)'));
+    expect(t.indexOf('WORKING (1)')).toBeLessThan(t.indexOf('OTHER (1)'));
+    const bad = await mcp.call('wt_sessions', { overview: true, status: 'idle' });
+    expect(bad.isError).toBe(true);
+  });
+
+  test('an unknown machine and an unknown argument are refused, naming what is known; the argument is refused before any request', async () => {
+    spawnRemote();
+    const m = await mcp.call('wt_sessions', { machine: 'Nowhere' });
+    expect(m.isError).toBe(true);
+    expect(m.content[0].text).toContain('no machine Nowhere; known: Stub');
+    const before = A.reqs.length;
+    const a = await mcp.call('wt_sessions', { host: 'Home' });
+    expect(a.isError).toBe(true);
+    expect(a.content[0].text).toContain('unknown argument host: wt_sessions takes machine, status, mine, limit, overview');
+    expect(A.reqs).toHaveLength(before);
   });
 });

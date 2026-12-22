@@ -1,8 +1,8 @@
 // #589 / #662 - Mission Control's one home, "Now": the counts, every waiting card flat in the server's
 // `order`, one row per live work item (`now.rows`) with its doing line, session, pill and menu, the rest
-// folded into one line, the search - and the fallback (an authority without `/api/mc/home` keeps the
-// Running view). The server owns the order, the rows and the pills, so the tests feed its answer and read
+// folded into one line, the search - and what shows with no home (why there is none). The server owns the order, the rows and the pills, so the tests feed its answer and read
 // what is on screen.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,14 +11,14 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/home_view.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
-import 'package:ai_terminal/screens/mission_control/now_view.dart';
+import 'package:ai_terminal/screens/mission_control/mc_cards.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
 import 'package:ai_terminal/screens/mission_control/sessions_home_view.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/mc_freshness.dart';
 import 'package:ai_terminal/services/session_repository.dart';
 import 'package:ai_terminal/services/mc_since.dart';
-import 'package:ai_terminal/screens/mission_control/running_view.dart' show mcFreshnessWords;
+import 'package:ai_terminal/screens/mission_control/home_parts.dart' show mcFreshnessWords;
 import 'package:ai_terminal/services/session_selection.dart';
 import 'package:ai_terminal/services/ui_events.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
@@ -187,6 +187,9 @@ class _Server {
   Object? homeBody;
   int homeCalls = 0;
 
+  /// #793 - when set, `GET /api/mc/now` answers only once it completes (a read still out).
+  Completer<void>? nowGate;
+
   /// The cards the app put off with Later: what the server was asked.
   final laters = <String>[];
 
@@ -220,6 +223,7 @@ class _Server {
             return http.Response(jsonEncode({'ok': true}), 200);
           }
           if (req.url.path == '/api/mc/now') {
+            await nowGate?.future;
             // A card put off leaves every list the server sends (#718: one still listed did not hold).
             final now = _now();
             (now['answerNow'] as List).removeWhere((c) => laters.contains((c as Map)['id']));
@@ -825,28 +829,89 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a home read that failed makes every machine in it old, by that read\'s age', (tester) async {
-      server.homeBody = homeWith([('Alpha', true), ('Beta', true)]);
+    // #793 - an old read of the whole home is the banner's to say: no "<machine> 3 min old" chip per machine
+    // (six identical chips read as six machines cut off). A machine that did not answer keeps its chip.
+    testWidgets('a home read that failed shows the banner, and no per-machine chip for the machines that answered', (tester) async {
+      server.homeBody = homeWith([('Alpha', true), ('Beta', false)]);
       await pump(tester);
       server.homeStatus = 500;
       await feed.refresh();
       await tester.pump();
-      expect(find.text('Alpha 3 min old'), findsOneWidget);
-      expect(find.text('Beta 3 min old'), findsOneWidget);
+      expect(feed.homeMessage, isNotNull);
+      expect(find.byType(McStaleBanner), findsWidgets);
+      // The banner's age is the home's own read, not the Now read that just succeeded (review of #793).
+      expect(feed.homeReceivedAt, heardAt);
+      expect(feed.receivedAt!.isAfter(heardAt), isTrue);
+      final banner = tester.widget<McStaleBanner>(
+          find.byWidgetPredicate((w) => w is McStaleBanner && w.message == feed.homeMessage));
+      expect(banner.at, heardAt);
+      expect(_k('mc-freshness-Alpha'), findsNothing);
+      expect(find.textContaining('min old'), findsNothing);
+      expect(_k('mc-freshness-Beta'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
     test('the rule and the words', () {
       final t = DateTime(2026, 12, 18, 12);
       final servers = [const McServerState('A', true), const McServerState('B', false)];
-      final fresh = mcFreshness(servers: servers, heard: {'B': t}, stale: false, homeAt: t);
-      expect([for (final f in fresh) '${f.name}:${f.state.name}'], ['B:unreachable']);
-      final old = mcFreshness(servers: servers, heard: const {}, stale: true, homeAt: t);
-      expect([for (final f in old) '${f.name}:${f.state.name}'], ['A:old', 'B:unreachable']);
-      expect(mcFreshnessWords(old[0], now: t.add(const Duration(seconds: 20))), 'A under 1 min old');
-      expect(mcFreshnessWords(old[0], now: t.add(const Duration(hours: 2))), 'A 2 h old');
-      expect(mcFreshnessWords(old[1], now: t), 'B unreachable');
-      expect(mcFreshnessWords(McMachineFreshness('B', McFreshness.unreachable, t), now: t), 'B unreachable - last heard just now');
+      final out = mcFreshness(servers: servers, heard: {'B': t});
+      expect([for (final f in out) f.name], ['B']);
+      expect(out.single.heardAt, t);
+      expect(mcFreshnessWords(mcFreshness(servers: servers, heard: const {}).single, now: t), 'B unreachable');
+      expect(mcFreshnessWords(McMachineFreshness('B', t), now: t), 'B unreachable - last heard just now');
+      expect(mcFreshnessWords(McMachineFreshness('B', t), now: t.add(const Duration(hours: 2))), 'B unreachable - last heard 2 h ago');
+    });
+  });
+
+  // #793 - the Refresh button used to fire and say nothing: a press could not be told from no press.
+  group('the Refresh button', () {
+    late _Server server;
+    late McFeed feed;
+    setUp(() {
+      server = _Server();
+      feed = server.feed();
+    });
+    tearDown(() => feed.dispose());
+
+    Future<void> pump(WidgetTester tester) => tester.pumpWidget(MaterialApp(
+          theme: AppTheme.dark,
+          home: Scaffold(appBar: AppBar(actions: [McRefreshButton(feed: feed)])),
+        ));
+
+    testWidgets('a spinner while the read is out, then it says the list is up to date', (tester) async {
+      final gate = server.nowGate = Completer<void>();
+      await pump(tester);
+      await tester.tap(_k('mc-refresh'));
+      await tester.pump();
+      expect(_k('mc-refresh-busy'), findsOneWidget);
+      // A second press while it is out asks nothing more.
+      await tester.tap(_k('mc-refresh'));
+      await tester.pump();
+      gate.complete();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_k('mc-refresh-busy'), findsNothing);
+      expect(find.text('Up to date'), findsOneWidget);
+      expect(server.homeCalls, 1);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 3));
+    });
+
+    testWidgets('a read that failed says why, in the banner\'s words', (tester) async {
+      // A home read failing is "old" only once one was read: the first read succeeds, the Refresh one does not.
+      await pump(tester);
+      await feed.refresh();
+      server.homeStatus = 500;
+      await tester.tap(_k('mc-refresh'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(feed.homeMessage, isNotNull);
+      expect(find.text('Not refreshed: ${feed.homeMessage}'), findsOneWidget);
+      expect(find.text('Up to date'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 3));
     });
   });
 
@@ -938,7 +1003,7 @@ void main() {
     });
   });
 
-  group('Mission Control picks the home, else the Running view', () {
+  group('Mission Control shows the home, else says why there is none', () {
     late _Server server;
     late McFeed feed;
 
@@ -966,23 +1031,44 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('an older authority (404): the Running view, not asked again every poll', (tester) async {
+    testWidgets('an older authority (404): Now says why, and it is not asked again every poll', (tester) async {
       server.homeStatus = 404;
       await pump(tester);
       expect(feed.home, isNull);
-      expect(_k('mc-running-list'), findsOneWidget);
+      expect(_k('mc-state-noHome'), findsOneWidget);
+      expect(find.textContaining('arrives with a server update'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing, reason: 'no endless spinner');
+      expect(_k('mc-retry'), findsNothing, reason: 'a 404 is not asked again yet: nothing to retry');
       expect(_k('mc-home-list'), findsNothing);
+      // A card only Now lists is on no screen, so a notification tap must not be sent looking for it.
+      final listed = _card(0)['sessionId'] as String;
+      expect(feed.now!.answerNow.map((c) => c.sessionId), contains(listed));
+      expect(feed.cardForSession(listed), isNull);
       final before = server.homeCalls;
       await feed.refresh();
       expect(server.homeCalls, before, reason: 'a 404 is left alone for a while');
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('an answer without an order list is no home (Now has projects too): the Running view', (tester) async {
+    testWidgets('a first home read that fails: Now says why and offers to try again', (tester) async {
+      server.homeStatus = 500;
+      await pump(tester);
+      expect(feed.home, isNull);
+      expect(_k('mc-state-noHome'), findsOneWidget);
+      expect(find.textContaining('The home could not be read'), findsOneWidget);
+      server.homeStatus = 200;
+      await tester.tap(_k('mc-retry'));
+      await tester.pumpAndSettle();
+      expect(_k('mc-home-list'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an answer without an order list is no home (Now has projects too): Now says so', (tester) async {
       server.homeBody = _now(); // Now has a projects list too: without an order it is no home
       await pump(tester);
       expect(feed.home, isNull);
-      expect(_k('mc-running-list'), findsOneWidget);
+      expect(_k('mc-state-noHome'), findsOneWidget);
+      expect(find.textContaining('the answer has no home'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 

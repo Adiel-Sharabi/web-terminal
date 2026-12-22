@@ -66,7 +66,7 @@ If new user-facing features were added, update `README.md`:
 
 Three supervised Node.js processes. See `docs/ARCHITECTURE.md` for the full walkthrough.
 
-- `monitor.js` — supervisor. Mints the IPC handshake token (`WT_IPC_TOKEN`), spawns worker + web, restarts on crash with exponential backoff, rotates logs
+- `monitor.js` — supervisor. Mints the IPC handshake token (`WT_IPC_TOKEN`), spawns worker + web, restarts on crash with exponential backoff (#793: reset after a run of at least `WT_MONITOR_HEALTHY_RUN_MS`, default 60 s - it never reset before, so every hot reload of a long-lived server.js waited the 30 s maximum and answered 502 meanwhile; `lib/restart-backoff.js`), rotates logs
 - `pty-worker.js` — owns all `node-pty` sessions (binary mode), scrollback buffers, session persistence, Claude hook state. Survives `server.js` restarts
 - `server.js` — Express + WebSocket, auth, cluster proxy, REST API. Stateless with respect to PTYs — all session state goes through IPC
 - `lib/ipc.js` — framing + named-pipe / unix-socket transport for worker <-> web IPC (JSON control + binary PTY frames), handshake auth, backpressure (`WT_IPC_MAX_INFLIGHT`)
@@ -209,6 +209,8 @@ Three supervised Node.js processes. See `docs/ARCHITECTURE.md` for the full walk
 Outage: a session rolled out a change with `POST /api/restart` on all six machines. The route predated `monitor.js`: it ran `pm2 restart web-terminal` (failing, but leaving a PM2 daemon) and then spawned a detached `server.js` before exiting 0. The monitor restarts a clean exit too, so two webs raced for the worker's pipe, which takes ONE client (`lib/ipc.js` `_onSocket` destroys a second). The orphan won; each monitor-started web crashed on an unhandled `EPIPE` writing its handshake, and after 5 in 300 s the monitor stopped the web for good. Every box still answered, served by an unsupervised orphan with `stdio: 'ignore'` (no logs). 85 minutes later `hot-reload.ps1` on the five peers killed the orphans; nothing respawned them: 502 everywhere, and `/api/exec` gone with them, so recovery needed hands on each machine.
 
 Rules since: `/api/restart` exits through `gracefulShutdown` and lets the monitor restart it (`tests/issue579-restart-no-orphan.spec.js`). `hot-reload.ps1` refuses a server.js whose parent is not a running `monitor.js` (exit 3, nothing killed; `tests/hot-reload-guard.spec.js`) and runs the same `check-deps.js` gate as `cold-restart.ps1`. A spent web crash budget is a pause of `WT_MONITOR_WEB_COOLDOWN` (default 5 min) with a fresh budget after it, not a permanent stop (`tests/hot-reload.spec.js` #579). Still a stop: the worker's own crash budget, and a web exiting 2 (port in use), which is the dual-monitor guard.
+
+**JSON answers are gzipped when asked (#793, `lib/json-gzip.js`).** A JSON body of 1 KB or more goes out with `Content-Encoding: gzip` only to a client whose `Accept-Encoding` takes gzip (the companion, browsers, Node fetch); node:http scripts, curl without `--compressed` and the cluster proxy's own peer reads (`lib/cluster-fetch.js` sends no Accept-Encoding) get plain JSON. Measured 2026-12-21 on Office: a Mission Control refresh (now, home, efforts, supervisor state, sessions) 852 KB -> 145 KB for ~15 ms of CPU. Pages, files and streams are never touched.
 ### Windows Console Flashing Prevention
 
 Three layers prevent console window flashing on Windows:
@@ -228,6 +230,7 @@ Three layers prevent console window flashing on Windows:
 
 - `diagnostic.spec.js` and `mobile-debug.spec.js` require special env vars/setup and are excluded from default `npx playwright test` runs
 - `diagnostic.spec.js` needs `DIAG_PASS` env var and its own config: `DIAG_PASS=yourpass npx playwright test tests/diagnostic.spec.js --config playwright.diag.config.js`
+- CI (#802): `.github/workflows/ci.yml` `changes` job reads the PR's file list from the API; only `ai-terminal/**` => `test` is skipped (not failed), a list it cannot read runs the suite, master/dispatch always run. `test` is a 4-shard matrix (`--shard=i/4`, fail-fast off, `playwright-report-<i>` artifact on failure); shard test counts sum to the `--list` total (5191 on 2026-12-21). Companion files a server spec reads (`ai-terminal/scripts|third_party`, `lib/util/{notify_levels,launch_command,scrollback_window,attach_overlap}.dart`) count as server changes; known residual: `control-bytes.spec.js` scans all of `ai-terminal/lib|test`, so a control-byte literal there is caught only by the master run. Renames count both names. Companion-only PRs merge on fast checks + companion build + local full `flutter test`.
 - Tests run serially (`workers: 1`): every spec shares one test server (before #421 a hard 10-session limit also failed parallel runs; it is now soft)
 - **The suite is NOT flaky — it was a real bug, now fixed.** The server binds `127.0.0.1` while the suite addressed `localhost`, which resolves to `::1` first; the first connection of a run surfaced `ECONNREFUSED ::1:17681` on whichever spec sorted first, so a *different* spec failed each run. Everything in `tests/` and `playwright.config.js` now uses `127.0.0.1` and an explicit `url:` readiness probe. If a spec fails intermittently, look for a real cause — do not write it off as flake
 - **Suite clients keep no idle connection (#616, `tests/no-pooled-sockets.js`).** Node's server announces `Keep-Alive: timeout=5` and closes an idle connection at **6 s** (measured: 6003-6015 ms on 20.20.2 and 22.17.1); a Playwright request context pools sockets and ignores the announcement, so the request sent right after a 6 s pause failed in CI with `read ECONNRESET`. Reproduced on an isolated server: a server stall spanning the 6 s close, with the request sent into it, gave that exact error 3/3, and with no connection reuse 0/3. The product server keeps Node's default (no server fault)
@@ -265,9 +268,17 @@ Measured 2026-12-16 on office-tests and Office with Home and ShoshanaNew offline
 
 A full API token is a key to everything, so a credential for ONE job (the Duet bridge: read the cluster, ask for a session to start or a message to be typed) is a separate kind. Measured design points, each with its gate in `tests/wt-scoped-token.spec.js` / `tests/wt-scoped-token-requests.spec.js`: (1) the store (`scoped-tokens.json`, hashes only, entries `{label, grants, created, expires}`) is read by the auth gate alone and re-read by mtime+size, so the CLI's mint and revoke need no restart; a missing, corrupt or wrong-shaped file is an EMPTY store (fail closed: every scoped call 401, full bearers and the cookie unaffected). (2) A token is revoked by its id (first 12 hex of its hash) because labels repeat: two tokens of one label are the normal state during a renewal, and a revoke by label would cut both. (3) The door is `lib/wt-grants.js`: method + path (decoded AND raw, no dot, empty or backslash segment, so `%2e`, `%2F`, `//` and `\\` cannot walk out of a rule) + a query rule; the spec holds an example for every rule and mutates it at each `/`. (4) A rule that files something is `peer:false`: through `/cluster/<peer>/api/...` the card would name THAT server's own credential, not the caller's. (5) `req._wtAuth.identity` is `scoped:<label>`, so `mcStartReq.askerKey` is the same for every token of a label and never equals a `bearer:` or `cookie:` identity: a bridge token labelled like the owner's bearer still shows `scoped:<label>` on its card, and the owner still approves it. (6) `/api/cluster/sessions` strips each row's direct-terminal token for a scoped caller (a copy; the cache is untouched), and the cluster proxy drops `token`/`dt` from the forwarded query in any spelling the query parser reads as them (`peerTokens.proxiedQuery`). (7) Test isolation: `WT_SCOPED_TOKENS_FILE` is `scoped-tokens.test.json` (git-ignored, reset per run, refused as a production name by `scripts/reset-test-run-files.js`; `tests/api-tokens-isolation.spec.js` gates each link).
 
+### The Duet bridge's conversations are a transcript root (#821)
+
+The bridge's Claude runs with its own `CLAUDE_CONFIG_DIR`, so its transcripts are under `~/.wt-bridge/claude-home/projects`, not the host's `~/.claude/projects`. The server refused that path from the hook and could not derive it from the conversation id, so `/transcript` was a 404; with the id known the companion reads a 404 as final and hides the Chat toggle. `getTranscriptRoots()` in `server.js` (the ONE list of readable roots) now adds the bridge's `projects` folder on a machine that hosts a bridge, and `resolveTranscriptFor` looks a session up in every root of its agent. Only `projects` is a root: `history.jsonl` and the login beside it stay unreadable. The worker still scans only the host's folder and does not need to: it keeps the id the hook reports. Reading the transcript also reads its background work, and a `wt_wait` the bridge's last process left behind never gets an end there, so `combineWork` drops a SERVICE session's `mcp` work: else it held every restart. Gate: `tests/bridge-transcript.spec.js`.
+
 ### One request gate over `REQUEST_CLASSES` (#771)
 
 Start (#739) and message (#756) requests each held their own copy of "the credential that asked never approves" and "a request expires": one lived in `mcStartApprove`, one in the message branch of `supCardDecide`, and a third class would have been a third copy. `lib/mc-start-request.js requestRefusal` is now the ONE check, called once in `supCardDecide` before any class branch for an `approve` or `send` on a request card; `REQUEST_CLASSES` holds each class's allowance, answer `key` and decisions. **`close` is not a request class**: the supervisor's own R5 card (#469) has no asker and never expires, so putting its class in the table would make every R5 close card an un-approvable request that expires in an hour; the asked close is its own class `close-request`. Design points, each with its gate: a close request approves through the SAME gated close (`closeRefusal`), reading the target's clean close-out `at` from the latest scan, never the one at filing (an hour passes); a duplicate is answered before the allowance (a retry after a lost answer must read "already waiting", not 429); an id that handed off never closes its successor; a scoped credential may file with no asking session, so a card can hang on no session (a start request) and `cardRetirements` leaves it alone. Specs: `tests/mc-close-request.spec.js` (each Approve outcome, the family, the duplicate, a stub peer), `tests/mc-request-gate.spec.js` (walks every class through the route: the asker's Approve 403, past the hour 409; fails on a class with no fixture or a second copy in `server.js`), `tests/supervisor-cards.spec.js` (the card view and retirement), `tests/wt-scoped-token.spec.js` (the grant). Mutation-checked one gate at a time (PR notes).
+
+### An Azure DevOps change is a card: one request, revision-tested, write-ahead (#777)
+
+`POST /api/mc/ado-request` files the `ado-change` request class (the #771 gate, table row `key: 'applied'`); Approve (`mcAdoApprove`) holds the ONE `adoIo.write` call in `server.js` (`tests/mc-ado-request.spec.js` scans for it). Design points, each with its gate in `tests/mc-ado-request.spec.js` (pure rules), `tests/mc-ado-request-e2e.spec.js` (the routes against `tests/mc-ado-fake.js`, a fake that records every request) or `tests/mc-request-gate.spec.js`: (1) the card is written from what the server READ, never from the asker's words, with the asker's text prefixed on its own lines and escaped to HTML before it is sent (an agent that reads untrusted text must not be able to put markup, a hidden character or another line into what the owner approves); (2) the item is read again at Approve and a moved revision is shown to the owner again as a fresh card, never written over, and the update's own `test /rev` operation makes Azure DevOps refuse a race between our read and the write; (3) a card is ONE request: Azure DevOps applies a work-item update as a single revision, all operations or none, so a comment rides as the history field of the same request; **this atomicity and the `test /rev` operation are from Azure DevOps' documentation and are NOT measured: the fake implements them, it cannot prove them** (the write path is verified on the fake only, unless the owner approves one real card); (4) `applying` is journalled before the call, so a server that dies mid-request reads the card as `uncertain` (never applied twice, never "nothing changed"), and a timeout or cut connection is `uncertain` for a comment or a create and read back for an update; (5) the token never leaves `lib/mc-ado-io.js`: not in an answer, a card, a journal line or the cleaned words of an Azure DevOps error (`tests/mc-ado-request-e2e.spec.js` sweeps every answer and journal for it and checks that a redirect target saw no request). Trap, measured with the fake: after a request the client gave up on, a later `down()` reads ECONNRESET (12 of 12) instead of ECONNREFUSED; the spec stops the fake before any held request. **Final-review additions:** the write-ahead line must reach the disk before the request (`casesEvent` reports it; no line, no request, 409 `journal`), gated by e2e case 29 and, for ORDER (the line is already journalled while the request is in flight), case 20; the restart settle (`settleApplying` in `casesLoad`) by e2e case 17 over a real restart (`X.restart`). A timed-out update read back unchanged is pending but "may still land late" (the fake can commit after the hold, `applyAfterMs`): a second Approve reads the moved revision and retires "already holds", so one write at most; a card Dismissed in that window leaves the agent told "nothing was changed" while the late write lands: bounded by the `test /rev` op, not removed. Not measured: whether Azure DevOps normalises the HTML of a field (`&#39;`, `&quot;`), which only makes a timed-out update read `uncertain` or re-card (both safe). A re-card (`moved`) after the item's type changed is checked against the allow-list by state NAME only, not its category; the Completed/Removed category rule is enforced at filing.
 
 ### Peer token renewal (#415)
 
@@ -340,6 +351,8 @@ against the defaults: the fast window (10 min, over 10M) fires at 15:15, the 30-
 
 ## Claude login renewal (#764, 2026-12-20)
 
+**The Duet bridge is a second target (#817).** A login is keyed by (machine, target `host`|`bridge`, email): the bridge usually holds the host's email. No target in a request or relay key means the host. A bridge renewal installs only into the bridge's `claude-home`. Bridge logins travel as `bridgeLogins`/`bridgeRelogins`, which an older orchestrator ignores; an older PEER ignores `target` in a request and would act on its host login, so its view is re-read before any bridge start or cancel. A bridge file that is present but unreadable at install time keeps the approved login (retryable).
+
 **Problem.** Every Claude login has a FIXED deadline about 30 days after it was made (`refreshTokenExpiresAt`);
 using it never extends it. Renewing by hand meant a `/login` in a terminal on each machine and account. The goal
 is one page, one click per machine and account, and nothing installed that was not asked for.
@@ -351,9 +364,21 @@ the plan, the orchestration and the daily notice; the routes and page in `server
 
 **Capture.** `claude auth login --claudeai --email <e>` prints a URL to stdout, but that is the manual-code flow
 and useless here. The URL that returns to `http://localhost:<port>/callback` is the one the login hands to its
-BROWSER, so the login runs with `BROWSER` = Git bash and `BASH_ENV` = a one-line `cap.sh` that writes the bash
+BROWSER, so the login runs with `BROWSER` = Git bash and `BASH_ENV` = a short `cap.sh` that appends the bash
 command line (the URL) to a file and exits. The callback port is read out of that URL's `redirect_uri`, never
 from a request; a URL that does not return to a localhost callback ends the renewal as refused.
+**`cap.sh` uses Git bash BUILTINS only (first live proof, 2026-12-21).** The server runs in a service session
+(boot task, session 0) whose PATH holds no Git `usr/bin`, and Git's `usr/bin/bash.exe` does not add it: the
+original `tr` was "command not found", its stderr went nowhere and `auto.txt` stayed empty, so the start failed
+at 90 s. It had passed every run from a shell (those inherit a PATH that holds `tr`) and from a bash tool.
+Measured in an S4U task started like the boot task: the module's own `start()` captured 0 bytes there; the same
+claude with a builtins-only script captured 550. It appends (`>>`), so a second bash call (claude's own shell
+sources the inherited `BASH_ENV` too) cannot erase the address, and its stderr goes to `cap.err`, which a failed
+start reports in its error text (`captureNote`). `tests/claude-relogin.spec.js` runs a whole renewal on a PATH
+without `tr` and checks its own premise first; a test that inherits the runner's PATH cannot see this fault. The
+premise does not hold everywhere: CI's Git 2.56.1 finds `tr` even on a PATH with no `tr` directory (Home's 2.34.1
+does not), so that test skips there, and a second test traces the script under `bash -x` and asserts every command it
+runs is a builtin, which holds on any PATH and any Git version.
 
 **Delivery.** The browser's redirect lands on the loopback relay of the PC the owner sits at (it binds the same
 port the login recorded), which forwards `code` and `state` to the machine that owns the login through the
@@ -385,3 +410,34 @@ only ever stopped when those match the record). The first live renewal settles t
 **Notice.** One ntfy notice a day while a login is within `alertDays` (5) of its deadline or past it, on ONE
 machine (`relogin.alert`), through the one ntfy path (`postNtfy`); the day of the last notice survives a restart
 (`relogin-alert.json`, gitignored). A cancel that names a machine outside the cluster is a 404.
+
+**Starting by itself (#797, PR #813).** Rules in `lib/claude-relogin-cluster.js` (`pickActor`, `autoPlan`,
+`noticeDecision`, `autoTick`); gates `tests/claude-relogin-auto.spec.js` and `-link-routes.spec.js`. Traps the
+final review found, each now gated:
+- **The tick never binds a relay.** The actor is a machine nobody sits at; a port IT cannot bind would
+  restart (and so destroy) an attempt being approved on another PC. The page's `overview` binds, where the
+  browser is.
+- **Every automatic or link start sends `restart: false`.** `restart: true` wipes a `failed` + `retryable`
+  login, which is already approved.
+- **A login is (machine, target, email)** on every automatic path too: the bridge usually holds the host's
+  email, and an email-only match renews the host for a bridge row. Automatic renewal covers the bridge.
+- **Nothing starts before 08:00** whatever the quiet-hours config says (with them off, an expired attempt
+  would be started again just after midnight every night).
+- **Silence is the failure to avoid:** due logins with nothing waiting and nothing under way send a
+  "could not start" notice, on a mark of its own so it never uses up the notice that carries the link.
+- **FCM is content-free and names no session**, so a companion that predates #814 drops it while the server
+  records it as sent: the companion ships before the server.
+
+
+## Moved from CLAUDE.md (usage retro 2026-12-21, #811)
+Detail that CLAUDE.md no longer carries; the operative rule stays there.
+
+- (under #769 scoped tokens) revoked by 12-hex id; never merged into `api-tokens.json`, grep-gated; a rule that FILES something (`POST`) is `peer:false`, so a request never reaches the authority through a peer; identity is `scoped:<label>`, never a bare label a full bearer could share; a `wts_` that does not verify is 401 at once, never falls through to another credential check; `tests/wt-scoped-token.spec.js` walks every `server.js` route under every grant
+- (under #764 login renewal) a login has a FIXED ~30-day deadline that use never extends, and claude.ai blocks a scripted Authorize click, so `/claude-logins` (opened on the PC the owner sits at) leaves ONE click per machine and account; Never `setup-token` (inference-only: no connectors, no Remote Control); Gates: `tests/claude-relogin.spec.js` (wrong-account and wrong-org mutations)
+- (under usage freeze) The freeze notice is the one server-typed prompt that also goes into a WORKING session (queued by Claude)
+- (under leases / restart hold / peer reads) Leases: "never on any other 404; forwarded calls are never forwarded again
+- (under leases / restart hold / peer reads) Restart hold: "a different worker counts as restarted (#406)
+- (under leases / restart hold / peer reads) Peer tokens: "expiry re-asked from the peer every run, old token valid 7 days; the proxy never forwards the token routes
+- (under leases / restart hold / peer reads) Fan-out #715: "Node's `request.setTimeout` does not cover the connect; the short view caches count from arrival
+- (under tests) (every worker and listing re-requires `playwright.config.js`: a reset at module scope revoked a live run's tokens)
+- (under tests) the 10-session limit is soft since #421

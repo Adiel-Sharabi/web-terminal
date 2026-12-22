@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'app_boot.dart';
+import 'screens/claude_logins_notice.dart';
 import 'screens/home_shell.dart';
 import 'screens/session_screen.dart';
 import 'screens/whats_new_dialog.dart';
@@ -18,7 +19,9 @@ import 'services/mc_focus.dart';
 import 'services/notification_service.dart';
 import 'services/prefs_file_guard.dart';
 import 'services/push_service.dart';
+import 'services/request_popup.dart';
 import 'services/server_store.dart';
+import 'widgets/request_popup_host.dart';
 import 'services/cluster_discovery.dart';
 import 'services/token_renewal.dart';
 import 'services/resource_monitor.dart';
@@ -29,20 +32,37 @@ import 'services/session_repository.dart';
 
 import 'services/ui_events.dart';
 import 'theme/app_theme.dart';
+import 'widgets/notify_bell.dart' show openNotifyFromNotification;
 
 
 /// Lets the notification-tap listener navigate without a `BuildContext`.
 final navigatorKey = GlobalKey<NavigatorState>();
 
-/// What a notification tap does (#702): every kind - approval, idle, apierror, autoresume,
-/// owner-wait, a quiet-hours summary (which carries its top session) - pops everything
-/// pushed over the home (back to the first route) and asks Mission Control for that
-/// session's card ([McFocus]). Mission Control, the app's one home (#513), switches to Now and
-/// shows the card, or opens the session when Now lists none ([planMcFocus]).
+/// What a notification tap does: every kind - approval, idle, apierror, autoresume, owner-wait -
+/// pops everything pushed over the home (back to the first route) and has Mission Control, the
+/// app's one home (#513), open that session at once (#830; its cards show there, #792). A summary of
+/// several sessions is about no single one: Mission Control shows Now, on its top session's card
+/// when Now lists one ([planMcFocus], #702).
+/// The alert of a request waiting for approval (#829) opens its pop-up instead, over whatever is on screen.
 /// A seam apart from the widget, so the wiring is testable with a navigator.
-void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? focus}) {
+void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? focus, RequestPopup? popup}) {
+  final request = tap.requestId;
+  if (request != null) {
+    (popup ?? RequestPopup.instance).openFromTap(request);
+    return;
+  }
+  // #823 - the "Notify level" button opens the picker where the person is; nothing is popped.
+  if (tap.pickLevel) {
+    unawaited(openNotifyFromNotification(nav, tap.sessionId));
+    return;
+  }
+  // #814 - the Claude-logins notice is about no session: it opens over whatever is on screen.
+  if (tap.kind == kClaudeReloginKind) {
+    unawaited(openClaudeLoginsNotice(nav, tap.serverName));
+    return;
+  }
   nav.popUntil((route) => route.isFirst);
-  (focus ?? McFocus.instance).request(tap.sessionId, kind: tap.kind);
+  (focus ?? McFocus.instance).request(tap.sessionId, kind: tap.kind, toSession: !tap.summary && tap.sessionId.isNotEmpty);
 }
 
 /// FCM push + local notifications are mobile-only (firebase_messaging has no
@@ -193,6 +213,11 @@ class _AiTerminalAppState extends State<AiTerminalApp>
       // owns alerting, so events aren't toasted once per open window.
       unawaited(DesktopAlertService.instance.start());
       _tapSub = NotificationService.onNotificationTap.listen(_openTap);
+      // #829 - a request that starts waiting while the window is not in front raises one toast.
+      RequestPopup.instance.onArrived = (card) {
+        if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) return;
+        unawaited(NotificationService.showRequest(requestId: requestIdOf(card), title: 'AiTerminal', body: card.title ?? 'A request waits for your Approve'));
+      };
       // Issue #20: a toast clicked while the app was CLOSED cold-launches it.
       // The foreground stream above only covers taps while running; the
       // cold-launch payload is recoverable only via this one-shot launch-details
@@ -211,6 +236,11 @@ class _AiTerminalAppState extends State<AiTerminalApp>
     if (nav == null) return;
     handleNotificationTap(nav, tap);
   }
+
+  /// #829 - Back closes the request pop-up first. Here, not in the pop-up's own widget: this observer is
+  /// registered before the Navigator's, so it is asked first.
+  @override
+  Future<bool> didPopRoute() async => widget.detached == null && RequestPopup.instance.closeForBack();
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -251,6 +281,10 @@ class _AiTerminalAppState extends State<AiTerminalApp>
       theme: AppTheme.dark,
       darkTheme: AppTheme.dark,
       themeMode: ThemeMode.dark,
+      // #829 - a request waiting for approval pops up over every screen of the main window.
+      builder: widget.detached == null
+          ? (context, child) => RequestPopupHost(child: child ?? const SizedBox.shrink())
+          : null,
       home: widget.detached == null
           ? const HomeShell()
           : SessionScreen(

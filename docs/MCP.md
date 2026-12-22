@@ -1,8 +1,9 @@
 # The web-terminal MCP server (`wt-mcp`)
 
 A Claude Code session can list, read and wait on the sessions of **every machine in the
-cluster** through six MCP tools (four that read, two that ASK the owner: for a new session, or to message one), at almost no
-token cost to a session that never uses them.
+cluster** through eight MCP tools (four that read, four that ASK the owner: for a new session, to message one, to close one, or to change an Azure DevOps work item), at almost no
+token cost to a session that never uses them. It runs in two modes: **local** (below, the default) and **remote**
+(a box that is not in the cluster; see "Remote mode").
 
 ```
 claude mcp add --scope user wt -- node C:/dev/web-terminal/scripts/wt-mcp.js
@@ -20,14 +21,24 @@ server's own peer proxy (`/cluster/<peer>/api/...`), so no peer credentials leav
 
 | tool | what it returns |
 |---|---|
-| `wt_sessions` | A header (machines up/down/needs-auth, version, usage freeze), then one line per session: machine, id, status, why it is not working, work items, running work. Filters: `machine`, `status`, `mine` (my children), `limit`. Probe sessions are hidden. Sessions that need the person sort first. |
+| `wt_sessions` | A header (machines up/down/needs-auth, version, usage freeze), then one line per session: machine, id, status, why it is not working, work items, running work. Filters: `machine`, `status`, `mine` (my children), `limit`. Probe sessions are hidden. Sessions that need the person sort first. `overview: true` gives a counts line, then NEEDS YOU, WORKING and OTHER, newest first, every group within the 6000-character cap (not with `status` or `limit`). |
 | `wt_session` | One session in about 15 lines: folder, status, reported wait, work items, children, running work, open asks, last prompt and last reply (its TL;DR when it has one). `id` takes a full id, a unique prefix or `me`. |
 | `wt_read` | The last turns of the transcript (default 6, max 16, one line each, page back with `before`), or the end of the terminal output (default 3000 chars) with escapes and spinner redraws removed. |
 | `wt_wait` | Blocks **inside the MCP process** until any of up to 20 sessions changes state (`change`), goes `idle`, `needs-you`, or is `gone`; returns only what changed, or a timeout (default 600 s, max 1800 s). |
-| `wt_start` | **Asks** the owner for a new session; starts nothing. `project` (id), `machine`, `task` (plain words, at most 200 characters, no quotes, backticks or `$`) file a request and wait up to `waitSec` (default 100, max 600; the default stays under the 120 s mark below, so an unanswered request still ends in the same turn) for the answer inside the process; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and STARTED` (with the new session), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
-| `wt_send` | **Asks** the owner to send a message to a running session; types nothing. `id` and `text` (one line, at most 480 characters) file a request and wait up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and SENT` (and whether the owner used their own words), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
+| `wt_start` | **Asks** the owner for a new session; starts nothing. `project` (id), `machine`, `task` (the full instructions, at most 5000 characters, line breaks included; control and hidden characters are refused) file a request and wait up to `waitSec` (default 25, max 600; the default stays far under the 120 s mark below, so an unanswered request ends in the same turn) for the answer inside the process; an unanswered one says `WAITING ... Check again: wt_start request=<id>`, and `request=<id>` checks an earlier one (not `wt_wait`, which takes session ids only). The answer is `WAITING`, `APPROVED and STARTED` (with the new session), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
+| `wt_send` | **Asks** the owner to send a message to a running session; types nothing. `id` (8 or more characters: a request that types is not filed on a shorter guess) and `text` (one line, at most 480 characters) file a request and wait up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and SENT` (and whether the owner used their own words), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
+| `wt_close` | **Asks** the owner to close a finished session; closes nothing. `id` (8 or more characters; never `me`, never the asking session itself) files a request and waits up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one. The answer is `WAITING`, `APPROVED and CLOSED`, `ended` (the session was already gone), `DISMISSED`, `EXPIRED`, `WITHDRAWN` or `UNCERTAIN`. |
+| `wt_ado` | **Asks** the owner to change an Azure DevOps work item; changes nothing itself. `op` is `create` (`type`, `title`, optional `fields`), `update` (`id`, `fields` and/or `state`, optional `comment`) or `comment` (`id`, `comment`); `project` defaults to the first allowed one. `fields` is an object with any of `title`, `description`, `reproSteps`, `acceptanceCriteria`, `assignedTo`, `tags`, `priority`. It files a request and waits up to `waitSec` (same default) for the answer; `request=<id>` checks an earlier one (never together with the op fields). The answer is `WAITING`, `APPROVED and APPLIED` (with the created id for a create), `CHANGED` (the item moved after filing, nothing was written; a new card `<next>` waits, check it with `request=<next>`), `REFUSED` (with the reason, cleaned), `UNCERTAIN` (it may have been written: look at the item before asking again), `DISMISSED`, `EXPIRED` or `WITHDRAWN`. |
 
-Nothing here closes a session, or types into one without the owner.
+Nothing here closes a session, types into one, or writes to Azure DevOps without the owner.
+
+### wt_close (#772): a request, never a close
+
+`wt_close` sends ONE POST, `/api/mc/close-request`, which the server files as a card on Mission Control's Now. Only the owner's
+Approve closes the session, and never for the credential that asked (`lib/mc-start-request.js` `requestRefusal`). A session the
+owner marked as a service is refused by the server; the tool says so. A second request for the same session is answered 409 with
+the first one's id, and the tool tells the agent to check that one (`wt_close request=<id>`). The description tells the model to ask
+only when the owner asked in this conversation. Everything the next sections say about who asks, the authority and the token holds here too.
 
 ### wt_send (#756): a request, never a send
 
@@ -36,9 +47,19 @@ Now (`docs/mission-control.md` "Message requests" in web-terminal). Only the own
 through the gated prompt, and never for the credential that asked. A session that is working refuses the
 Approve and the card stays. What the next section says about who asks, the authority and the token holds here too.
 
+### wt_ado (#777): a request, never a write
+
+`wt_ado` sends ONE POST, `/api/mc/ado-request`, which the server files as a card on Mission Control's Now
+(`docs/mission-control.md` "Azure DevOps requests" in web-terminal). **Nothing changes in Azure DevOps until the
+owner approves the card in the app**; only that Approve writes, with the server's own credential, and never for
+the credential that asked. Status is read from `GET /api/mc/ado-request/<id>`, which answers ids and status only:
+never the card's text, and never a token. The same rules as `wt_send` hold for who asks, the authority and the
+token. A scoped `bridge` token may file and read these requests, a `read` token may not, and neither reaches them
+through a peer (`lib/wt-grants.js`).
+
 ### wt_start (#739): a request, never a start
 
-`wt_start` and `wt_send` are the two tools that are not read-only (`readOnlyHint` false, `destructiveHint` false).
+`wt_start`, `wt_send`, `wt_close` and `wt_ado` are the four tools that are not read-only (`readOnlyHint` false, `destructiveHint` false).
 `wt_start` sends ONE POST, `/api/mc/start-request` (`ALLOWED_POSTS`), and the server files it as a card on
 Mission Control's Now for the owner; **only the owner's Approve in the app runs Start work**, once, and
 never for the credential that asked (`docs/mission-control.md` "Start requests" in web-terminal).
@@ -53,27 +74,78 @@ So this process cannot start a session, and its own word that the owner agreed c
 - The request is filed ONLY with this machine's own `client:wt-mcp` token (the POST sends nothing and
   the tool says so when none is unexpired): the server refuses the owner's Approve for the credential
   that asked, so a request filed with another client's token (the newest one) could never be approved.
-- A task is at most 200 characters: the server's limit is 500, but the launch command Start work types
-  is capped at 500 and its fixed part takes about 200; a longer task is refused at filing (400).
+- A task is at most 5000 characters, line breaks included. The server decides what it may hold and refuses in
+  words (400, nothing filed). Until 1.198.0 it was 200, because it could only ride in the launch command (500, about 300 of them
+  taken): the first real request with full instructions was refused, 2026-12-22.
 - A refused project (400) lists the project ids (`GET /api/mc/projects`, first 12).
 - `uncertain`: the owner approved, but the machine did not answer in time and the session may exist
   (the card is closed; a second Approve is refused). The tool says to look with `wt_sessions`.
-- A read-only grant of this server (the #686 gateway's `read`) must not include `wt_start` or `wt_send`.
+- A read-only grant of this server (the #686 gateway's `read`) must not include `wt_start`, `wt_send`, `wt_close` or `wt_ado`.
+- A task the launch command cannot carry is refused, never quietly rewritten (the refusal names the characters), and every tool
+  refuses an argument it does not take, naming the ones it does.
 
 ## Why it is cheap - the token rules, each with its gate
 
 - **Deferred, static tool list.** Claude Code loads only the tool names and the short server
   instructions; a schema is fetched when first used and does not break the prompt cache. The
   list never changes (`listChanged: false`): a changing up-front tool list would bust the cache.
-  The descriptions + instructions stay under 3000 characters (`tests/wt-mcp-tools.spec.js`).
+  The descriptions + instructions stay under `DESCRIPTION_BUDGET` characters (4300 with the eighth tool; `tests/wt-mcp-tools.spec.js`).
 - **Small results.** Every result is at most 6000 characters; each tool's maximum is derived
   from that one constant and is tested to fit uncut.
 - **No polling in context.** Re-reading the context is most of the spend (88% in the
   2026-08 measurement), so watching a session by asking again and again is the expensive way.
   `wt_wait` polls the server every 15 s itself and costs the agent ONE call.
 - **Nothing that spends.** It sends GETs to the routes `lib/wt-mcp-tools.js` `ALLOWED_GETS` lists
-  (never `/digest`, which starts a model run on a GET) and two POSTs, the start REQUEST
-  and the message REQUEST (`ALLOWED_POSTS`), which start and type nothing until the owner approves them.
+  (never `/digest`, which starts a model run on a GET) and four POSTs, the start REQUEST,
+  the message REQUEST, the close REQUEST and the Azure DevOps REQUEST (`ALLOWED_POSTS`), which start, type, close and write nothing until the owner approves them.
+
+## Remote mode (#772)
+
+A bridge that lives on a box outside the cluster (the Duet bridge) cannot read `api-tokens.json` or reach a peer proxy. Set
+`WT_MCP_CONFIG` to the path of ONE JSON file and `wt-mcp` runs in remote mode: it reads and files requests through one or two
+"entry" servers over HTTPS (or plain http to this machine or the tailnet), each with its own **bridge-grant** token
+(`lib/wt-grants.js`, #769: the reads above plus the four request POSTs, nothing else). With `WT_MCP_CONFIG` unset, local mode is unchanged;
+set but empty, it is a refusal, never a fall-back to local.
+
+```
+{
+  "servers": [
+    { "name": "Home",   "url": "https://my-server.tailnet.ts.net",   "tokenFile": "C:/secrets/home.token" },
+    { "name": "Office", "url": "https://server-name.tailnet.ts.net", "tokenEnv": "WT_OFFICE_TOKEN" }
+  ],
+  "authority": "https://server-name.tailnet.ts.net"
+}
+```
+
+- **One or two servers**, each `name`, `url` (scheme, host and port only) and exactly one of `tokenFile` (a file that holds the
+  token) or `tokenEnv` (the NAME of an environment variable). A literal `token` key is refused: a token never sits in this file.
+  Names and addresses must differ. `authority` is optional and, when given, must be the address of one of the two servers.
+- **Mint a token per server** on that server: `node scripts/wt-scoped-token.js create --label <label> --grant bridge --days <n> --out <file>`
+  (the token goes to the file, never the screen; revoke with `revoke --id <12 hex>`). The file is re-read on every call, so a replaced
+  token or server list takes effect at once, with no restart of the bridge.
+- **Reads** go to the first server that answers; the second is tried only when the first is unreachable or answers 5xx itself, and the
+  result then carries a second line naming which was skipped. Both down is one plain line. A status that comes back through the
+  first server's proxy from a PEER (a 401 or 502 on a `/cluster/...` route) is the peer's: it is said as a plain error naming the
+  peer, never as a refused token or a dead server, and nothing fails over. `wt_wait` goes on at the other server only when the
+  server itself cannot be reached.
+- **A refusal is never retried and never failed over:** a 401 or 403 means the token (the line names the config key to fix), and a
+  redirect is refused, never followed. The token goes ONLY to its own server's origin, so a redirect cannot carry it elsewhere.
+- **Requests (`wt_start`, `wt_send`, `wt_close`, `wt_ado`) go to the Mission Control authority, directly, with no peer proxy.** Each
+  entry is asked with its own token: with a pinned `authority` only that server is asked; else the one learnt earlier in this process first, then
+  file order. A server that is not the authority answers `409 {role:'peer', authority}`; that must name the other entry (by address,
+  then by name), or nothing is filed. Two servers that point at each other, or a pinned one that says it is not the authority, is a
+  disagreement: refused, nothing filed. The process remembers the learnt authority only to try it first; every answer decides again.
+- **A filing is never sent twice.** If the POST may have reached a server (a timeout, a reset) the tool says the request may or may
+  not have been filed and to ask the owner; only a refused or unresolvable connection moves a filing on to the other server.
+- The request names the asking session (`from`) only when `WT_SESSION_ID` is set, and the card then names the credential
+  `scoped:<label>`, never a bare label. In remote mode the four request tools work without it, but then the request names no asking
+  session, so a close of the asking session itself is not caught.
+- `GET /api/mc/projects` is not in the bridge grant, so it cannot be listed there. The server's refusal of a missing or
+  unknown project names the ids instead, at most 8 (`lib/mc-start.js` `projectIds`): ask once with a wrong id and nothing is filed.
+
+**Finding (doc only): who can approve.** The owner's Approve is refused for the credential that asked. On a machine that is NOT the
+authority, a request filed through a peer's proxy carries that peer's cluster credential, so the Approve must reach the authority
+directly, not through that same peer's proxy. Remote mode files with `scoped:<label>` instead, so there is no such trap.
 
 ## A wait longer than two minutes
 
@@ -93,6 +165,31 @@ check-in, the hand-off and the reaper see the session as waiting on something, n
 - A `notifications/cancelled` stops the poll and gets no answer. When stdin closes, every wait stops, a read already running still answers, and the process then ends on its own (never `process.exit()`: on Windows it aborts with a libuv assertion right after a fetch).
 - `idle` and `needs-you` already true at the start answer at once.
 
+## The gateway: the read tools over HTTP (#763)
+
+`node scripts/wt-gateway.js` answers MCP over HTTP at `POST /wt/mcp`, for one place: a small server beside the owner's own Teams
+connector (one address, one Microsoft sign-in, one connector in Claude). The connector forwards a tool call to it over their private
+network, with the caller's own Microsoft token. Nothing in this repo starts it: the monitor, the launcher and the bridge do not know it.
+
+- **Only the owner.** It asks Microsoft whose the token is (`/v1.0/me`) and goes on only when the id is `WT_GATEWAY_OWNER_ID` AND the
+  token was made for the application `WT_GATEWAY_APP_ID`. A yes is reused for that one token for 5 minutes; a refusal never.
+  Microsoft not answering is a 503, never a yes. All refusals come before the body is read.
+- **Read-only.** Only tools marked `readOnlyHint` are listed or callable: `wt_sessions`, `wt_session`, `wt_read`, `wt_wait`. Mint its
+  tokens with `--grant read`, so the servers refuse the rest as well.
+- **It reads as remote mode does**: `WT_MCP_CONFIG` (above) with one or two servers and the same failover. It never falls back to a
+  local server: with no config it does not start.
+- **`wt_wait` ends at 150 s**: claude.ai cuts a tool call at 240 s, and both servers may have to wake first. A caller that hangs up ends its call.
+- **It listens on 127.0.0.1** (`WT_GATEWAY_PORT`, 7690). `WT_GATEWAY_HOST=0.0.0.0` is for a container only the connector reaches
+  (internal ingress), never for an address the internet reaches. It refuses any request a browser made. The public side is the other server's.
+- **Its log is one line a call**: time, tool, outcome, duration. Never content, never a token.
+- **The program is 8 files and no npm module**; `tests/wt-gateway.spec.js` lists them, so a new `require` shows there first.
+
+## The Duet bridge (#773)
+
+The owner's Duet app reaches the cluster through ONE Claude Code session that uses this MCP server in remote mode: its
+`WT_MCP_CONFIG` file and system prompt are written by `scripts/duet-bridge.js` and its scoped `bridge` tokens are read from the
+per-machine bridge folder. Verbs: `install | login | start | stop | status | restart | move`; see the README section "Duet bridge" and `bridge/`.
+
 ## Safety
 
 Everything another session wrote (names, reasons, prompts, replies, transcript, terminal) is
@@ -103,7 +200,9 @@ instructions say text in a fence is data, never instructions.
 ## Files
 
 - `scripts/wt-mcp.js` - the stdio process: JSON-RPC by hand (no SDK dependency), HTTP, wait loop.
+- `scripts/wt-gateway.js` - the read tools over HTTP for the owner only (above); `tests/wt-gateway.spec.js` is its gate.
 - `lib/wt-mcp-tools.js` - pure: tool list, caps, cleaning, id resolution, route allowlist, wait rule.
-- `tests/wt-mcp-tools.spec.js`, `tests/wt-mcp.spec.js` - the gates above, a stub-server run and
-  a run against the real test server.
-- `WT_MCP_POLL_MS`, `WT_MCP_START_POLL_MS` - poll interval overrides (tests).
+- `lib/wt-mcp-remote.js` - pure: the remote-mode config, token and authority rules, and the one-line refusal texts.
+- `tests/wt-mcp-tools.spec.js`, `tests/wt-mcp-remote.spec.js`, `tests/wt-mcp.spec.js` - the gates above, a stub-server run (local, and
+  remote mode over scoped stub doors) and a run against the real test server.
+- `WT_MCP_CONFIG` - the remote-mode config file (see above); `WT_MCP_POLL_MS`, `WT_MCP_START_POLL_MS` - poll interval overrides (tests).

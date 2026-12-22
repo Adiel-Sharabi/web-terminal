@@ -360,6 +360,9 @@ class McCard {
   /// from `GET /api/supervisor/state` ([supervisorCardsOf]); null on every card of Mission Control's own.
   /// Answered by the supervisor's routes, never by typing into the session from here.
   final SupervisorCard? proposal;
+
+  /// #763 - until when a request ([isRequest]) can be approved, on this device's clock; null: not said.
+  final DateTime? expiresAt;
   final SupervisorCase? supCase;
 
   const McCard({
@@ -391,10 +394,17 @@ class McCard {
     this.done,
     this.proposal,
     this.supCase,
+    this.expiresAt,
   });
 
   /// #729 - a supervisor's card or case, not one of Mission Control's waits.
   bool get isSupervisor => proposal != null || supCase != null;
+
+  /// #763 - an agent's request that waits for the person's Approve: shown first, and never as the supervisor's.
+  bool get isRequest => proposal?.request != null;
+
+  /// A request that waits for the person: not one they approved that now closes by itself.
+  bool get isOpenRequest => isRequest && !proposal!.request!.closing;
 
   /// Null when it has no id: a card that cannot be addressed cannot be parked or answered.
   static McCard? fromJson(dynamic json) {
@@ -590,19 +600,6 @@ class McLater {
   }
 }
 
-/// "Moving on its own": sessions working or idle with nothing owed to the person.
-class McMoving {
-  final int working;
-  final int idle;
-  final int total;
-  const McMoving({this.working = 0, this.idle = 0, this.total = 0});
-
-  static McMoving fromJson(dynamic json) {
-    final m = _map(json);
-    return McMoving(working: _count(m['working']), idle: _count(m['idle']), total: _count(m['total']));
-  }
-}
-
 /// `GET /api/mc/now`.
 class McNow {
   final List<McCard> answerNow;
@@ -617,7 +614,6 @@ class McNow {
   /// #724 - the server sent the `laters` list at all (even an empty one): it can report them, and it has the
   /// Bring back route (`POST /api/mc/later/cancel`); an older one has neither.
   final bool reportsLaters;
-  final McMoving moving;
   final List<McProject> projects;
 
   /// #523 - the lines of work, which replace the projects at the top. Null: an older
@@ -631,7 +627,6 @@ class McNow {
     this.todo = const [],
     this.laters = const [],
     this.reportsLaters = false,
-    this.moving = const McMoving(),
     this.projects = const [],
     this.lines,
     this.generatedAt,
@@ -645,7 +640,6 @@ class McNow {
       todo: _list(m['todo'], McTodo.fromJson),
       laters: _list(m['laters'], McLater.fromJson),
       reportsLaters: m['laters'] is List,
-      moving: McMoving.fromJson(m['moving']),
       projects: _list(m['projects'], McProject.fromJson),
       lines: m['lines'] is List ? _list(m['lines'], McLine.fromJson) : null,
       generatedAt: _at(m['generatedAt']),
@@ -1548,7 +1542,7 @@ class McMoveResult {
   }
 }
 
-// --- Efforts (#561): `GET /api/mc/efforts`, the Running home ---------------------------------
+// --- Efforts (#561): `GET /api/mc/efforts`, an effort's page ---------------------------------
 //
 // One effort per lead session tree, and below them the work nobody runs. The server owns every
 // rule (state, order, verdicts, the not-running classes: `lib/mc-efforts.js`); a state, a verdict
@@ -1861,33 +1855,15 @@ class McMachineSlot {
 /// `GET /api/mc/efforts`.
 class McEfforts {
   final List<McEffort> efforts;
-  final List<McIdleGroup> idle;
-  final List<McMachineSlot> machines;
-  final List<McServerState> servers;
 
   /// False when a server did not answer: the view may be missing an effort.
   final bool complete;
-  final DateTime? generatedAt;
-  const McEfforts(
-      {this.efforts = const [], this.idle = const [], this.machines = const [], this.servers = const [], this.complete = true, this.generatedAt});
+  const McEfforts({this.efforts = const [], this.complete = true});
 
   static McEfforts fromJson(dynamic json) {
     final m = _map(json);
-    return McEfforts(
-      efforts: _firstOf(_list(m['efforts'], McEffort.fromJson), (e) => e.id),
-      idle: _list(m['idle'], McIdleGroup.fromJson),
-      machines: _firstOf(_list(m['machines'], McMachineSlot.fromJson), (x) => x.name),
-      servers: _list(m['servers'], McServerState.fromJson),
-      complete: m['complete'] != false,
-      generatedAt: _at(m['generatedAt']),
-    );
+    return McEfforts(efforts: _firstOf(_list(m['efforts'], McEffort.fromJson), (e) => e.id), complete: m['complete'] != false);
   }
-
-  /// How many items nobody runs, over every line.
-  int get idleCount => idle.fold(0, (n, g) => n + g.items.length);
-
-  /// The servers that did not answer.
-  List<String> get silent => [for (final s in servers) if (!s.ok) s.name];
 
   McEffort? effort(String id) {
     for (final e in efforts) {
@@ -2198,7 +2174,11 @@ class McHome {
 
   Set<String> get cardIds => {for (final c in allCards) c.id};
 
-  /// Every card of the home, flat and each once, in the order Now shows them: the owed ones in the
+  /// #763 - the requests that wait for the person's Approve, oldest first.
+  List<McCard> get requests => [for (final c in supervisor) if (c.isRequest) c];
+
+  /// Every card of the home, flat and each once, in the order Now shows them: the requests that wait for an
+  /// Approve (#763: they expire, and a card between others is missed), the owed ones in the
   /// server's [order], then the supervisor's (#729), then the rest (possible asks, maybe-answered) in the
   /// order the home places them.
   List<McCard> get cardsInOrder {
@@ -2209,7 +2189,7 @@ class McHome {
     }
     final placed = <String>{};
     return [
-      for (final c in [for (final id in order) ?byId[id], ...supervisor, ...all])
+      for (final c in [...requests, for (final id in order) ?byId[id], ...supervisor, ...all])
         if (placed.add(c.id)) c,
     ];
   }

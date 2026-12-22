@@ -1,0 +1,11 @@
+{
+  "title": "Duet bridge",
+  "model": "sonnet",
+  "servers": [
+    { "name": "Alpha", "url": "https://alpha.example.test" }
+  ],
+  "authority": "https://alpha.example.test",
+  "hosts": "any",
+  "ntfy": "claudeAccountAutoSwitch.ntfy",
+  "ado": { "mode": "card" }
+}

@@ -105,6 +105,14 @@ test.describe('#351 shouldClose - every gate, alone', () => {
     expect(R.combineWork(undefined, [])).toBeNull();
   });
 
+  test('combineWork: a service session\'s background MCP call is not work, everything else is (#821)', () => {
+    const mcp = { id: 'k1', kind: 'mcp' }, cmd = { id: 'b1', kind: 'command' }, p = { pid: 4 };
+    expect(R.combineWork([mcp], [])).toEqual([mcp]); // an ordinary session keeps it
+    expect(R.combineWork([mcp], [], { service: true })).toEqual([]);
+    expect(R.combineWork([mcp, cmd], [p], { service: true })).toEqual([cmd, p]);
+    expect(R.combineWork([mcp], null, { service: true })).toBeNull(); // unreadable shells stay "cannot tell"
+  });
+
   test('the idle clock is the NEWEST of created / last viewed / last output', () => {
     const idle = 6 * HOUR;
     const c = R.reaperConfig(6);
@@ -543,7 +551,14 @@ test.describe('#351 server.js wiring (pinned against the source)', () => {
     const inBlock = block.match(/process\.env\.WT_SPAWN_(?!WORKER)[A-Z_]+/g) || [];
     expect(all.length).toBeGreaterThan(0);
     expect(inBlock).toEqual(all);
-    expect(new Set(all)).toEqual(new Set(['process.env.WT_SPAWN_CLASSIFY_MS', 'process.env.WT_SPAWN_IDLE_MS']));
+    expect(new Set(all)).toEqual(new Set(['process.env.WT_SPAWN_CLASSIFY_MS', 'process.env.WT_SPAWN_IDLE_MS', 'process.env.WT_SPAWN_SWEEP_EVERY_MS']));
+  });
+
+  test('the sweep ticker runs on the interval the sweep route reports', () => {
+    // The route's ownSweepEveryMs proves nothing about the suite server unless the timer itself
+    // uses the same constant: the ticker back on SWEEP_EVERY_MS would tick inside a suite run.
+    const ticker = SERVER_SRC.slice(SERVER_SRC.indexOf('const _spawnReaperTicker'));
+    expect(ticker.slice(0, ticker.indexOf('_spawnReaperTicker.unref'))).toMatch(/\}, SPAWN_SWEEP_EVERY_MS\);/);
   });
 
   test('the time lever exists only under WT_TEST', () => {
@@ -714,7 +729,7 @@ test.describe('#351 against the real server', () => {
 
   /** Run the reaper now, at the real threshold. `fail`: reads to make fail ('work', 'metrics'). */
   const sweep = async (fail) => {
-    // A sweep that finds another one running (the 5-minute ticker, or a slow earlier call) says so
+    // A sweep that finds another one running (a slow earlier call) says so
     // and does nothing; ask again rather than read the empty answer as "kept".
     for (let i = 0; i < 80; i++) {
       const out = await (await ctx.post('/api/test/spawn-reaper-sweep', { data: fail ? { fail } : {} })).json();
@@ -944,6 +959,12 @@ test.describe('#351 against the real server', () => {
   const finishLine = (bgId) => JSON.stringify({
     timestamp: new Date().toISOString(),
     message: { content: [{ type: 'text', text: `<task-notification>\n<task-id>${bgId}</task-id>\n<tool-use-id>toolu_x</tool-use-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>` }] },
+  });
+
+  test('the suite server\'s own sweep is kept out of the run: only a spec\'s sweep ends a session', async () => {
+    // Every spec here ages sessions by hours. A sweep the server starts by itself then closes one
+    // under the spec that aged it, which reads as a 404 from the time levers.
+    expect((await sweep()).ownSweepEveryMs).toBeGreaterThanOrEqual(24 * HOUR);
   });
 
   test('a launch the transcript still shows as running holds the session at ANY age - the badge has already let go of it', async () => {

@@ -16,9 +16,55 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
-  WhatsNewEntry('1.148.0', [
+  WhatsNewEntry('1.157.0', [
     'The app now renews its own sign-in to each server before it runs out (under 30 days left), so a server you added by hand no longer locks you out after 90 days. A sign-in the server already refuses is replaced through another server you are signed in to, without asking for the password again; only if no other server can vouch for it do you need to sign in again.',
     'When a sign-in has under 14 days left and could not be renewed, Settings > Servers shows how many days are left under that server, and a banner on the session list says so before anything stops working.',
+  ]),
+  WhatsNewEntry('1.156.0', [
+    'A request that waits for your Approve (start a session, send a message, close a session, change Azure DevOps) now pops up over whatever screen you are on: what is asked, the details, how long is left, with the same choices as its card on Now, and Close. It never takes a key from the terminal, and its buttons wake a second after it appears. (It needs server 1.198.0.)',
+    'Tapping its phone notification opens the pop-up. An approved close that something stops pops up again and says what is left.',
+    'The two old screens behind Now are gone. Now is the one view; with a server too old for it, it says so.',
+  ]),
+  WhatsNewEntry('1.155.0', [
+    'When Claude asks to start a session, its request can now carry full instructions, up to 5,000 characters. The card shows how they begin; tap "Read all of it" to read every word before you approve.',
+  ]),
+  WhatsNewEntry('1.154.0', [
+    'One Approve now closes a session. If it has not confirmed yet that nothing is left open, it is asked at once and closes by itself; the card says "Approved, closing" meanwhile, and "Keep it open" takes it back.',
+    'If something is left (an open pull request, unsent text, running work), the card says what it is and you choose: close anyway, or keep it open.',
+    'When Claude, from Duet or from another session, asks to start a session, to write to one, to close one or to change an Azure DevOps item, its card now comes first on Now, framed, and says who asks for what: the machine, the project, the whole task and how long it can still be approved. It is no longer shown as a proposal of the supervisor. Approve and Dismiss work as before. (It needs server 1.195.0.)',
+    'When Approve or Dismiss is refused, the card keeps saying why. Before, the reason showed for a few seconds and the card just came back.',
+    'The phone now also tells you when such a request asks for a new session or an Azure DevOps change; before, that notice was dropped without showing. Tapping it opens the card.',
+  ]),
+  WhatsNewEntry('1.153.0', [
+    'Phone notifications now say what is asked: the session and its machine on top, then the question with its options (the recommended one marked), or what a finished session did. The words are read from your own server; Google still never sees them.',
+    'Tapping a notification opens that session at once. A summary of several still opens Now.',
+    'Far fewer "waits on you" notifications: only once something has waited 10 minutes, one sound at most every 30 minutes, and a reminder once a day instead of every 2 hours. Approvals and live questions still come at once.',
+  ]),
+  WhatsNewEntry('1.152.0', [
+    'When your Claude logins need you, the phone now says so ("Claude logins need your attention"). Before, that notice was dropped without showing.',
+    'Tapping it says to open Claude logins on your PC, and until when a waiting renewal can be approved.',
+  ]),
+  WhatsNewEntry('1.151.0', [
+    'Set how a session notifies you in more places: long-press (or right-click) a card on Now, or the session name at the top of its screen.',
+    'A phone notification now has a "Notify level" button. It opens the app on that session\'s level picker and leaves the notification in place.',
+  ]),
+  WhatsNewEntry('1.150.1', [
+    'Typing in the session filter on a phone (Browse > Sessions) no longer blanks the screen: the filter box and the matching sessions stay in view above the keyboard and follow every letter.',
+    'The "Answering ... - Undo stops it" message now leaves by itself after 5 seconds on every phone, and its Undo is readable. It used to stay until swiped away when an accessibility service (an automation app, for example) was on.',
+    'New session: while you dictate what it should do, the box scrolls along with your words.',
+  ]),
+  WhatsNewEntry('1.150.0', [
+    'Sessions that have cards in Mission Control now show a small count on their row, in Browse > Sessions on a phone and in the list on a wide window. It is amber when something waits on you, grey for asks and to-dos only. Tap it to see and answer that session\'s cards. It shows nothing when the last read of Mission Control is old or failed.',
+    'The cards sheet of a session now lifts above the keyboard, so the answer field and Send stay in view while you type.',
+  ]),
+  WhatsNewEntry('1.149.1', [
+    'The cards line under a session header now also shows when you open the session from the Sessions list (the phone\'s Browse > Sessions), from a fork or from the Supervisor, not only from Mission Control.',
+  ]),
+  WhatsNewEntry('1.149.0', [
+    'A session opened from Mission Control now shows its own cards: a line under the header, such as "2 waiting on you, 1 ask", appears when the session has cards there. Tap it to see them as on Now and answer them in place (the answer sheet, the reply box, Done on a to-do). An answered card leaves at once. Nothing shows when the last read of Mission Control is old or failed, or when the session was opened another way (a notification tap, a detached window).',
+  ]),
+  WhatsNewEntry('1.148.0', [
+    'Mission Control: the Refresh button now shows a spinner while it reads and then says \'Up to date\' or why not, and a refresh downloads about a sixth of what it did. Now no longer shows a \'<machine> under 1 min old\' chip for every machine when only the Mission Control server was slow to answer: the warning above says that once, and a chip is shown only for a machine that really did not answer.',
   ]),
   WhatsNewEntry('1.147.0', [
     'The notification bell is now where you look: every Mission Control card that belongs to a session (the questions, decisions and to-dos on Now, and the cards on the sessions page) has a small bell in its top row, and so does each session in the session list. On a desktop a click opens a small menu at the bell, on a phone it opens the same sheet as before. Tapping the bell never opens the card.',

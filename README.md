@@ -80,17 +80,69 @@ A long-lived session a keeper recreates and nobody attends (the Duet bridge) can
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
 that filters out the parts nobody wants spoken.
 
-**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session six tools to
+**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session eight tools to
 list, read and wait on the sessions of every cluster machine, and to *ask* the owner to start a
-session or post one message to a session (nothing runs until the owner approves on the phone),
+session, post one message to a session, close one or change an Azure DevOps work item (nothing runs until the owner approves on the phone),
 built to cost almost no tokens: deferred static tools, results capped at 6000 characters, and a
-wait that blocks in the MCP process instead of re-checking in context ([docs/MCP.md](docs/MCP.md)).
+wait that blocks in the MCP process instead of re-checking in context. A box outside the cluster
+uses it in **remote mode**: `WT_MCP_CONFIG` names a file with one or two servers, each with its own
+bridge-grant token ([docs/MCP.md](docs/MCP.md)). `scripts/wt-gateway.js` offers the four read-only tools over
+HTTP, to the owner's own Microsoft sign-in only, for a small always-on server outside the cluster.
 
 **Close requests (#771)** — `POST /api/mc/close-request {session, from}` (a scoped credential may leave `from` out) lets an agent that may not close a session
 itself ask the owner to: a Mission Control card on that session, and only the owner's Approve closes it, through the
 same gated close every close uses (done, closed out clean, idle, no draft, no live work), checked again at Approve.
 One request gate (`requestRefusal`) now covers start, message and close requests: the credential that asked never
 approves, and a request expires after an hour ([docs/mission-control.md](docs/mission-control.md)).
+
+**Azure DevOps requests (#777)** — `POST /api/mc/ado-request {op: create|update|comment, id, fields, state, comment, from}` (the MCP tool `wt_ado`) lets an agent
+that may not write to the tracker ask the owner to: the server reads the work item and files a Mission Control card with the
+exact change (`now:` / `after:`), and only the owner's Approve writes it, once, as the server's own Azure DevOps account and
+only if the item has not changed since (otherwise a fresh card shows the new state). Config `mc.ado`: `projects` (default
+`["Amadeus8Core"]`, `[]` = off), `states` (default In Progress, Committed, Ready for test; Done and Removed are never set) and
+`createTypes` (default Task, Bug).
+
+**Duet bridge (#773)** — the owner's Duet app reaches web-terminal through ONE Claude Code session, "the bridge"
+(Remote Control on), that can run on any machine of the cluster and be moved between them. `scripts/duet-bridge.js`
+installs and drives it; the kit it starts from is `bridge/` (a system prompt, a guide, `bridge.example.json` and its schema):
+
+```
+node scripts/duet-bridge.js install --server Name=https://host.example   # once per machine: folder, ACLs, bridge.json, token commands
+node scripts/duet-bridge.js login                                         # the owner signs the bridge in (its own login, never copied)
+node scripts/duet-bridge.js start | stop | restart | status [--host Name]
+node scripts/duet-bridge.js move --to Name                                # stop here, start there
+```
+
+Per machine everything lives in `~/.wt-bridge/` (owner-only; `WT_BRIDGE_HOME` redirects it): `bridge.json`, the bridge's own
+`claude-home/` login, one scoped `bridge` token per entry server and the stop marker. **Tokens are minted by the owner**
+(`install` prints the command to run on each entry server) and are never printed, logged or copied. `start` checks
+everything first (usage freeze, ACLs, login, server versions, and that no other bridge runs anywhere: a server that does
+not answer blocks unless `--ignore-down <Name>` overrides it), takes a per-host lock, creates the session as a service
+session and then removes itself if another host won the race. `stop` writes the stop marker before it deletes, so
+a restore cannot bring the bridge back; `status` proves each token against its server. The bridge's claude has no built-in tool but `ToolSearch` (`--tools`) and runs with `--system-prompt-snapshot off`, so an edited guide reaches a resumed conversation. `--host` runs a verb through that machine's own copy of the script (`--remote-repo <path>` when its checkout is elsewhere there); `move` first asks the target's `check` (its whole start gate, the cluster included) and stops nothing unless it passes. A `restart` resumes the bridge's conversation on the same machine; a `move` is always a NEW Duet
+thread (the conversation and the login never leave the old machine), and it says so.
+A Linux runner is a design note only: the verbs go through one runner object, so a second runner can be added without
+touching the rules (`lib/duet-bridge.js`: pure; `scripts/duet-bridge.js`: I/O).
+Gates: `tests/duet-bridge-kit.spec.js` (the rules and the kit files) and `tests/duet-bridge-cli.spec.js` (every verb against stub servers).
+
+**Duet bridge keeper (#774)** — `node scripts/duet-bridge.js keeper-install` (Windows; run it as the account that owns `~/.wt-bridge`)
+registers the boot task `WebTerminal-DuetBridgeKeeper` (S4U: no window, no stored password, no time limit, one instance; boot + logon),
+starts it, and says "started" only when the keeper shows a fresh heartbeat. `keeper-uninstall` removes the task and the keeper's
+heartbeat and lock, nothing else. The keeper (`duet-bridge.js keep`; rules in `lib/duet-bridge-keeper.js`, I/O in
+`scripts/duet-bridge-keeper.js`) polls once a minute. It restarts the bridge, through the kit's own `restart`, only when its claude
+**process** is gone (a registry file whose pid is alive with the same start time is alive; a recycled pid is another process) for three
+polls in a row, never while the stop marker exists or the usage freeze holds, never while another host runs the bridge, at most 5 times
+per local day with a 1, 2, 5 minute backoff; three failed starts in a row and it stops trying until midnight or until a live bridge is
+seen. It **never types** into the bridge (its composer may hold a draft). **Quitting claude inside the bridge (Ctrl-C twice, `/exit`)
+brings it back in about 3 minutes: `duet-bridge.js stop` is the way to stop it.** A Remote Control link that dropped while claude is
+alive is not restarted (claude reconnects itself, and an idle lost link leaves no file signal; no screen text is read to guess). Alerts
+go to the target named by `bridge.json` `ntfy` (a dotted key of `config.json`; default `claudeAccountAutoSwitch.ntfy`), in generic
+words: one push per outage the keeper cannot fix (including a start that stays held back for 30 minutes), one "running again", and a
+warning before the bridge login (7 and 2 days) or a bridge token (14 and 3 days) runs out; the keeper never follows a redirect of the
+relay (give it the final address), and with no target the heartbeat says `alerts: "not configured"`. `status` prints a `keeper:` line from `keeper.json` ("not running" once it is older than three polls);
+`keeper.lock` keeps one keeper per host and `logs/keeper.log` (1 MB, three files) holds its one-line events. A Linux keeper is a design
+note (a systemd user unit with `Restart=always`). Gates: `tests/duet-bridge-keeper.spec.js` (the rules), `tests/duet-bridge-keeper-cli.spec.js`
+(the loop against stub servers and a stub relay) and `tests/duet-bridge-keeper-install.spec.js` (the boot task, including the real scheduler).
 
 **Inbox digest and dismissals (older companion builds)** — the companion's questions inbox is
 retired (Mission Control's Now is where waits are answered), but the server still serves the two
@@ -427,9 +479,21 @@ only on what can be undone, and only through the gated prompt of the session's o
   refused `stale`. A bare `#123` target is qualified with the reporting repo when it is reported.
 - **Tell an orphan (R2).** A session whose lead is confirmed gone is told so, once.
 - **Reach the owner (R4).** A reported wait on the owner (`wait.on = you`, its turn ended) sends a
-  new `owner-wait` push from the lease authority only, naming the session's own server, then a
-  reminder every `remindEveryMin` (120) by day. An answer stops it; a new report starts it again.
-  Approvals and questions keep their own push.
+  new `owner-wait` push from the lease authority only, naming the session's own server, once the wait
+  has stood `pushAfterMin` (10), then a reminder every `remindEveryMin` (1440, daily) by day. The phone
+  buzzes for these at most once in `pushGapMin` (30): what falls due meanwhile goes out together, one
+  notification per session, one sound (#830). An answer stops it; a new report starts it again.
+  Approvals, live questions and the supervisor's cards are pushed at once.
+- **A notification says what is asked (#830).** The push itself stays content-free: it carries the pushing
+  server's URL (`data.origin`), and the phone reads the words from that server's
+  `GET /api/sessions/:id/attention` over the private network - the question with its options, the tool that
+  asks for permission, or a finished turn's TL;DR. No answer in 5 s: the notification says so. A tap opens
+  the session at once; a summary of several opens Now.
+- **A request that waits for your Approve pops up (#829).** A start, a message, a close or an Azure DevOps change someone
+  asked for opens over whatever screen the companion is on: who asks for what, the machine, the time left (an hour), with
+  Approve / Dismiss / Later (15 minutes) / Close. It takes no key from the terminal, and its buttons wake a second after it
+  appears. Its phone notification is its own and says what is asked; tapping it opens the pop-up. On Now these cards come
+  first. A desktop window that is not in front raises a toast.
 - **Quiet hours.** Nights (`22:00-08:00`), **Shabbat and every Yom Tov** (Israeli calendar) by
   Jerusalem times, from 1 h before candle-lighting (40 min before sunset) to 1 h after tzeit (8.5°),
   computed on the server with no outside service. Owner-wait, approval, API-error, auto-resume and
@@ -456,7 +520,7 @@ only on what can be undone, and only through the gated prompt of the session's o
   and an alert older than its clear is not shown. A clear naming no kind (opened, closed) removes any kind. ntfy cannot recall a push.
 - Every action shows inline on its session in `GET /api/supervisor/state` (`supervisor`,
   `waitState`), with `quiet` and the recent `actions`; every decision is logged with its inputs.
-- Config `supervisor`: `wake` (false: plan and log only), `ownerPush`, `remindEveryMin`,
+- Config `supervisor`: `wake` (false: plan and log only), `ownerPush`, `remindEveryMin`, `pushAfterMin`, `pushGapMin`,
   `actionsPerHour` (default 4 per session), `resolveEveryMin` (default 2), `ado`, and
   `quietHours` (`enabled`, `nights`, `timeZone`, `holyDays`, `latitude`, `longitude`, `candleMin`,
   `tzeitDeg`, `marginMin`; `false` switches them off).
@@ -603,7 +667,7 @@ hook token only). The rules are `lib/closeout.js`.
   turns every close into a card; Approve closes it.
 - Config `supervisor.closeout`: `enabled` (false: no asks, no closes; Ready to close is plain
   done-and-idle), `close` (false: ask and mark, never close), `askAfterMin` (5), `answerMin` (60),
-  `closeAfterMin` (15), `maxAsks` (3). The #351 reaper keeps running until R5 has proved itself.
+  `closeAfterMin` (15), `maxAsks` (3), `closingMin` (15: how long a close you approved waits for the session before it comes back to you). The #351 reaper keeps running until R5 has proved itself.
 
 **The supervisor, phase 5: replacement sessions (#470)** — a job whose session can no longer
 carry it gets a **replacement** on the same machine (its working folder exists only there),
@@ -846,6 +910,11 @@ moment) says so in its notice, and no further automatic switch happens until you
 The notice has its own `ntfy` target, so it does not turn on the session pushes. Read live; off by
 default.
 
+**The Duet bridge's login** (#817) — a machine that hosts a Duet bridge shows its login on the same
+page as a row of its own, labelled **Duet bridge** (usually under the same email as the host's). It is
+renewed the same way, and only into the bridge's own folder; the account switch never touches it.
+A peer that predates this simply shows no bridge row.
+
 **Renew every Claude login from one page** (#764) — a Claude login has a fixed deadline about 30 days
 after it was made, and using it does not extend it: when it passes, the machine's sessions stop on a
 login that has expired. `http://localhost:7681/claude-logins`, opened **on the PC you sit at** (use
@@ -873,6 +942,41 @@ and renewals), `GET .../relogin/overview` (every machine), `POST .../relogin/sta
 (`{"email", "machine"?}`), `.../renew` (`{"only"?: [{"machine", "email"}], "force"?}`) and
 `.../alert-check`; advertised as the `claude-relogin` capability. No response, log or push carries a
 token, and the authorize address leaves the server only while a login waits for its approval.
+
+**Renewal starts by itself and the approvals open without a password** (#797) — nobody presses
+Renew, and the PC you sit at needs no web-terminal login. **Who acts:** among the reachable machines
+that can renew and have a registered push device, the first by name (case-insensitive) is the
+*actor*; each machine computes the same answer from `GET /api/claude-account/relogin` (booleans
+`canNotify`, `auto`, `frozen`, never a device), and the overview's `auto` says who it is, or why
+nobody (for example no machine has a push device). **When it starts:** every 5 minutes (and once
+90 s after boot) the actor looks; when a login on any reachable machine is within `alertDays` of its
+deadline or past it, it starts every login in the `windowDays` window, so the clicks come in one
+sitting a month. This covers the Duet bridge's login too, as its own login beside the host's. It
+starts nothing before 08:00 (the actor's own clock) or during quiet hours (`supervisor.quietHours`; the
+first tick after both does), nothing on a machine under a usage freeze (the notice says so; a manual Renew still
+works), and never while a renewal is already waiting or verifying. A renewal that ended expired,
+refused, failed or cancelled is started again the next day, not sooner; a **wrong-account** approval
+is restarted at once (from 08:00), at most twice per login a day, whether or not that login is itself
+within `alertDays`. When logins are due and nothing reached a waiting approval (every start refused, or
+the machines frozen), a "could not start" notice goes out instead, once a day and without a link; a
+refused start is logged. **The notice:** one a day, through your own push
+(FCM wake, plus ntfy when the provider sends it; kind `claude-relogin`), naming the accounts and
+machines to click, and which machines were not reachable or under a freeze ("not started"). **The
+link:** the ntfy tap target is `http://127.0.0.1:<port>/claude-logins?t=<signed link>`, which opens
+the page on the PC that taps it, so the relay for the approvals binds on that PC. The link is
+HMAC-signed and purpose-bound, ends with the latest waiting renewal and never more than 12 h after it
+was minted, and only the machine that minted it judges it (another PC asks it through the cluster
+token; nothing secret is copied, and clock skew cannot matter). It opens the page, its overview and
+a **Restart** of a renewal the overview lists (an already approved login is tested again, not thrown
+away), and nothing else: it is read from a header, never
+sets a cookie, and every other route refuses it. The page strips it from the address bar. No link
+goes into ntfy when `ntfy.includeContent` is false, and none into FCM, a log or a push record. An
+expired or invalid link shows a plain "this link has expired" page. A signed-in client (the
+companion) gets a link with `POST /api/claude-account/relogin/link` (answered by the actor).
+The PC that opens the link must run this version; an older one shows its login page. **Off switch:**
+`"relogin": { "auto": false }` on a machine stops it acting (default true). The page groups the
+approvals by account: "Sign in to claude.ai as <email> in this browser, then click each Authorize
+below"; advertised as the `claude-relogin-auto` capability. State in `relogin-auto.json` (gitignored).
 
 **Helper sessions don't pile up** — an agent that starts a session with `POST /api/sessions`
 (often on another machine) and never closes it used to hold one of the machine's session slots
@@ -1126,7 +1230,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   description too). **A mission's + (#593)**, on its
   home card and its page, opens the same sheet with the mission's project and items, and the new session
   joins that mission under its live lead.
-- **Start requests (#739):** an agent that must not start sessions itself (the Duet bridge) can ASK for a start: the request is checked as Start work checks it and becomes a "Start a session" card on Mission Control's Now, with a push. Nothing starts until you approve it there; the caller that asked can never approve its own request, and an unanswered request expires after an hour. Contract: `docs/mission-control.md` "Start requests".
+- **Start requests (#739):** an agent that must not start sessions itself (the Duet bridge) can ASK for a start: the request is checked as Start work checks it and becomes a "Start a session" card on Mission Control's Now, with a push. The task can be full instructions (up to 5,000 characters): the card shows how it begins and opens the rest, and what does not fit the launch command is typed as the session's first prompt once its agent is ready. Nothing starts until you approve it there; the caller that asked can never approve its own request, and an unanswered request expires after an hour. Contract: `docs/mission-control.md` "Start requests".
 - **Message requests (#756):** the same for a message to a running session: the agent asks, the "Send a message" card shows the session and the whole text, and nothing is typed until you approve it (or send your own words instead). A session that is working refuses it, and the card waits. Contract: `docs/mission-control.md` "Message requests".
 - **Lines of work (#523):** a project runs several lines of work side by side (a bug hunt, health
   checks, a feature, a release cut), and Mission Control shows each line apart, at the top of Now
@@ -1223,7 +1327,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   server's GitHub repo, each configured project's repos and Azure DevOps project, and the bug hunter's own queue, read from its run
   folder, or "not wired yet" with why), **In progress**, **PR / in review**, **Committed / merged**, **Ready for test**. A card shows its
   source, project, title, how long it has been in its column and a wait badge - on you, valid wait, suspect or none - which is the
-  supervisor's verdict as the Running home shows it, never worked out again. Tap a card for its live session, or its page; a candidate
+  supervisor's verdict as an effort's card shows it, never worked out again. Tap a card for its live session, or its page; a candidate
   opens its tracker link. Candidates come from a cheap tracker query (no model), cached `mc.board.refreshMin` minutes (default 10)
   and re-read on demand; an item with a card or a live session is never also a candidate. Read-only: no Queued column and no Start
   yet. Server: `GET /api/mc/board` (capability `mc-board`; an older server says it has no board yet), `lib/mc-board.js`,

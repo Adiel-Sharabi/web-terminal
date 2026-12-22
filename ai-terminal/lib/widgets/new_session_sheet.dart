@@ -683,26 +683,31 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
             // #603 - what it should do, in the person's own words: the app builds the command.
             if (widget.dictation != null)
               DictationStatusLine(dictation: widget.dictation!, controller: _description, keyPrefix: 'new-session'),
-            TextField(
-              key: const ValueKey('new-session-description'),
+            FollowDictation(
               controller: _description,
               focusNode: _descriptionFocus,
-              minLines: 2,
-              maxLines: 5,
-              decoration: InputDecoration(
-                labelText: 'What should it do?',
-                helperText: 'Claude starts with this as its first prompt, in the mode you always use. You never type the command.',
-                helperMaxLines: 3,
-                suffixIcon: widget.dictation == null
-                    ? null
-                    : DictationMicButton(
-                        dictation: widget.dictation!,
-                        controller: _description,
-                        onPressed: () => toggleDictation(widget.dictation!, _description, _descriptionFocus),
-                        keyPrefix: 'new-session',
-                      ),
+              dictation: widget.dictation,
+              child: TextField(
+                key: const ValueKey('new-session-description'),
+                controller: _description,
+                focusNode: _descriptionFocus,
+                minLines: 2,
+                maxLines: 5,
+                decoration: InputDecoration(
+                  labelText: 'What should it do?',
+                  helperText: 'Claude starts with this as its first prompt, in the mode you always use. You never type the command.',
+                  helperMaxLines: 3,
+                  suffixIcon: widget.dictation == null
+                      ? null
+                      : DictationMicButton(
+                          dictation: widget.dictation!,
+                          controller: _description,
+                          onPressed: () => toggleDictation(widget.dictation!, _description, _descriptionFocus),
+                          keyPrefix: 'new-session',
+                        ),
+                ),
+                onChanged: (_) => setState(() => _error = null),
               ),
-              onChanged: (_) => setState(() => _error = null),
             ),
             if (_description.text.trim().isNotEmpty) ...[
               const SizedBox(height: 6),

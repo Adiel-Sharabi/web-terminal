@@ -36,6 +36,7 @@ import '../../services/mc_remedy.dart';
 import '../../services/mc_sessions_actions.dart';
 import '../../services/mc_sessions_feed.dart';
 import '../../services/needs_you_actions.dart';
+import '../../services/request_popup.dart';
 import '../../services/session_input.dart';
 import '../../services/session_repository.dart';
 import '../../services/session_selection.dart';
@@ -52,10 +53,8 @@ import 'card_context_sheet.dart' show McCardContextPort;
 import 'card_focus.dart';
 import 'home_view.dart';
 import 'machines_view.dart';
-import 'now_view.dart';
 import 'project_view.dart';
 import 'question_panel.dart';
-import 'running_view.dart';
 import 'start_work_sheet.dart';
 import '../../services/ui_events.dart';
 import '../../theme/app_theme.dart';
@@ -361,6 +360,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     _missionsShown = _missionsOn;
     _feed.addListener(_syncMissions);
     _feed.active = true;
+    _popup.attach(_feed);
     unawaited(_loadGroup());
     SessionSelection.instance.asked.addListener(_onAsked);
     _focus.addListener(_onFocus);
@@ -369,6 +369,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   }
 
   McFocus get _focus => widget.focus ?? McFocus.instance;
+
+  /// #829 - the request pop-up reads this screen's feed.
+  RequestPopup get _popup => RequestPopup.instance;
 
   /// #702 - the card a tap asked for, handed to every card ([McCardFocus]).
   final ValueNotifier<McCardFocusTarget?> _cardFocus = ValueNotifier<McCardFocusTarget?>(null);
@@ -383,6 +386,10 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     if (req == null || !mounted) return;
     final seq = ++_focusSeq;
     _cardFocus.value = null;
+    if (req.toSession) {
+      _openSession(req.sessionId); // #830 - no wait for a read of Now
+      return;
+    }
     if (_tab != McTab.now) setState(() => _tab = McTab.now);
     final fresh = await _feed.readFresh().timeout(kMcFocusReadWait, onTimeout: () => false);
     if (!mounted || seq != _focusSeq) return;
@@ -397,6 +404,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         // The read can take 8 s: do not pull the person out of a session they opened meanwhile.
         if (ModalRoute.of(context)?.isCurrent == false) return;
         _openSession(sessionId);
+      case McFocusNow():
+        break; // #763 - no session to open, and no request waits any more: Now is on screen.
     }
   }
 
@@ -406,6 +415,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     SessionSelection.instance.asked.removeListener(_onAsked);
     _feed.active = false;
     _feed.removeListener(_syncMissions);
+    _popup.detach(_feed);
     _boardFeed?.dispose();
     _sessionsFeed?.dispose();
     if (widget.feed == null) _feed.dispose();
@@ -418,7 +428,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   }
 
   void _openSession(String id, {Session? initial}) =>
-      openSessionOnStack(Navigator.of(context), id, initialSession: initial);
+      // #792 - the session screen is pushed above Mission Control's tree: it carries the scope, so it can show
+      // this session's cards. Taken now, so the pushed route never reads this State after it is gone.
+      openSessionOnStack(context, id, initialSession: initial, scope: _scope(const SizedBox.shrink()));
 
   /// An ask (#526) is no wait - its session is moving on - so it is answered by a reply typed
   /// from its card, as is a possible unreported question. A wait (#531) is answered in place,
@@ -434,22 +446,11 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     }
   }
 
-  /// A project tapped on Now: that project's page, over Now.
-  void _openProject(McProject p) {
-    setState(() => _tab = McTab.projects);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _projects.currentState?.openProject(p.id));
-  }
-
   /// A line tapped on Now: that line's page, over Now (#523).
-  void _openLine(McLine l) => _openLineById(l.id);
-
   void _openLineById(String lineId) {
     setState(() => _tab = McTab.projects);
     WidgetsBinding.instance.addPostFrameCallback((_) => _projects.currentState?.openLine(lineId));
   }
-
-  /// #561 - an effort tapped on the Running home: its page, over Running (Back returns to it).
-  void _openEffort(McEffort e) => _openEffortById(e.id);
 
   /// #589 - a mission opened from the home: the same effort page.
   void _openEffortById(String id) {
@@ -492,40 +493,21 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   /// [wide]: Mission Control is at least [AdaptiveHome.splitBreakpoint] wide; narrower, Now's cards show
   /// the phone face (#662).
   Widget _body(McTab tab, {bool wide = true}) => switch (tab) {
-        // #589 - the one home when the authority sends it; else (#561) the Running home when it sends
-        // efforts; an older one keeps the Now screen.
         McTab.now => ListenableBuilder(
             listenable: _feed,
-            builder: (context, _) => _feed.home != null
-                ? McHomeView(
-                    feed: _feed,
-                    onAnswer: _answer,
-                    onOpenSession: _openSession,
-                    onOpenEffort: _openEffortById,
-                    onOpenSubject: _openSubject,
-                    onOpenLine: _openLineById,
-                    onStartWork: (item, projectId) => _startWork(projectId: projectId, subjectKeys: [item.key]),
-                    onStartMission: (m) => _startMission(m.effort),
-                    onMessage: _message,
-                    onRemedy: _remedy,
-                    phone: !wide,
-                    missions: _nowMissions)
-                : _feed.efforts == null
-                ? McNowView(
-                    feed: _feed,
-                    onAnswer: _answer,
-                    onOpenSession: _openSession,
-                    onOpenProject: _openProject,
-                    onOpenLine: _openLine)
-                : McRunningView(
-                    feed: _feed,
-                    onAnswer: _answer,
-                    onOpenSession: _openSession,
-                    onOpenEffort: _openEffort,
-                    onOpenLine: _openLineById,
-                    onStartWork: (item, projectId) => _startWork(projectId: projectId, subjectKeys: [item.key]),
-                    onOpenSubject: _openSubject,
-                    onRemedy: _remedy),
+            builder: (context, _) => McHomeView(
+                feed: _feed,
+                onAnswer: _answer,
+                onOpenSession: _openSession,
+                onOpenEffort: _openEffortById,
+                onOpenSubject: _openSubject,
+                onOpenLine: _openLineById,
+                onStartWork: (item, projectId) => _startWork(projectId: projectId, subjectKeys: [item.key]),
+                onStartMission: (m) => _startMission(m.effort),
+                onMessage: _message,
+                onRemedy: _remedy,
+                phone: !wide,
+                missions: _nowMissions),
           ),
         McTab.projects => McProjectsNavigator(
             key: _projects,
@@ -611,13 +593,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             icon: const Icon(Icons.refresh),
             onPressed: () => _board.refresh(candidates: true, force: true),
           ),
-        if (shown == McTab.now)
-          IconButton(
-            key: const ValueKey('mc-refresh'),
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh),
-            onPressed: () => unawaited(mcRefreshNow(_feed, _nowMissions)),
-          ),
+        if (shown == McTab.now) McRefreshButton(feed: _feed, missions: _nowMissions),
         IconButton(
           tooltip: 'Settings',
           icon: const Icon(Icons.settings_outlined),
@@ -630,15 +606,19 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   Widget _buildUiScreen(BuildContext context) {
     // #510 - every question card below (Now, a subject) opens its panel through this.
-    return McQuestionScope(
-        analyst: _analyst,
-        onSend: _sendPick,
-        onAnswer: _answer,
-        answerPort: _answerPort,
-        contextPort: _contextPort,
-        lives: _feed.lives,
-        child: McCardFocus(notifier: _cardFocus, child: _layout()));
+    return _scope(McCardFocus(notifier: _cardFocus, child: _layout()));
   }
+
+  /// The scope every card below reads. A session opened from here carries it too ([_openSession]).
+  McQuestionScope _scope(Widget child) => McQuestionScope(
+      analyst: _analyst,
+      onSend: _sendPick,
+      onAnswer: _answer,
+      answerPort: _answerPort,
+      contextPort: _contextPort,
+      lives: _feed.lives,
+      feed: _feed,
+      child: child);
 
   /// #513 - Browse's switch between Sessions and Board: the title of its bar.
   Widget _browseSwitch() => SegmentedButton<McBrowse>(
@@ -679,7 +659,14 @@ class _MissionControlHomeState extends State<MissionControlHome> {
               ),
             ),
           ),
-          Expanded(child: MediaQuery.removePadding(context: context, removeTop: true, child: home)),
+          // The Builder is load-bearing (#815): this State's own context sits ABOVE Mission Control's Scaffold,
+          // so its MediaQuery still carries the keyboard that Scaffold already made room for. Read from there,
+          // the list's Scaffold took the keyboard off a second time and nothing of the list was left on a phone.
+          Expanded(
+            child: Builder(
+              builder: (inner) => MediaQuery.removePadding(context: inner, removeTop: true, child: home),
+            ),
+          ),
         ]),
       ),
     );

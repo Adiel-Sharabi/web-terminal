@@ -29,7 +29,7 @@ import '../../widgets/notify_bell.dart';
 import '../../widgets/question_answer_panel.dart' show leadUpMarkdown;
 import '../adaptive_home.dart' show AdaptiveHome;
 import 'card_decision.dart';
-import 'now_view.dart' show McTag, mcAge, mcCardAge, mcReasonLine;
+import 'mc_cards.dart' show mcAge, mcReasonLine, mcCardAge, McTag;
 
 /// What the sheet reads and may do, every one a callback so Mission Control's home gives it the
 /// real readers and the real answer paths, and a test gives it fakes.

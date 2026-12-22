@@ -7,6 +7,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/api/supervisor_models.dart';
 import 'package:ai_terminal/screens/mission_control/home_view.dart';
+import 'package:ai_terminal/widgets/request_facts.dart';
 import 'package:ai_terminal/services/mc_card_life.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/mc_hold.dart';
@@ -198,6 +199,161 @@ void main() {
     });
   });
 
+  // #763 - a request (the server's `request` on the card) was drawn as one more proposal of the supervisor, and missed.
+  group('a request that waits for the person', () {
+    Map<String, dynamic> request({String id = 'r1', String cls = 'start', String? sessionId, List<String> decisions = const ['approve', 'later', 'dismiss']}) => {
+          ..._proposal(id: id, cls: cls),
+          'sessionId': sessionId,
+          'name': null,
+          'at': _now,
+          'why': 'Asked by credential "client:duet-bridge". Nothing starts unless you approve.',
+          'request': {
+            'ask': 'start',
+            'title': 'Claude from Duet asks to start a new session',
+            'facts': [
+              {'label': 'Machine', 'value': 'Alpha'},
+              {'label': 'Project', 'value': 'Widgets'},
+              {'label': 'Task', 'value': 'Fix the login page'},
+            ],
+            'note': 'It starts with claude, with no approval per command.',
+            'decisions': decisions,
+            'expiresAt': _now + 42 * 60000 + 30000,
+          },
+        };
+
+    testWidgets('it comes before everything, says who asks for what and until when, and never "the supervisor"', (tester) async {
+      final server = _Server()..cards = [_proposal(), request()];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      expect(feed.home!.cardsInOrder.map((c) => c.id), ['sup-card:r1', 'sup-card:k1'], reason: 'the proposal is the older one');
+      final card = _k('sup-card-sup-card:r1');
+      Finder on(Finder f) => find.descendant(of: card, matching: f);
+      for (final words in ['Waiting for your approval', 'Claude from Duet asks to start a new session', 'Alpha', 'Widgets', 'Fix the login page', 'Expires in 42 min']) {
+        expect(on(find.text(words)), findsOneWidget, reason: words);
+      }
+      expect(on(find.textContaining('supervisor')), findsNothing);
+      expect(on(_k('sup-edit')), findsNothing, reason: 'the server takes no edited start');
+      expect(on(_k('sup-more')), findsNothing);
+      expect(find.text('The supervisor proposes: Wake it with a fact'), findsOneWidget, reason: 'its own proposals stay as they were');
+    });
+
+    // #763: a start request can carry full instructions. Their start shows, and all of it opens before Approve.
+    testWidgets('a long task shows its start, and a tap opens every word of it in place', (tester) async {
+      final task = '1. Update the first machine.\n${'2. Check the next one and say what you saw. ' * 40}\nTHE END';
+      final long = request();
+      ((long['request'] as Map)['facts'] as List)[2] = {'label': 'Task', 'value': task};
+      final server = _Server()..cards = [long];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      final more = _k('req-fact-more-Task');
+      expect(find.text('Read all of it (${task.length} characters)'), findsOneWidget);
+      expect(find.textContaining('1. Update the first machine.'), findsOneWidget);
+      expect(find.textContaining('THE END'), findsNothing);
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await tester.pump();
+      expect(find.text(task), findsOneWidget);
+      expect(_k('sup-approve'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1)); // the card grows over a moment, clipped meanwhile
+      await tester.ensureVisible(more);
+      await tester.pump();
+      await tester.tap(more);
+      await tester.pump();
+      expect(find.textContaining('THE END'), findsNothing);
+    });
+
+    test('only a long detail is folded', () {
+      expect(mcFactStart('Fix the login page'), isNull);
+      expect(mcFactStart('x' * 500), isNull);
+      expect(mcFactStart('x' * 501), '${'x' * 280}...');
+      expect(mcFactStart(List.filled(11, 'a').join('\n')), '${List.filled(6, 'a').join('\n')}...');
+    });
+
+    testWidgets('Approve and Dismiss send what they always sent; a message can be edited', (tester) async {
+      final server = _Server()
+        ..cards = [request(), request(id: 'r2'), request(id: 'r3', cls: 'message', sessionId: 's-1', decisions: const ['approve', 'send', 'later', 'dismiss'])];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      Finder on(String id, String key) => find.descendant(of: _k('sup-card-sup-card:$id'), matching: _k(key));
+      expect(on('r3', 'sup-edit'), findsOneWidget);
+      await tester.tap(on('r1', 'sup-approve'));
+      await _afterUndo(tester);
+      await tester.tap(on('r2', 'sup-dismiss'));
+      await _afterUndo(tester);
+      expect({for (final p in server.posts) p.$1: p.$2}, {
+        '/api/supervisor/cards/r1': {'decision': 'approve'},
+        '/api/supervisor/cards/r2': {'decision': 'dismiss'},
+      });
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    // #763 - one Approve is enough: what the server says of an approved close replaces the folded "Answered".
+    testWidgets('an approved close says it is closing; one that something stops asks once more, with that reason', (tester) async {
+      Map<String, dynamic> close(Map<String, dynamic> extra, {int? at}) {
+        final card = request(id: 'r1', cls: 'close-request', sessionId: 's-1');
+        return {...card, 'at': ?at, 'request': {...card['request'] as Map<String, dynamic>, 'title': 'Claude from Duet asks to close "Build"', ...extra}};
+      }
+
+      final first = close(const {});
+      final server = _Server()
+        ..keepDecided = true
+        ..cards = [first];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      expect(feed.home!.requests.single.isOpenRequest, isTrue);
+      await tester.tap(_k('sup-approve'));
+      server.cards = [
+        close(const {'state': 'closing', 'said': 'Approved. It closes by itself.', 'decisions': ['dismiss'], 'expiresAt': null}, at: first['at'] as int),
+      ];
+      await _afterUndo(tester);
+      await feed.refresh(show: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Approved, closing'), findsOneWidget);
+      expect(find.text('Approved. It closes by itself.'), findsOneWidget);
+      expect(_k('sup-approve'), findsNothing);
+      expect(find.text('Keep it open'), findsOneWidget);
+      expect(feed.home!.requests.single.isOpenRequest, isFalse);
+
+      final stoppedAt = (first['at'] as int) + 5000;
+      server.cards = [
+        close({'state': 'stopped', 'said': 'Not closed: there is unsent text in its box.', 'anyway': stoppedAt}, at: stoppedAt),
+      ];
+      await feed.refresh(show: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Not closed yet'), findsOneWidget);
+      expect(find.text('Not closed: there is unsent text in its box.'), findsOneWidget);
+      await tester.tap(find.text('Close anyway'));
+      await _afterUndo(tester);
+      expect(server.posts.map((p) => p.$2), [
+        {'decision': 'approve'},
+        {'decision': 'approve', 'anyway': stoppedAt},
+      ]);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    test('a tap about no session finds the request that hangs on none', () async {
+      final server = _Server()..cards = [_proposal(), request(id: 'r3', sessionId: 's-1'), request()];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await feed.refresh();
+      expect(feed.cardForSession('')!.id, 'sup-card:r1');
+      expect(feed.cardForSession('s-1')!.id, 'sup-card:r3', reason: 'the request comes before the supervisor\'s card of the same session');
+      server.cards = [_proposal()];
+      await feed.refresh(show: true);
+      expect(feed.cardForSession(''), isNull);
+    });
+
+    test('a card an older server sends without the field is drawn as it was', () {
+      final card = supervisorCardsOf(_parsed(_state(cards: [_proposal(cls: 'start')]))).single;
+      expect(card.isRequest, isFalse);
+      expect(card.title, startsWith('The supervisor proposes'));
+    });
+  });
+
   test('a card gone from the answer is gone, never "not heard from", even when its machine is silent', () {
     final card = supervisorCardsOf(_parsed(_state(cards: [_proposal()]))).single;
     McHome home(List<McCard> cards, {bool silent = false}) => McHome(
@@ -248,8 +404,15 @@ void main() {
       await _pump(tester, feed);
       await tester.tap(_k('sup-approve'));
       await _afterUndo(tester);
-      expect(find.text('Not approved: That session has unsent text in its box.'), findsOneWidget);
+      // #763 - in passing, and on the card, which only coming back read as a button that does nothing.
+      final why = find.text('Not approved: That session has unsent text in its box.');
+      expect(find.descendant(of: _k('sup-card-sup-card:k1'), matching: why), findsOneWidget);
+      expect(why, findsNWidgets(2));
       expect(_k('sup-approve'), findsOneWidget);
+      server.refuse = null;
+      await tester.tap(_k('sup-approve'));
+      await _afterUndo(tester);
+      expect(find.descendant(of: _k('sup-card-sup-card:k1'), matching: why), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -351,7 +514,7 @@ void main() {
     await tester.pump();
     await tester.tap(_k('sup-dialog-send'));
     await tester.pumpAndSettle();
-    expect(find.text('Not sent: That session is busy.'), findsOneWidget);
+    expect(find.text('Not sent: That session is busy.'), findsWidgets);
     server.refuse = null;
     await tester.tap(_k('sup-edit'));
     await tester.pumpAndSettle();

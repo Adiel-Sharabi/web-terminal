@@ -1,37 +1,33 @@
-// #708 - which machine's data on Now is old or missing. ONE rule, read by the chips on Now.
+// #708 - which machine's data on Now is missing. ONE rule, read by the chips on Now.
 //
 // The home names every machine it asked (`servers`: name, ok). A machine that did not answer is
-// UNREACHABLE; one that answered, in a read that is itself old (the latest ask failed, or the answer is
-// the one saved at the last start), is OLD by that read's age. A machine read fresh has no chip: Now stays
-// quiet when all is well. Pure; the feed supplies the clock-stamped inputs.
+// UNREACHABLE: its cards and rows may be missing, and the chip says when it was last heard. A machine
+// read fresh has no chip: Now stays quiet when all is well.
+//
+// #793 - there is no per-machine "old" chip. When the home's own read is old (the authority did not
+// answer, or the answer is the one saved at the last start), every machine in it is old by the SAME
+// age, and the stale banner above already says so with that age: six identical "<machine> under 1 min
+// old" chips beside it said nothing about any one machine, and read as if all of them were cut off.
+// Pure; the feed supplies the clock-stamped inputs.
 
 import '../api/mc_models.dart';
 
-enum McFreshness { old, unreachable }
-
+/// A machine the home says did not answer.
 class McMachineFreshness {
-  const McMachineFreshness(this.name, this.state, this.heardAt);
+  const McMachineFreshness(this.name, this.heardAt);
   final String name;
-  final McFreshness state;
 
-  /// When the data shown for it was read: the home's read for an old machine, the last read that
-  /// reached it for an unreachable one (null: this app has not heard from it since it started).
+  /// When a read last reached it (null: this app has not heard from it since it started).
   final DateTime? heardAt;
 }
 
-/// The machines of [servers] whose data on Now is not fresh. [stale]: the home on screen is not from the
-/// latest ask; [homeAt]: when it was read; [heard]: when each machine last answered, by name.
+/// The machines of [servers] that did not answer; [heard]: when each machine last answered, by name.
 List<McMachineFreshness> mcFreshness({
   required List<McServerState> servers,
   required Map<String, DateTime> heard,
-  required bool stale,
-  required DateTime? homeAt,
 }) {
   return [
     for (final s in servers)
-      if (!s.ok)
-        McMachineFreshness(s.name, McFreshness.unreachable, heard[s.name])
-      else if (stale)
-        McMachineFreshness(s.name, McFreshness.old, homeAt),
+      if (!s.ok) McMachineFreshness(s.name, heard[s.name]),
   ];
 }

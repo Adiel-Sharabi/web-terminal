@@ -29,7 +29,7 @@ async function bootRig(label, portBase, { config = {}, env = {}, peerUrl = null 
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     serverName: 'alpha', publicUrl: url, leases: { authority: 'alpha' },
     cluster: [{ name: 'alpha', url }, ...(peerUrl ? [{ name: 'beta', url: peerUrl }] : [])],
-    supervisor: { closeout: { askAfterMin: 1440, closeAfterMin: 10000 } },
+    supervisor: { closeout: { askAfterMin: 1440, closeAfterMin: 10000, closingMin: 1440 } },
     projects: [{ id: 'widgets', name: 'Widgets', match: { repos: ['acme/widgets'], paths: [projectDir] } }],
     mc: { startCommand: 'echo' }, checkIn: { typingQuietMin: 0.01, deliverMs: 1000 },
     ...config,
@@ -42,7 +42,8 @@ async function bootRig(label, portBase, { config = {}, env = {}, peerUrl = null 
   const entries = {};
   const scoped = { bridge: rt.mint(entries, 'duet-bridge', ['bridge']), bridge2: rt.mint(entries, 'duet-bridge', ['bridge']), read: rt.mint(entries, 'spec-read', ['read']) };
   store.save(entries);
-  const S = await startServer(dir, port, label, { WT_SUPERVISOR_DISPATCHER_CMD: LAUNCH, WT_SUPERVISOR_MINUTE_MS: '300', WT_SPAWN_CLASSIFY_MS: '1500', ...env });
+  const serverEnv = { WT_SUPERVISOR_DISPATCHER_CMD: LAUNCH, WT_SUPERVISOR_MINUTE_MS: '300', WT_SPAWN_CLASSIFY_MS: '1500', ...env };
+  let S = await startServer(dir, port, label, serverEnv);
   const c = { owner: await bearer(S.base, full.owner), asker: await bearer(S.base, full.asker) };
   for (const k of Object.keys(scoped)) c[k] = await bearer(S.base, scoped[k]);
   /** @type {any} */
@@ -144,6 +145,17 @@ async function bootRig(label, portBase, { config = {}, env = {}, peerUrl = null 
     }
   };
   X.inScan = async (...ids) => until(async () => { const have = ((await X.state()).sessions || []).map((n) => n.id); return ids.every((i) => have.includes(i)); }, 'the sessions in the scan');
+  /** Stop the server, run [between] (a spec edits the journals the dead server left), start it again on the same state and port:
+   *  the sessions are gone (a new worker), the tokens and every journal are not. The clients in `c` are rebuilt in place. */
+  X.restart = async (between) => {
+    for (const k of Object.keys(c)) { try { await c[k].dispose(); } catch { /* gone */ } }
+    try { await S.stop(); } catch { /* gone */ }
+    if (between) await between();
+    S = await startServer(dir, port, label, serverEnv);
+    X.S = S;
+    for (const k of ['owner', 'asker']) c[k] = await bearer(S.base, full[k]);
+    for (const k of Object.keys(scoped)) c[k] = await bearer(S.base, scoped[k]);
+  };
   X.stop = async () => {
     for (const id of X.made) { try { await c.owner.delete(`/api/sessions/${id}`); } catch { /* gone */ } }
     for (const k of Object.keys(c)) { try { await c[k].dispose(); } catch { /* gone */ } }

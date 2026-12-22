@@ -2,7 +2,7 @@
 // when it said anything, else the server's own words. From SYNTHETIC cards; the server decides the
 // words, the companion only shows them.
 import 'package:ai_terminal/api/mc_models.dart';
-import 'package:ai_terminal/screens/mission_control/now_view.dart';
+import 'package:ai_terminal/screens/mission_control/mc_cards.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

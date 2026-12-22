@@ -622,3 +622,16 @@ Codex is its own separately-measured change — note it would NOT be safe to reu
 ## #526 - a prompt typed MID-TURN runs the UserPromptSubmit hook (measured 2026-11-24)
 
 An ask is dropped by the owner's card answer typed into the session, which the server reads at UserPromptSubmit (`lib/session-brief.js` `askAnswered`). The open question was whether that hook fires for a prompt typed while the turn works - a `queued_command` attachment (#249). **MEASURED** over the live transcript corpus (128 files with one): 254 `queued_command` records with `commandMode: prompt` and `origin.kind: human`; 249 (98%) are followed within 8 records by this repo's own UserPromptSubmit hook record (`hook_additional_context`), 5 are not (not examined: a session without that hook, or a record further away). So a card answer sent to a working session does reach the hook, and the ask clears when the turn takes the queued message, not at the Enter. **Not measured:** that the hook's `prompt` text of a queued message equals the typed text byte for byte (the prefix match reads its start; the unit tests feed the typed text). Re-probe on the rig after a claude release.
+
+## Finding a transcript by name runs on the server's loop (#834, 2026-12-22)
+
+A conversation whose `<id>.jsonl` is not where its cwd says is looked for by name, synchronously, and one with no
+file at all is looked for again on every poll and supervisor scan. That was a recursive walk of
+`~/.claude/projects`: 5,506 folders on the measuring machine, about 200 ms a call. A CPU profile of an isolated
+server put 19.3 of 20.3 busy seconds in it, the loop stalled for 2 to 9 s, and `wt-closeout.js` gave up at its 5 s
+(tests/mc-close-request.spec.js case 11, 8 of 8 runs; its sessions report made-up conversation ids). CI has no
+such tree, so it passed there.
+
+All 6,902 transcripts on that machine were one level down, so `lib/transcript-find.js` asks each project folder for
+the name (about 35 ms) and remembers a miss for 10 s: 8 of 8 passed, about 6 s each. The cwd's own path is still
+checked on every call, so only a transcript that appears in ANOTHER project folder is seen up to 10 s later.

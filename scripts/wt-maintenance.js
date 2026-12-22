@@ -107,4 +107,6 @@ async function main() {
   return 2;
 }
 
-main().then((c) => process.exit(c), (e) => { console.error(`wt-maintenance: ${e.message}`); process.exit(2); });
+// #826: exitCode, never process.exit() right after fetch (libuv abort, Windows node 24) - `status --wait`
+// makes a request per poll, and 0 means "safe to restart".
+main().then((c) => { process.exitCode = c; }, (e) => { console.error(`wt-maintenance: ${e.message}`); process.exitCode = 2; });

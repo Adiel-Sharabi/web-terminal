@@ -58,6 +58,7 @@ class SessionCard extends StatelessWidget {
     this.onFamilyTap,
     this.selected = false,
     this.dragHandle,
+    this.cardsBadge,
   });
 
   final Session session;
@@ -135,6 +136,9 @@ class SessionCard extends StatelessWidget {
   /// laying the two out side by side costs the card both its second row's width
   /// and its right-hand tap target.
   final Widget? dragHandle;
+
+  /// #805 - the Mission Control cards count ([McSessionCardsBadge]) on the title row; null = none.
+  final Widget? cardsBadge;
 
   /// Vertical inset that keeps a trailing [dragHandle]'s 18dp glyph level with
   /// the title row's icons now that it hangs outside the card's `InkWell` (and
@@ -261,6 +265,7 @@ class SessionCard extends StatelessWidget {
                       ),
                     ),
                   ],
+                  ?cardsBadge,
                   const SizedBox(width: 8),
                   if (session.agent != null) ...[
                     _AgentChip(agentId: session.agent!),

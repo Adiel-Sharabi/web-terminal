@@ -593,7 +593,7 @@ Machine = { name, url,        // url null = the authority itself
 lowest CPU, then list order (this server first); null when none is ok. The hold is each machine's
 `GET /api/maintenance/status` (3 s); one that cannot be read is listed, never suggested.
 
-`POST /api/mc/start {project, subjects: [ref], hunt: bool, server, name?, brief?, mission?, paste?}` ->
+`POST /api/mc/start {project, subjects: [ref], hunt: bool, server, name?, brief?, mission?, paste?, typed?}` ->
 `{server, serverUrl, sessionId, name, agent, agentReady, project, subjects: [key], hunt, mission, parentId, parentName, firstPrompt, generatedAt}`.
 `mission` (#593) = a mission's id on the home (its lead's session id): the session is created with
 `parentId` = that mission's lead while it runs, else its top live session (the shallowest, then the
@@ -606,9 +606,9 @@ first repo; one it cannot qualify is refused); `hunt` = a bug hunt, which needs 
 neither a subject nor a hunt the `brief` IS the task (a start "from a description"), and one of the
 three is required; `server` = a machine name from `/api/mc/machines` (this server, or a peer of its
 `cluster` config by name - never a url from the body); `name` <= 100, `brief` <= 8000 with `paste:
-true` (the caller pastes `firstPrompt`, #650; the companion sends it), else <= 500. Every refusal is
+true` (the caller pastes `firstPrompt`, #650; the companion sends it) or `typed: true` (#763: the session's server types it, "Start requests" below), else <= 500. Every refusal is
 `400 {error}` in words meant for a person: an unknown project, one with no `match.paths` ("has no
-folder"), a bad ref, an unknown machine, and WITHOUT `paste` a brief holding a character a shell acts
+folder"), a bad ref, an unknown machine, and WITHOUT `paste` or `typed` a brief holding a character a shell acts
 on (named) or one too long to share the launch command with the task (by how much). A brief is never
 changed or cut.
 The session is created through the ordinary create path: this server's own `POST /api/sessions`
@@ -625,13 +625,13 @@ answers), with `goal` = the task (from a description: the brief) and
 project's tracker (search open and closed items), or open one if none exists, and report it on the
 dashboard. Then do the task:`. #650: that first prompt rides in the command only when it fits there
 whole (the create route's 500 characters, nothing below dropped but runs of blanks); otherwise
-`autoCommand` = `<command>` alone (only with `paste: true`; without it that is the refusal above) and `firstPrompt` = the prompt, written as the person wrote it, which
-the companion pastes into the new session's compose bar for the person to send (never auto-sent);
-`firstPrompt` is null when it rode in the command. `<command>` is config `mc.startCommand`
+`autoCommand` = `<command>` alone (only with `paste` or `typed: true`; without them that is the refusal above) and `firstPrompt` = the prompt, written as the person wrote it, which
+the companion pastes into the new session's compose bar for the person to send (never auto-sent), or with `typed`
+the session's own server types; `firstPrompt` is null when it rode in the command or that server holds it. `<command>` is config `mc.startCommand`
 (letters, digits, space and `.:/\=_-` only), else `claude --dangerously-skip-permissions`. Text
 inside the quotes keeps letters and digits in any script and plain punctuation; every character a
 shell acts on inside double quotes (`` ` $ " \ ! % ^ & | < > ``) and every control character is
-dropped from the server's words (a tracker title); a brief that holds one goes to `firstPrompt` (with `paste: true`; without it the start is refused, naming the character). A restart hold on the chosen machine refuses as its create route does (503, here or on a peer).
+dropped from the server's words (a tracker title); a brief that holds one goes to `firstPrompt` (with `paste` or `typed: true`; without them the start is refused, naming the character). A restart hold on the chosen machine refuses as its create route does (503, here or on a peer).
 Binding: recorded at birth on the authority (`mc-state.json` `bindings`, by session id:
 `{project, subjects: [{key, ref}], hunt, server, at}`), and the MC caches are dropped, so the next
 `/api/mc/subjects` lists the session under each subject (`SessionRef.bound: true`,
@@ -656,15 +656,19 @@ and only while the supervisor is enabled there (the request is one of its cards)
 - `POST /api/mc/start-request` `{project, server, task, from}` -> **202**
   `{id, status: 'pending', expiresAt, server, project}`. No other field is taken (no work items: a
   tracker title would ride into the new session's prompt and the card could not show it). `task`
-  becomes the start's `brief` without paste (no one is there to paste it), so Start work's own limits
-  hold: nothing a shell would act on, and the task shares one 500-character launch command with the
-  command itself (beside the default command about 200 characters of task fit), so a task that cannot fit is a 400 when it is FILED (never after the owner's
-  Approve). `from` is the asking session; it must be in the supervisor's last scan (else 409), and
+  is the full instructions, at most 5000 characters, line breaks included; control, hidden and direction-changing
+  characters are refused, so what the owner reads is what runs. It becomes the start's `brief` with `typed: true` (no one is there to
+  paste it): a short plain one rides in the 500-character launch command as before, any other is typed by the new session's own server as its first
+  prompt once the agent is ready (`firstPrompt` on `POST /api/sessions`, #659; its line breaks become spaces, and it never touches a shell). When
+  `mc.startCommand` starts no agent the server can tell is ready, only the command can carry it, and a task that cannot fit is a 400 when it is FILED
+  (never after the owner's Approve). A machine whose server is older than #659 opens the session and types nothing: Approve then answers
+  `untyped: true` with the reason, as the request's status does, and the owner is pushed. The owner is also pushed when a held first prompt
+  is dropped because its agent never became ready (30 minutes, not counting a restart hold or a usage freeze). `from` is the asking session; it must be in the supervisor's last scan (else 409), and
   the card hangs on it (it retires when that session is gone). `from` is the caller's own word, so
   the card also names the credential that filed it. The body is checked as `POST /api/mc/start`
   checks it, with the same 400s; **nothing starts**. It becomes the supervisor's card of class
   `start` ("Start a session", `does` names the machine, the project, the command it runs and the
-  WHOLE task: what the owner reads is the brief Approve runs, never a cut of it) and an
+  WHOLE task: what the owner reads is the brief Approve runs, never a cut of it; the card's one-line `text`, the push and a decided card say that they are cut) and an
   `owner-wait` push. At most 3 requests wait at once and 10 are filed an hour (429), for all askers
   together.
 - `GET /api/mc/start-request/:id` -> `{id, server, project, status}`: `pending` (with
@@ -737,35 +741,139 @@ A session closed on the owner's word: the start request's shape, for an agent th
 - `GET /api/mc/close-request/:id` -> `{id, server, session, status}`: `pending` (with `expiresAt`), `closed`, `ended`
   (the session was gone or replaced, with `reason`: nothing was closed by this card), `uncertain`, `dismissed`, `expired`,
   or `withdrawn` (with `reason`). Never the card text; another class's id is a 404.
-- **Approve** is the gated close, no new rule: the server reads the session from the LATEST scan (up to an hour passes
-  after filing) and sends its clean close-out's `at` as it stands now, never one stored at filing, and the session's own
-  server re-checks `closeRefusal` at the kill. A session that is working, holds a draft, has a live child or live work, or
-  has no clean close-out is refused in the gate's words (409, the card stays pending); `owner` (the owner opened it after
-  filing) and `service` (#770: it was flagged a service after filing) also retire the card, as that cannot change back. Not in the last scan: 409 `not-in-scan`, pending. Its own
-  server answering that it has no such session: decided `ended` (`{closed: false, ended: true}`), never "closed". A
-  machine that is unreachable or has no stored token: 409, "nothing was closed", pending. A timeout or cut connection:
-  decided `uncertain` ("it may have closed, look before asking again"). A server error: 409, pending. `send` and `tell`
-  are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).
-- **v1 closes only what the gate closes today**: an agent-opened session that reported done and closed out clean. It
-  exists to close one NOW (the supervisor's own R5 `close` card waits `askAfterMs`). Whether the owner's Approve may
-  override `not-done`/`not-clean` is an owner decision, a flag on `closeRefusal`, not built.
+- **One Approve is enough (#763, the owner's rule, 2026-12-22).** The press is recorded at once and the close is tried on the
+  session as the LATEST scan shows it (`closeStep`): a clean close-out's `at` goes to the gated close, and the session's own
+  server re-checks `closeRefusal` at the kill, with the owner's word on it (`owner: {waive: [], turnAt}`: a viewer, a favorite mark and
+  recent typing no longer keep it; unfinished work does). With no close-out yet, the session is ASKED at once, whoever has it open.
+  - **What clears by itself is waited out** (`WAITS`): asked and not answered yet, finishing a turn, not in the last scan, its
+    machine unreachable, a restart hold, its usage limit. The card then says "Approved, closing" (journal event `closing`, so a
+    restart keeps it), Approve answers 200 `{closed: false, closing: true}`, and every scan tries again (`mcClosings`). Dismiss
+    ("Keep it open") takes the approval back, and the supervisor's own close leaves that session alone for a day (`keptOpen`).
+  - **What is unfinished comes back once** (`close-stopped`), 409 when it shows at the press, the owner ladder's push when it shows later: what the
+    session says is open, unsent text, running work, an open child session, decisions it holds, a question on its screen, no answer in
+    `supervisor.closeout.closingMin` (15). The card says which, and offers "Close anyway" or "Keep it open". `anyway` is the `at` of
+    the reason the owner read (409 `changed` when another stands). It waives ONLY what was read (`waivedBy`), and only on the turn it
+    was read on: a session given new work since is `changed`, and a second reason (unsent text behind an open PR) comes back with its
+    own words. A service, a restart hold, a hand-off and a session no agent opened are never waived, and the same request gate runs
+    first, so the asker never says it. A peer from before 1.197.0 does not know the owner's word: the card says to update it.
+  - Never "closed" unless it was. Its own server has no such session: decided `ended`. A timeout or cut connection: decided
+    `uncertain` ("it may have closed, look before asking again"), never tried again. `owner` and `service` retire the card. `send` and
+    `tell` are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).
+  - The request's hour stops while it is closing, and starts again when it comes back. `GET` adds `closing: true` or `stopped: <code>` to
+    `pending`, never the session's words.
+  - **Found 2026-12-22:** a test session was approved for ten minutes and never closed. Approve needed a clean close-out, only R5 asks
+    for one, and R5 asks nothing of a session with any socket on it (`doneIdle`, a phone in the background counts), so it waited for an
+    answer to a question that was never put. Read in the code; the session was closed by hand before it could be seen live.
 - **What confines an asker.** `from` is the caller's own word, so the family check guards an honest mistake, not a
   boundary; the boundary is the owner's Approve plus the gate, and the asker key (the caller that filed it never approves).
   An R5 `close` card may stand on the same session: approving either closes it, and the other retires on the next scans.
   `close` (R5, #469) is a card with no asker and is NOT a request class.
 
+## Azure DevOps requests (#777) - `lib/mc-ado-request.js`, `lib/mc-ado-io.js`
+
+A change to an Azure DevOps work item on the owner's word: the start request's shape, for an agent that reads untrusted text
+(the Duet bridge) and may not write to the tracker itself. Authority only, and only while the supervisor is enabled there.
+The server holds ONE Azure DevOps account (the supervisor's token, `mc.ado.org` for the organization); the agent never sees it.
+
+- `POST /api/mc/ado-request` `{op, project?, id?, type?, title?, fields?, state?, comment?, from?}` -> **202** `{id, op, project,
+  workItem, status: 'pending', expiresAt}`. `op`: `comment` (id + comment), `update` (id + at least one of `fields`/`state`, optional
+  `comment` that rides in the SAME request as the item's history), `create` (type + title, optional `fields`; no state, no comment,
+  no parent link: the owner links by hand). Delete, link, attach, query and pipeline requests do not exist: 400. Any other key is a 400
+  that names it. `fields` take SHORT names only: `title`, `description`, `reproSteps`, `acceptanceCriteria`, `assignedTo`, `tags`
+  (an array), `priority` (1-4); area, iteration and reference names are refused with the list. Text is PLAIN text: the server
+  escapes it to HTML itself, so what the card shows is what Azure DevOps shows (no hidden span, no link over another URL, no
+  `@mention` markup). Refused, never sanitised: hidden or bidi-control characters (`hides()`, the message request's own),
+  control characters, `\r`, and text past the work-item rules (a comment 600 characters and 6 lines; description, repro steps
+  and acceptance criteria 1500 and 15 lines; title 255; at most 10 tags of 40; the body 16 KB).
+- **Allow-lists, in `config.json` `mc.ado`:** `projects` (default `["Amadeus8Core"]`; `project` omitted = the first; `[]` switches
+  the requests off: 409), `states` (default `["In Progress","Committed","Ready for test"]`) and `createTypes` (default
+  `["Task","Bug"]`). Whatever the config says, a state whose category in the item type is `Completed` or `Removed` is refused
+  (Done and Removed are never set from here, a renamed "Done" included), and an item that belongs to another project than the
+  one named is refused even when its id answers through the allowed project's URL. No organization or no token on this server: 409
+  at filing, "nothing was filed", never a card that cannot apply. Azure DevOps not answering at filing: 503, no card.
+- **Filing READS the item** (as the server's own account) and files the supervisor's card of class `ado-change` ("Change Azure
+  DevOps"): the header names organization, project, item, type, title and revision, then each field as `now:` and `after:` on
+  SEPARATE lines (values JSON-quoted, so a value cannot fake a line; before values of HTML fields tag-stripped and cut with their
+  count, after values whole), and every line the asker wrote prefixed `  > `. The card hangs on NO session (`sessionId: null`, so a
+  hand-off of the asker retires nothing; only Approve, Dismiss, the hour, or a refusal that can never apply do), and an
+  `owner-wait` push. **Nothing is written.** A pending card with the same op, project, item and change (any asker) is a 409 with its
+  `id` (checked BEFORE the allowance); a `create` with the same project, type and title that waits, or was decided `uncertain` in the last 24 hours, is a
+  409 too ("look in Azure DevOps first"); at most 5 wait and 20 are filed an hour (429), apart from the other classes.
+- `GET /api/mc/ado-request/:id` -> `{id, op, project, workItem, status, ...}`: `pending` (`expiresAt`), `applied` (`rev`, or `created`
+  for a create), `changed` (`reason`, and `next`: the id of the fresh card), `refused` (`reason`), `uncertain`, `dismissed`,
+  `expired`, `withdrawn`. Never the card's text, the values before or after; another class's id is a 404.
+- **Approve is the ONE write** (`mcAdoApprove`, the only call of `adoIo.write` in `server.js`), once. The settings of now must still
+  allow it (else the card retires, "no longer valid"); the item is READ again. A moved revision is never written over: the card
+  retires as `changed since filed`, the server files a FRESH card (new id, the item as it is now, same asker, not counted by the
+  allowance) and answers 409 `{applied: false, refused: 'changed', next}`; an item that already holds the change retires the card
+  with no new one. The `update` request then carries `{op: 'test', path: '/rev'}` first, so Azure DevOps itself refuses a revision that
+  moved after our read; a comment alone carries none (it is append-only). **One card is ONE Azure DevOps request**, a work item
+  update being a single revision (from Azure DevOps' documentation, not measured), so there is no half-applied change: a comment
+  rides as the item's history in the same request. Before the call the server writes `applying` to the journal; a restart in between reads
+  the card as `uncertain`, never applied twice and never "nothing changed".
+- **Outcomes** (the answer always has key `applied`): applied -> 200 `{applied: true, workItem, rev}`. Azure DevOps down, 429 or 503
+  -> 409 `down`, "nothing was changed", the card stays pending. A sign-in page, 401/403 or a redirect (never followed) -> 409 `token`,
+  pending. 404 -> retired (`work item gone`). A refusal that left the item alone (400/409/412 with the revision unmoved) -> retired,
+  `refused by Azure DevOps`, with its words cleaned (one line, 300 characters, no escape sequence, never a header or the token). A
+  timeout or a cut connection: an `update` is read back (unchanged: pending, "may still land late", a second Approve re-checks the revision first and never writes twice; revision +1 holding our values: applied; anything else:
+  `uncertain`); a `comment` or `create` is decided `uncertain` ("it may have been written: look at the item before asking again"), a
+  second Approve reads "already approved" and sends nothing. `send` and `tell` are refused (400). One decision runs at a time (`busy`).
+- A write-ahead that cannot be journalled (the disk refuses the line) sends nothing: 409 `journal`, the card stays pending.
+- **Audit:** one supervisor-log line per applied, refused or uncertain change, `{event: 'ado-applied'|'ado-refused'|'ado-uncertain',
+  cardId, op, project, workItem, rev, fields: [names]}`: ids and names, never a value or Azure DevOps' words.
+- **What confines an asker.** The boundary is the owner's Approve, the allow-lists, and the account's own rights; `from` is the
+  caller's word. A read-only grant of the MCP server (`wt_ado` is not read-only) must leave the tool out (docs/MCP.md).
+
+## A request as the owner sees it (#763) - `requestView` in `lib/mc-start-request.js`
+
+Every card of a request class carries `request` in `GET /api/supervisor/state` (null on every other card): `{ask, title, facts: [{label,
+value}], note, decisions, expiresAt}`. `title` is one sentence, who asks for what ("Claude from Duet asks to start a new session"); `facts` are
+the machine, the project and the whole task or message; `decisions` is what the class takes, and the app offers nothing else. "Claude from
+Duet" is read off the CREDENTIAL (the bridge's own token label), never off `from`, which is the caller's own word. The companion (1.154.0) draws such
+a card first on Now, framed as "Waiting for your approval" (a close can also read "Approved, closing" or "Not closed yet", from `state` and `said`), never as a proposal of the supervisor; while the list holds still (#649) the pill
+says that a request waits. A detail over 500 characters (a long task) shows its start with "Read all of it (N characters)" (companion 1.155.0; 1.154.0 shows it whole). Its phone push carries `ask` (`start`, `message`, `close`, `devops`), one word and no content.
+Found 2026-12-22: the first real start request read "The supervisor proposes: Start a session" below the sessions' cards, and was missed.
+
 ## The request gate (#771) - `requestRefusal` in `lib/mc-start-request.js`
 
-Start, message and close requests share ONE table (`REQUEST_CLASSES`: allowance, the answer key a refusal reads
-`false` under - `started`, `delivered`, `closed` -, its "nothing was ..." text, the decisions its card takes) and ONE check.
+Start, message, close and Azure DevOps requests share ONE table (`REQUEST_CLASSES`: allowance, the answer key a refusal reads
+`false` under - `started`, `delivered`, `closed`, `applied` -, its "nothing was ..." text, the decisions its card takes) and ONE check.
 `supCardDecide` calls `requestRefusal({card, me, now, decision})` once, before any class's own work, for an `approve` or
 `send` on a request card: past the hour -> 409 `refused: 'expired'` and the card retires; the credential that asked,
 or either identity unknown -> 403 `refused: 'asker'`. No class keeps a copy; a class added to the table gets both checks
 (`tests/mc-request-gate.spec.js` walks every class through the route and reads `server.js` for a second copy).
 `from` may be left out only by a scoped credential (#769; a full bearer or the cookie still sends it): a close or message
 card then hangs on its target, a start card on no session (`sessionId: null`, `server` where it would start; only Approve,
-Dismiss, expiry or "no longer valid" retire it; **known gap: no phone notification yet** - the companion drops a push that names no session, and the ntfy tap opens the old web app, so the owner finds the card on Now or Mission Control), and "asked by" names the credential's
+Dismiss, expiry or "no longer valid" retire it; the phone says what is asked and a tap opens the card, companion 1.154.0; an older companion drops a push that names no session, and an ntfy tap opens the old web app, which has no such card), and "asked by" names the credential's
 label instead of a session.
+
+### What a waiting request owes the pop-up (#829)
+
+A request must reach the owner wherever they are, not wait in a list. The server's part:
+
+- The card in `GET /api/supervisor/state` carries `request` (`requestView`, #763): the pop-up shows its title, facts and note, offers
+  only its `decisions` (Later only when the card names `later`, the minutes it puts it off), and counts down to its `expiresAt` (null while an approved close is under way). No other card has it.
+- The phone alert stays `kind: owner-wait` (an older app drops an unknown kind) and adds `requestId` beside `ask` -
+  an id and one word, never the request's words. It has its own collapse key (`request-<id>`), so no other push of the session
+  replaces it, and it lives no longer than the request.
+- It is sent at filing, at once. One still undecided is said again by the supervisor's ladder after `pushAfterMin` (#830),
+  in the same slot. A request has that slot of its own, so it holds no session's notification.
+- Approve, Dismiss, expiry, Later and an approved close that is under way each send a `clear` naming `requestId`. A close that
+  stopped is alerted again (at once unless it stopped under the owner's own press), with its new expiry.
+- **Later** on a request is 15 minutes and always ends 5 minutes before the expiry (`laterUntil`), whatever `hours` a client
+  sends; too close to the expiry, or on a close under way, it answers 409.
+
+The companion's part:
+
+- **A pop-up over every screen** of the main window (`request_popup.dart`, `request_popup_host.dart`): who asks for what, on
+  which machine, the time left, what Approve does; **Approve / Dismiss / Later / Close**. One at a time, the soonest to expire
+  first. It never takes a key and its buttons wake a second after anything on it changes. Close is no decision: it does not pop
+  again on that device. Only a successful read says a request is "no longer waiting". An answer goes through the card's one
+  lifecycle and route, so Now and the pop-up never send it twice.
+- **Now**: requests lead "Needs you" (#763). Like every card they are held still while one is being answered, with a
+  "show it" pill; the pop-up is what shows a new one at once.
+- **Alerts**: the phone words one from the class and the asker's cached name, in the request's own notification; a tap opens
+  the pop-up where the person is. A desktop not in front raises one toast per request.
 
 ## Lines of work (#523) - `lib/mc-lines.js`
 A project runs several lines of work side by side (a bug hunt, health checks, a feature, a release
@@ -858,7 +966,7 @@ where it stands).
 The home is what RUNS. One **effort** per lead session tree (a lead and every session it started, on any
 machine, the week's closed ones included), and below them the work nobody runs. Authority only (`mcRefusal`),
 behind auth; capability `mc-efforts` on `/api/version` (an older authority 404s it: the companion then keeps
-its Now screen). Additive: no existing route or field changes except `checkIn` on the tree nodes.
+no effort pages). Additive: no existing route or field changes except `checkIn` on the tree nodes.
 
 ```
 { efforts: [Effort], idle: [{line: {id, name, project, kind}|null, items: [IdleItem]}],
@@ -913,18 +1021,16 @@ the station outranks a session's own "done"), `not-started` (no stage, no sessio
 `finished` (tracker closed, station Done, stage tested, or every session said done with no PR still open). Groups
 are ordered by their best class. Tests: `tests/mc-efforts.spec.js` (pure), `tests/mc-efforts-routes.spec.js`.
 
-### The companion's Running home (#561)
+### The companion's effort page (#561, #829)
 
-`ai-terminal/lib/screens/mission_control/running_view.dart` renders this answer; `McFeed` reads it beside
-`GET /api/mc/now` from the server that answered Now. A 404 (an authority older than the route), or a 200 with no
-`efforts` list, keeps the Now screen unchanged (a 404 is not asked again for 5 minutes from the ask that got it, so a
-server upgraded since is picked up; a skipped poll never slides that window); any other failed read keeps
-the last efforts on screen with a note saying why they are old. The app re-derives nothing: it shows the served
-order, `state`, `verdict` and `cls`. The one thing it computes is a set difference of two served lists: a card
-`/api/mc/now` lists that no effort carries in `needsYou` (the dispatcher's own, a card whose tree has closed) is
-shown above the efforts as "Also waiting on you", so a wait on the person never disappears from the home. Known
-limit: unlike Answer now (#550), the home does not hold its order still while a person reaches for a card; the efforts
-re-sort at each 10 s poll.
+`ai-terminal/lib/screens/mission_control/effort_screen.dart` renders one effort of this answer (opened from the
+home through its mission); `McFeed` reads it beside `GET /api/mc/now` from the server that answered Now. A 404
+(an authority older than the route), or a 200 with no `efforts` list, leaves no effort to show (a 404 is not
+asked again for 5 minutes from the ask that got it, so a server upgraded since is picked up; a skipped poll never
+slides that window); any other failed read keeps the last efforts. The app re-derives nothing: it shows the
+served order, `state` and `verdict`. There is no separate list of efforts: the companion's one list is the home
+(#829 removed the Running home and the Now screen behind it). An authority without `GET /api/mc/home` shows why
+there is no home.
 
 ## Home (#589) - `lib/mc-home.js`, `GET /api/mc/home`
 

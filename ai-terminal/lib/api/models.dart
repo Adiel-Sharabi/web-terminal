@@ -1298,6 +1298,12 @@ class AttentionInfo {
   /// unavailable or content is withheld.
   final String? lastMessage;
 
+  /// #830 - that message's own TL;DR; empty when it has none, null from an older server.
+  final String? summary;
+
+  /// #830 - while an approval stands: the live question with its options, or the tool that asks.
+  final String? asked;
+
   /// Epoch milliseconds when the event was recorded, or `null`.
   final int? at;
 
@@ -1314,6 +1320,8 @@ class AttentionInfo {
     required this.reason,
     required this.name,
     required this.lastMessage,
+    this.summary,
+    this.asked,
     required this.at,
     required this.cleared,
     required this.serverName,
@@ -1326,6 +1334,8 @@ class AttentionInfo {
       reason: json['reason']?.toString(),
       name: json['name']?.toString(),
       lastMessage: json['lastMessage']?.toString(),
+      summary: json['summary']?.toString(),
+      asked: json['asked']?.toString(),
       at: _asInt(json['at']),
       cleared: json['cleared'] is bool ? json['cleared'] as bool : null,
       serverName: (json['serverName'] ?? '').toString(),

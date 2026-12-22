@@ -2,7 +2,8 @@
 /// data-only background handler that renders notifications with the app killed.
 ///
 /// Push messages are content-free wake-ups. In the **foreground** an incoming
-/// message just triggers an in-app refresh (no notification). In the
+/// message just triggers an in-app refresh (no notification, except the two in
+/// [PushService.onForegroundData]). In the
 /// **background/killed** state, [firebaseMessagingBackgroundHandler] runs in a
 /// separate isolate and must self-initialize Firebase + notifications and post
 /// a visible notification — this is the app's critical delivery path.
@@ -13,11 +14,13 @@ import 'dart:async';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../api/api_client.dart';
 import '../util/device_name.dart';
 import 'app_config.dart';
 import 'notification_service.dart';
+import 'request_popup.dart';
 import 'session_repository.dart';
 
 /// Top-level FCM background handler. Runs in its own isolate when a data
@@ -73,19 +76,38 @@ class PushService {
       unawaited(registerOnAllServers(t));
     });
 
-    // Foreground messages: refresh the in-app list; the OS notification is
-    // rendered only from the background handler (avoid double-notifying).
-    // Exception — a 'clear' (another device opened/dismissed the session) must
-    // still cancel this device's OS notification (#2); the background handler
-    // doesn't run while the app is foreground, so route it through showFromPush,
-    // whose 'clear' branch cancels rather than posts.
     FirebaseMessaging.onMessage.listen((m) {
-      final data = _stringData(m.data);
-      if (data['kind'] == 'clear') {
-        unawaited(NotificationService.showFromPush(data));
-      }
-      unawaited(SessionRepository.instance.refresh());
+      unawaited(onForegroundData(_stringData(m.data)));
     });
+  }
+
+  /// A message that arrived while the app is in the foreground: refresh the in-app
+  /// list; the OS notification is rendered only from the background handler (avoid
+  /// double-notifying). Two exceptions, since that handler does not run here:
+  /// a 'clear' (another device opened/dismissed the session) must still cancel this
+  /// device's OS notification (#2) - showFromPush's 'clear' branch cancels rather
+  /// than posts; and the Claude-logins notice (#814) is about no session, so no
+  /// screen would say it. A message about a request waiting for approval (#829) reads
+  /// the requests again at once, for its pop-up.
+  @visibleForTesting
+  static Future<void> onForegroundData(Map<String, String> data, {void Function()? refresh, void Function()? checkRequests}) {
+    final kind = data['kind'];
+    if ((data['requestId'] ?? '').isNotEmpty) {
+      if (checkRequests != null) {
+        checkRequests();
+      } else {
+        unawaited(RequestPopup.instance.checkRequests());
+      }
+    }
+    final done = kind == 'clear' || kind == kClaudeReloginKind
+        ? NotificationService.showFromPush(data)
+        : Future<void>.value();
+    if (refresh != null) {
+      refresh();
+    } else {
+      unawaited(SessionRepository.instance.refresh());
+    }
+    return done;
   }
 
   /// Registers [token] with `POST /api/push/devices` on every configured

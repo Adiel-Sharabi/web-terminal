@@ -16,7 +16,7 @@
 //    is kept and said so, never "gone". A card ANSWERED from this app has no successor but its own id:
 //    its "Answered" row stays and whatever its session asks next waits behind the pill.
 //
-// #550 held the old Now screen's Answer-now list the same way; the homes that replaced it drew every
+// #550 held the Answer-now list of the screen before this one the same way; the home that replaced it drew every
 // poll as it came, so an answer (re-read every 2 s by `hurry`) made the cards below it jump.
 //
 // Pure: no clock, no I/O, no Flutter.
@@ -98,10 +98,10 @@ class McHold<T extends Object> {
   }
 
   /// How many cards [latest] lists that no slot holds.
-  int fresh(T? latest) {
+  int fresh(T? latest, {bool Function(McCard card)? where}) {
     if (latest == null || _shown == null) return 0;
     final mine = {for (final h in _slots.values) h.card.id};
-    return {for (final c in cards(latest)) c.id}.difference(mine).length;
+    return {for (final c in cards(latest)) if (where == null || where(c)) c.id}.difference(mine).length;
   }
 
   /// How many held cards [latest] no longer has (answered, or moved on).

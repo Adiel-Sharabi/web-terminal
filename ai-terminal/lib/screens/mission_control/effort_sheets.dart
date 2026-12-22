@@ -16,7 +16,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
 import '../../widgets/app_bottom_sheet.dart';
 import 'card_context_sheet.dart' show McSheetSection, mcOpenSheet;
-import 'now_view.dart' show McTag, mcAge;
+import 'mc_cards.dart' show mcAge, McTag;
 
 /// What the verdict line of [effort] opens. [onRemedy] is null when the screen runs no remedies (the
 /// buttons are then not drawn); [onOpenSession] opens the session the verdict is about.

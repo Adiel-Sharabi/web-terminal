@@ -16,12 +16,14 @@ import '../../api/supervisor_models.dart';
 import '../../services/mc_card_life.dart';
 import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
+import '../../services/supervisor_answer.dart';
 import '../../theme/app_theme.dart';
 import '../../util/supervisor_cards.dart';
 import '../../widgets/brief_item_row.dart';
 import '../../widgets/directional_text.dart';
+import '../../widgets/request_facts.dart';
 import '../../widgets/timed_snack_bar.dart';
-import 'now_view.dart';
+import 'mc_cards.dart';
 
 /// What the folded raw text of a proposal is, by what Approve does with it.
 String mcSupervisorDetailsLabel(SupervisorCard c) => switch (c.cls) {
@@ -29,6 +31,14 @@ String mcSupervisorDetailsLabel(SupervisorCard c) => switch (c.cls) {
       'close' => 'The supervisor\'s words',
       _ => 'The message it would type',
     };
+
+/// #763 - how long a request can still be approved ("Expires in 42 min"), "Expired" once it cannot; null when unsaid.
+String? mcExpiry(DateTime? at, {DateTime? now}) {
+  if (at == null) return null;
+  final left = at.difference(now ?? DateTime.now());
+  if (left <= Duration.zero) return 'Expired';
+  return left.inMinutes < 1 ? 'Expires in under a minute' : 'Expires in ${mcAge(left)}';
+}
 
 class McSupervisorCard extends StatefulWidget {
   const McSupervisorCard({
@@ -60,6 +70,9 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   McCardLife? get _life => _lives.of(widget.card.id);
 
   bool get _gone => widget.state == McHeldState.gone;
+
+  /// Why the card is back: the lifecycle's reason, else the server's last refusal (#763).
+  String? get _back => _life?.returned == true ? _life!.reason : widget.feed.supervisorRefused[widget.card.id];
 
   String get _name => widget.card.sessionName ?? 'the session';
 
@@ -93,27 +106,19 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   }
 
   /// One answer to the server; false (with the server's plain words said, after [failed]) when refused.
-  Future<bool> _send(String failed, Future<void> Function() ask) async {
-    try {
-      await ask();
-      if (widget.feed.supervisorUnconfirmed.contains(widget.card.id)) {
-        _say('Not confirmed: no answer came back, so it may not have arrived. Check the session.');
-      }
-      return true;
-    } on ApiException catch (e) {
-      _say('$failed: ${e.message}');
-    } catch (e) {
-      _say('$failed: $e');
-    }
-    return false;
+  Future<bool> _send(String failed, Future<Object?> Function() ask) async {
+    final r = await sendSupervisorAnswer(widget.feed, widget.card.id, failed, ask);
+    final words = r.say;
+    if (words != null) _say(words);
+    return r.ok;
   }
 
   /// A one-tap answer: folds into "Answering: [shown]" and can be taken back for a moment.
-  void _pick(String shown, String failed, Future<void> Function() ask) =>
+  void _pick(String shown, String failed, Future<Object?> Function() ask) =>
       _lives.pick(widget.card, shown, () => _send(failed, ask), say: _say);
 
   /// Typed words: sent at once.
-  Future<bool> _deliver(String shown, String failed, Future<void> Function() ask) =>
+  Future<bool> _deliver(String shown, String failed, Future<Object?> Function() ask) =>
       _lives.deliver(widget.card, shown, () => _send(failed, ask), say: _say);
 
   Future<void> _later(int hours, Future<void> Function() ask) async {
@@ -144,7 +149,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         'edit',
         (kept) => McTextDialog(
           title: c.types ? 'Edit, then send' : 'Write to $_name',
-          explain: 'Typed into "$_name" as you write it here, instead of what the supervisor proposed. It is refused if the session is busy or has unsent text in its box.',
+          explain: 'Typed into "$_name" as you write it here, instead of ${c.request == null ? 'what the supervisor proposed' : 'what was asked'}. It is refused if the session is busy or has unsent text in its box.',
           action: 'Send to $_name',
           initial: kept?.text ?? (c.types ? c.text : ''),
           hint: 'Your message to $_name',
@@ -213,6 +218,8 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
     if (life == null) return null;
     final w = life.shown ?? '';
     final c = widget.card;
+    // #763 - approved, and the server says how it goes from there: its own words, never a folded "Answered".
+    if (life.state == McLife.answered && c.proposal?.request?.closing == true) return null;
     switch (life.state) {
       case McLife.answered:
         return mcFoldedRow(context, c,
@@ -234,7 +241,11 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         return mcFoldedRow(context, c,
             icon: Icons.schedule_send_outlined, label: 'Sending: $w', labelKey: const ValueKey('mc-card-answering'));
       case McLife.later:
-        final said = life.hours == 1 ? 'Later: hidden for an hour' : 'Later: hidden for ${life.hours} hours';
+        final said = life.hours == kMcRequestLater
+            ? 'Later: back within ${c.proposal?.request?.later ?? 15} minutes'
+            : life.hours == 1
+                ? 'Later: hidden for an hour'
+                : 'Later: hidden for ${life.hours} hours';
         return mcFoldedRow(context, c,
             icon: Icons.snooze,
             label: said,
@@ -258,14 +269,109 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
     );
   }
 
+  /// #763 - a request that waits for the person's Approve: framed and tagged as what it is, never as the
+  /// supervisor's proposal; who asks for what, on which machine and project, and until when, all in view.
+  Widget _requestFace(BuildContext context, SupervisorCard c, OwnerRequest r) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
+    final returned = _back;
+    final heldTag = mcHeldTag(widget.state, widget.card);
+    final takes = r.decisions.contains;
+    return Card(
+      key: ValueKey('sup-card-${widget.card.id}'),
+      margin: EdgeInsets.zero,
+      color: AppColors.cautionContainer,
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: AppColors.caution, width: 2),
+        borderRadius: BorderRadius.circular(AppShape.medium),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Icon(r.closing ? Icons.hourglass_top : Icons.front_hand_outlined, size: 18, color: AppColors.caution),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Wrap(spacing: 6, runSpacing: 4, children: [
+                Text(r.headingWords, style: theme.textTheme.labelLarge?.copyWith(color: AppColors.caution)),
+                ?heldTag,
+              ]),
+            ),
+            if (mcExpiry(widget.card.expiresAt, now: widget.now) case final left?)
+              Text(left, key: const ValueKey('req-expiry'), style: theme.textTheme.bodySmall?.copyWith(color: AppColors.caution)),
+          ]),
+          // What the server says of a close it took comes before what this app remembers of the press.
+          if ((r.closing ? returned ?? r.said : r.said ?? returned) case final words?)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: DirectionalText(words, key: const ValueKey('mc-card-status'), style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.caution)),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 2),
+            child: DirectionalText(r.title,
+                key: const ValueKey('sup-title'), style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
+          ),
+          RequestFacts(r.factsOr(c.text)),
+          if (r.note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: DirectionalText(r.note, style: muted)),
+          if ((c.why ?? '').isNotEmpty)
+            Padding(padding: const EdgeInsets.only(top: 4), child: DirectionalText(c.why!, key: const ValueKey('sup-why'), style: muted)),
+          const SizedBox(height: 10),
+          Row(children: [
+            if (takes('approve')) ...[
+              Expanded(
+                child: FilledButton(
+                  key: const ValueKey('sup-approve'),
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                  onPressed: _gone ? null : (r.waive == null ? _approve : () => _closeAnyway(r.waive!)),
+                  child: Text(r.approveLabel),
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: OutlinedButton(
+                key: const ValueKey('sup-dismiss'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                onPressed: _gone ? null : (r.closing ? _keepOpen : _dismiss),
+                child: Text(r.dismissLabel),
+              ),
+            ),
+          ]),
+          Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
+            if (takes('send'))
+              TextButton(
+                key: const ValueKey('sup-edit'),
+                onPressed: _gone ? null : () => unawaited(_editAndSend(c)),
+                child: const Text('Edit, then send'),
+              ),
+            ?_openButton,
+            // #829 - a server that says how long Later is takes no hours of the person's.
+            if (takes('later'))
+              r.later == null
+                  ? _laterCard()
+                  : TextButton(
+                      key: const ValueKey('sup-later'),
+                      onPressed: _gone
+                          ? null
+                          : () => unawaited(_later(kMcRequestLater, () => widget.feed.decideSupervisorCard(widget.card, decision: 'later'))),
+                      child: const Text('Later'),
+                    ),
+          ]),
+        ]),
+      ),
+    );
+  }
+
   Widget _face(BuildContext context) {
+    final request = widget.card.proposal?.request;
+    if (request != null) return _requestFace(context, widget.card.proposal!, request);
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
     final c = widget.card;
     final proposal = c.proposal;
     final supCase = c.supCase;
     final age = mcCardAge(c, now: widget.now);
-    final returned = _life?.returned == true ? _life!.reason : null;
+    final returned = _back;
     final heldTag = mcHeldTag(widget.state, c);
     final why = proposal?.why ?? supCase?.whyYou;
     final session = [?c.sessionName, ?c.server].join(' · ');
@@ -286,7 +392,8 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
                 ?heldTag,
               ]),
             ),
-            if (age != null) Text(age, style: muted),
+            if (age != null)
+              Text(age, style: muted),
           ]),
           if (returned != null)
             Padding(
@@ -391,30 +498,34 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
           label: const Text('Open session'),
         );
 
+  void _approve() => _pick('Approved', 'Not approved', () => widget.feed.decideSupervisorCard(widget.card, decision: 'approve'));
+
+  /// #763 - the close goes ahead although something is left: [read] is the reason the card showed.
+  void _closeAnyway(int read) =>
+      _pick('Close anyway', 'Not closed', () => widget.feed.decideSupervisorCard(widget.card, decision: 'approve', anyway: read));
+
+  /// #763 - takes an approved close back while it is under way. Sent at once, past the fold: this card's Approve
+  /// is already answered, and the session may close any moment.
+  void _keepOpen() =>
+      unawaited(_send('Not taken back', () => widget.feed.decideSupervisorCard(widget.card, decision: 'dismiss')));
+
+  void _dismiss() => _pick('Dismissed', 'Not dismissed', () => widget.feed.decideSupervisorCard(widget.card, decision: 'dismiss'));
+
+  Widget _laterCard() =>
+      _laterMenu((h) => unawaited(_later(h, () => widget.feed.decideSupervisorCard(widget.card, decision: 'later', hours: h))));
+
   List<Widget> _proposalActions(SupervisorCard c) {
     final gone = _gone;
     return [
-      FilledButton.tonal(
-        key: const ValueKey('sup-approve'),
-        onPressed: gone
-            ? null
-            : () => _pick('Approved', 'Not approved', () => widget.feed.decideSupervisorCard(widget.card, decision: 'approve')),
-        child: const Text('Approve'),
-      ),
-      TextButton(
-        key: const ValueKey('sup-dismiss'),
-        onPressed: gone
-            ? null
-            : () => _pick('Dismissed', 'Not dismissed', () => widget.feed.decideSupervisorCard(widget.card, decision: 'dismiss')),
-        child: const Text('Dismiss'),
-      ),
+      FilledButton.tonal(key: const ValueKey('sup-approve'), onPressed: gone ? null : _approve, child: const Text('Approve')),
+      TextButton(key: const ValueKey('sup-dismiss'), onPressed: gone ? null : _dismiss, child: const Text('Dismiss')),
       TextButton(
         key: const ValueKey('sup-edit'),
         onPressed: gone ? null : () => unawaited(_editAndSend(c)),
         child: Text(c.types ? 'Edit, then send' : 'Write to it'),
       ),
       ?_openButton,
-      _laterMenu((h) => unawaited(_later(h, () => widget.feed.decideSupervisorCard(widget.card, decision: 'later', hours: h)))),
+      _laterCard(),
       PopupMenuButton<String>(
         key: const ValueKey('sup-more'),
         tooltip: 'More',

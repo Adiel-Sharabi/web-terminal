@@ -48,6 +48,23 @@ class _Server {
             if (status != 200) return http.Response(jsonEncode({'error': 'no'}), status);
             return http.Response(jsonEncode(body()), 200);
           }
+          // The home Now shows: Now's cards on one project, in the order Now lists them.
+          if (req.url.path == '/api/mc/home' && status == 200) {
+            final b = body();
+            final cards = [...(b['answerNow'] as List? ?? const []), ...(b['actions'] as List? ?? const [])].cast<Map<String, dynamic>>();
+            return http.Response(
+                jsonEncode({
+                  'projects': [
+                    {'id': 'p', 'name': 'P', 'missions': <Object>[], 'cards': cards},
+                  ],
+                  'order': [for (final c in cards) c['id']],
+                  'servers': [
+                    {'name': _a.name, 'ok': true},
+                  ],
+                  'complete': true,
+                }),
+                200);
+          }
           return http.Response(jsonEncode({'error': 'Not found'}), 404);
         })),
       );
@@ -81,6 +98,11 @@ void main() {
     });
     test('no fresh read opens the session even with a card in hand', () {
       expect(planMcFocus(_s1, fresh: false, card: card), isA<McFocusSession>());
+    });
+    test('#763 a tap about no session shows its request, and with none Now itself: there is no session to open', () {
+      expect((planMcFocus('', fresh: true, card: card) as McFocusCard).card, same(card));
+      expect(planMcFocus('', fresh: true, card: null), isA<McFocusNow>());
+      expect(planMcFocus('', fresh: false, card: card), isA<McFocusNow>());
     });
   });
 
@@ -128,7 +150,7 @@ void main() {
       expect(await feed.readFresh(), isFalse);
     });
 
-    test('cardForSession finds the session\'s card in Now (answer now first); none for another session', () async {
+    test('cardForSession finds the session\'s card on Now; none for another session', () async {
       await feed.refresh();
       final c = feed.cardForSession(_s1);
       expect(c, isNotNull);
@@ -194,6 +216,30 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(nav.pushed, isNotEmpty);
       expect(outlined(tester), 0);
+    });
+
+    testWidgets('#763 a tap about no session shows Now, read again, and opens nothing', (tester) async {
+      await pump(tester);
+      final before = server.nowCalls;
+      focus.request('', kind: 'owner-wait');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(server.nowCalls, greaterThan(before));
+      expect(nav.pushed, isEmpty);
+      expect(outlined(tester), 0);
+    });
+
+    testWidgets('#830 a tap about one session opens it at once, with no read of Now, even when it has a card', (tester) async {
+      await pump(tester);
+      final before = server.nowCalls;
+      server.gate = Completer<void>(); // Now would never answer
+      focus.request(_s9, kind: 'owner-wait', toSession: true);
+      await tester.pump();
+      expect(nav.pushed, hasLength(1));
+      expect(outlined(tester), 0);
+      expect(server.nowCalls, before);
+      server.gate!.complete();
+      await tester.pump(const Duration(milliseconds: 500));
     });
 
     testWidgets('a tap while the servers do not answer opens the session, even for one that had a card', (tester) async {

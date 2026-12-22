@@ -13,7 +13,7 @@ const String kSupervisorCasePrefix = 'sup-case:';
 /// Whether [id] is one of the ids [supervisorCardsOf] makes.
 bool isSupervisorCardId(String id) => id.startsWith(kSupervisorCardPrefix) || id.startsWith(kSupervisorCasePrefix);
 
-/// The words of the card's heading: who speaks and what it proposes.
+/// The words of the card's heading: who speaks and what it proposes. A request brings its own.
 String supervisorProposalTitle(SupervisorCard c) => 'The supervisor proposes: ${c.title ?? 'an action'}';
 
 /// The words of a case's heading.
@@ -43,9 +43,13 @@ List<McCard> supervisorCardsOf(SupervisorState? state, {Iterable<McCard> home = 
       sessionId: c.sessionId,
       sessionName: c.name,
       server: c.server,
-      title: '${supervisorProposalTitle(c)} · ${c.name ?? ''}',
+      title: c.request?.title ?? '${supervisorProposalTitle(c)} · ${c.name ?? ''}',
+      expiresAt: at(c.request?.expiresAt),
       what: c.does ?? c.text,
       askedAt: at(c.at),
+      // #763 - the authority's own stamp: a request that came back (an approved close that something stops) is
+      // served with a newer one, so the card answered here opens again.
+      saidAt: c.request == null || c.at == null ? null : DateTime.fromMillisecondsSinceEpoch(c.at!),
       proposal: c,
     ));
   }

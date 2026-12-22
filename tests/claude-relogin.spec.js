@@ -366,7 +366,15 @@ if (args[0] === 'auth' && args[1] === 'login') {
     const q = [['code', 'true'], ['client_id', 'x'], ['response_type', 'code'], ['state', 'st' + Math.random().toString(36).slice(2, 12)], ['login_hint', email]];
     if (E.FAKE_MODE !== 'no-redirect') q.push(['redirect_uri', redirect]);
     const url = 'https://claude.example/cai/oauth/authorize?' + q.map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
-    spawn(E.BROWSER, [url], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
+    const browser = (a) => spawn(E.BROWSER, a, { stdio: 'ignore', windowsHide: true }).on('error', () => {});
+    // a capture script that fails: what it wrote to its stderr file must reach the failed start
+    if (E.FAKE_MODE === 'cap-broken') fs.writeFileSync(E.BASH_ENV, 'exec 2>>"' + path.join(path.dirname(E.BASH_ENV), 'cap.err').split('\\\\').join('/') + '"\\nno-such-command-xyz\\nexit 0\\n');
+    // a bash error that names a file (a redirect into a folder that is not there)
+    if (E.FAKE_MODE === 'cap-path') fs.writeFileSync(E.BASH_ENV, 'exec 2>>"' + path.join(path.dirname(E.BASH_ENV), 'cap.err').split('\\\\').join('/') + '"\\n: < "' + path.join(path.dirname(E.BASH_ENV), 'nodir', 'x').split('\\\\').join('/') + '"\\nexit 0\\n');
+    // Git bash runs the capture script, but the call carries no login address
+    const first = browser(E.FAKE_MODE === 'bash-no-url' ? ['-c', 'true'] : [url]);
+    // Claude's own shell runs the inherited BASH_ENV too: a LATER bash call must not erase the address
+    if (E.FAKE_MODE === 'second-bash') first.on('exit', () => browser(['-c', 'true']).on('exit', () => fs.writeFileSync(E.FAKE_MARK, 'done')));
   });
   setInterval(() => {}, 1 << 30);
 } else if (args.includes('-p')) {
@@ -425,6 +433,13 @@ function make(over = {}) {
   if (over.deps && over.deps.callback === undefined) delete deps.callback;
   t.rl = R.createRelogin(deps);
   return t;
+}
+/** The PATH of a service session (the live server's): no directory that holds `tr`, which is where Git's usr/bin is. */
+function servicePath() {
+  const key = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+  const dirs = String(process.env[key] || '').split(path.delimiter).filter(Boolean)
+    .filter((d) => !['tr', 'tr.exe'].some((n) => fs.existsSync(path.join(d, n))));
+  return { [key]: dirs.join(path.delimiter) };
 }
 const needBash = () => test.skip(!BASH, 'Git bash was not found: the login capture (BROWSER + BASH_ENV) cannot be exercised here');
 
@@ -786,8 +801,114 @@ test.describe('claude-relogin - the factory with a fake claude', () => {
     await new Promise((r) => setTimeout(r, 600));
     const s = await t.rl.advance(WANT);
     expect(s.phase).toBe('failed');
-    expect(s.error).toMatch(/did not open a login page/);
+    expect(s.error).toMatch(/did not open a login page in time \(Git bash never ran the capture script\)/);
     expect(t.killed).toHaveLength(1);
+  });
+
+  // The first live proof (2026-12-21): the server runs in a service session whose PATH has no Git
+  // usr/bin, so the capture script's `tr` was "command not found" and auto.txt stayed empty. Every
+  // other run inherited a PATH that held `tr`, so only a PATH without it can fail this.
+  test('the login page is captured, and the login renewed, where `tr` is not on PATH (a service session, the live proof)', async () => {
+    const env = { ...process.env, ...servicePath() };
+    const premise = cp.spawnSync(BASH, ['-c', 'command -v tr'], { env, encoding: 'utf8' });
+    // CI run 50853879575: the runner's Git 2.56.1 finds `tr` on a PATH that has no `tr` directory (Home's 2.34.1 does
+    // not), so a PATH without `tr` is no service session there; the trace test below covers every PATH.
+    test.skip(premise.status === 0, 'this Git bash finds `tr` even on a PATH that lacks it: it cannot stand in for the service session');
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home, fakeEnv: servicePath() });
+    await t.rl.start(WANT);
+    const waiting = await reach(t, 'waiting');
+    expect(waiting.url).toMatch(/^https:\/\/claude\.example\/cai\/oauth\/authorize\?/);
+    expect((await t.rl.deliver(WANT, approve(waiting))).ok).toBe(true);
+    expect((await reach(t, 'installed')).result).toMatchObject({ action: 'install-live' });
+  });
+
+  // The same fault, gated on any machine and any Git version: no PATH is needed when every command the script
+  // runs is a builtin. Traces the script under `bash -x` and asks bash what each command word is.
+  test('the capture script runs Git bash builtins only: no external command, so no PATH can break it', () => {
+    needBash();
+    const dir = track(fs.mkdtempSync(path.join(os.tmpdir(), 'wt-cap-')));
+    const sh = path.join(dir, 'cap.sh');
+    fs.writeFileSync(sh, R.captureScript(path.join(dir, 'auto.txt'), path.join(dir, 'cap.err')));
+    const env = { ...process.env };
+    delete env.BASH_ENV;
+    const ran = cp.spawnSync(BASH, ['-x', sh.replace(/\\/g, '/')], { env, encoding: 'utf8' });
+    expect(ran.status).toBe(0);
+    // xtrace writes to fd 2, which the script's first line redirects into cap.err: read both
+    const trace = (ran.stderr || '') + fs.readFileSync(path.join(dir, 'cap.err'), 'utf8');
+    const words = new Set();
+    for (const line of trace.split(/\r?\n/).filter((l) => l.startsWith('+'))) {
+      const word = line.replace(/^\++ /, '').split(/\s+/).find((tk) => tk && !/^\w+=/.test(tk));
+      if (word) words.add(word.replace(/^'(.*)'$/, '$1'));
+    }
+    expect([...words], 'the trace must show the commands the script ran, or this test proves nothing').toEqual(expect.arrayContaining(['exec', 'read', 'printf', 'exit']));
+    const kinds = cp.spawnSync(BASH, ['-c', 'for w; do printf "%s=%s\\n" "$w" "$(type -t "$w")"; done', 'kinds', ...words], { env, encoding: 'utf8' }).stdout;
+    const notBuiltin = String(kinds).split(/\r?\n/).filter((l) => l && !/=builtin$/.test(l));
+    expect(notBuiltin, 'every command word the capture script runs is a Git bash builtin').toEqual([]);
+    expect(fs.readFileSync(path.join(dir, 'auto.txt'), 'utf8')).toContain('-x\n'); // and it did capture its own command line
+  });
+
+  test('a later bash call (Claude\'s own shell runs the inherited BASH_ENV too) does not erase the captured address', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const mark = path.join(track(fs.mkdtempSync(path.join(os.tmpdir(), 'wt-mark-'))), 'second-bash-done');
+    const t = make({ home, fakeEnv: { FAKE_MODE: 'second-bash', FAKE_MARK: mark } });
+    await t.rl.start(WANT);
+    await until(() => fs.existsSync(mark), 'the second bash call to finish');
+    expect(fs.readFileSync(path.join(dirOf(home, WANT), 'auto.txt'), 'utf8')).toMatch(/\n-c\ntrue\n/); // the second call did append
+    const waiting = await reach(t, 'waiting');
+    expect(waiting.url).toMatch(/^https:\/\/claude\.example\/cai\/oauth\/authorize\?/);
+  });
+
+  test('a capture that failed says why: the capture script\'s own error reaches the failed start, without a path, and the files are scrubbed', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home, fakeEnv: { FAKE_MODE: 'cap-broken' }, deps: { startWaitMs: 1500 } });
+    await t.rl.start(WANT);
+    await new Promise((r) => setTimeout(r, 2000));
+    const s = await t.rl.advance(WANT);
+    expect(s.phase).toBe('failed');
+    expect(s.error).toMatch(/did not open a login page in time \(Git bash said: line 2: no-such-command-xyz: command not found\)$/);
+    expect(s.error).not.toContain(os.tmpdir());
+    for (const f of ['cap.sh', 'cap.err', 'auto.txt']) expect(fs.existsSync(path.join(dirOf(home, WANT), f))).toBe(false);
+  });
+
+  test('a bash error that names a file does not put a path in the failed start', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home, fakeEnv: { FAKE_MODE: 'cap-path' }, deps: { startWaitMs: 1500 } });
+    await t.rl.start(WANT);
+    await new Promise((r) => setTimeout(r, 2000));
+    const s = await t.rl.advance(WANT);
+    expect(s.phase).toBe('failed');
+    expect(s.error).toMatch(/did not open a login page in time \(Git bash said: line 2: <path>: No such file or directory\)$/);
+    expect(s.error).not.toContain(os.tmpdir());
+    expect(s.error).not.toContain('nodir');
+  });
+
+  test('Git bash ran the capture script but the call carried no login address: the failed start says so', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home, fakeEnv: { FAKE_MODE: 'bash-no-url' }, deps: { startWaitMs: 1500 } });
+    await t.rl.start(WANT);
+    await new Promise((r) => setTimeout(r, 2000));
+    const s = await t.rl.advance(WANT);
+    expect(s.phase).toBe('failed');
+    expect(s.error).toMatch(/did not open a login page in time \(Git bash ran the capture script but it saw no login address\)$/);
+  });
+
+  test('claude that ends before it showed a login page says what the capture reported', async () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const t = make({ home, fakeEnv: { FAKE_MODE: 'no-browser' } });
+    await t.rl.start(WANT);
+    const pid = pidOf(t);
+    process.kill(pid);
+    await dead(pid);
+    const s = await t.rl.advance(WANT);
+    expect(s.phase).toBe('failed');
+    expect(s.error).toBe('claude ended before it showed a login page (Git bash never ran the capture script)');
   });
 
   test('edge 10: a rejected login fails, nothing is installed, the live files are unchanged', async () => {
@@ -1128,5 +1249,181 @@ test.describe('claude-relogin - the factory with a fake claude', () => {
     expect(fs.existsSync(dirOf(home, 'old@example.com'))).toBe(false);
     expect(fs.existsSync(dirOf(home, 'new@example.com'))).toBe(true);
     expect(t.rl.get('act@example.com').phase).toBe('expired'); // its pid is not running
+  });
+});
+
+// #817 - the Duet bridge's own login (`claude-home`) is a SECOND target, keyed (machine, target, email):
+// it usually holds the SAME email as the host, so every rule below runs with one email in both places.
+const bridgeCred = (dir) => path.join(dir, '.credentials.json');
+const bridgeCfg = (dir) => path.join(dir, '.claude.json');
+function makeBridge(home, who) {
+  const dir = path.join(home, 'wt-bridge', 'claude-home');
+  fs.mkdirSync(dir, { recursive: true });
+  if (who) {
+    fs.writeFileSync(bridgeCred(dir), JSON.stringify({ claudeAiOauth: { ...who.oauth, refreshToken: 'refresh-BRIDGE-old' } }));
+    fs.writeFileSync(bridgeCfg(dir), JSON.stringify({ oauthAccount: who.account, keep: 1 }, null, 2) + '\n');
+  }
+  return dir;
+}
+const bridgeBytes = (dir) => [bytes(bridgeCred(dir)), bytes(bridgeCfg(dir))];
+const same = (a, b) => a[0].equals(b[0]) && a[1].equals(b[1]);
+const bridgeRefresh = (dir) => JSON.parse(fs.readFileSync(bridgeCred(dir), 'utf8')).claudeAiOauth.refreshToken;
+
+test.describe('claude-account - the bridge target', () => {
+  const setup = () => {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const dir = makeBridge(home, ACCOUNT_A);
+    return { home, dir, hostBefore: liveBytes(home), bridgeBefore: bridgeBytes(dir) };
+  };
+  const install = (dir, who = ACCOUNT_A, wanted = idOf(ACCOUNT_A.account)) => claudeAccount.installBridgeRenewed(freshOf(who), { wanted, dir });
+
+  test('installs into the bridge folder only: the host files and the account store are untouched', () => {
+    const { home, dir, hostBefore, bridgeBefore } = setup();
+    const res = install(dir);
+    expect(res).toMatchObject({ action: 'install-bridge', email: WANT });
+    expect(bridgeRefresh(dir)).toBe(NEW_REFRESH);
+    expect(bytes(bridgeCfg(dir)).equals(bridgeBefore[1])).toBe(true);
+    expect(same(liveBytes(home), hostBefore)).toBe(true);
+    expect(fs.existsSync(storeOf(home))).toBe(false); // nothing saved for the host's account switch to list
+    expect(fs.readdirSync(path.join(dir, 'wt-backups'))).toHaveLength(1);
+    expect(JSON.stringify(res)).not.toContain(NEW_REFRESH);
+  });
+
+  for (const [what, who, say] of [
+    ['another account', ACCOUNT_B, /approved as b@example.com/],
+    ['another organization', { ...ACCOUNT_A, account: { ...ACCOUNT_A.account, organizationUuid: 'org-z', organizationName: 'Z org' } }, /another organization/],
+  ]) {
+    test(`a login of ${what} is refused and the bridge is untouched`, () => {
+      const { dir, bridgeBefore } = setup();
+      expect(() => install(dir, who)).toThrow(say);
+      expect(same(bridgeBytes(dir), bridgeBefore)).toBe(true);
+    });
+  }
+
+  test('the bridge signed in as someone else since the renewal began: refused, even with a matching new login', () => {
+    const { home } = setup();
+    const dir = makeBridge(home, ACCOUNT_B);
+    const before = bridgeBytes(dir);
+    expect(() => install(dir)).toThrow(/bridge is logged in as/);
+    expect(same(bridgeBytes(dir), before)).toBe(true);
+  });
+
+  test('a bridge with no login is refused, never filled', () => {
+    const home = track(makeHome());
+    const dir = makeBridge(home, null);
+    expect(() => install(dir)).toThrow(/holds no readable login/);
+    expect(fs.existsSync(bridgeCred(dir))).toBe(false);
+  });
+});
+
+test.describe('claude-relogin - the bridge target with a fake claude', () => {
+  test.setTimeout(90000);
+  test.beforeEach(needBash);
+  const BRIDGE = { target: 'bridge' };
+  function both(over = {}) {
+    const home = track(makeHome());
+    login(home, ACCOUNT_A);
+    const dir = makeBridge(home, over.bridgeWho === undefined ? ACCOUNT_A : over.bridgeWho);
+    const t = make({ home, ...over, deps: { bridgeHome: () => dir, ...(over.deps || {}) } });
+    return { t, home, dir };
+  }
+  const reachBridge = (t, phase) => until(async () => {
+    const s = await t.rl.advance(WANT, 'bridge');
+    if (s && s.phase === phase) return s;
+    if (s && !R.ACTIVE.has(s.phase)) throw new Error(`ended ${s.phase}: ${s.error || ''} (wanted ${phase})`);
+    return null;
+  }, `bridge phase ${phase}`);
+
+  test('one email, two targets: two folders; the host slug is what it was', () => {
+    expect(R.slugFor(WANT, 'bridge')).not.toBe(R.slugFor(WANT));
+    expect(R.slugFor(WANT, 'host')).toBe(R.slugFor(WANT));
+    expect(R.slugFor(WANT, 'bridge')).toMatch(/^relogin-bridge-/);
+  });
+
+  test('end to end: a bridge renewal changes the bridge and nothing of the host', async () => {
+    const { t, home, dir } = both();
+    login(home, ACCOUNT_B); // a second saved account: approveKnownMoves would now have a move to write
+    claudeAccount.save('b', home);
+    login(home, ACCOUNT_A);
+    const hostBefore = liveBytes(home);
+    await t.rl.start(WANT, BRIDGE);
+    const w = await reachBridge(t, 'waiting');
+    expect(w.target).toBe('bridge');
+    await t.rl.deliver(WANT, { ...approve(w), ...BRIDGE });
+    const done = await reachBridge(t, 'installed');
+    expect(done.result).toMatchObject({ action: 'install-bridge' });
+    expect(bridgeRefresh(dir)).toBe(NEW_REFRESH);
+    expect(same(liveBytes(home), hostBefore)).toBe(true);
+    expect(claudeAccount.listSaved(claudeAccount.paths(home)).map((s) => s.label)).toEqual(['b']);
+    expect(t.rl.get(WANT)).toBeNull(); // the host has no renewal of its own
+  });
+
+  test('a host renewal leaves the bridge byte-identical', async () => {
+    const { t, dir } = both();
+    const before = bridgeBytes(dir);
+    await t.rl.start(WANT);
+    const w = await reach(t, 'waiting');
+    expect(w.target).toBeUndefined();
+    await t.rl.deliver(WANT, approve(w));
+    await reach(t, 'installed');
+    expect(same(bridgeBytes(dir), before)).toBe(true);
+  });
+
+  test('both targets wait at once for one email; an approval of one is refused by the other; cancel is per target', async () => {
+    const { t } = both();
+    await t.rl.start(WANT);
+    await t.rl.start(WANT, BRIDGE);
+    const host = await reach(t, 'waiting');
+    const bridge = await reachBridge(t, 'waiting');
+    expect(t.spawned).toHaveLength(2);
+    expect(t.rl.list().map((r) => r.target || 'host').sort()).toEqual(['bridge', 'host']);
+    await expect(t.rl.deliver(WANT, { ...approve(host), ...BRIDGE })).rejects.toThrow(/does not belong/);
+    expect((await t.rl.cancel(WANT, 'bridge')).phase).toBe('cancelled');
+    expect(t.rl.get(WANT).phase).toBe('waiting');
+    expect(bridge.port).not.toBe(host.port);
+    await t.rl.cancel(WANT);
+  });
+
+  test('no bridge, or a bridge signed in as another account: refused before anything is spawned', async () => {
+    const none = make({ deps: { bridgeHome: () => null } });
+    await expect(none.rl.start(WANT, BRIDGE)).rejects.toThrow(/no Duet bridge login/);
+    const other = both({ bridgeWho: ACCOUNT_B });
+    await expect(other.t.rl.start(WANT, BRIDGE)).rejects.toThrow(/bridge is logged in as b@example.com/);
+    expect(none.spawned.length + other.t.spawned.length).toBe(0);
+  });
+
+  test('the bridge signed in elsewhere while the renewal waited: failed, the new login tested by nobody and written nowhere', async () => {
+    const { t, dir } = both();
+    await t.rl.start(WANT, BRIDGE);
+    const w = await reachBridge(t, 'waiting');
+    fs.writeFileSync(bridgeCfg(dir), JSON.stringify({ oauthAccount: ACCOUNT_B.account }));
+    const before = bridgeBytes(dir);
+    await t.rl.deliver(WANT, { ...approve(w), ...BRIDGE });
+    const s = await reachBridge(t, 'failed');
+    expect(s.error).toContain('bridge is logged in as');
+    expect(t.tests).toHaveLength(0);
+    expect(same(bridgeBytes(dir), before)).toBe(true);
+  });
+
+  test('the bridge files unreadable for a moment at finalize: the approved login is kept and can be tried again', async () => {
+    const { t, dir } = both();
+    await t.rl.start(WANT, BRIDGE);
+    const w = await reachBridge(t, 'waiting');
+    const good = fs.readFileSync(bridgeCfg(dir));
+    fs.writeFileSync(bridgeCfg(dir), ''); // the running bridge session is rewriting it
+    await t.rl.deliver(WANT, { ...approve(w), ...BRIDGE });
+    const s = await reachBridge(t, 'failed');
+    expect(s.retryable).toBe(true);
+    expect(s.error).toContain('could not read');
+    fs.writeFileSync(bridgeCfg(dir), good);
+    await t.rl.start(WANT, BRIDGE); // no new click: the login is held
+    await reachBridge(t, 'installed');
+  });
+
+  test('a target that is neither host nor bridge is BadInput', async () => {
+    const t = make({ deps: { bridgeHome: () => null } });
+    for (const target of ['../x', 'Bridge', 1]) await expect(t.rl.start(WANT, { target })).rejects.toThrow(R.BadInput);
+    await expect(t.rl.cancel(WANT, 'other')).rejects.toThrow(R.BadInput);
   });
 });
