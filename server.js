@@ -9053,6 +9053,7 @@ app.post('/api/mc/restart-request', express.json({ limit: '1kb' }), async (req, 
   if (p.value.from && !asker) return res.status(409).json({ error: 'the asking session is not in the supervisor\'s last scan: try again in a minute' });
   const by = mcStartReq.askerOf(asker, req._wtAuth && req._wtAuth.label);
   const alone = mcGoesAlone('restart-request', by, req);
+  if (alone && mcRestartReq.justRestarted(_disp.state.cards, p.value.server, now)) return res.status(409).json({ error: 'that server was restarted less than three minutes ago: give it time to come up' });
   const card = supCard({ cls: 'restart-request', n: null, server: p.value.server, text: mcRestartReq.cardText(p.value.server),
     why: mcStartReq.askedWhy('restart-request', asker, req._wtAuth && req._wtAuth.label, alone), asker: by, askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity) });
   if (alone) {
@@ -9079,7 +9080,7 @@ app.get('/api/mc/restart-request/:id', (req, res) => {
  *  (nothing was restarted, the card as it was). `applying` is on disk before the request goes out, and the decision before this
  *  server's own restart, so neither is ever run twice. */
 async function mcRestartRun(k, by) {
-  if (!casesEvent({ event: 'applying', cardId: k.id })) {
+  if (!casesEvent({ event: 'applying', cardId: k.id, by })) {
     supCases.foldCases([{ event: 'unapplied', cardId: k.id, at: Date.now() }], _disp.state);
     return { why: 'journal', reason: 'This server could not record the restart, so nothing was restarted. Try again later.' };
   }
@@ -9348,17 +9349,18 @@ async function mcSendStep(k, { by, words = null, ui = null, uiSrc = null, retry 
   const over = Boolean(k.sending) && !mcMessageReq.waitsOut(k.sending.why, k.sending.at, now);
   if (over) why = k.sending.why;
   else if (alone && mcNoApprove.waitsOnOwner(n)) why = 'owner-wait';
+  else if (alone && !mcNoApprove.allowedBy(liveConfig('mc', null)).includes('message')) why = 'not-allowed-now'; // the owner took it back while it waited
   if (!why) {
-    if (!casesEvent({ event: 'applying', cardId: k.id })) {
+    if (!casesEvent({ event: 'applying', cardId: k.id, by })) {
       supCases.foldCases([{ event: 'unapplied', cardId: k.id, at: Date.now() }], _disp.state);
       return { why: 'journal', reason: 'This server could not record the approval, so nothing was sent. Approve again later.' };
     }
     // A throw is a request that may have gone out.
-    const d = await supervisorDeliver({ id: k.sessionId, server: k.server, text, owner: true, ui, uiSrc, ...(alone ? { tag: 'duet' } : {}) })
+    const d = await supervisorDeliver({ id: k.sessionId, server: k.server, text, ui, uiSrc, ...(alone ? { tag: 'duet' } : { owner: true }) })
       .catch((e) => { console.error(`[mc] message: ${e && e.message}`); return { uncertain: true }; });
     if (d.delivered || d.uncertain || d.mayHaveLanded) {
       const outcome = d.delivered ? 'delivered' : 'uncertain';
-      if (retry && !d.delivered) mcSendLost(k, 'may not have arrived: its machine did not answer. Look at the session before sending it again.');
+      if ((retry || alone) && !d.delivered) mcSendLost(k, 'may not have arrived: its machine did not answer. Look at the session before sending it again.');
       casesEvent({ event: 'decided', cardId: k.id, decision: own ? 'send' : 'approve', by, outcome });
       supervisorLog({ event: own ? 'card-sent' : alone ? 'card-without-approve' : 'card-approved', cardId: k.id, id: k.sessionId, outcome, ...(own ? { bytes: Buffer.byteLength(text, 'utf8') } : {}) });
       supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: own ? 'owner' : 'message', text: mcNoteText(text, by), outcome, caseId: k.caseId });
@@ -9369,6 +9371,7 @@ async function mcSendStep(k, { by, words = null, ui = null, uiSrc = null, retry 
       return { why: d.why, reason: `${supCases.refusalText(d.why, k.server)} The card was retired.`, retired: true };
     }
     why = d.why === 'not-idle' ? mcMessageReq.scanBlock(n) === 'waiting' ? 'waiting' : 'not-idle' : d.why;
+    if (alone && /^tag must be/.test(String(why))) why = 'older-server'; // before 1.201.0 it does not know the tag, and typed nothing
   }
   if (mcMessageReq.waitsOut(why, k.sending ? k.sending.at : now, now)) {
     if (!k.sending || k.sending.why !== why || words) {
@@ -9378,7 +9381,7 @@ async function mcSendStep(k, { by, words = null, ui = null, uiSrc = null, retry 
     return { waiting: true };
   }
   const reason = mcMessageReq.unsentText(why, supCases.refusalText(why, k.server));
-  casesEvent({ event: 'send-stopped', cardId: k.id, why, said: reason, seen: !retry && !alone, ...keep });
+  casesEvent({ event: 'send-stopped', cardId: k.id, why, said: reason, seen: !retry, ...keep });
   supervisorLog({ event: 'card-send-stopped', cardId: k.id, id: k.sessionId, server: k.server, why });
   return { why, reason };
 }
@@ -11488,7 +11491,7 @@ async function supCardDecide(k, req, res) {
     return res.status(gated.status).json(gated.json);
   }
   if (decision === 'later' && k.closing) return res.status(409).json({ error: 'already approved', reason: 'You approved this: it is closing. Dismiss it to keep the session open.' });
-  if (k.sending && (decision === 'later' || decision === 'send')) return res.status(409).json({ error: 'already approved', reason: 'You approved this: it is sent as soon as the session can take it. Dismiss it to take that back.' });
+  if (k.sending && (decision === 'later' || decision === 'send')) return res.status(409).json({ error: 'already approved', reason: `${k.sendingBy === mcNoApprove.BY ? 'This goes without your Approve' : 'You approved this'}: it is sent as soon as the session can take it. Dismiss it to take that back.` });
   if (decision === 'later') {
     // #829 - a request lives an hour: its Later is short and ends before it does, whatever hours a client names.
     const isReq = mcStartReq.isRequest(k);

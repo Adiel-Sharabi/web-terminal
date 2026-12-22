@@ -861,16 +861,20 @@ DevOps change always wait for Approve, and so does every request of any caller b
 that ends in `duet-bridge`; never the caller's own word).
 
 - **A message** is typed at once, or by the scan as soon as its session can take it, for an hour (`sending`, as after an Approve). It goes
-  through the gated prompt with every refusal intact: never into a permission prompt, a question, a menu or a person's unsent text.
+  through the gated prompt with every refusal intact (the full typing quiet period too: nobody pressed anything): never into a permission
+  prompt, a question, a menu or a person's unsent text.
 - **It never passes for the owner's word.** It is typed under `DUET_PROMPT_TAG` ("[web-terminal Duet, not the owner's approval]"), and a
-  session that waits on the OWNER (`wait.on: you`: it asked for a decision, an approval, a cold restart) gets it only by Approve: at filing
+  session that waits on the OWNER (`wait.on: you`, a decision it holds in `asks`, or a question its last reply put without reporting it:
+  `waitsForOwner` in `lib/session-brief.js`) gets it only by Approve: at filing
   it is an ordinary request; when the wait appears later, the message comes back unsent (`owner-wait`), in the last scan and again in the
   session's own server right before typing. A text too long for the longer tag is an ordinary request too.
 - **What this does not prevent:** the message is an instruction to an agent, and the agent acts with the powers it already has. A session
   that runs without a permission prompt per command can be told to do what this list would not let the bridge ask for. The bridge
-  reads text that other people wrote. That is the risk the owner takes with `"message"`; the list is the switch.
+  reads text that other people wrote. That is the risk the owner takes with `"message"`; the list is the switch: a message
+  still waiting for its session when the word leaves the list comes back to the owner.
 - **Record.** The card stays, decided, with `withoutApprove: true`; the supervisor's feed says "Without your Approve: ..."; the log has
-  `card-without-approve`; `GET` answers `withoutApprove: true`. The allowances are the requests' own (30 messages, 20 restarts an hour).
+  `card-without-approve`; `GET` answers `withoutApprove: true`. The allowances are the requests' own (30 messages, 20 restarts an hour), and with no
+  Approve one server restarts at most once in three minutes.
 
 ## A request as the owner sees it (#763) - `requestView` in `lib/mc-start-request.js`
 

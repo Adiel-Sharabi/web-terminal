@@ -12,6 +12,7 @@ const H = require('../lib/mc-restart-request');
 const SP = require('../lib/safe-prompt');
 const C = require('../lib/supervisor-cases');
 const { classifyUserTurn, USER_KINDS, DUET_PROMPT_TAG } = require('../lib/user-turn');
+const { formatSend } = require('../lib/wt-mcp-tools');
 const { bootRig, DONE } = require('./mc-request-rig');
 const { until, sleep } = require('./supervisor-rig');
 
@@ -57,6 +58,14 @@ test.describe('#763 without Approve: the rules (pure)', () => {
     for (const [over, why] of [[{ status: 'waiting' }, 'waiting'], [{ blockedPrompt: { id: 'x' } }, 'blocked-prompt'], [{ inMenu: true }, 'menu']]) {
       expect(SP.promptRefusal({ ...row, .../** @type {any} */ (over) }, { ...ctx, notOwner: true }), String(why)).toBeTruthy();
     }
+    // A decision it holds for the owner while it works on, and a question its last reply put without reporting it, count too.
+    const held = { reported: { wait: { on: 'done' }, asks: [{ question: 'delete the old data?' }] } };
+    const loose = { reported: {}, possibleAsk: { text: 'Should I delete the old data?', at: NOW - 1000 } };
+    for (const b of [held, loose]) {
+      expect(SP.promptRefusal(row, { ...ctx, brief: b, notOwner: true }), JSON.stringify(b)).toBe('owner-wait');
+      expect(SP.promptRefusal(row, { ...ctx, brief: b })).not.toBe('owner-wait');
+    }
+    expect([A.waitsOnOwner({ wait: { on: 'done' }, openAsks: 1 }), A.waitsOnOwner({ wait: { on: 'done' }, openAsks: 0 })]).toEqual([true, false]);
     expect(M.waitsOut('owner-wait', NOW, NOW), 'never waited out: it is the owner\'s to decide').toBe(false);
   });
 
@@ -75,6 +84,16 @@ test.describe('#763 without Approve: the rules (pure)', () => {
     expect(C.cardView(o.cards[card.id], null).request.said).toMatch(/^Approved\./);
     C.foldCases([{ event: 'decided', cardId: card.id, decision: 'approve', by: 'companion', outcome: 'delivered', at: NOW + 3 }], o);
     expect(M.statusOf(o.cards[card.id], NOW + 4)).not.toHaveProperty('withoutApprove');
+    // One that came back tells the caller it needs the Approve now; one the server died in keeps who let it through.
+    const b = C.foldCases([{ event: 'card', card, at: NOW }, { event: 'sending', cardId: card.id, by: A.BY, why: 'busy', at: NOW + 1 }, { event: 'send-stopped', cardId: card.id, why: 'owner-wait', said: 'x', at: NOW + 2 }]);
+    const back = M.statusOf(b.cards[card.id], NOW + 3);
+    expect(back).toMatchObject({ status: 'pending', unsent: 'owner-wait', withoutApprove: true });
+    expect(formatSend(back, NOW + 3)).toMatch(/NOT SENT, and it needs the owner's Approve now/);
+    for (const [by, alone] of [[A.BY, true], ['companion', undefined]]) {
+      const d = C.foldCases([{ event: 'card', card, at: NOW }, { event: 'applying', cardId: card.id, by, at: NOW + 1 }]);
+      expect(C.settleApplying(d)).toEqual([card.id]);
+      expect(d.cards[card.id].withoutApprove).toBe(alone);
+    }
   });
 
   test('a restart request names one known server and nothing else: it cannot ask for a cold one', () => {
@@ -118,7 +137,7 @@ test.describe.serial('#763 without Approve, end to end', () => {
     expect((await screen(to)).replace(/\s+/g, ' ')).toContain('not the owner\'s approval] walk without asking');
     const k = await X.cardOf(j.id);
     expect(k).toMatchObject({ decision: 'approve', outcome: 'delivered', withoutApprove: true });
-    expect(k.why).toBe('Asked by credential "scoped:duet-bridge". You let these go without your Approve.');
+    expect(k.why).toBe('Asked by credential "scoped:duet-bridge". You let these go without your Approve; one that cannot go asks you.');
     expect((await X.state()).actions.some((a) => a.text === 'Without your Approve: walk without asking' && a.outcome === 'delivered')).toBe(true);
 
     const other = await send('asker', to, 'words of an agent', X.from);
@@ -172,6 +191,20 @@ test.describe.serial('#763 without Approve, end to end', () => {
     expect((await X.cardOf(j.id)).request).toMatchObject({ state: 'unsent' });
   });
 
+  test('a session that is done but holds a decision for the owner: an ordinary request', async () => {
+    const to = await X.open('w763-holds');
+    await X.turn(to, DONE);
+    await X.report(to, { items: [{ ref: '#1', title: 'request spec', state: 'done' }], wait: { on: 'done' }, asks: [{ question: 'Delete the old data?', context: 'It is not used any more.',
+      options: [{ label: 'Delete', consequence: 'It is gone.' }, { label: 'Keep', consequence: 'It stays.' }], recommended: 1 }] });
+    await until(async () => (await X.node(to))?.openAsks === 1, 'the decision in the scan');
+    const j = await (await send('bridge', to, 'yes, delete it')).json();
+    expect(j).toMatchObject({ status: 'pending' });
+    expect(j).not.toHaveProperty('withoutApprove');
+    await sleep(1500);
+    expect(await screen(to)).not.toContain('yes, delete it');
+    expect((await X.decide('owner', j.id, { decision: 'dismiss' })).status()).toBe(200);
+  });
+
   test('a start and a close from the bridge still wait for Approve', async () => {
     const to = await X.finished('w763-close');
     const c = await (await X.c.bridge.post('/api/mc/close-request', { data: { session: to } })).json();
@@ -184,19 +217,23 @@ test.describe.serial('#763 without Approve, end to end', () => {
   });
 
   test('a hot restart of a peer: asked once at once with this server\'s token; a refusal says so and leaves nothing waiting', async () => {
-    const r = await X.c.bridge.post('/api/mc/restart-request', { data: { server: 'beta' } });
-    expect(r.status(), await r.text()).toBe(202);
-    const j = await r.json();
-    expect(j).toMatchObject({ server: 'beta', status: 'asked' });
-    expect(asked.filter((a) => a.url === '/api/restart')).toEqual([{ url: '/api/restart', auth: 'Bearer x' }]);
-    expect(await X.cardOf(j.id)).toMatchObject({ cls: 'restart-request', decision: 'approve', withoutApprove: true, sessionId: null });
-
     answer = 403;
     const no = await X.c.bridge.post('/api/mc/restart-request', { data: { server: 'beta' } });
     expect(no.status()).toBe(409);
     expect((await no.json()).error).toBe('beta was not restarted: it answered HTTP 403.');
     expect((await X.cards()).filter((k) => k.cls === 'restart-request' && !k.decision)).toEqual([]);
     answer = 200;
+    asked.length = 0;
+    const r = await X.c.bridge.post('/api/mc/restart-request', { data: { server: 'beta' } });
+    expect(r.status(), await r.text()).toBe(202);
+    const j = await r.json();
+    expect(j).toMatchObject({ server: 'beta', status: 'asked' });
+    expect(asked.filter((a) => a.url === '/api/restart')).toEqual([{ url: '/api/restart', auth: 'Bearer x' }]);
+    expect(await X.cardOf(j.id)).toMatchObject({ cls: 'restart-request', decision: 'approve', withoutApprove: true, sessionId: null });
+    const again = await X.c.bridge.post('/api/mc/restart-request', { data: { server: 'beta' } });
+    expect(again.status(), 'not twice in a row').toBe(409);
+    expect((await again.json()).error).toMatch(/^that server was restarted less than three minutes ago/);
+    expect(asked.length).toBe(1);
     expect((await X.c.read.post('/api/mc/restart-request', { data: { server: 'beta' } })).status()).toBe(403);
   });
 
