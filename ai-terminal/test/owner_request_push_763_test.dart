@@ -94,16 +94,18 @@ void main() {
     expect(refreshed, 1);
   });
 
-  testWidgets('its tap goes to Mission Control and names no session', (tester) async {
+  // The payload is read outside the widget test: a plugin call awaited inside its fake clock never returns.
+  test('its payload is a tap about no session', () async {
     final calls = _mockPlugin();
     await NotificationService.showFromPush(_push);
-    final tap = NotificationService.tapFromPayload(_shown(calls).single['payload'] as String);
-    expect(tap, const NotificationTap('', 'owner-wait'));
+    expect(NotificationService.tapFromPayload(_shown(calls).single['payload'] as String), const NotificationTap('', 'owner-wait'));
+  });
 
+  testWidgets('that tap goes to Mission Control and names no session', (tester) async {
     final nav = GlobalKey<NavigatorState>();
     await tester.pumpWidget(MaterialApp(navigatorKey: nav, home: const Scaffold()));
     final focus = McFocus();
-    handleNotificationTap(nav.currentState!, tap!, focus: focus);
+    handleNotificationTap(nav.currentState!, const NotificationTap('', 'owner-wait'), focus: focus);
     expect(focus.pending, const McFocusRequest('', kind: 'owner-wait'));
   });
 }
