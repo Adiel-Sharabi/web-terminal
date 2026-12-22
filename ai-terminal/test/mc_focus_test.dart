@@ -196,6 +196,19 @@ void main() {
       expect(outlined(tester), 0);
     });
 
+    testWidgets('#830 a tap about one session opens it at once, with no read of Now, even when it has a card', (tester) async {
+      await pump(tester);
+      final before = server.nowCalls;
+      server.gate = Completer<void>(); // Now would never answer
+      focus.request(_s9, kind: 'owner-wait', toSession: true);
+      await tester.pump();
+      expect(nav.pushed, hasLength(1));
+      expect(outlined(tester), 0);
+      expect(server.nowCalls, before);
+      server.gate!.complete();
+      await tester.pump(const Duration(milliseconds: 500));
+    });
+
     testWidgets('a tap while the servers do not answer opens the session, even for one that had a card', (tester) async {
       await pump(tester);
       server.status = 500;

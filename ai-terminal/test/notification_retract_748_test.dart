@@ -91,6 +91,6 @@ void main() {
     expect(NotificationService.payloadFor('idle', 's1', 'A', count: 1), isNot(contains('count')));
     expect(NotificationService.payloadFor('idle', 's1', 'A', count: 2), contains('"count":2'));
     expect(NotificationService.tapFromPayload(NotificationService.payloadFor('idle', 's1', 'A', count: 2)),
-        const NotificationTap('s1', 'idle'));
+        const NotificationTap('s1', 'idle', summary: true));
   });
 }

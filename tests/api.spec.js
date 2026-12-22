@@ -987,6 +987,35 @@ test.describe('Session attention', () => {
     }
   });
 
+  test('#830 an approval says which tool asks (never a subagent running beside it), and a finished turn its TL;DR', async () => {
+    const ctx = await authCtx();
+    const raw = await hookCtx();
+    const created = (await (await ctx.post('/api/sessions', { data: { name: 'Att Tool' } })).json()).id;
+    const fixture = writeTranscript([
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Long story.\n\n## TL;DR\nAll green.' }] } },
+    ]);
+    const hook = async (hook_event_name, extra = {}) => expect((await raw.post('/api/hook', {
+      headers: { 'X-WT-Session-ID': created }, data: { hook_event_name, transcript_path: fixture, ...extra } })).status()).toBe(200);
+    const att = async () => (await ctx.get(`/api/sessions/${created}/attention`)).json();
+    try {
+      const deploy = { tool_name: 'Bash', tool_input: { command: 'npm run deploy' } };
+      await hook('UserPromptSubmit', { prompt: 'do it' });
+      await hook('PreToolUse', deploy);
+      await hook('PreToolUse', { tool_name: 'Grep', tool_input: { pattern: 'zzz' }, agent_id: 'sub1' }); // the last tool seen
+      await hook('PermissionRequest', deploy);
+      await expect.poll(async () => (await att()).kind).toBe('approval');
+      expect(await att()).toMatchObject({ asked: expect.stringContaining('npm run deploy'), summary: 'All green.', cleared: false });
+      await hook('PostToolUse', deploy);
+      await expect.poll(async () => (await att()).cleared).toBe(true);
+      expect((await att()).asked).toBe('');
+    } finally {
+      try { fs.unlinkSync(fixture); } catch {}
+      await ctx.delete(`/api/sessions/${created}`);
+      await raw.dispose();
+      await ctx.dispose();
+    }
+  });
+
   test('stashing a transcript path via a hook surfaces Claude\'s last message', async () => {
     const ctx = await authCtx();
     const raw = await hookCtx();

@@ -478,9 +478,16 @@ only on what can be undone, and only through the gated prompt of the session's o
   refused `stale`. A bare `#123` target is qualified with the reporting repo when it is reported.
 - **Tell an orphan (R2).** A session whose lead is confirmed gone is told so, once.
 - **Reach the owner (R4).** A reported wait on the owner (`wait.on = you`, its turn ended) sends a
-  new `owner-wait` push from the lease authority only, naming the session's own server, then a
-  reminder every `remindEveryMin` (120) by day. An answer stops it; a new report starts it again.
-  Approvals and questions keep their own push.
+  new `owner-wait` push from the lease authority only, naming the session's own server, once the wait
+  has stood `pushAfterMin` (10), then a reminder every `remindEveryMin` (1440, daily) by day. The phone
+  buzzes for these at most once in `pushGapMin` (30): what falls due meanwhile goes out together, one
+  notification per session, one sound (#830). An answer stops it; a new report starts it again.
+  Approvals, live questions and the supervisor's cards are pushed at once.
+- **A notification says what is asked (#830).** The push itself stays content-free: it carries the pushing
+  server's URL (`data.origin`), and the phone reads the words from that server's
+  `GET /api/sessions/:id/attention` over the private network - the question with its options, the tool that
+  asks for permission, or a finished turn's TL;DR. No answer in 5 s: the notification says so. A tap opens
+  the session at once; a summary of several opens Now.
 - **Quiet hours.** Nights (`22:00-08:00`), **Shabbat and every Yom Tov** (Israeli calendar) by
   Jerusalem times, from 1 h before candle-lighting (40 min before sunset) to 1 h after tzeit (8.5°),
   computed on the server with no outside service. Owner-wait, approval, API-error, auto-resume and
@@ -507,7 +514,7 @@ only on what can be undone, and only through the gated prompt of the session's o
   and an alert older than its clear is not shown. A clear naming no kind (opened, closed) removes any kind. ntfy cannot recall a push.
 - Every action shows inline on its session in `GET /api/supervisor/state` (`supervisor`,
   `waitState`), with `quiet` and the recent `actions`; every decision is logged with its inputs.
-- Config `supervisor`: `wake` (false: plan and log only), `ownerPush`, `remindEveryMin`,
+- Config `supervisor`: `wake` (false: plan and log only), `ownerPush`, `remindEveryMin`, `pushAfterMin`, `pushGapMin`,
   `actionsPerHour` (default 4 per session), `resolveEveryMin` (default 2), `ado`, and
   `quietHours` (`enabled`, `nights`, `timeZone`, `holyDays`, `latitude`, `longitude`, `candleMin`,
   `tzeitDeg`, `marginMin`; `false` switches them off).

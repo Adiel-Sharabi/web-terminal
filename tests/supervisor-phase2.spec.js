@@ -268,7 +268,7 @@ test.describe('#467 R1 wake and R2 tell', () => {
 });
 
 test.describe('#467 R4 the owner ladder', () => {
-  const cfg = SV.supervisorConfig({ remindEveryMin: 120 });
+  const cfg = SV.supervisorConfig({ remindEveryMin: 120, pushAfterMin: 0, pushGapMin: 0 });
   const you = (n, at, source = 'reported') => ({ id: ID(n), server: 'Home', name: `s${n}`,
     wait: { on: 'you', what: `pick ${n}`, at }, reason: { kind: 'you', text: '', source } });
   const step = (nodes, ladder, now, quiet = false, complete = true) => SV.ownerPlan({ graph: { nodes, complete }, ladder, quiet, now, cfg });
@@ -314,7 +314,7 @@ test.describe('#467 R4 the owner ladder', () => {
     const nodes = [you(1, T0), you(2, T0 + HOUR), you(3, T0, 'status')];
     const out = step(nodes, q2.ladder, T0 + 9 * HOUR, false);
     expect(out.pushes).toEqual([]);
-    expect(out.summary).toEqual({ count: 3, id: ID(1), server: 'Home', name: 's1' });
+    expect(out.summary).toEqual({ count: 3, id: ID(1), server: 'Home', name: 's1', items: [{ name: 's1', what: 'pick 1' }, { name: 's2', what: 'pick 2' }] });
     // Sent once: the next scan neither repeats the summary nor pushes each wait.
     const after = step(nodes, out.ladder, T0 + 9 * HOUR + MIN, false);
     expect(after).toMatchObject({ pushes: [], summary: null });
@@ -328,7 +328,7 @@ test.describe('#467 R4 the owner ladder', () => {
 // #699 - "Waiting on you" is a Question: it follows the session's push level and its
 // ignore-quiet-hours switch, as the session's own server pushes do.
 test.describe('#699 the owner ladder follows each session\'s push settings', () => {
-  const cfg = SV.supervisorConfig({ remindEveryMin: 120 });
+  const cfg = SV.supervisorConfig({ remindEveryMin: 120, pushAfterMin: 0, pushGapMin: 0 });
   const you = (n, at, extra = {}) => ({ id: ID(n), server: 'Home', name: `s${n}`,
     wait: { on: 'you', what: `pick ${n}`, at }, reason: { kind: 'you', text: '', source: 'reported' }, ...extra });
   const step = (nodes, ladder, now, quiet = false) => SV.ownerPlan({ graph: { nodes, complete: true }, ladder, quiet, now, cfg });
@@ -368,7 +368,7 @@ test.describe('#699 the owner ladder follows each session\'s push settings', () 
 // #664 - the ladder asks "is this the same wait?", which `wait.at` (the latest report) cannot
 // answer: the real report fold -> the row -> the graph -> the ladder.
 test.describe('#664 a re-reported wait keeps its place on the owner ladder', () => {
-  const cfg = SV.supervisorConfig({ remindEveryMin: 120 });
+  const cfg = SV.supervisorConfig({ remindEveryMin: 120, pushAfterMin: 0, pushGapMin: 0 });
   const report = (entry, what, at) => B.applyReport(entry, { items: [], headline: null, wait: { on: 'you', what } }, at);
   const YOU = { kind: 'you', text: '', source: 'reported' };
   const graphOf = (entry, reason) => SV.buildGraph([{ name: 'Home', ok: true, sessions: [
@@ -394,8 +394,81 @@ test.describe('#664 a re-reported wait keeps its place on the owner ladder', () 
   });
 });
 
+// #830 - the volume of the ladder: a wait stands first, buzzes are spaced, a reminder is daily.
+test.describe('#830 fewer, fuller owner pushes', () => {
+  const cfg = SV.supervisorConfig(null);
+  const you = (n, at, extra = {}) => ({ id: ID(n), server: 'Home', name: `s${n}`, wait: { on: 'you', what: `pick ${n}`, at }, reason: { kind: 'you', text: '', source: 'reported' }, ...extra });
+  const step = (nodes, ladder, now, o = {}) => SV.ownerPlan({ graph: { nodes, complete: true }, ladder, quiet: false, now, cfg, ...o });
+
+  test('defaults: 10 min standing, 30 min between buzzes, a daily reminder; all configurable, 0 = off', () => {
+    expect(cfg).toMatchObject({ pushAfterMs: 10 * MIN, pushGapMs: 30 * MIN, remindEveryMs: 24 * HOUR });
+    expect(SV.supervisorConfig({ pushAfterMin: 0, pushGapMin: 0 })).toMatchObject({ pushAfterMs: 0, pushGapMs: 0 });
+  });
+
+  test('a wait is pushed once it has stood 10 min by THIS server\'s clock; one answered sooner never is', () => {
+    const s1 = step([you(1, T0 - HOUR), you(2, T0)], {}, T0); // a peer's old `at` does not count
+    expect(s1.pushes).toEqual([]);
+    const s2 = step([you(1, T0 - HOUR)], s1.ladder, T0 + 9 * MIN); // 2 answered
+    expect(s2.pushes).toEqual([]);
+    expect(s2.ended).toEqual([]); // never pushed: nothing to retract
+    const s3 = step([you(1, T0 - HOUR)], s2.ladder, T0 + 10 * MIN);
+    expect(s3.pushes.map((p) => [p.id, p.n])).toEqual([[ID(1), 1]]);
+    expect(step([you(1, T0 - HOUR)], s3.ladder, T0 + 23 * HOUR).pushes).toEqual([]);
+    expect(step([you(1, T0 - HOUR)], s3.ladder, T0 + 10 * MIN + 24 * HOUR).pushes.map((p) => p.n)).toEqual([2]);
+  });
+
+  test('inside the gap nothing buzzes and nothing is lost: it goes out together after it, one sound', () => {
+    const s0 = step([you(1, T0), you(2, T0)], {}, T0);
+    const held = step([you(1, T0), you(2, T0)], s0.ladder, T0 + 10 * MIN, { lastPushAt: T0 - 19 * MIN });
+    expect(held.pushes).toEqual([]);
+    const out = step([you(1, T0), you(2, T0)], held.ladder, T0 + 11 * MIN, { lastPushAt: T0 - 19 * MIN });
+    expect(out.pushes.map((p) => [p.id, p.silent])).toEqual([[ID(1), undefined], [ID(2), true]]);
+  });
+
+  test('an urgent card is pushed at once, in the gap too, with sound; the waits still hold', () => {
+    const extra = [{ key: 'card|a', id: ID(9), server: 'Home', name: 'c', what: 'Approve?', at: T0, urgent: true }];
+    const s = step([you(1, T0)], {}, T0, { extra, lastPushAt: T0 - MIN });
+    expect(s.pushes).toEqual([{ key: 'card|a', id: ID(9), server: 'Home', name: 'c', what: 'Approve?', n: 1 }]);
+  });
+
+  test('a stream of urgent cards never starves a wait: what is due goes along, silent', () => {
+    const s0 = step([you(1, T0)], {}, T0);
+    const extra = [{ key: 'card|b', id: ID(9), server: 'Home', name: 'c', what: 'Approve?', at: T0, urgent: true }];
+    const s = step([you(1, T0)], s0.ladder, T0 + 10 * MIN, { extra, lastPushAt: T0 + 9 * MIN });
+    expect(s.pushes.map((p) => [p.id, p.silent])).toEqual([[ID(1), undefined], [ID(9), true]]);
+  });
+
+  test('a request its route already pushed is retracted when decided, though the ladder never pushed it', () => {
+    const extra = [{ key: 'card|r', id: ID(9), server: 'Home', name: 'c', what: 'Approve?', at: T0, told: true }];
+    const s1 = step([], {}, T0, { extra });
+    expect(s1.pushes).toEqual([]);
+    const s2 = step([], s1.ladder, T0 + 5 * MIN);
+    expect(s2.ended).toEqual([{ id: ID(9), server: 'Home' }]);
+    expect(step([], s2.ladder, T0 + 6 * MIN).ended).toEqual([]);
+  });
+
+  test('a new wait still standing does not keep the answered one\'s notification; one pushed now replaces it', () => {
+    const s1 = step([you(1, T0)], step([you(1, T0)], {}, T0).ladder, T0 + 10 * MIN);
+    expect(s1.pushes).toHaveLength(1);
+    const next = you(1, T0 + 11 * MIN);
+    expect(step([next], s1.ladder, T0 + 11 * MIN).ended).toEqual([{ id: ID(1), server: 'Home' }]);
+    const now = SV.ownerPlan({ graph: { nodes: [next], complete: true }, ladder: s1.ladder, quiet: false, now: T0 + 11 * MIN, cfg: SV.supervisorConfig({ pushAfterMin: 0, pushGapMin: 0 }) });
+    expect(now.pushes).toHaveLength(1);
+    expect(now.ended).toEqual([]);
+  });
+
+  test('the decision a wait carries reaches the push', () => {
+    const row = (decision) => ({ id: ID(1), name: 's1', brief: { wait: { on: 'you', what: 'x', at: T0, decision } }, reason: { kind: 'you', source: 'reported' } });
+    const n = SV.nodeOf(row({ question: 'Ship?', context: 'long', options: [{ label: 'Yes', consequence: 'c' }, { label: 'No' }], recommended: 1 }), 'Home');
+    expect(n.wait.ask).toEqual({ question: 'Ship?', options: ['Yes', 'No'], recommended: 1 });
+    expect('ask' in SV.nodeOf(row(undefined), 'Home').wait).toBe(false);
+    const s = step([n], step([n], {}, T0).ladder, T0 + 10 * MIN);
+    expect(s.pushes[0].ask).toEqual(n.wait.ask);
+  });
+});
+
 test.describe('#467 review fixes', () => {
-  const cfg = SV.supervisorConfig({ remindEveryMin: 120 });
+  const cfg = SV.supervisorConfig({ remindEveryMin: 120, pushAfterMin: 0, pushGapMin: 0 });
   const you = (n, at) => ({ id: ID(n), server: 'Home', name: `s${n}`, wait: { on: 'you', what: `pick ${n}`, at }, reason: { kind: 'you', text: '', source: 'reported' } });
   const step = (nodes, ladder, now, complete = true) => SV.ownerPlan({ graph: { nodes, complete }, ladder, quiet: false, now, cfg });
 
