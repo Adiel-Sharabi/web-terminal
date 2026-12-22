@@ -629,7 +629,7 @@ QUESTION (`questionPending`); a plain permission had no such fact.
 unknowable; `scripts/install-hooks.js` now installs both. The hook records the asker in the worker's
 `permissionAskers` and sets `waiting`; the Notification stays the one alert (provider field `permissionNotice`), so a
 permission answered within 6 s alerts nobody. A tool event removes only its own agent, a `SubagentStop` or the main
-`Stop` ends its own request, a new prompt and an idle flip forget all of them. Without the hook nobody is recorded and
+`Stop` ends its own request, a prompt a person TYPED and an idle flip forget all of them (a background task's notification also arrives as a prompt, with the dialog still up). Without the hook nobody is recorded and
 any tool event answers, as before.
 
 Known limits, accepted: a permission REJECTED by the person fires no hook, so beside a running subagent the session

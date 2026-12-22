@@ -270,6 +270,17 @@ test.describe('#61 — Stop while subagents are in flight', () => {
     } finally { await ctx.delete(`/api/sessions/${sid}`); }
   });
 
+  test('#833: a turn nobody typed (a background task\'s notification) keeps a subagent\'s request; a typed one ends it', async () => {
+    const note = '<task-notification>\n<task-id>x1</task-id>\n<status>completed</status>\n</task-notification>';
+    await sendHook(raw, id, 'UserPromptSubmit', { prompt: 'go' });
+    await sendHook(raw, id, 'SubagentStart', sub('a1'));
+    await sendHook(raw, id, 'PermissionRequest', sub('a1'));
+    await sendHook(raw, id, 'UserPromptSubmit', { prompt: note });
+    expect(await getStatus(ctx, id)).toBe('waiting');
+    await sendHook(raw, id, 'UserPromptSubmit', { prompt: 'never mind, do this' });
+    expect(await getStatus(ctx, id)).toBe('working');
+  });
+
   test('#833: without the hook installed nobody is named, and any tool event answers as before', async () => {
     await sendHook(raw, id, 'UserPromptSubmit');
     await sendHook(raw, id, 'SubagentStart', sub('a1'));

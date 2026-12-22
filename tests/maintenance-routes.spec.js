@@ -229,6 +229,27 @@ test.describe('#359 restart hold - server', () => {
     await until(async () => (await status()).back === null, 'the back list to empty');
   });
 
+  test('#844 a restored session someone entered a line into, with no hook since, is not typed into', async () => {
+    const agent = await make(`maint-back-used-${Date.now()}`, { agent: 'claude', autoCommand: LAUNCH });
+    await until(async () => (await rowOf(agent))?.agentReady === true, 'the agent to be ready');
+    const cookie = (await ctx.storageState()).cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+    const ws = new (require('ws'))(`${BASE.replace('http', 'ws')}/ws/${agent}`, { headers: { Cookie: cookie } });
+    await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
+    ws.send(JSON.stringify({ mode: 'active', browserId: 'maint-used' }));
+    ws.send('echo entered-line\r');
+    await until(async () => ((await (await ctx.get(`/api/sessions/${agent}/scrollback`)).text()).match(/entered-line/g) || []).length > 1, 'the line to run');
+    ws.close();
+    const hold = {
+      reason: 'back spec', startedAt: Date.now() - 60000, bootAt: null,
+      sessions: { [agent]: { name: 'x', pid: 1, agent: 'claude', promptedAt: Date.now() - 50000, deliveredAt: null, answeredAt: null, tries: 1 } },
+    };
+    expect((await ctx.post('/api/test/maintenance-state', { data: { hold } })).status()).toBe(200);
+    await until(async () => (await status()).hold === null, 'the restart to be seen');
+    await new Promise((r) => setTimeout(r, 7000)); // two ticks
+    expect(await (await ctx.get(`/api/sessions/${agent}/scrollback`)).text()).not.toContain('The machine is back');
+    expect((await status()).back).toMatchObject({ pending: 1 });
+  });
+
   test('a hold whose sessions all still run in their own processes is NOT a restart (hot reload)', async () => {
     const shell = await make(`maint-hot-${Date.now()}`, { autoCommand: '' });
     expect((await ctx.post('/api/maintenance/prepare', { data: { reason: 'hot spec' } })).status()).toBe(200);

@@ -2630,16 +2630,16 @@ async function processHookEvent(id, rawEvent, claudeSessionId, body) {
   }
 
   // #830 - which tool asks for permission, for the notification's words: named by the PermissionRequest hook
-  // itself, never guessed from the last tool that ran (a subagent's may run beside it). Dropped by a new prompt
-  // or a later event of the agent that ASKED (#833: the main agent's Stop says nothing about a subagent's
+  // itself, never guessed from the last tool that ran (a subagent's may run beside it). Dropped by a
+  // later event of the agent that ASKED (#833: the main agent's Stop says nothing about a subagent's
   // request); the permission Notification that follows the request does not.
   const _asker = agentId || 'main';
   if (rawEvent === 'PermissionRequest') {
     _nstate(id).approvalTool = _tool ? { by: _asker, text: `${agentId ? 'Subagent: ' : ''}${briefLib.describeTool(_tool, body.tool_input)}` } : null;
   } else {
     const ns = _notifyState.get(id);
-    if (ns && ns.approvalTool && (rawEvent === 'UserPromptSubmit'
-      || (ns.approvalTool.by === _asker && ['PreToolUse', 'PostToolUse', 'Stop', 'SubagentStop'].includes(rawEvent)))) ns.approvalTool = null;
+    if (ns && ns.approvalTool && ns.approvalTool.by === _asker
+      && ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SubagentStop'].includes(rawEvent)) ns.approvalTool = null;
   }
 
   let event = rawEvent;

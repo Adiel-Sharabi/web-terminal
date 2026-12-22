@@ -1180,6 +1180,9 @@ function termWrite(session, data, trackAs) {
   // deliver() because a live `/`-line is streamed as you type and its submit frame can
   // be a bare CR: the frame alone cannot tell the two apart, the accumulated line can.
   if (session._submitLine) session._submitLine.push(trackAs === undefined ? data : trackAs);
+  // #844 - a line entered, or Ctrl-C / Ctrl-D: with no hook to say what became of it, the agent may be
+  // mid-turn, at a dialog, or gone. The session no longer counts as sitting at an untouched composer.
+  if (session._ready && session._ready.ready && /[\r\n\x03\x04]/.test(String(data))) session._composerUsed = true;
   session.term.write(data);
 }
 
@@ -1939,9 +1942,9 @@ function subagentSet(session) {
 // Called whenever the turn provably ended (new user prompt, Esc interrupt, stale
 // correction). Without this a subagent that dies without firing SubagentStop would
 // keep the set non-empty and the session could never reach idle again.
-function resetSubagentTracking(session) {
+function resetSubagentTracking(session, { keepAskers = false } = {}) {
   subagentSet(session).clear();
-  permissionAskers(session).clear();
+  if (!keepAskers) permissionAskers(session).clear();
   session.heldStop = null;
 }
 
@@ -2237,8 +2240,8 @@ function sessionSummary(id, s) {
     // detector reads as ready too: the gate must fail OPEN, because a client that
     // wrongly believes a live session is starting can never submit to it again.
     agentReady: s._ready ? s._ready.ready : true,
-    // #844 - its composer was seen in the output (never the fallback's guess).
-    composerUp: !!(s._ready && s._ready.markerSeen),
+    // #844 - its composer was seen in the output (never the fallback's guess) and nothing was entered since.
+    composerUp: !!(s._ready && s._ready.markerSeen) && !s._composerUsed,
     // #359 - how many subagents are live, so "working" can say what it is waiting on,
     // and when the agent's turn last ended (applyIdle), so a restart hold can tell that a
     // session answered its wrap-up prompt whatever channel reports its turns.
@@ -2606,7 +2609,9 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
       // reported SubagentStop died with it. Reset here (and only here): this is
       // the one event that provably comes from the MAIN agent, so it cannot be a
       // subagent's own tool call clearing the parent's deferred Stop.
-      resetSubagentTracking(session);
+      // #833 - a prompt nobody typed (a background task's notification) starts a turn while another agent's
+      // permission is still on screen; a person can only type one once no dialog is.
+      resetSubagentTracking(session, { keepAskers: typeof prompt === 'string' && !!prompt.trim() && !typedTextOf(prompt) });
       // #461 - once the compact replay is written, a new turn is the replay's (or the user's):
       // its Stop is a real turn end, even if our /compact's own Stop never arrived.
       if (session._awaitCompactStop && !session._compactReplay) session._awaitCompactStop = false;
