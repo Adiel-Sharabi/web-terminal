@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'app_boot.dart';
+import 'screens/claude_logins_notice.dart';
 import 'screens/home_shell.dart';
 import 'screens/session_screen.dart';
 import 'screens/whats_new_dialog.dart';
@@ -44,6 +45,11 @@ void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? fo
   // #823 - the "Notify level" button opens the picker where the person is; nothing is popped.
   if (tap.pickLevel) {
     unawaited(openNotifyFromNotification(nav, tap.sessionId));
+    return;
+  }
+  // #814 - the Claude-logins notice is about no session: it opens over whatever is on screen.
+  if (tap.kind == kClaudeReloginKind) {
+    unawaited(openClaudeLoginsNotice(nav, tap.serverName));
     return;
   }
   nav.popUntil((route) => route.isFirst);
