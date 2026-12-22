@@ -35,11 +35,23 @@ void notificationTapBackground(NotificationResponse response) {
 /// #823 - the id of the "Notify level" button on a phone notification.
 const String kNotifyLevelActionId = 'notify-level';
 
+/// #814 - the push kind that says a Claude login renewal waits for the owner's click
+/// (server #797). The one kind that is about no session.
+const String kClaudeReloginKind = 'claude-relogin';
+
+/// #814 - its title. Content-free: no account and no machine name.
+const String kClaudeReloginTitle = 'Claude logins need your click';
+
 /// A tapped notification: the session it is about and the kind of push that raised it
 /// (`approval`, `owner-wait`, ...). The kind decides where the tap goes (#492).
 class NotificationTap {
-  const NotificationTap(this.sessionId, this.kind, {this.pickLevel = false});
+  const NotificationTap(this.sessionId, this.kind, {this.pickLevel = false, this.serverName});
+
+  /// Empty for a [kClaudeReloginKind] tap, which is about no session.
   final String sessionId;
+
+  /// #814 - the server that pushed. Set only for a [kClaudeReloginKind] tap.
+  final String? serverName;
 
   /// #823 - the "Notify level" button was pressed, not the notification itself.
   final bool pickLevel;
@@ -49,13 +61,18 @@ class NotificationTap {
 
   @override
   bool operator ==(Object other) =>
-      other is NotificationTap && other.sessionId == sessionId && other.kind == kind && other.pickLevel == pickLevel;
+      other is NotificationTap &&
+      other.sessionId == sessionId &&
+      other.kind == kind &&
+      other.pickLevel == pickLevel &&
+      other.serverName == serverName;
 
   @override
-  int get hashCode => Object.hash(sessionId, kind, pickLevel);
+  int get hashCode => Object.hash(sessionId, kind, pickLevel, serverName);
 
   @override
-  String toString() => 'NotificationTap($sessionId, $kind${pickLevel ? ', pickLevel' : ''})';
+  String toString() =>
+      'NotificationTap($sessionId, $kind${pickLevel ? ', pickLevel' : ''}${serverName == null ? '' : ', $serverName'})';
 }
 
 /// Creates channels and renders notifications from FCM payloads.
@@ -166,7 +183,8 @@ class NotificationService {
   /// the kind it retracts (`clears`), and both are ordered by the server's `ts`.
   /// Pushes are handled one at a time ([_pushQueue]), so a clear never races an alert.
   /// The body is derived from the local name cache; a cache miss yields
-  /// `A session …`. Never throws.
+  /// `A session …`. A [kClaudeReloginKind] push names no session and is shown all the
+  /// same (#814); any other kind without one is dropped. Never throws.
   static Future<void> showFromPush(Map<String, String> data) {
     final next = _pushQueue.then((_) => _showFromPush(data));
     _pushQueue = next.catchError((_) {});
@@ -180,6 +198,11 @@ class NotificationService {
       final kind = data['kind'] ?? '';
       final sessionId = data['sessionId'] ?? '';
       final serverName = data['serverName'] ?? '';
+      // #814 - about no session: the server counts it as sent, so it must be shown.
+      if (kind == kClaudeReloginKind) {
+        await _showClaudeRelogin(serverName);
+        return;
+      }
       if (sessionId.isEmpty) return;
 
       final key = notifKey(sessionId);
@@ -225,6 +248,32 @@ class NotificationService {
     } catch (_) {
       // A malformed/partial push must never crash the background isolate.
     }
+  }
+
+  /// #814 - the Claude-logins notice, on the "Waiting on you" channel. One id, so the
+  /// next day's notice replaces it. [serverName] goes in the payload only (the tap asks
+  /// that server), never in the words.
+  static Future<void> _showClaudeRelogin(String serverName) async {
+    final spec = _specFor(kClaudeReloginKind)!;
+    final key = notifKey(kClaudeReloginKind);
+    final body = buildBody(kClaudeReloginKind, null);
+    await _plugin.show(
+      id: key.id,
+      title: kClaudeReloginTitle,
+      body: body,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          spec.channelId,
+          spec.channelName,
+          importance: spec.importance,
+          priority: spec.priority,
+          tag: key.tag,
+          autoCancel: true,
+          styleInformation: BigTextStyleInformation(body),
+        ),
+      ),
+      payload: payloadFor(kClaudeReloginKind, '', serverName),
+    );
   }
 
   /// #823 - the buttons of a phone notification. A held summary ([count] > 1) is
@@ -284,6 +333,8 @@ class NotificationService {
         return '$n resumed on its own';
       case 'owner-wait':
         return '$n waits on you';
+      case kClaudeReloginKind:
+        return 'Open Claude logins on your PC';
       default:
         return n;
     }
@@ -348,6 +399,14 @@ class NotificationService {
   /// reads as null.
   @visibleForTesting
   static NotificationTap? tapFromPayload(String? payload, {String? actionId}) {
+    // #814 - the one tap with no session.
+    try {
+      final j = jsonDecode(payload ?? '');
+      if (j is Map && j['kind'] == kClaudeReloginKind) {
+        final server = j['serverName'];
+        return NotificationTap('', kClaudeReloginKind, serverName: server is String ? server : null);
+      }
+    } catch (_) {/* not JSON: no tap, below */}
     final id = _sessionIdFromPayload(payload);
     if (id == null) return null;
     String? kind;
@@ -492,6 +551,7 @@ class NotificationService {
         return const _KindSpec(
             channelApiError, 'API Error', Importance.high, Priority.high);
       case 'owner-wait':
+      case kClaudeReloginKind: // #814 - a wait on the owner too
         return const _KindSpec(
             channelOwnerWait, 'Waiting on you', Importance.high, Priority.high);
       case 'idle':
