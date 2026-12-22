@@ -241,7 +241,7 @@ test.beforeAll(async () => {
   TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-keeper-cli-'));
   fs.writeFileSync(path.join(TMP, 'stub-claude.js'), '// the bridge never runs it here: the stub server only records the start\n');
   HOME = path.join(TMP, 'a bridge home'); // a folder with a space, made by the script's own install: every later verb passes the REAL ACL check
-  const r = spawnSync(process.execPath, [SCRIPT, 'install', '--server', 'Seed=http://127.0.0.1:9'], { env: { ...process.env, WT_BRIDGE_HOME: HOME }, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [SCRIPT, 'install', '--server', 'Seed=http://127.0.0.1:9'], { env: { ...process.env, WT_SESSION_PORT: '9', WT_BRIDGE_HOME: HOME }, encoding: 'utf8' });
   expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
 });
 test.afterEach(async () => {

@@ -144,7 +144,7 @@ set but empty, it is a refusal, never a fall-back to local.
 - **One or two servers**, each `name`, `url` (scheme, host and port only) and exactly one of `tokenFile` (a file that holds the
   token) or `tokenEnv` (the NAME of an environment variable). A literal `token` key is refused: a token never sits in this file.
   Names and addresses must differ. `authority` is optional and, when given, must be the address of one of the two servers.
-- **Mint a token per server** on that server: `node scripts/wt-scoped-token.js create --label <label> --grant bridge --days <n> --out <file>`
+- **A token per server** (the Duet bridge's `install` sets its own up, README "Duet bridge"). By hand, on that server: `node scripts/wt-scoped-token.js create --label <label> --grant bridge --days <n> --out <file>`
   (the token goes to the file, never the screen; revoke with `revoke --id <12 hex>`). The file is re-read on every call, so a replaced
   token or server list takes effect at once, with no restart of the bridge.
 - **The tokens renew by themselves.** A `bridge` token used with under 30 days left gets its own life again. Reads go to the first server

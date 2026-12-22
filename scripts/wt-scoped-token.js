@@ -1,12 +1,19 @@
 #!/usr/bin/env node
 'use strict';
 // #686/#769 - mint, list and revoke scoped tokens (lib/scoped-tokens.js). The only way one is
-// ever made: no HTTP route mints or changes a token or its grants.
+// ever registered: no HTTP route mints, registers or changes a token or its grants.
 //
 //   node scripts/wt-scoped-token.js create --label <label> --grant read|bridge [--days 1..180] [--renew|--no-renew] --out <file>   # token goes to <file>, never to the screen
 //   node scripts/wt-scoped-token.js list                       # id, label, grants, expiry, and whether it renews by itself
 //   node scripts/wt-scoped-token.js renew --id <12 hex> on|off  # whether ONE token renews by itself
 //   node scripts/wt-scoped-token.js revoke --id <12 hex>      # ONE token, by the id `create` and `list` print
+//   node scripts/wt-scoped-token.js enroll --hash <64 hex> --label <label> --grant read|bridge [--days 1..180]
+//
+// `enroll` (#846) registers a token made SOMEWHERE ELSE by its SHA-256: the token itself never comes here.
+// `duet-bridge.js install` runs it on an entry server through the cluster's /api/exec. It prints ONE JSON line,
+// `{verb, ok, id, expires, created}` or `{verb, ok:false, reason}`; the same hash, label and grants again is
+// `created:false` and extends nothing. A bad argument exits 2 with that line (never the usage text, which is
+// how a caller knows a script too old to have this verb).
 //
 // A `bridge` token renews by itself when it is used with under 30 days left (--no-renew: it does not); any other only with
 // --renew. Same token, same grants, the life it was made with. An ended or revoked token never comes back.
@@ -32,24 +39,27 @@ const store = st.createStore(file);
 
 function usage(msg) {
   if (msg) console.error(msg);
-  console.error(`usage: wt-scoped-token.js create --label <label> --grant <${GRANT_NAMES.join('|')}> [--days 1-${st.MAX_DAYS}] [--renew|--no-renew] --out <file> | list | renew --id <${'x'.repeat(12)}> on|off | revoke --id <${'x'.repeat(12)}>`);
+  console.error(`usage: wt-scoped-token.js create --label <label> --grant <${GRANT_NAMES.join('|')}> [--days 1-${st.MAX_DAYS}] [--renew|--no-renew] --out <file> | list | renew --id <${'x'.repeat(12)}> on|off | revoke --id <${'x'.repeat(12)}> | enroll --hash <64 hex> --label <label> --grant <grant> [--days N]`);
   process.exitCode = 2;
 }
 const expiry = (days) => (days < 0 ? 'expired' : `expires in ${days} days`);
 /** The tokens, or null after refusing: an ABSENT store is empty, but one that exists and cannot be read is never
  *  read as empty (create would mint into `{}` and rename it over every other token; list and revoke would say
  *  "none"; #264). The file is not touched. */
-function readOrRefuse() {
+function readOrRefuse(say = (why) => console.error(`refused: ${why}`)) {
   const r = store.read();
   if (r.ok) return r.tokens;
-  console.error(`refused: the scoped-token store is unreadable (${r.reason}); it was left untouched. Repair or remove ${file}, then run this again.`);
+  say(`the scoped-token store is unreadable (${r.reason}); it was left untouched. Repair or remove ${file}, then run this again.`);
   process.exitCode = 1;
   return null;
 }
+const daysOf = (arg) => (arg === undefined ? st.DEFAULT_DAYS : (/^\d+$/.test(arg) ? Number(arg) : NaN));
+/** `enroll`'s one answer: a JSON line a program reads. It never holds the hash it was given. */
+const answer = (o, code = 0) => { console.log(JSON.stringify({ verb: 'enroll', ...o })); if (code) process.exitCode = code; };
 
 if (cmd === 'create') {
-  const label = flag('label'); const out = flag('out'); const grants = flags('grant'); const dayArg = flag('days');
-  const days = dayArg === undefined ? st.DEFAULT_DAYS : (/^\d+$/.test(dayArg) ? Number(dayArg) : NaN);
+  const label = flag('label'); const out = flag('out'); const grants = flags('grant');
+  const days = daysOf(flag('days'));
   if (!label || !out || !grants.length) usage('create needs --label, --grant and --out');
   else if (!st.isLifetime(days)) usage(`--days must be a whole number from 1 to ${st.MAX_DAYS}`);
   else {
@@ -71,6 +81,18 @@ if (cmd === 'create') {
       console.error(`refused: ${e.message}${note}`);
       process.exitCode = 1;
     }
+  }
+} else if (cmd === 'enroll') {
+  const hash = flag('hash'); const label = flag('label'); const grants = flags('grant'); const days = daysOf(flag('days'));
+  const bad = !st.HASH_SHAPE.test(hash || '') ? 'hash: 64 lowercase hex characters' : st.requestProblem(label, grants, days);
+  if (bad) answer({ ok: false, reason: bad }, 2);
+  else {
+    const tokens = readOrRefuse((why) => answer({ ok: false, reason: why }, 1));
+    if (tokens) try {
+      const e = st.register(tokens, hash, label, grants, Date.now(), days);
+      try { if (e.created) store.save(tokens); } catch (err) { throw new Error(`the store could not be written (${err.code || 'error'})`); }
+      answer({ ok: true, id: e.id, expires: e.expires, created: e.created });
+    } catch (e) { answer({ ok: false, reason: e.message }, 1); }
   }
 } else if (cmd === 'list') {
   const tokens = readOrRefuse();

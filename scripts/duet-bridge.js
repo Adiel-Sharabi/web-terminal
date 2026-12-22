@@ -3,7 +3,8 @@
 // #773 - the Duet bridge KIT's command line: ONE Claude Code session ("the bridge", Remote Control on, its own
 // login) through which the owner's Duet app reaches web-terminal, movable between machines.
 //
-//   node scripts/duet-bridge.js install [--server Name=URL]...   per-machine folder, owner-only ACLs, the token commands to run
+//   node scripts/duet-bridge.js install [--server Name=URL]...   per-machine folder, owner-only ACLs, a bridge token from each entry server
+//                                                                (#846: made here, only its hash sent there; else the command to run)
 //   node scripts/duet-bridge.js login                            the owner signs the bridge's own claude-home in (interactive)
 //   node scripts/duet-bridge.js start   [--host X] [--ignore-down NAME]...
 //   node scripts/duet-bridge.js stop    [--host X]
@@ -28,7 +29,7 @@ const path = require('path');
 const crypto = require('crypto');
 const cp = require('child_process');
 const D = require('../lib/duet-bridge');
-const { TOKEN_SHAPE } = require('../lib/wt-grants');
+const { TOKEN_SHAPE, newTokenString, hashOf, idOf } = require('../lib/wt-grants');
 const W = require('./wt-api');
 const account = require('../lib/claude-account');
 const { readFreeze, freezeFile } = require('../lib/usage-freeze');
@@ -37,7 +38,9 @@ const { patch } = require('./install-hooks');
 const K = require('../lib/duet-bridge-keeper');
 
 const REPO = path.resolve(__dirname, '..');
-const SELF_FILE = path.join(REPO, 'scripts', 'duet-bridge.js').replace(/\\/g, '/');
+const TOKEN_SCRIPT = path.join(REPO, 'scripts', 'wt-scoped-token.js').replace(/\\/g, '/');
+const EXEC_MS = 30000; // #846: what an entry server gives the enrol or revoke command
+const EXEC_WAIT_MS = 40000; // and how long this side waits for its answer
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
 const pollMs = () => num(process.env.WT_BRIDGE_POLL_MS, 2000);
 const readyMs = () => num(process.env.WT_BRIDGE_READY_MS, D.READY_WAIT_MS);
@@ -191,7 +194,7 @@ function preflight() {
     for (const s of cfg ? cfg.servers : []) {
       const tp = D.tokenPath(lay, s.name);
       const text = readText(tp);
-      if (text === null) problems.push(`the token for ${s.name} is missing: "duet-bridge.js install" prints the command that mints it`);
+      if (text === null) problems.push(`the token for ${s.name} is missing: "duet-bridge.js install" sets it up, or prints the command that mints it`);
       else if (!TOKEN_SHAPE.test(text.trim())) problems.push(`the token file for ${s.name} does not hold a bridge token (wts_...)`);
       else acls.push([`the token file for ${s.name}`, tp, false]);
     }
@@ -232,19 +235,25 @@ async function api(t, method, route, body, ms, init) {
 }
 function ownTarget() { try { return W.target(); } catch (e) { throw refuse(`this server's own credential: ${e.message}`); } }
 
-/** What one entry server says of this host's bridge token (#774: `status` and the keeper read the same answer). [server]: `{name, url}`.
- *  -> `{state: 'missing'|'redirect'|'ok'|'refused'|'down', expiresAt (ms or null), why}`. Neither the token nor a request leaves this function. */
-async function tokenSelf(server, lay) {
-  const text = readText(D.tokenPath(lay, server.name));
-  if (text === null) return { state: 'missing', expiresAt: null, why: '' };
-  const r = await api({ url: server.url, token: text.trim() }, 'GET', '/api/scoped-token/self', undefined, 8000, { redirect: 'manual' }); // a redirect could carry the token to another server (#772: never followed)
+/** What one entry server says of the bridge token [token]. -> `{state: 'redirect'|'ok'|'refused'|'down', expiresAt (ms or null), why}`,
+ *  and for 'ok' also the token's `id` and `grants`. Neither the token nor a request leaves this function. */
+async function selfOf(url, token) {
+  const r = await api({ url, token }, 'GET', '/api/scoped-token/self', undefined, 8000, { redirect: 'manual' }); // a redirect could carry the token to another server (#772: never followed)
   if (r.status >= 300 && r.status < 400) return { state: 'redirect', expiresAt: null, why: '' };
   if (r.status === 200) {
-    const exp = typeof r.json.expires === 'number' ? r.json.expires : Date.parse(r.json.expires);
-    return { state: 'ok', expiresAt: Number.isFinite(exp) ? exp : null, why: '' };
+    const j = r.json || {};
+    const exp = typeof j.expires === 'number' ? j.expires : Date.parse(j.expires);
+    return { state: 'ok', expiresAt: Number.isFinite(exp) ? exp : null, why: '', id: String(j.id || ''), grants: Array.isArray(j.grants) ? j.grants : [] };
   }
   if (r.status === 401) return { state: 'refused', expiresAt: null, why: '' };
   return { state: 'down', expiresAt: null, why: reason(r) };
+}
+
+/** `selfOf` for the token file this host holds for [server] `{name, url}` (#774: `status` and the keeper read the same answer); 'missing' without one. */
+async function tokenSelf(server, lay) {
+  const text = readText(D.tokenPath(lay, server.name));
+  if (text === null) return { state: 'missing', expiresAt: null, why: '' };
+  return selfOf(server.url, text.trim());
 }
 
 async function clusterGraph(t) {
@@ -317,7 +326,7 @@ function takeLock(lay) {
     try { const fd = fs.openSync(lay.lock, 'wx', 0o600); fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() })); fs.closeSync(fd); return; } catch (e) {
       if (e.code !== 'EEXIST') throw e;
       const cur = readJson(lay.lock);
-      if (D.lockHeld(cur, { now: Date.now(), isAlive })) throw skip(`another start is running on this host (pid ${cur.pid}): wait for it; a lock whose process is gone is taken over`);
+      if (D.lockHeld(cur, { now: Date.now(), isAlive })) throw skip(`another start or install is running on this host (pid ${cur.pid}): wait for it; a lock whose process is gone is taken over`);
       rmIf(lay.lock);
     }
   }
@@ -459,12 +468,15 @@ const FORWARD = {
 /** The command-line options of [o] that [verb] takes (a remote verb that is handed one it does not take exits 2: OPTIONS is the one list). */
 const optsToArgs = (verb, o) => Object.entries(FORWARD).filter(([k]) => OPTIONS[verb].includes(k)).flatMap(([, f]) => f(o));
 
+/** The checkout on another machine: `--remote-repo`, else the same path as this one. */
+const remoteRepo = (opts) => (opts.remoteRepo || REPO).replace(/\\/g, '/');
+
 /** Run [verb] on [host]. -> {exit, lines, data}. A remote host runs its OWN copy of this script (every check runs ON the host it is about). */
 async function callHost(host, self, verb, opts) {
   if (host === self) { const out = new Out(); const exit = await execute(verb, { ...opts, host: null }, out); return { exit, lines: out.lines, data: out.data }; }
   let t;
   try { t = W.target(host); } catch (e) { return { exit: 1, lines: [`no credential for ${host}: ${e.message}`], data: {} }; }
-  const repo = (opts.remoteRepo || path.dirname(path.dirname(SELF_FILE))).replace(/\\/g, '/');
+  const repo = remoteRepo(opts);
   const cmd = `node ${D.shq(`${repo}/scripts/duet-bridge.js`)} ${verb} ${optsToArgs(verb, opts).map(D.shq).join(' ')} --json`;
   const r = await api(t, 'POST', '/api/exec', { command: cmd, timeout: 115000 }, 125000);
   if (r.status !== 200) return { exit: 1, lines: [`${host} did not run the command (${reason(r)}): remote exec must be on there`], data: {} };
@@ -533,11 +545,168 @@ async function copyConfig(opts, out, lay) {
   if (hosts !== 'any' && !hosts.some((n) => n.toLowerCase() === self.toLowerCase())) out.say(`warning: "hosts" in bridge.json does not list ${self}: add it there, on every host, or a move to it is refused`);
 }
 
-/** The command that mints [server]'s token. It runs ON that server: for another machine the file is written there first and carried by hand. */
+// ---------------------------------------------------------------- #846: a bridge token from each entry server
+// The token is made HERE and only its SHA-256 goes to the entry server, so nothing secret travels and a set-up that stopped half
+// way is simply run again. The rules (what an answer means, what to do next) are lib/duet-bridge.js.
+
+/** Another machine's text, safe to print: one line, no token, no hash. */
+const remoteText = (s) => clip(scrub(stripAnsi(String(s || ''))).replace(/[0-9a-fA-F]{64}/g, '<hash>').replace(/\s+/g, ' ').trim(), 200);
+
+/** The token store [server] reads, and how to run its script: over a cluster link whose ORIGIN is the entry's (never picked by
+ *  name), else on this machine when the entry is this server, else null (by hand). [cluster]: `{graph, self}`. */
+function storeOf(server, cluster, opts) {
+  const origin = D.originOf(server.url);
+  const key = W.peerUrls().find((u) => D.originOf(u) === origin);
+  if (key) {
+    const row = cluster.graph.servers.find((s) => s && s.url && D.originOf(s.url) === origin);
+    return { here: false, peer: W.target(key), script: `${remoteRepo(opts)}/scripts/wt-scoped-token.js`, row };
+  }
+  if (server.name.toLowerCase() !== cluster.self.toLowerCase()) return null;
+  return { here: true, script: TOKEN_SCRIPT, row: cluster.graph.servers.find((s) => s && s.url === null) };
+}
+
+/** Run the token script on [store] with [args] (constants and hex only). Only a hash or an id is ever in them.
+ *  -> `{status, error, notSent, stdout, stderr, exitCode}` (status 200: it ran). Never retried. */
+async function onStore(store, args) {
+  if (store.here) {
+    const r = cp.spawnSync(process.execPath, [store.script, ...args], { encoding: 'utf8', windowsHide: true, timeout: EXEC_MS });
+    if (r.error && r.error.code !== 'ETIMEDOUT') return { status: 0, notSent: true, error: r.error.code };
+    if (r.status === null) return { status: 0, error: 'timed out' };
+    return { status: 200, stdout: r.stdout, stderr: r.stderr, exitCode: r.status };
+  }
+  const command = `node ${D.shq(store.script)} ${args.join(' ')}`;
+  const r = await api(store.peer, 'POST', '/api/exec', { command, timeout: EXEC_MS }, EXEC_WAIT_MS, { redirect: 'manual' }); // the cluster token never follows a redirect
+  const j = r.json || {};
+  return { status: r.status, error: r.error, stdout: j.stdout, stderr: j.stderr, exitCode: j.exitCode };
+}
+
+/** A file that must not exist yet; a half-written one is removed again. */
+function writeNew(file, text) {
+  const fd = fs.openSync(file, 'wx', 0o600);
+  try { fs.writeFileSync(fd, text); } catch (e) { fs.closeSync(fd); rmIf(file); throw e; }
+  fs.closeSync(fd);
+}
+
+/** Set up the token for [server] in [store]. -> `{state, id, failed, manual}`; [manual]: nothing is registered, print the command. */
+async function enrol(server, lay, store, out) {
+  const name = server.name;
+  const final = D.tokenPath(lay, name);
+  const pending = D.pendingTokenPath(lay, name);
+  const origin = D.originOf(server.url);
+  const done = (state, id, extra = {}) => ({ state, id, ...extra });
+  if (store.row && store.row.online !== false && store.row.version && !D.versionAtLeast(store.row.version)) {
+    out.say(`${name} runs a server older than ${D.MIN_SERVER_VERSION}: update it; no token was set up there automatically`);
+    return done('manual', null, { manual: true });
+  }
+  let token = D.pendingToken(readText(pending), origin);
+  if (token === null) {
+    rmIf(pending);
+    token = newTokenString();
+    try { writeNew(pending, `${JSON.stringify({ token, origin })}\n`); } catch (e) {
+      out.say(`could not write the pending token file for ${name} (${e.code || 'error'}): nothing was registered`);
+      return done('refused', null, { failed: true });
+    }
+  }
+  const hash = hashOf(token);
+  const id = idOf(hash);
+  const own = aclCheck(pending, { dir: false });
+  if (!own.ok) {
+    rmIf(pending);
+    out.say(`the pending token file for ${name} was not owner-only (${own.why}): it was deleted and nothing was registered; run "duet-bridge.js install" again`);
+    return done('refused', id, { failed: true });
+  }
+
+  const answer = D.enrolAnswer(await onStore(store, ['enroll', '--hash', hash, '--label', D.TOKEN_LABEL, '--grant', D.TOKEN_GRANT, '--days', String(D.TOKEN_DAYS)]), id);
+  if (answer.kind === 'no') {
+    rmIf(pending);
+    out.say(answer.old ? `the checkout on ${name} is too old to set up the token automatically (${answer.why}): update the checkout on ${name}`
+      : `could not set up the token for ${name} automatically: ${remoteText(answer.why)}`);
+    return done('manual', null, { manual: true });
+  }
+  const self = await selfOf(server.url, token);
+  const next = D.enrolNext(answer.kind, self, id);
+  const said = answer.why ? ` The enrol call said: ${remoteText(answer.why)} (script: ${store.script})` : '';
+
+  // Take back what this run registered. The plaintext goes first whatever the revoke says: without it the entry is usable by no one.
+  const takeBack = async () => {
+    rmIf(pending);
+    const r = await onStore(store, ['revoke', '--id', id]);
+    if (r.status === 200 && D.revokeDone(r.stdout, id)) { out.say(`took the token ${id} back on ${name}`); return; }
+    out.say(`could not take the token ${id} back on ${name}: nobody can use it (its secret is deleted) and it expires in ${D.TOKEN_DAYS} days. To remove it, run on ${name}:`,
+      `  node ${D.shq(store.script)} revoke --id ${id}`);
+  };
+
+  if (next === 'keep') {
+    out.say(`the token ${id} for ${name} is not confirmed (${self.state === 'ok' ? `${name} answered for another token or without the ${D.TOKEN_GRANT} grant` : `${name} did not accept it yet`}); run "duet-bridge.js install" again.${said}`);
+    return done('pending', id, { failed: true });
+  }
+  if (next === 'revoke') {
+    out.say(`${name} registered the token ${id} in a store its server does not read (script: ${store.script}): ${store.here ? 'run "duet-bridge.js install" from the checkout the server runs from' : `pass --remote-repo <the checkout ${name}'s server runs from>`}`);
+    await takeBack();
+    return done('revoked', id, { failed: true });
+  }
+  try { writeNew(final, `${token}\n`); } catch (e) {
+    if (e.code === 'EEXIST') {
+      out.say(`a token file for ${name} appeared during the set-up: it is left as it is`);
+      await takeBack();
+      return done('refused', id, { failed: true });
+    }
+    out.say(`could not write the token file for ${name} (${e.code || 'error'}): fix that and run "duet-bridge.js install" again (the token ${id} is kept)`);
+    return done('pending', id, { failed: true });
+  }
+  const v = aclCheck(final, { dir: false });
+  if (!v.ok) {
+    rmIf(final);
+    out.say(`the token file for ${name} was not owner-only (${v.why}): it was deleted`);
+    await takeBack();
+    return done('refused', id, { failed: true });
+  }
+  rmIf(pending);
+  const days = D.daysLeft(self.expiresAt, Date.now());
+  out.say(`set up the token for ${name} (id ${id}${days === null ? '' : `, ${days} days left`}); only its hash was sent`);
+  if (next === 'publish-unproven') out.say(`warning: ${name} did not confirm the token yet: run "duet-bridge.js status"`);
+  return done(next === 'publish' ? 'published' : 'published-unproven', id);
+}
+
+/** `install`'s token half: each entry server alone. An existing token file is never overwritten. -> true when something needs a look (exit 1). */
+async function setUpTokens(cfg, lay, opts, out) {
+  let failed = false;
+  const todo = [];
+  for (const s of cfg.servers) {
+    const file = D.tokenPath(lay, s.name);
+    if (!exists(file)) todo.push(s);
+    else if (!TOKEN_SHAPE.test((readText(file) || '').trim())) {
+      failed = true;
+      out.say(`the token file for ${s.name} does not hold a bridge token: it is left as it is; delete ${file} and run "duet-bridge.js install" again`);
+    } else rmIf(D.pendingTokenPath(lay, s.name)); // left by a run that stopped right after publishing
+  }
+  if (!todo.length) return failed;
+  takeLock(lay); // two installs would register two tokens and publish one
+  try {
+    let cluster = null; // no server running here yet: every entry is by hand
+    try { cluster = await clusterGraph(ownTarget()); } catch (e) { if (!(e instanceof D.BridgeRefusal)) throw e; }
+    for (const s of todo) {
+      const tp = D.tokenPath(lay, s.name);
+      if (exists(tp)) continue; // published while this run waited for the lock
+      const store = cluster && storeOf(s, cluster, opts);
+      const r = store ? await enrol(s, lay, store, out) : { state: 'manual', id: null, manual: true };
+      out.data.enrolled.push({ server: s.name, id: r.id, state: r.state });
+      failed = failed || Boolean(r.failed);
+      if (!r.manual) continue;
+      const how = tokenInstructions(s.name, tp, Boolean(cluster) && s.name.toLowerCase() === cluster.self.toLowerCase());
+      out.data.tokenCommands.push({ server: s.name, command: how.command });
+      out.say(...how.lines, `  ${how.command}`, ...how.then);
+    }
+  } finally { rmIf(lay.lock); }
+  return failed;
+}
+
+/** By hand, where `install` cannot set it up itself (#846): the command that mints [server]'s token. It runs ON that server, and for another
+ *  machine the file is written there first and carried by hand. */
 function tokenInstructions(server, tp, here) {
   const file = tp.replace(/\\/g, '/');
-  const create = (script, dest) => `node ${script} create --label ${D.TOKEN_LABEL} --grant bridge --days ${D.TOKEN_DAYS} --out ${dest}`;
-  if (here) return { lines: [`token for ${server} is missing: run this on this machine (the token is shown nowhere):`], command: create(D.shq(path.join(REPO, 'scripts', 'wt-scoped-token.js').replace(/\\/g, '/')), D.shq(file)), then: [] };
+  const create = (script, dest) => `node ${script} create --label ${D.TOKEN_LABEL} --grant ${D.TOKEN_GRANT} --days ${D.TOKEN_DAYS} --out ${dest}`;
+  if (here) return { lines: [`token for ${server} is missing: run this on this machine (the token is shown nowhere):`], command: create(D.shq(TOKEN_SCRIPT), D.shq(file)), then: [] };
   const temp = `"$HOME/duet-bridge-${server.replace(/[^A-Za-z0-9._-]/g, '-')}.token"`;
   return {
     lines: [`token for ${server} is missing: run this ON ${server}, in its web-terminal checkout (the token is shown nowhere):`],
@@ -578,19 +747,12 @@ const VERBS = {
       out.say('wrote bridge.json (add "model", "ado", "hosts" there; see bridge/bridge.example.json)');
     } else out.say('no bridge.json yet: run install again with --from <machine that has a bridge> or --server Name=URL, or copy bridge/bridge.example.json there');
     out.data.tokenCommands = [];
-    if (exists(lay.config)) {
-      const cfg = loadConfig(lay);
-      const missing = cfg.servers.filter((s) => !exists(D.tokenPath(lay, s.name)));
-      let self = ''; // unknown (no server running here yet): every server is then treated as another machine, which works there and here
-      if (missing.length) { try { self = (await clusterGraph(ownTarget())).self; } catch (e) { if (!(e instanceof D.BridgeRefusal)) throw e; } }
-      for (const s of missing) {
-        const how = tokenInstructions(s.name, D.tokenPath(lay, s.name), s.name.toLowerCase() === self.toLowerCase());
-        out.data.tokenCommands.push({ server: s.name, command: how.command });
-        out.say(...how.lines, `  ${how.command}`, ...how.then);
-      }
-      out.say(...adoWarnings(cfg).map((w) => `warning: ${w}`));
-    }
-    return 0;
+    out.data.enrolled = [];
+    if (!exists(lay.config)) return 0;
+    const cfg = loadConfig(lay);
+    const failed = await setUpTokens(cfg, lay, opts, out);
+    out.say(...adoWarnings(cfg).map((w) => `warning: ${w}`));
+    return failed ? 1 : 0;
   },
 
   async login(opts, out) {
@@ -747,7 +909,7 @@ const VERBS = {
         missing: `token for ${s.name}: missing (run "duet-bridge.js install")`,
         redirect: `token for ${s.name}: ${s.name} answered with a redirect, which is refused (fix the url in bridge.json)`,
         ok: `token for ${s.name}: ${days === null ? 'valid' : `${days} days left`}`,
-        refused: `token for ${s.name} refused (revoked or expired): mint a new one with the command "duet-bridge.js install" prints`,
+        refused: `token for ${s.name} refused (revoked or expired): delete ${D.tokenPath(lay, s.name)} and run "duet-bridge.js install" for a new one`,
         down: `token for ${s.name}: ${s.name} did not answer (${tk.why})`,
       }[tk.state];
       checked[s.name] = tk.state === 'ok';

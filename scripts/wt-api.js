@@ -15,6 +15,11 @@ function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
+/** cluster-tokens.json: `{ "<peer url>": { name, token } }`. */
+const readPeers = () => readJson(process.env.WT_CLUSTER_TOKENS_FILE || path.join(ROOT, 'cluster-tokens.json')) || {};
+/** The urls this machine holds a cluster token for. */
+const peerUrls = () => Object.keys(readPeers());
+
 /** { url, token } for [want] (a peer url or name), or for this machine. On this machine an
  *  unexpired token labelled [opts.preferLabel] wins over the newest one (wt-mcp.js: its own
  *  `client:wt-mcp` token, so it never rides another client's). With [opts.onlyLabel] ONLY an unexpired
@@ -23,7 +28,7 @@ function readJson(file) {
  *  falls back to another client's token. */
 function target(want, opts = {}) {
   if (want && want !== true) {
-    const peers = readJson(process.env.WT_CLUSTER_TOKENS_FILE || path.join(ROOT, 'cluster-tokens.json')) || {};
+    const peers = readPeers();
     const norm = (u) => String(u).replace(/\/+$/, '').toLowerCase();
     const hit = Object.entries(peers).find(([u, v]) => norm(u) === norm(want) || (v && typeof v === 'object' && String(v.name || '').toLowerCase() === String(want).toLowerCase()));
     if (!hit) throw new Error(`no cluster peer "${want}" in cluster-tokens.json`);
@@ -58,4 +63,4 @@ async function call(t, method, route, body, timeoutMs = 60000, { redirect = 'fol
   return { status: r.status, json: j };
 }
 
-module.exports = { ROOT, readJson, target, call };
+module.exports = { ROOT, readJson, peerUrls, target, call };
