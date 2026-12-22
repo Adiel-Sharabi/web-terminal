@@ -638,6 +638,7 @@ class NotificationService {
         final server = j['serverName'];
         return NotificationTap('', kClaudeReloginKind, serverName: server is String ? server : null);
       }
+      if (j is Map && j['kind'] == kAccessKeyKind) return null; // #763 - there is no screen for it: the tap opens the app where it was
     } catch (_) {/* not JSON: no tap, below */}
     // #829 - a request's tap: it may be about no session.
     try {
