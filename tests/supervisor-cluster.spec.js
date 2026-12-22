@@ -181,7 +181,7 @@ test.describe.serial('#467 the supervisor wakes and reaches the owner across two
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
       serverName: self === urlA ? 'alpha' : 'bravo', publicUrl: self,
       cluster: [{ name: 'alpha', url: urlA }, { name: 'bravo', url: urlB }],
-      leases: { authority: 'alpha' }, checkIn: { typingQuietMin: 0.01 }, supervisor: {},
+      leases: { authority: 'alpha' }, checkIn: { typingQuietMin: 0.01 }, supervisor: { pushAfterMin: 0, pushGapMin: 0 },
     }));
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token]: { label: 'supervisor-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
     fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), JSON.stringify({ [peerUrl]: { token: peerToken, name: peerName, authenticated: Date.now() } }));
@@ -233,6 +233,10 @@ test.describe.serial('#467 the supervisor wakes and reaches the owner across two
     const push = await until(async () => { await drain(); return ownerPushes(id)[0]; }, 'the owner push', 30000);
     expect(push.data).toMatchObject({ serverName: 'bravo', deepLink: `${urlB}/app/${id}` });
     expect(push.android.priority).toBe('high');
+    // #830 - the words of a peer's session are read from the server that pushed, never sent in the push.
+    expect(push.data.origin).toBe(urlA);
+    expect(JSON.stringify(push.data)).not.toContain('pick a name');
+    expect(await (await a.get(`/api/sessions/${id}/attention`)).json()).toMatchObject({ kind: 'owner-wait', reason: 'Waiting on you: pick a name', name: 'sup-owner-b', cleared: false });
     await sleep(3000);
     await drain();
     expect(ownerPushes(id)).toHaveLength(1); // no repeat by day before remindEveryMin
@@ -252,6 +256,32 @@ test.describe.serial('#467 the supervisor wakes and reaches the owner across two
     await drain();
     expect(ownerPushes(id)).toHaveLength(2);
     expect((await b.delete(`/api/sessions/${id}`)).status()).toBe(200);
+  });
+
+  test('#830 the gap between buzzes is kept by the server, a batch after it has one sound, and a wait over is cleared', async () => {
+    const gap = (min) => {
+      const f = path.join(dirA, 'config.json');
+      const c = JSON.parse(fs.readFileSync(f, 'utf8'));
+      fs.writeFileSync(f, JSON.stringify({ ...c, supervisor: { ...c.supervisor, pushGapMin: min } }));
+    };
+    await drain(); sink.length = 0;
+    const one = await turnWith(b, B.base, 'sup-gap-1', { on: 'you', what: 'first' });
+    await until(async () => { await drain(); return ownerPushes(one).length === 1; }, 'the first push', 30000);
+    try {
+      gap(240);
+      await sleep(6000); // the live config is re-read
+      const two = await turnWith(b, B.base, 'sup-gap-2', { on: 'you', what: 'second' });
+      const three = await turnWith(b, B.base, 'sup-gap-3', { on: 'you', what: 'third' });
+      await until(async () => (await state()).sessions.filter((n) => [two, three].includes(n.id) && n.wait).length === 2, 'both waits scanned', 30000);
+      await sleep(4000);
+      await drain();
+      expect([...ownerPushes(two), ...ownerPushes(three)]).toEqual([]);
+      gap(0);
+      await until(async () => { await drain(); return ownerPushes(two).length === 1 && ownerPushes(three).length === 1; }, 'the batch', 30000);
+      expect([ownerPushes(two)[0].data.silent, ownerPushes(three)[0].data.silent].filter((x) => x === '1')).toHaveLength(1);
+      for (const id of [one, two, three]) expect((await b.delete(`/api/sessions/${id}`)).status()).toBe(200);
+      await until(async () => (await (await a.get(`/api/sessions/${two}/attention`)).json()).cleared === true, 'cleared on the server that pushed', 30000);
+    } finally { gap(0); }
   });
 
   test('R4 on the authority itself: a wait on the owner of one of ITS OWN sessions pushes too', async () => {
@@ -311,7 +341,7 @@ test.describe.serial('#562 a peer that never answers does not blind the supervis
     const cluster = [{ name: 'alpha', url: urlA }, { name: 'bravo', url: urlB }, ...(self === urlA ? [{ name: 'charlie', url: urlC }] : [])];
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
       serverName: self === urlA ? 'alpha' : 'bravo', publicUrl: self, cluster,
-      leases: { authority: 'alpha' }, checkIn: { typingQuietMin: 0.01 }, supervisor: {},
+      leases: { authority: 'alpha' }, checkIn: { typingQuietMin: 0.01 }, supervisor: { pushAfterMin: 0, pushGapMin: 0 },
     }));
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token]: { label: 'supervisor-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
     fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), JSON.stringify(Object.fromEntries(Object.entries(tokens)

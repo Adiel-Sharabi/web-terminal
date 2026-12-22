@@ -383,6 +383,10 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     if (req == null || !mounted) return;
     final seq = ++_focusSeq;
     _cardFocus.value = null;
+    if (req.toSession) {
+      _openSession(req.sessionId); // #830 - no wait for a read of Now
+      return;
+    }
     if (_tab != McTab.now) setState(() => _tab = McTab.now);
     final fresh = await _feed.readFresh().timeout(kMcFocusReadWait, onTimeout: () => false);
     if (!mounted || seq != _focusSeq) return;

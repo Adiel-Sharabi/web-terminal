@@ -16,6 +16,11 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.153.0', [
+    'Phone notifications now say what is asked: the session and its machine on top, then the question with its options (the recommended one marked), or what a finished session did. The words are read from your own server; Google still never sees them.',
+    'Tapping a notification opens that session at once. A summary of several still opens Now.',
+    'Far fewer "waits on you" notifications: only once something has waited 10 minutes, one sound at most every 30 minutes, and a reminder once a day instead of every 2 hours. Approvals and live questions still come at once.',
+  ]),
   WhatsNewEntry('1.152.0', [
     'When your Claude logins need you, the phone now says so ("Claude logins need your attention"). Before, that notice was dropped without showing.',
     'Tapping it says to open Claude logins on your PC, and until when a waiting renewal can be approved.',
