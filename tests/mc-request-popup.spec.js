@@ -60,6 +60,9 @@ test.describe('#829 request pop-up: pure rules', () => {
       expect(first.pushes.map((p) => p.key), `quiet ${quiet}`).toEqual(['card|ab12cd34']);
       // Once: the next scan does not say it again.
       expect(plan(first.ladder, NOW + 17 * MIN).pushes, `quiet ${quiet}`).toEqual([]);
+      // Nor after a restart, which seeds the ladder from the log: when and how often, no `again`.
+      const seeded = { 'card|ab12cd34': { firstAt: NOW + 16 * MIN, lastAt: NOW + 16 * MIN, n: 1, held: false } };
+      expect(plan(seeded, NOW + 18 * MIN).pushes, `quiet ${quiet}`).toEqual([]);
     }
   });
 
