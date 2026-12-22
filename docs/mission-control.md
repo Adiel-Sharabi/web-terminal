@@ -825,8 +825,8 @@ The server holds ONE Azure DevOps account (the supervisor's token, `mc.ado.org` 
 Every card of a request class carries `request` in `GET /api/supervisor/state` (null on every other card): `{ask, title, facts: [{label,
 value}], note, decisions, expiresAt}`. `title` is one sentence, who asks for what ("Claude from Duet asks to start a new session"); `facts` are
 the machine, the project and the whole task or message; `decisions` is what the class takes, and the app offers nothing else. "Claude from
-Duet" is read off the CREDENTIAL (the bridge's own token label), never off `from`, which is the caller's own word. The companion (1.153.0) draws such
-a card first on Now, framed as "Waiting for your approval" (1.154.0: a close can also read "Approved, closing" or "Not closed yet", from `state` and `said`), never as a proposal of the supervisor; while the list holds still (#649) the pill
+Duet" is read off the CREDENTIAL (the bridge's own token label), never off `from`, which is the caller's own word. The companion (1.154.0) draws such
+a card first on Now, framed as "Waiting for your approval" (a close can also read "Approved, closing" or "Not closed yet", from `state` and `said`), never as a proposal of the supervisor; while the list holds still (#649) the pill
 says that a request waits. Its phone push carries `ask` (`start`, `message`, `close`, `devops`), one word and no content.
 Found 2026-12-22: the first real start request read "The supervisor proposes: Start a session" below the sessions' cards, and was missed.
 
@@ -840,7 +840,7 @@ or either identity unknown -> 403 `refused: 'asker'`. No class keeps a copy; a c
 (`tests/mc-request-gate.spec.js` walks every class through the route and reads `server.js` for a second copy).
 `from` may be left out only by a scoped credential (#769; a full bearer or the cookie still sends it): a close or message
 card then hangs on its target, a start card on no session (`sessionId: null`, `server` where it would start; only Approve,
-Dismiss, expiry or "no longer valid" retire it; the phone says what is asked and a tap opens the card, companion 1.153.0; an older companion drops a push that names no session, and an ntfy tap opens the old web app, which has no such card), and "asked by" names the credential's
+Dismiss, expiry or "no longer valid" retire it; the phone says what is asked and a tap opens the card, companion 1.154.0; an older companion drops a push that names no session, and an ntfy tap opens the old web app, which has no such card), and "asked by" names the credential's
 label instead of a session.
 
 ## Lines of work (#523) - `lib/mc-lines.js`

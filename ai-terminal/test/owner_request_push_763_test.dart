@@ -101,6 +101,15 @@ void main() {
     expect(NotificationService.tapFromPayload(_shown(calls).single['payload'] as String), const NotificationTap('', 'owner-wait'));
   });
 
+  // #830 sends a tap about one session into it; a request's card is on Now, so its tap goes there.
+  test('a request about a session taps to its card on Now, any other wait to the session', () async {
+    final calls = _mockPlugin();
+    await NotificationService.showFromPush({..._push, 'sessionId': 's1', 'ask': 'close'});
+    await NotificationService.showFromPush({..._push, 'sessionId': 's2'});
+    expect([for (final n in _shown(calls)) NotificationService.tapFromPayload(n['payload'] as String)],
+        const [NotificationTap('s1', 'owner-wait', summary: true), NotificationTap('s2', 'owner-wait')]);
+  });
+
   testWidgets('that tap goes to Mission Control and names no session', (tester) async {
     final nav = GlobalKey<NavigatorState>();
     await tester.pumpWidget(MaterialApp(navigatorKey: nav, home: const Scaffold()));

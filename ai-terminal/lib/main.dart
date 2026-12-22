@@ -35,11 +35,11 @@ import 'widgets/notify_bell.dart' show openNotifyFromNotification;
 /// Lets the notification-tap listener navigate without a `BuildContext`.
 final navigatorKey = GlobalKey<NavigatorState>();
 
-/// What a notification tap does (#702): every kind - approval, idle, apierror, autoresume,
-/// owner-wait, a quiet-hours summary (which carries its top session) - pops everything
-/// pushed over the home (back to the first route) and asks Mission Control for that
-/// session's card ([McFocus]). Mission Control, the app's one home (#513), switches to Now and
-/// shows the card, or opens the session when Now lists none ([planMcFocus]).
+/// What a notification tap does: every kind - approval, idle, apierror, autoresume, owner-wait -
+/// pops everything pushed over the home (back to the first route) and has Mission Control, the
+/// app's one home (#513), open that session at once (#830; its cards show there, #792). A summary of
+/// several sessions is about no single one: Mission Control shows Now, on its top session's card
+/// when Now lists one ([planMcFocus], #702).
 /// A seam apart from the widget, so the wiring is testable with a navigator.
 void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? focus}) {
   // #823 - the "Notify level" button opens the picker where the person is; nothing is popped.
@@ -53,7 +53,7 @@ void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? fo
     return;
   }
   nav.popUntil((route) => route.isFirst);
-  (focus ?? McFocus.instance).request(tap.sessionId, kind: tap.kind);
+  (focus ?? McFocus.instance).request(tap.sessionId, kind: tap.kind, toSession: !tap.summary && tap.sessionId.isNotEmpty);
 }
 
 /// FCM push + local notifications are mobile-only (firebase_messaging has no

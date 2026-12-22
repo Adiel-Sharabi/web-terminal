@@ -80,7 +80,7 @@ test.describe.serial('#469 close-out, then close or mark ready', () => {
       serverName: 'alpha', publicUrl: url, cluster: [{ name: 'alpha', url }], leases: { authority: 'alpha' },
       checkIn: { typingQuietMin: 0.01 },
       // One "minute" is 300 ms: asked at once, closed 600 ms after a clean answer.
-      supervisor: { closeout: { askAfterMin: 0, closeAfterMin: 2 } },
+      supervisor: { pushAfterMin: 0, pushGapMin: 0, closeout: { askAfterMin: 0, closeAfterMin: 2 } },
     }));
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [tok]: { label: 'closeout-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
     fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), '{}');

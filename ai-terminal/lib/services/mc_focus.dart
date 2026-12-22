@@ -20,21 +20,25 @@ import '../api/mc_models.dart';
 /// One tap's ask: show [sessionId]'s card (empty: the tap is about no session, show Now).
 @immutable
 class McFocusRequest {
-  const McFocusRequest(this.sessionId, {this.kind});
+  const McFocusRequest(this.sessionId, {this.kind, this.toSession = false});
   final String sessionId;
+
+  /// #830 - open the session itself at once, with no look for its card first: its screen shows
+  /// its cards (#792).
+  final bool toSession;
 
   /// The push kind the tap came from (`approval`, `owner-wait`, ...): the same for every
   /// kind today, kept for the record.
   final String? kind;
 
   @override
-  bool operator ==(Object other) => other is McFocusRequest && other.sessionId == sessionId && other.kind == kind;
+  bool operator ==(Object other) => other is McFocusRequest && other.sessionId == sessionId && other.kind == kind && other.toSession == toSession;
 
   @override
-  int get hashCode => Object.hash(sessionId, kind);
+  int get hashCode => Object.hash(sessionId, kind, toSession);
 
   @override
-  String toString() => 'McFocusRequest($sessionId, $kind)';
+  String toString() => 'McFocusRequest($sessionId, $kind${toSession ? ', toSession' : ''})';
 }
 
 /// The one place a tap asks Mission Control to show a card. Listeners are told of every
@@ -49,9 +53,10 @@ class McFocus extends ChangeNotifier {
   /// The newest ask Mission Control has not taken yet.
   McFocusRequest? get pending => _pending;
 
-  /// A tap asks for [sessionId]'s card. A newer ask replaces one not taken yet.
-  void request(String sessionId, {String? kind}) {
-    _pending = McFocusRequest(sessionId, kind: kind);
+  /// A tap asks for [sessionId]'s card, or ([toSession]) the session itself. A newer ask
+  /// replaces one not taken yet.
+  void request(String sessionId, {String? kind, bool toSession = false}) {
+    _pending = McFocusRequest(sessionId, kind: kind, toSession: toSession);
     notifyListeners();
   }
 

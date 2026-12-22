@@ -23,8 +23,8 @@ class NotifLedger {
   factory NotifLedger.empty() => NotifLedger._({});
 
   /// Clears older than this, relative to the newest one seen, are dropped: no alert lives
-  /// longer (the server's longest FCM TTL is 2 h).
-  static const int keepMs = 3 * 60 * 60 * 1000;
+  /// longer (the server's longest FCM TTL is 24 h, "waits on you", #830).
+  static const int keepMs = 25 * 60 * 60 * 1000;
 
   final Map<String, _Session> _sessions;
 

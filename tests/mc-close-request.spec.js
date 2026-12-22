@@ -213,7 +213,8 @@ test.describe('#771 close request rules (lib/mc-close-request.js, pure)', () => 
     expect(K.statusOf(stopped, T)).toMatchObject({ status: 'pending', stopped: 'draft', expiresAt: T + R.TTL_MS });
     expect(R.expired(stopped, T + R.TTL_MS - 1)).toBe(false);
     expect(R.expired(stopped, T + R.TTL_MS)).toBe(true);
-    expect(C.ownerItems({ cards: { [card.id]: stopped } }, T)).toMatchObject([{ key: `card|${card.id}|${T}`, what: 'Not closed: there is unsent text in its box.', at: T }]);
+    expect(C.ownerItems({ cards: { [card.id]: stopped } }, T)).toMatchObject([{ key: `card|${card.id}|${T}`, what: 'Not closed: there is unsent text in its box.', at: T, urgent: true }]);
+    expect(C.ownerItems({ cards: { k: { ...stopped, stopped: { ...stopped.stopped, seen: true } } } }, T)[0]).toMatchObject({ told: true });
     // Decided cards take neither.
     expect(read([...events.slice(0, 1), { event: 'decided', cardId: card.id, decision: 'dismiss', at: NOW }, events[2]]).closing).toBeUndefined();
   });

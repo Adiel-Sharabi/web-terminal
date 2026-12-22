@@ -68,7 +68,7 @@ test.describe.serial('#498 supervisor cards explain themselves, offer more, and 
       serverName: 'alpha', publicUrl: url, cluster: [{ name: 'alpha', url }], leases: { authority: 'alpha' },
       // This fake agent fires no hook for a typed prompt, so no turn ever starts: #609's
       // in-flight window is shrunk like the typing quiet period.
-      checkIn: { typingQuietMin: 0.01, deliverMs: 1000 }, supervisor: {},
+      checkIn: { typingQuietMin: 0.01, deliverMs: 1000 }, supervisor: { pushAfterMin: 0, pushGapMin: 0 },
     }));
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [tok]: { label: 'cards-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
     fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), '{}');

@@ -303,6 +303,10 @@ test.describe('#468 escalations and cards reach the owner', () => {
     expect(f.keys.has('R3|a|1')).toBe(true);
     const items = cases.ownerItems(f);
     expect(items.map((x) => x.key)).toEqual(['case|c1c1c1c1', 'card|aaaa0001']);
+    // #830 - a card is pushed at once; a request was pushed when it was filed; a case stands first.
+    expect(items.map((x) => [x.urgent, x.told])).toEqual([[undefined, undefined], [true, undefined]]);
+    const req = cases.foldCases([{ event: 'card', at: 4, card: { id: 'aaaa0002', cls: 'message', sessionId: id(1), server: 'alpha', text: 'hi', at: 4 } }]);
+    expect(cases.ownerItems(req).map((x) => [x.urgent, x.told])).toEqual([[undefined, true]]);
     cases.foldCases([{ event: 'resolved', at: 5, caseId: 'c1c1c1c1', how: 'done' }, { event: 'decided', at: 6, cardId: 'aaaa0001', decision: 'approve' }], f);
     expect(cases.ownerItems(f)).toEqual([]);
     expect(cases.autonomyRecord(cfg, f.cards).owner).toMatchObject({ approved: 1, dismissed: 0 });
@@ -347,14 +351,14 @@ test.describe('#468 escalations and cards reach the owner', () => {
   test('ownerPlan pushes an escalation by day, holds it at night, then one summary', () => {
     const graph = graphOf();
     const extra = [{ key: 'case|c1', id: id(1), server: 'alpha', name: 'w', what: 'Q?', at: T0 }];
-    const day = sup.ownerPlan({ graph, ladder: {}, quiet: false, now: T0, cfg: sup.supervisorConfig(null), extra });
+    const day = sup.ownerPlan({ graph, ladder: {}, quiet: false, now: T0, cfg: sup.supervisorConfig({ pushAfterMin: 0, pushGapMin: 0 }), extra });
     expect(day.pushes.map((p) => p.key)).toEqual(['case|c1']);
-    const night = sup.ownerPlan({ graph, ladder: {}, quiet: true, now: T0, cfg: sup.supervisorConfig(null), extra });
+    const night = sup.ownerPlan({ graph, ladder: {}, quiet: true, now: T0, cfg: sup.supervisorConfig({ pushAfterMin: 0, pushGapMin: 0 }), extra });
     expect(night.pushes).toEqual([]);
-    const morning = sup.ownerPlan({ graph, ladder: night.ladder, quiet: false, now: T0 + 8 * 60 * MIN, cfg: sup.supervisorConfig(null), extra });
+    const morning = sup.ownerPlan({ graph, ladder: night.ladder, quiet: false, now: T0 + 8 * 60 * MIN, cfg: sup.supervisorConfig({ pushAfterMin: 0, pushGapMin: 0 }), extra });
     expect(morning.summary).toMatchObject({ count: 1 });
     // without the extra item there is nothing to push (the mutation that proves it is the extra)
-    expect(sup.ownerPlan({ graph, ladder: {}, quiet: false, now: T0, cfg: sup.supervisorConfig(null) }).pushes).toEqual([]);
+    expect(sup.ownerPlan({ graph, ladder: {}, quiet: false, now: T0, cfg: sup.supervisorConfig({ pushAfterMin: 0, pushGapMin: 0 }) }).pushes).toEqual([]);
   });
 
   test('the morning summary says what the night shift did', () => {

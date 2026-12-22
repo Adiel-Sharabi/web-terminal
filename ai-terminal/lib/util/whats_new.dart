@@ -19,11 +19,14 @@ const List<WhatsNewEntry> kWhatsNew = [
   WhatsNewEntry('1.154.0', [
     'One Approve now closes a session. If it has not confirmed yet that nothing is left open, it is asked at once and closes by itself; the card says "Approved, closing" meanwhile, and "Keep it open" takes it back.',
     'If something is left (an open pull request, unsent text, running work), the card says what it is and you choose: close anyway, or keep it open.',
-  ]),
-  WhatsNewEntry('1.153.0', [
     'When Claude, from Duet or from another session, asks to start a session, to write to one, to close one or to change an Azure DevOps item, its card now comes first on Now, framed, and says who asks for what: the machine, the project, the whole task and how long it can still be approved. It is no longer shown as a proposal of the supervisor. Approve and Dismiss work as before. (It needs server 1.195.0.)',
     'When Approve or Dismiss is refused, the card keeps saying why. Before, the reason showed for a few seconds and the card just came back.',
     'The phone now also tells you when such a request asks for a new session or an Azure DevOps change; before, that notice was dropped without showing. Tapping it opens the card.',
+  ]),
+  WhatsNewEntry('1.153.0', [
+    'Phone notifications now say what is asked: the session and its machine on top, then the question with its options (the recommended one marked), or what a finished session did. The words are read from your own server; Google still never sees them.',
+    'Tapping a notification opens that session at once. A summary of several still opens Now.',
+    'Far fewer "waits on you" notifications: only once something has waited 10 minutes, one sound at most every 30 minutes, and a reminder once a day instead of every 2 hours. Approvals and live questions still come at once.',
   ]),
   WhatsNewEntry('1.152.0', [
     'When your Claude logins need you, the phone now says so ("Claude logins need your attention"). Before, that notice was dropped without showing.',
