@@ -130,7 +130,7 @@ test.describe('the kit files', () => {
     for (const k of Object.keys(example)) expect(D.TOP_KEYS, k).toContain(k);
   });
 
-  test('the instruction files hold the rules Duet must follow (a grep gate: the task's real limit, no invented ids, every write is a card)', () => {
+  test('the instruction files hold the rules Duet must follow (a grep gate: the real task limit, no invented ids, every write is a card)', () => {
     const guide = readRepo('bridge', 'DUET-GUIDE.md');
     for (const re of [/Approve card/i, /never invent/i, /wt_sessions/, /overview/i, /wait/i]) expect(guide, String(re)).toMatch(re);
     expect(guide).toContain(`at most ${require('../lib/wt-mcp-tools').START_TASK_MAX} characters`);
