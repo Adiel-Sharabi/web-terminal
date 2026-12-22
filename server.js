@@ -10592,10 +10592,12 @@ app.post('/api/sessions/:id/close', express.json({ limit: '1kb' }), async (req, 
   if (!_HOOK_UUID_RE.test(id)) return res.status(404).json({ error: 'session not found' });
   const at = req.body && req.body.closeoutAt;
   // #763 - what the owner said on the authority's card. A caller that reaches this route may already end any session (DELETE), so this widens nothing.
-  const said = req.body && req.body.owner;
+  const given = req.body && req.body.owner;
+  const alone = Boolean(given && typeof given === 'object' && given.alone && typeof given.alone === 'object'); // #763 - nobody pressed for this one
+  const said = alone ? given.alone : given;
   const owner = said && typeof said === 'object' && Array.isArray(said.waive) && said.waive.length <= 12 && said.waive.every((x) => typeof x === 'string')
-    ? { waive: said.waive, turnAt: Number.isFinite(said.turnAt) ? said.turnAt : null, ...(said.alone === true ? { alone: true } : {}) } : null;
-  if (said !== undefined && !owner) return res.status(400).json({ error: 'owner must be {waive: [reason codes], turnAt, alone?}' });
+    ? { waive: said.waive, turnAt: Number.isFinite(said.turnAt) ? said.turnAt : null, ...(alone ? { alone: true } : {}) } : null;
+  if (said !== undefined && !owner) return res.status(400).json({ error: 'owner must be {waive: [reason codes], turnAt}, or {alone: {waive, turnAt}}' });
   const answered = Number.isInteger(at) && at > 0;
   if (!answered && !(owner && owner.waive.includes('not-clean') && at === undefined)) return res.status(400).json({ error: 'closeoutAt must be the "at" of the clean close-out it acts on (epoch ms)' });
   const out = await gatedClose(id, at, (req._wtAuth && req._wtAuth.label) || null, owner);
@@ -11054,7 +11056,7 @@ function casesLoad() {
   // #777, #763: an Azure DevOps write, or an approved message, begun and never decided is one the server died in: settled ONCE here, never per live event.
   for (const id of supCases.settleApplying(_disp.state)) {
     const k = _disp.state.cards[id];
-    if (k.cls === 'message') mcSendLost(k, 'may not have arrived: this server restarted while sending it. Look at the session before sending it again.');
+    if (k.cls === 'message' && !k.withoutApprove) mcSendLost(k, 'may not have arrived: this server restarted while sending it. Look at the session before sending it again.');
   }
 }
 /** Append one case event and apply it to what is held. True when the line reached the journal (#777: the write-ahead must). */
@@ -11306,7 +11308,8 @@ function dispatchState() {
   const closed = cases.filter((c) => c.resolvedAt).sort((a, b) => b.resolvedAt - a.resolvedAt).slice(0, 50);
   // #498 - each card says what Approve does, and how its session stands in the last scan.
   const byId = new Map(((_sup.graph && _sup.graph.nodes) || []).map((n) => [n.id, n]));
-  const cards = Object.values(_disp.state.cards).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 100)
+  // #763 - one that runs with no Approve right now (a start: seconds) has nothing to press, and an app would show it as waiting for a press.
+  const cards = Object.values(_disp.state.cards).filter((k) => k.decision || !k.applying || !mcNoApprove.isAlone(k)).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 100)
     .map((k) => supCases.cardView(k, byId.get(k.sessionId) || null));
   const node = _sup.graph ? dispatcherNode(_sup.graph) : null;
   return {
@@ -11768,7 +11771,9 @@ async function supervisorClose(x) {
     const out = await gatedClose(x.id, x.closeoutAt, 'supervisor', owner);
     return out.json && out.json.closed ? { closed: true } : { ...supRefusal(out.status, out.json), ...turn(out.json) };
   }
-  const r = await supervisorPeerPost(x.server, `/api/sessions/${encodeURIComponent(x.id)}/close`, { ...(Number.isInteger(x.closeoutAt) ? { closeoutAt: x.closeoutAt } : {}), ...(owner ? { owner } : {}) });
+  // #763 - with no press, in a shape a peer from before 1.204.0 refuses (400): it would read the usual one as the owner's own press.
+  const said = owner && owner.alone ? { alone: { waive: owner.waive, turnAt: owner.turnAt } } : owner;
+  const r = await supervisorPeerPost(x.server, `/api/sessions/${encodeURIComponent(x.id)}/close`, { ...(Number.isInteger(x.closeoutAt) ? { closeoutAt: x.closeoutAt } : {}), ...(said ? { owner: said } : {}) });
   if (r.why || r.uncertain) return r;
   if (r.ok && r.json.closed) return { closed: true };
   if (owner && r.status === 400) return { why: 'old-server' }; // a peer from before 1.196.0 takes no close without a close-out

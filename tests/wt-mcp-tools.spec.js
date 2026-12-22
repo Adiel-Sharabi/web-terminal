@@ -881,6 +881,10 @@ test.describe('wt_sessions overview and machine (#772)', () => {
     expect(l).toBe('Claude accounts: work (on M1 M2): used 44% of 5 h, 63% of the week, 1m ago | home (saved, in use nowhere): no fresh reading, week spent for 3h more | '
       + 'third (on M3): no fresh reading | switches by itself near the weekly limit: M1; paused: M3');
     expect(T.accountsLine([{ name: 'old' }], now)).toBe(null);
+    // Two machines on a login nobody saved are two accounts, as far as anyone can tell.
+    const loose = T.accountsLine([srv('A', { label: null, saved: [] }, { fiveH: 90, sevenD: 90, ts: now }), srv('B', { label: null, saved: [] }, { fiveH: 3, sevenD: 3, ts: now })], now);
+    expect(loose).toContain('a login not saved on A (on A): used 90%');
+    expect(loose).toContain('a login not saved on B (on B): used 3%');
     const sessions = Array.from({ length: 60 }, (_, i) => ({ id: `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`, name: 'n'.repeat(80), status: 'working', server: 'M1', lastActivity: now }));
     const out = T.formatOverview({ servers, sessions }, null, { overview: true }, null, now);
     expect(out.split('\n')[2]).toBe(l);

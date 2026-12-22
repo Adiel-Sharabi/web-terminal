@@ -515,8 +515,12 @@ test.describe.serial('#771 close requests over the route (one isolated authority
     const newer = (await X.cardOf(id)).request;
     expect(newer.said).toContain('started something new');
     expect(newer.anyway).toBeGreaterThan(stopped.anyway);
-    const ok = await decide(id, { decision: 'approve', anyway: newer.anyway });
-    expect(ok.status(), await ok.text()).toBe(200);
+    // On a slow Windows runner a shell of the fake agent can still be running at that moment: a new reason, read and answered like the last.
+    const ok = await until(async () => {
+      const q = (await X.cardOf(id)).request;
+      const r = await decide(id, { decision: 'approve', anyway: q.anyway });
+      return r.status() === 200 ? r : null;
+    }, 'closed on the reason read last');
     expect(await ok.json()).toEqual({ closed: true });
     await until(async () => !(await inSessions(target)), 'the session gone');
     expect((await status(id)).status).toBe('closed');

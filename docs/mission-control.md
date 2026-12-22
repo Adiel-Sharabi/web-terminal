@@ -899,9 +899,10 @@ to a phone: they said these need no Approve. (Until 1.204.0 a message that could
   the middle reads it as `uncertain`, never starts it twice.
 - **A close** is the approved close of "Close requests", with every check: finished, closed out clean (merged, nothing left; the session is asked
   first when it has not said so), idle, no unsent text, nothing running, no child. What Approve adds beyond the checks is the owner's word, and
-  nobody gave it here: a **favorite**, a session whose close they **dismissed** before, and a hand-off's leftover that may hold **unsaved** work
-  (something but its last turn kept it open, or it ran a turn since) are ordinary requests that wait (`ownersCall` in `lib/mc-close-request.js`), and recent typing in it
-  is waited out. A terminal that is only open somewhere does not keep it: the app keeps terminals open in the background.
+  nobody gave it here: a **favorite**, a session whose close they **dismissed** before, one whose last reply may have **asked** them something it did not
+  report, and a hand-off's leftover that may hold **unsaved** work (something but its last turn kept it open, or it ran a turn since) are ordinary requests that wait (`ownersCall` in `lib/mc-close-request.js`), and recent typing in it
+  is waited out. A finished session the owner opened themselves is closed like any other: that is what `"close"` allows. On another machine the
+  close goes as `owner: {alone: {waive, turnAt}}`, which a server from before 1.204.0 refuses (`old-server`) rather than read as their press. A terminal that is only open somewhere does not keep it: the app keeps terminals open in the background.
 - **What this does not prevent:** the message, or the task, is an instruction to an agent, and the agent acts with the powers it already has. A
   session that runs without a permission prompt per command can be told to do what this list would not let the bridge ask for. The bridge
   reads text that other people wrote. That is the risk the owner takes with `"message"` and `"start"`; the list is the switch.
