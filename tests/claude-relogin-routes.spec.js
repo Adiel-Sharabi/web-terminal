@@ -187,6 +187,7 @@ test.describe('/api/claude-account/relogin on an isolated server', () => {
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token]: { label: '764-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
     srv = await startServer(dir, 17900 + Math.floor(Math.random() * 50), '764', {
       WT_CLAUDE_ACCOUNT_HOME: home, WT_NTFY_TEST: '1', USERPROFILE: profile, HOME: profile, WT_BRIDGE_HOME: '',
+      WT_RELOGIN_ALERT_FILE: path.join(dir, 'alert-day.json'),
       // A path that does not exist: the machine "has no claude", so no login can ever start here.
       WT_RELOGIN_COMMAND: JSON.stringify([path.join(dir, 'no-such-dir', 'claude.exe')]),
     });
@@ -240,6 +241,31 @@ test.describe('/api/claude-account/relogin on an isolated server', () => {
     expect(await second.json()).toEqual({ sent: false, due: 1 });
     expect(await sink()).toEqual([]);
   });
+
+  // #848: the daily notice may go to the server's own ntfy block or to the relogin's own; either one off names nobody.
+  for (const [what, config] of [
+    ['the server\'s ntfy block', { ntfy: { includeContent: false }, relogin: { alert: true } }],
+    ['the relogin\'s own ntfy block', { relogin: { alert: true, ntfy: { server: 'http://127.0.0.1:9', topic: 't', includeContent: false } } }],
+  ]) {
+    test(`with includeContent off in ${what} the daily notice names no machine or account`, async () => {
+      const file = path.join(dir, 'config.json');
+      const before = fs.readFileSync(file, 'utf8');
+      try {
+        fs.writeFileSync(file, JSON.stringify({ serverName: 'rig-764', ...config }));
+        await new Promise((r) => setTimeout(r, 3000)); // the live config is re-read after its short cache
+        fs.rmSync(path.join(dir, 'alert-day.json'), { force: true }); // one notice a day: this case starts a new one
+        await ctx.get('/api/push/ntfy-test-sink'); // drain
+        expect(await (await ctx.post('/api/claude-account/relogin/alert-check')).json()).toMatchObject({ sent: true, due: 1 });
+        const pushed = (await (await ctx.get('/api/push/ntfy-test-sink')).json()).items.filter((i) => i.kind === 'claude-relogin');
+        expect(pushed).toHaveLength(1);
+        expect(pushed[0].title).toBe('Claude logins need renewing');
+        expect(JSON.stringify(pushed)).not.toMatch(/rig-764|example\.com/);
+      } finally {
+        fs.writeFileSync(file, before);
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    });
+  }
 
   test('a delivery goes to the port the login recorded, never one the request names', async () => {
     const email = 'b@example.com';

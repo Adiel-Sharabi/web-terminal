@@ -12247,8 +12247,7 @@ async function reloginNotify(n) {
   if (includeContent && fcm.providerSendsNtfy(provider) && n.ceilingAt > Date.now()) {
     click = reloginLinkUrl(claudeReloginLink.mint(SESSION_SECRET, { actor: getServerName(), now: Date.now(), ceilingAt: n.ceilingAt }).token);
   }
-  // noticeDecision was given the same includeContent, so with it off its words name nobody.
-  const sent = await deliverPush('claude-relogin', { id: null, name: '', reason: '', notice: { title: n.title, message: n.message, priority: 4, tags: ['key'], click, contentFree: !includeContent } });
+  const sent = await deliverPush('claude-relogin', { id: null, name: '', reason: '', notice: { title: n.title, message: n.message, priority: 4, tags: ['key'], click, contentFree: n.contentFree === true } });
   // A notice nobody received is not "sent": the day is not recorded and the next tick tries again.
   if (!sent) throw new Error('the notice could not be sent (no push device, or ntfy refused it)');
 }
