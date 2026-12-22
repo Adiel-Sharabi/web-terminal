@@ -124,7 +124,9 @@ Future<void> main(List<String> args) async {
     settingsDir: () async => (await prefsDirForPlatform())?.path,
     app: (notice) => AiTerminalApp(detached: detached, startupNotice: notice),
   );
-  if (root is AiTerminalApp) {
+  // The main window only: a detached window is its own process, and two of them writing the
+  // server list from their own caches can put a replaced token back (#781).
+  if (root is AiTerminalApp && detached == null) {
     // #97: adopt any peer the cluster advertises that this device does not
     // have yet. Deliberately NOT awaited - it makes network calls, and a slow
     // or unreachable server must never delay the first frame. The store emits

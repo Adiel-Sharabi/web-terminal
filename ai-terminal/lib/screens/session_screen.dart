@@ -1330,6 +1330,14 @@ class _SessionScreenState extends State<SessionScreen>
   Session? _session;
   ApiClient? _api;
   TerminalConnection? _connection;
+
+  /// The token the live [_connection] was opened with (#781).
+  String? _attachedToken;
+  /// Test-only: what this screen currently talks to its server with (#781).
+  @visibleForTesting
+  String? get debugApiToken => _api?.server.bearerToken;
+  @visibleForTesting
+  Object? get debugConnection => _connection;
   StreamSubscription<String>? _outputSub;
   StreamSubscription<bool>? _connectedSub;
   StreamSubscription<void>? _reconnectedSub;
@@ -2030,6 +2038,19 @@ class _SessionScreenState extends State<SessionScreen>
       _session = match;
       _notFound = false;
     });
+    // #781: the token was renewed or healed. A client holds the one it was built with for as
+    // long as it lives, and that one dies, so it is replaced here and the socket below.
+    if (_api != null && _api!.server.bearerToken != match.server.bearerToken) {
+      _api = ApiClient(match.server);
+    }
+    // Not while there is no socket (backgrounded: resume attaches) and not one taken
+    // elsewhere (re-attaching would take the session back; Retake uses the new client).
+    if (!firstLoad &&
+        _connection != null &&
+        !_connection!.sessionTaken &&
+        _attachedToken != match.server.bearerToken) {
+      _attach();
+    }
     if (firstLoad) {
       _attach();
       // Symmetric with _attach(), and required because _onSessionGone cancels
@@ -2270,6 +2291,7 @@ class _SessionScreenState extends State<SessionScreen>
     if (session == null) return;
     final api = _api ?? ApiClient(session.server);
     _api = api;
+    _attachedToken = api.server.bearerToken;
 
     // A reconnect replays from scratch, so any deepening still queued against
     // the OLD window would prepend history that no longer lines up with it.
