@@ -86,8 +86,9 @@ session, post one message to a session, close one or change an Azure DevOps work
 built to cost almost no tokens: deferred static tools, results capped at 6000 characters, and a
 wait that blocks in the MCP process instead of re-checking in context. A box outside the cluster
 uses it in **remote mode**: `WT_MCP_CONFIG` names a file with one or two servers, each with its own
-bridge-grant token ([docs/MCP.md](docs/MCP.md)). `scripts/wt-gateway.js` offers the four read-only tools over
-HTTP, to the owner's own Microsoft sign-in only, for a small always-on server outside the cluster.
+bridge-grant token ([docs/MCP.md](docs/MCP.md)). `scripts/wt-gateway.js` offers the four read-only tools
+(and, with `WT_GATEWAY_REQUESTS=1`, the four that file a request for your Approve) over HTTP, to the owner's own
+Microsoft sign-in only, for a small always-on server outside the cluster.
 
 **Close requests (#771)** — `POST /api/mc/close-request {session, from}` (a scoped credential may leave `from` out) lets an agent that may not close a session
 itself ask the owner to: a Mission Control card on that session, and only the owner's Approve closes it, through the
@@ -493,7 +494,8 @@ only on what can be undone, and only through the gated prompt of the session's o
   asked for opens over whatever screen the companion is on: who asks for what, the machine, the time left (an hour), with
   Approve / Dismiss / Later (15 minutes) / Close. It takes no key from the terminal, and its buttons wake a second after it
   appears. Its phone notification is its own and says what is asked; tapping it opens the pop-up. On Now these cards come
-  first. A desktop window that is not in front raises a toast.
+  first. A desktop window that is not in front raises a toast. One Approve is enough: a message whose session is busy
+  says "Approved, waiting to send" and goes by itself once the session can take it, for up to an hour.
 - **Quiet hours.** Nights (`22:00-08:00`), **Shabbat and every Yom Tov** (Israeli calendar) by
   Jerusalem times, from 1 h before candle-lighting (40 min before sunset) to 1 h after tzeit (8.5°),
   computed on the server with no outside service. Owner-wait, approval, API-error, auto-resume and

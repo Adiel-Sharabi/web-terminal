@@ -164,6 +164,19 @@ test('a wait ends before claude.ai cuts the call: over the cap and unset are the
   expect(T.TOOLS.find((t) => t.name === 'wt_wait').inputSchema.properties.timeoutSec.maximum).toBeGreaterThan(G.WAIT_CAP_SEC);
 });
 
+test('#763 the request tools join only when asked for, by name, and their wait ends in time too', () => {
+  const names = (tools) => tools.map((t) => t.name).sort();
+  expect(names(G.toolsOf(false))).toEqual(['wt_read', 'wt_session', 'wt_sessions', 'wt_wait']);
+  expect(names(G.toolsOf(true))).toEqual(['wt_ado', 'wt_close', 'wt_read', 'wt_send', 'wt_session', 'wt_sessions', 'wt_start', 'wt_wait']);
+  for (const t of G.toolsOf(true).filter((x) => G.REQUEST_TOOLS.includes(x.name))) {
+    expect(t.annotations.readOnlyHint, t.name).toBe(false); // Claude asks before it runs one
+    expect(t.inputSchema.properties.waitSec.maximum, t.name).toBe(G.WAIT_CAP_SEC);
+    expect(G.capWait(callOf(t.name, { waitSec: 600 }), 150).params.arguments.waitSec).toBe(150);
+    const unset = callOf(t.name, {}); // its own default is far under the cap
+    expect(G.capWait(unset, 150)).toBe(unset);
+  }
+});
+
 test('the program needs exactly these files and no npm module: what a container must be given', () => {
   const root = path.join(__dirname, '..');
   const seen = new Set();
@@ -189,18 +202,20 @@ test.describe('as a process, over two servers', () => {
   const SECRET_NAME = 'a session name nobody should log';
   /** @type {any} */ let child; let doors; let graph; let dir;
 
-  /** A web-terminal that lets in its own `read` token only, and records what it was asked. */
-  async function door(name) {
+  /** A web-terminal that lets in its own token only, with [grant], and records what it was asked. */
+  async function door(name, grant = 'read') {
     const reqs = [];
     const d = await listen((req, res) => {
       reqs.push(`${req.method} ${req.url}`);
       const json = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
       if (req.headers.authorization !== `Bearer ${TOK[name]}`) return json(401, { error: 'bad token' });
-      if (!grants.isAllowed(['read'], req.method, req.url)) return json(403, { error: 'not in the grant' });
+      if (!grants.isAllowed([grant], req.method, req.url)) return json(403, { error: 'not in the grant' });
       const row = { id: SID, sessionId: SID, name: SECRET_NAME, status: 'working', server: name, agent: 'claude' };
       if (req.url === '/api/cluster/sessions') return json(200, { sessions: [row], servers: [{ name, url: null, online: true, version: '9.9.9 (x)' }] });
       if (req.url === '/api/usage-freeze') return json(200, { frozen: false });
       if (req.url === '/api/sessions') return json(200, [row]);
+      if (req.url === '/api/mc/message-request') return json(202, { id: 'abcd1234', status: 'pending' });
+      if (req.url === '/api/mc/message-request/abcd1234') return json(200, { id: 'abcd1234', server: name, session: { sessionId: SID }, status: 'sent' });
       return json(404, { error: 'no' });
     });
     return { ...d, reqs };
@@ -256,11 +271,11 @@ test.describe('as a process, over two servers', () => {
   });
 
   // The process always asks the real Microsoft, so these run its server in a child of this file with the stub in its place.
-  async function gateway() {
+  async function gateway(requests = false) {
     const boot = path.join(dir, 'boot.js');
     fs.writeFileSync(boot, `const G = require(${JSON.stringify(cli)});
       const isOwner = G.ownerCheck({ ownerId: process.env.WT_GATEWAY_OWNER_ID, appId: process.env.WT_GATEWAY_APP_ID, graph: ${JSON.stringify(graph.url)} });
-      const s = G.createGateway({ isOwner, log: (l) => console.log(l) });
+      const s = G.createGateway({ isOwner, requests: ${requests}, log: (l) => console.log(l) });
       s.listen(0, '127.0.0.1', () => console.log('port ' + s.address().port));`);
     const c = spawn(process.execPath, [boot], { env: env({}), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     const out = { c, stdout: '', stderr: '', exit: new Promise((r) => c.on('exit', r)) };
@@ -288,6 +303,36 @@ test.describe('as a process, over two servers', () => {
     expect(lines).toHaveLength(2);
     for (const l of lines) expect(l).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z\twt_sessions\tok\t\d+ms$/);
     for (const secret of [token, SECRET_NAME, TOK.Alpha, TOK.Beta]) expect(child.stdout + child.stderr).not.toContain(secret);
+  });
+
+  test('#763 with requests on, a message is filed for the owner\'s Approve and its answer read; the log holds none of it', async () => {
+    await Promise.all([doors.Alpha.close(), doors.Beta.close()]);
+    doors = { Alpha: await door('Alpha', 'bridge'), Beta: await door('Beta', 'bridge') };
+    const url = await gateway(true);
+    const text = 'words nobody should log';
+    const said = await textOf(await post(url, callOf('wt_send', { id: SID, text }), { token: msToken(APP) }));
+    expect(said).toContain('APPROVED and SENT');
+    expect(doors.Alpha.reqs.filter((r) => r.startsWith('POST'))).toEqual(['POST /api/mc/message-request']);
+    expect(child.stdout).toMatch(/\twt_send\tok\t\d+ms/);
+    expect(child.stdout + child.stderr).not.toContain(text);
+  });
+
+  test('#763 with requests on but a `read` token, the server refuses: nothing is filed, and it says why', async () => {
+    const url = await gateway(true);
+    const m = await (await post(url, callOf('wt_send', { id: SID, text: 'x' }), { token: msToken(APP) })).json();
+    expect(m.result.isError).toBe(true);
+    expect(m.result.content[0].text).toMatch(/token was refused by Alpha.*--grant bridge/);
+  });
+
+  test('the process offers the request tools only at WT_GATEWAY_REQUESTS=1', async () => {
+    for (const [v, on] of [['1', true], ['true', false], ['', false]]) {
+      const free = await listen(() => {});
+      await free.close();
+      child = run(env({ WT_GATEWAY_PORT: String(free.port), WT_GATEWAY_REQUESTS: String(v) }));
+      await expect.poll(() => child.stdout).toContain(`listening on 127.0.0.1:${free.port}`);
+      expect(child.stdout.includes('requests on'), String(v)).toBe(on);
+      child.c.kill(); await child.exit; child = null;
+    }
   });
 
   test('a caller that hangs up during a wait ends it: the servers are not asked again', async () => {

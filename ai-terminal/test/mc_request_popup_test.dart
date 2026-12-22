@@ -743,6 +743,34 @@ void main() {
     });
   }
 
+  testWidgets('c. Approve of a message its session cannot take yet says that it goes by itself, with only OK', (tester) async {
+    const said = 'Approved. It is sent by itself as soon as the session can take it. Now it is working.';
+    Map<String, dynamic> message([Map<String, dynamic> more = const {}]) => {
+          ..._close({'ask': 'message', 'title': 'Duet bridge asks to send a message to "Build"', ...more}),
+          'cls': 'message',
+        };
+    final popup = RequestPopup();
+    final told = <String>[];
+    popup.onArrived = (c) => told.add(c.id);
+    final server = _Server([message()]);
+    server.decide = (_) async {
+      server.cards = [
+        message({'state': 'sending', 'said': said, 'decisions': ['dismiss'], 'expiresAt': null}),
+      ];
+      return http.Response(jsonEncode({'delivered': false, 'waiting': true, 'reason': said}), 200);
+    };
+    final h = await _pump(tester, server, popup: popup);
+    await _arm(tester);
+    await tester.tap(_key('req-approve'));
+    await _send(tester);
+    await _reread(tester, h.feed);
+    expect(_text(tester, 'req-gone'), said);
+    expect(_text(tester, 'req-meta'), 'Approved, waiting to send');
+    expect(_key('req-ok'), findsOneWidget);
+    expect(_key('req-approve'), findsNothing);
+    expect(told, ['sup-card:r1'], reason: 'one that waits for its session is no new request');
+  });
+
   testWidgets('d. a stopped close pops up and toasts again although it was closed here', (tester) async {
     final popup = RequestPopup();
     final told = <String>[];
