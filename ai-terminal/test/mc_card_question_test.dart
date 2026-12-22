@@ -12,7 +12,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/answer_sheet.dart';
 import 'package:ai_terminal/screens/mission_control/card_decision.dart';
-import 'package:ai_terminal/screens/mission_control/now_view.dart';
+import 'package:ai_terminal/screens/mission_control/mc_cards.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
 import 'package:ai_terminal/services/mc_analyst.dart';
 import 'package:ai_terminal/theme/app_theme.dart';

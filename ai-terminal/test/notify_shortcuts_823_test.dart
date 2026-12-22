@@ -6,7 +6,7 @@ import 'dart:io';
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
-import 'package:ai_terminal/screens/mission_control/now_view.dart';
+import 'package:ai_terminal/screens/mission_control/mc_cards.dart';
 import 'package:ai_terminal/services/notification_service.dart';
 import 'package:ai_terminal/services/server_store.dart';
 import 'package:ai_terminal/services/session_repository.dart';

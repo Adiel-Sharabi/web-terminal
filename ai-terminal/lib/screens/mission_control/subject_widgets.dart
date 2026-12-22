@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import '../../api/mc_models.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/format_utils.dart';
-import 'now_view.dart' show McTag, mcAge;
+import 'mc_cards.dart' show mcAge, McTag;
 
 /// Where [stage] sits in [order], or -1 when it is not in it (or null).
 int mcStageIndex(List<String> order, String? stage) => stage == null ? -1 : order.indexOf(stage);

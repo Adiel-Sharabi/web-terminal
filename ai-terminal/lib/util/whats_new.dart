@@ -16,6 +16,11 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.156.0', [
+    'A request that waits for your Approve (start a session, send a message, close a session, change Azure DevOps) now pops up over whatever screen you are on: what is asked, the details, how long is left, with the same choices as its card on Now, and Close. It never takes a key from the terminal, and its buttons wake a second after it appears. (It needs server 1.198.0.)',
+    'Tapping its phone notification opens the pop-up. An approved close that something stops pops up again and says what is left.',
+    'The two old screens behind Now are gone. Now is the one view; with a server too old for it, it says so.',
+  ]),
   WhatsNewEntry('1.155.0', [
     'When Claude asks to start a session, its request can now carry full instructions, up to 5,000 characters. The card shows how they begin; tap "Read all of it" to read every word before you approve.',
   ]),

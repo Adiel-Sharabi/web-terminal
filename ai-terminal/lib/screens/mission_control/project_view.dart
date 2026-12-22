@@ -21,8 +21,9 @@ import '../../api/mc_models.dart';
 import '../../services/mc_feed.dart';
 import '../../theme/app_theme.dart';
 import 'lines_view.dart';
-import 'now_view.dart';
-import 'running_view.dart' show McEffortScreen;
+import 'mc_cards.dart';
+import 'mc_projects.dart';
+import 'effort_screen.dart' show McEffortScreen;
 import 'subject_screen.dart';
 import 'subject_widgets.dart';
 import '../../services/ui_events.dart';
@@ -78,14 +79,6 @@ class McProjectsNavigatorState extends State<McProjectsNavigator> {
     if (exit != null) WidgetsBinding.instance.addPostFrameCallback((_) => exit());
   });
 
-  /// Shows [projectId]'s page, over the list.
-  void openProject(String projectId) {
-    final nav = _nav.currentState;
-    if (nav == null) return;
-    nav.popUntil((r) => r.isFirst);
-    nav.push(_projectRoute(projectId));
-  }
-
   /// Shows line [lineId]'s page, over the list (#523).
   void openLine(String lineId) {
     final nav = _nav.currentState;
@@ -104,7 +97,7 @@ class McProjectsNavigatorState extends State<McProjectsNavigator> {
     nav.push(_subjectRouteOf(subjectKey));
   }
 
-  /// Shows effort [effortId]'s page, over the list (#561): from the Running home.
+  /// Shows effort [effortId]'s page, over the list (#561): from the home.
   void openEffort(String effortId) {
     final nav = _nav.currentState;
     if (nav == null) return;

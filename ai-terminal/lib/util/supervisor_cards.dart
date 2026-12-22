@@ -13,7 +13,7 @@ const String kSupervisorCasePrefix = 'sup-case:';
 /// Whether [id] is one of the ids [supervisorCardsOf] makes.
 bool isSupervisorCardId(String id) => id.startsWith(kSupervisorCardPrefix) || id.startsWith(kSupervisorCasePrefix);
 
-/// The words of the card's heading: who speaks and what it proposes.
+/// The words of the card's heading: who speaks and what it proposes. A request brings its own.
 String supervisorProposalTitle(SupervisorCard c) => 'The supervisor proposes: ${c.title ?? 'an action'}';
 
 /// The words of a case's heading.

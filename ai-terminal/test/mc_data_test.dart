@@ -45,8 +45,6 @@ void main() {
       expect(now.answerNow[1].answerable, isTrue, reason: 'the inbox answers a reported wait too (#383)');
       expect(const McCard(id: 'n').answerable, isFalse, reason: 'no session: nothing to answer in');
       expect(now.todo.map((t) => t.done), [false, true]);
-      expect(now.moving.working, 4);
-      expect(now.moving.total, 6);
       final p = now.projects.first;
       expect(p.trackerLabel, 'acme/widgets');
       expect(p.areas.map((a) => a.name), ['Companion', 'Server']);
@@ -111,7 +109,6 @@ void main() {
         expect(now.answerNow, isEmpty);
         expect(now.todo, isEmpty);
         expect(now.projects, isEmpty);
-        expect(now.moving.total, 0);
       }
     });
 

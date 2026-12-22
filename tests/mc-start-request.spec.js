@@ -137,7 +137,7 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
     };
     expect(card(null, 'client:duet-bridge')).toEqual({ ask: 'start', title: 'Claude from Duet asks to start a new session',
       facts: [{ label: 'Machine', value: 'Home' }, { label: 'Project', value: 'Widgets' }, { label: 'Task', value: 'fix the build' }],
-      note: 'It starts with claude --x, with no approval per command.', decisions: ['approve', 'later', 'dismiss'], expiresAt: NOW + R.TTL_MS });
+      note: 'It starts with claude --x, with no approval per command.', decisions: ['approve', 'later', 'dismiss'], expiresAt: NOW + R.TTL_MS, later: 15 });
     // The label the bridge kit mints (lib/duet-bridge.js TOKEN_LABEL) is the one the card knows it by.
     expect(card(null, `scoped:${require('../lib/duet-bridge').TOKEN_LABEL}`).title).toContain('Claude from Duet');
     // `from` is the caller's own word: a session that calls itself the bridge is named, never taken for it.

@@ -847,6 +847,34 @@ card then hangs on its target, a start card on no session (`sessionId: null`, `s
 Dismiss, expiry or "no longer valid" retire it; the phone says what is asked and a tap opens the card, companion 1.154.0; an older companion drops a push that names no session, and an ntfy tap opens the old web app, which has no such card), and "asked by" names the credential's
 label instead of a session.
 
+### What a waiting request owes the pop-up (#829)
+
+A request must reach the owner wherever they are, not wait in a list. The server's part:
+
+- The card in `GET /api/supervisor/state` carries `request` (`requestView`, #763): the pop-up shows its title, facts and note, offers
+  only its `decisions` (Later only when the card names `later`, the minutes it puts it off), and counts down to its `expiresAt` (null while an approved close is under way). No other card has it.
+- The phone alert stays `kind: owner-wait` (an older app drops an unknown kind) and adds `requestId` beside `ask` -
+  an id and one word, never the request's words. It has its own collapse key (`request-<id>`), so no other push of the session
+  replaces it, and it lives no longer than the request.
+- It is sent at filing, at once. One still undecided is said again by the supervisor's ladder after `pushAfterMin` (#830),
+  in the same slot. A request has that slot of its own, so it holds no session's notification.
+- Approve, Dismiss, expiry, Later and an approved close that is under way each send a `clear` naming `requestId`. A close that
+  stopped is alerted again (at once unless it stopped under the owner's own press), with its new expiry.
+- **Later** on a request is 15 minutes and always ends 5 minutes before the expiry (`laterUntil`), whatever `hours` a client
+  sends; too close to the expiry, or on a close under way, it answers 409.
+
+The companion's part:
+
+- **A pop-up over every screen** of the main window (`request_popup.dart`, `request_popup_host.dart`): who asks for what, on
+  which machine, the time left, what Approve does; **Approve / Dismiss / Later / Close**. One at a time, the soonest to expire
+  first. It never takes a key and its buttons wake a second after anything on it changes. Close is no decision: it does not pop
+  again on that device. Only a successful read says a request is "no longer waiting". An answer goes through the card's one
+  lifecycle and route, so Now and the pop-up never send it twice.
+- **Now**: requests lead "Needs you" (#763). Like every card they are held still while one is being answered, with a
+  "show it" pill; the pop-up is what shows a new one at once.
+- **Alerts**: the phone words one from the class and the asker's cached name, in the request's own notification; a tap opens
+  the pop-up where the person is. A desktop not in front raises one toast per request.
+
 ## Lines of work (#523) - `lib/mc-lines.js`
 A project runs several lines of work side by side (a bug hunt, health checks, a feature, a release
 cut, a docket of fixes); the person follows each apart, and the tracker's Area Path does not follow
@@ -938,7 +966,7 @@ where it stands).
 The home is what RUNS. One **effort** per lead session tree (a lead and every session it started, on any
 machine, the week's closed ones included), and below them the work nobody runs. Authority only (`mcRefusal`),
 behind auth; capability `mc-efforts` on `/api/version` (an older authority 404s it: the companion then keeps
-its Now screen). Additive: no existing route or field changes except `checkIn` on the tree nodes.
+no effort pages). Additive: no existing route or field changes except `checkIn` on the tree nodes.
 
 ```
 { efforts: [Effort], idle: [{line: {id, name, project, kind}|null, items: [IdleItem]}],
@@ -993,18 +1021,16 @@ the station outranks a session's own "done"), `not-started` (no stage, no sessio
 `finished` (tracker closed, station Done, stage tested, or every session said done with no PR still open). Groups
 are ordered by their best class. Tests: `tests/mc-efforts.spec.js` (pure), `tests/mc-efforts-routes.spec.js`.
 
-### The companion's Running home (#561)
+### The companion's effort page (#561, #829)
 
-`ai-terminal/lib/screens/mission_control/running_view.dart` renders this answer; `McFeed` reads it beside
-`GET /api/mc/now` from the server that answered Now. A 404 (an authority older than the route), or a 200 with no
-`efforts` list, keeps the Now screen unchanged (a 404 is not asked again for 5 minutes from the ask that got it, so a
-server upgraded since is picked up; a skipped poll never slides that window); any other failed read keeps
-the last efforts on screen with a note saying why they are old. The app re-derives nothing: it shows the served
-order, `state`, `verdict` and `cls`. The one thing it computes is a set difference of two served lists: a card
-`/api/mc/now` lists that no effort carries in `needsYou` (the dispatcher's own, a card whose tree has closed) is
-shown above the efforts as "Also waiting on you", so a wait on the person never disappears from the home. Known
-limit: unlike Answer now (#550), the home does not hold its order still while a person reaches for a card; the efforts
-re-sort at each 10 s poll.
+`ai-terminal/lib/screens/mission_control/effort_screen.dart` renders one effort of this answer (opened from the
+home through its mission); `McFeed` reads it beside `GET /api/mc/now` from the server that answered Now. A 404
+(an authority older than the route), or a 200 with no `efforts` list, leaves no effort to show (a 404 is not
+asked again for 5 minutes from the ask that got it, so a server upgraded since is picked up; a skipped poll never
+slides that window); any other failed read keeps the last efforts. The app re-derives nothing: it shows the
+served order, `state` and `verdict`. There is no separate list of efforts: the companion's one list is the home
+(#829 removed the Running home and the Now screen behind it). An authority without `GET /api/mc/home` shows why
+there is no home.
 
 ## Home (#589) - `lib/mc-home.js`, `GET /api/mc/home`
 
