@@ -831,10 +831,23 @@ A request must reach the owner wherever they are, not wait in a list. The server
 - The phone alert stays `kind: owner-wait` (an older app drops an unknown kind) and adds `requestId`, `requestClass`, `askerId` -
   ids and a class, never the request's words. It has its own collapse key (`request-<id>`), so no other push of the session
   replaces it, and it lives no longer than the request.
-- It is sent at filing and recorded in the push ladder, so reminders come a full interval later and are the same alert.
+- It is sent at filing, at once. One still undecided is said again by the supervisor's ladder after `pushAfterMin` (#830),
+  in the same slot. A request has that slot of its own, so it holds no session's notification.
 - Approve, Dismiss, expiry and Later each send a `clear` naming `requestId`.
 - **Later** on a request is 15 minutes and always ends 5 minutes before the expiry (`laterUntil`), whatever `hours` a client
   sends; too close to the expiry it answers 409.
+
+The companion's part:
+
+- **A pop-up over every screen** of the main window (`request_popup.dart`, `request_popup_host.dart`): who asks for what, on
+  which machine, the time left, what Approve does; **Approve / Dismiss / Later / Close**. One at a time, the soonest to expire
+  first. It never takes a key and its buttons wake a second after anything on it changes. Close is no decision: it does not pop
+  again on that device. Only a successful read says a request is "no longer waiting". An answer goes through the card's one
+  lifecycle and route, so Now and the pop-up never send it twice.
+- **Now**: requests lead "Needs you", headed by who asks for what, and are never held behind "show the latest"; the list takes
+  no tap for a second when a request arrives above it.
+- **Alerts**: the phone words one from the class and the asker's cached name, in the request's own notification; a tap opens
+  the pop-up where the person is. A desktop not in front raises one toast per request.
 
 ## Lines of work (#523) - `lib/mc-lines.js`
 A project runs several lines of work side by side (a bug hunt, health checks, a feature, a release

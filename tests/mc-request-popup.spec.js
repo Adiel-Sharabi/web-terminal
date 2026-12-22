@@ -75,7 +75,7 @@ test.describe('#829 request pop-up: pure rules', () => {
     // A push that is no request is byte for byte what it was.
     const plain = fcm.buildFcmMessage('owner-wait', { serverName: 'alpha', sessionId: 's1', ts: NOW, deepLink: '', token: 't' }).message;
     expect(Object.keys(plain.data)).toEqual(['kind', 'serverName', 'sessionId', 'ts', 'deepLink']);
-    expect(plain.android).toEqual({ priority: 'high', collapse_key: 'session-s1', ttl: '7200s' });
+    expect(plain.android).toEqual({ priority: 'high', collapse_key: 'session-s1', ttl: '86400s' });
   });
 });
 

@@ -25,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api/api_client.dart';
 import '../api/models.dart';
 import '../util/notif_ledger.dart';
+import '../util/request_words.dart';
 import 'server_store.dart';
 
 /// Top-level background handler for notification taps that arrive while the app
@@ -50,12 +51,16 @@ const String kClaudeReloginTitle = 'Claude logins need your attention';
 /// A tapped notification: the session it is about and the kind of push that raised it
 /// (`approval`, `owner-wait`, ...). The kind decides where the tap goes (#492).
 class NotificationTap {
-  const NotificationTap(this.sessionId, this.kind, {this.pickLevel = false, this.serverName, this.summary = false});
+  const NotificationTap(this.sessionId, this.kind, {this.pickLevel = false, this.serverName, this.summary = false, this.requestId});
+
+  /// #829 - the alert of a request waiting for approval: the tap opens its pop-up. [sessionId] is
+  /// then the session the request is about, empty when it is about none.
+  final String? requestId;
 
   /// #830 - the notification spoke for several sessions ([sessionId] is its top one).
   final bool summary;
 
-  /// Empty for a [kClaudeReloginKind] tap, which is about no session.
+  /// Empty for a [kClaudeReloginKind] tap, and for a request about no session.
   final String sessionId;
 
   /// #814 - the server that pushed. Set only for a [kClaudeReloginKind] tap.
@@ -74,14 +79,15 @@ class NotificationTap {
       other.kind == kind &&
       other.pickLevel == pickLevel &&
       other.summary == summary &&
-      other.serverName == serverName;
+      other.serverName == serverName &&
+      other.requestId == requestId;
 
   @override
-  int get hashCode => Object.hash(sessionId, kind, pickLevel, serverName, summary);
+  int get hashCode => Object.hash(sessionId, kind, pickLevel, serverName, summary, requestId);
 
   @override
   String toString() =>
-      'NotificationTap($sessionId, $kind${pickLevel ? ', pickLevel' : ''}${summary ? ', summary' : ''}${serverName == null ? '' : ', $serverName'})';
+      'NotificationTap($sessionId, $kind${pickLevel ? ', pickLevel' : ''}${summary ? ', summary' : ''}${serverName == null ? '' : ', $serverName'}${requestId == null ? '' : ', request $requestId'})';
 }
 
 /// Creates channels and renders notifications from FCM payloads.
@@ -195,12 +201,13 @@ class NotificationService {
   /// takes its turn. (Android runs background pushes one after the other, so there a server that
   /// does not answer costs each push [kWordsWait].)
   /// A [kClaudeReloginKind] push names no session and is shown all the
-  /// same (#814); any other kind without one is dropped. Never throws.
+  /// same (#814), and so is the alert of a request (`requestId`, #829), which has its own
+  /// notification; any other kind without a session is dropped. Never throws.
   static Future<void> showFromPush(Map<String, String> data) {
     final kind = data['kind'] ?? '';
     final sessionId = data['sessionId'] ?? '';
     final origin = data['origin'] ?? '';
-    final info = kind == 'clear' || kind == kClaudeReloginKind || sessionId.isEmpty || origin.isEmpty
+    final info = kind == 'clear' || kind == kClaudeReloginKind || sessionId.isEmpty || origin.isEmpty || _requestOf(data) != null
         ? Future<AttentionInfo?>.value()
         : _read(origin, sessionId);
     final next = _pushQueue.then((_) => _showFromPush(data, info));
@@ -209,6 +216,12 @@ class NotificationService {
   }
 
   static Future<void> _pushQueue = Future.value();
+
+  /// #829 - the request a push is about, or null.
+  static String? _requestOf(Map<String, String> data) {
+    final id = data['requestId'];
+    return id == null || id.isEmpty ? null : id;
+  }
 
   /// How long a notification waits for its words: Android gives a background push about 20 s.
   static const Duration kWordsWait = Duration(seconds: 5);
@@ -245,6 +258,11 @@ class NotificationService {
       // #814 - about no session: the server counts it as sent, so it must be shown.
       if (kind == kClaudeReloginKind) {
         await _showClaudeRelogin(serverName);
+        return;
+      }
+      final requestId = _requestOf(data);
+      if (requestId != null) {
+        await _showRequestPush(requestId, data);
         return;
       }
       if (sessionId.isEmpty) return;
@@ -294,6 +312,75 @@ class NotificationService {
       await _withLedger((l) => l.shown(sessionId, kind, ts, count: count));
     } catch (_) {
       // A malformed/partial push must never crash the background isolate.
+    }
+  }
+
+  /// #829 - a push about a request waiting for approval: its own notification (no other push of
+  /// the session replaces it), saying who asks for what, and taken back by its own clear. The
+  /// push is content-free, so the words are the class's and the asker's cached name.
+  static Future<void> _showRequestPush(String requestId, Map<String, String> data) async {
+    final kind = data['kind'] ?? '';
+    final slot = _requestSlot(requestId);
+    final ts = int.tryParse(data['ts'] ?? '');
+    if (kind == 'clear') {
+      final key = notifKey(slot);
+      final cancel = await _withLedger((l) => l.clear(slot, data['clears'] ?? '', ts));
+      if (cancel) await _plugin.cancel(id: key.id, tag: key.tag);
+      return;
+    }
+    if (kind != 'owner-wait' || await _staleAlert(slot, kind, ts)) return;
+    final asker = await _lookupName(data['askerId'] ?? '');
+    final serverName = data['serverName'] ?? '';
+    await showRequest(
+      requestId: requestId,
+      sessionId: data['sessionId'] ?? '',
+      serverName: serverName,
+      title: serverName.isEmpty ? 'Web Terminal' : serverName,
+      body: requestSentence(asker, data['requestClass']),
+      silent: data['silent'] == '1',
+    );
+    await _withLedger((l) => l.shown(slot, kind, ts));
+  }
+
+  static String _requestSlot(String requestId) => 'req-$requestId';
+
+  /// #829 - posts the notification of request [requestId]: the phone's push, and the desktop's
+  /// toast. A tap carries the request's id and opens its pop-up.
+  static Future<void> showRequest({
+    required String requestId,
+    required String title,
+    required String body,
+    String sessionId = '',
+    String serverName = '',
+    bool silent = false,
+  }) async {
+    try {
+      await init();
+      final spec = _specFor('owner-wait')!;
+      final key = notifKey(_requestSlot(requestId));
+      await _plugin.show(
+        id: key.id,
+        title: title,
+        body: body,
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            spec.channelId,
+            spec.channelName,
+            importance: spec.importance,
+            priority: spec.priority,
+            tag: key.tag,
+            silent: silent,
+            autoCancel: true,
+            styleInformation: BigTextStyleInformation(body),
+          ),
+          windows: const WindowsNotificationDetails(),
+          linux: const LinuxNotificationDetails(),
+          macOS: const DarwinNotificationDetails(),
+        ),
+        payload: payloadFor('owner-wait', sessionId, serverName, requestId: requestId),
+      );
+    } catch (_) {
+      // Best-effort: a failed toast must never break the app.
     }
   }
 
@@ -490,6 +577,15 @@ class NotificationService {
         return NotificationTap('', kClaudeReloginKind, serverName: server is String ? server : null);
       }
     } catch (_) {/* not JSON: no tap, below */}
+    // #829 - a request's tap: it may be about no session.
+    try {
+      final j = jsonDecode(payload ?? '');
+      if (j is Map && j['requestId'] is String && (j['requestId'] as String).isNotEmpty) {
+        final session = j['sessionId'];
+        final kind = j['kind'];
+        return NotificationTap(session is String ? session : '', kind is String ? kind : null, requestId: j['requestId'] as String);
+      }
+    } catch (_) {/* not JSON: no tap, below */}
     final id = _sessionIdFromPayload(payload);
     if (id == null) return null;
     String? kind;
@@ -577,12 +673,13 @@ class NotificationService {
   /// The payload a notification of [kind] carries, which [tapFromPayload] reads back on
   /// a tap: the kind decides where the tap goes (#492).
   @visibleForTesting
-  static String payloadFor(String kind, String sessionId, String serverName, {int? count}) =>
+  static String payloadFor(String kind, String sessionId, String serverName, {int? count, String? requestId}) =>
       jsonEncode({
         'kind': kind,
         'sessionId': sessionId,
         'serverName': serverName,
         if (count != null && count > 1) 'count': count,
+        'requestId': ?requestId,
       });
 
   /// Whether an alert is older than its clear. An unreadable ledger is "not stale": a

@@ -21,6 +21,7 @@ import 'services/prefs_file_guard.dart';
 import 'services/push_service.dart';
 import 'services/request_popup.dart';
 import 'services/server_store.dart';
+import 'util/request_words.dart';
 import 'widgets/request_popup_host.dart';
 import 'services/cluster_discovery.dart';
 import 'services/resource_monitor.dart';
@@ -42,8 +43,14 @@ final navigatorKey = GlobalKey<NavigatorState>();
 /// app's one home (#513), open that session at once (#830; its cards show there, #792). A summary of
 /// several sessions is about no single one: Mission Control shows Now, on its top session's card
 /// when Now lists one ([planMcFocus], #702).
+/// The alert of a request waiting for approval (#829) opens its pop-up instead, over whatever is on screen.
 /// A seam apart from the widget, so the wiring is testable with a navigator.
-void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? focus}) {
+void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? focus, RequestPopup? popup}) {
+  final request = tap.requestId;
+  if (request != null) {
+    (popup ?? RequestPopup.instance).openFromTap(request);
+    return;
+  }
   // #823 - the "Notify level" button opens the picker where the person is; nothing is popped.
   if (tap.pickLevel) {
     unawaited(openNotifyFromNotification(nav, tap.sessionId));
@@ -196,6 +203,11 @@ class _AiTerminalAppState extends State<AiTerminalApp>
       // owns alerting, so events aren't toasted once per open window.
       unawaited(DesktopAlertService.instance.start());
       _tapSub = NotificationService.onNotificationTap.listen(_openTap);
+      // #829 - a request that starts waiting while the window is not in front raises one toast.
+      RequestPopup.instance.onArrived = (card) {
+        if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) return;
+        unawaited(NotificationService.showRequest(requestId: requestIdOf(card), title: 'AiTerminal', body: card.title ?? requestSentence(null, null)));
+      };
       // Issue #20: a toast clicked while the app was CLOSED cold-launches it.
       // The foreground stream above only covers taps while running; the
       // cold-launch payload is recoverable only via this one-shot launch-details

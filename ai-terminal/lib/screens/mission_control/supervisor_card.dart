@@ -18,6 +18,7 @@ import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
 import '../../services/supervisor_answer.dart';
 import '../../theme/app_theme.dart';
+import '../../util/request_words.dart';
 import '../../util/supervisor_cards.dart';
 import '../../widgets/brief_item_row.dart';
 import '../../widgets/directional_text.dart';
@@ -63,6 +64,11 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   bool get _gone => widget.state == McHeldState.gone;
 
   String get _name => widget.card.sessionName ?? 'the session';
+
+  DateTime get _now => widget.now ?? widget.feed.clock();
+
+  /// #829 - a request past its hour: nothing can be done with it.
+  bool get _expired => widget.card.isRequest && widget.card.expiresAt != null && !widget.card.expiresAt!.isAfter(_now);
 
   @override
   void initState() {
@@ -137,7 +143,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         'edit',
         (kept) => McTextDialog(
           title: c.types ? 'Edit, then send' : 'Write to $_name',
-          explain: 'Typed into "$_name" as you write it here, instead of what the supervisor proposed. It is refused if the session is busy or has unsent text in its box.',
+          explain: 'Typed into "$_name" as you write it here, instead of what ${c.request != null ? 'was asked' : 'the supervisor proposed'}. It is refused if the session is busy or has unsent text in its box.',
           action: 'Send to $_name',
           initial: kept?.text ?? (c.types ? c.text : ''),
           hint: 'Your message to $_name',
@@ -227,7 +233,11 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         return mcFoldedRow(context, c,
             icon: Icons.schedule_send_outlined, label: 'Sending: $w', labelKey: const ValueKey('mc-card-answering'));
       case McLife.later:
-        final said = life.hours == 1 ? 'Later: hidden for an hour' : 'Later: hidden for ${life.hours} hours';
+        final said = life.hours == kMcRequestLater
+            ? 'Later: back within 15 minutes'
+            : life.hours == 1
+                ? 'Later: hidden for an hour'
+                : 'Later: hidden for ${life.hours} hours';
         return mcFoldedRow(context, c,
             icon: Icons.snooze,
             label: said,
@@ -275,11 +285,14 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
           Row(children: [
             Expanded(
               child: Wrap(spacing: 6, runSpacing: 4, children: [
-                const McTag('supervisor', muted: true),
+                c.isRequest ? const McTag('needs approval') : const McTag('supervisor', muted: true),
                 ?heldTag,
               ]),
             ),
-            if (age != null) Text(age, style: muted),
+            if (c.isRequest && c.expiresAt != null)
+              Text(requestTimeLeft(c.expiresAt!, _now), key: const ValueKey('sup-time-left'), style: muted)
+            else if (age != null)
+              Text(age, style: muted),
           ]),
           if (returned != null)
             Padding(
@@ -313,7 +326,11 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
             alignment: WrapAlignment.end,
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 4,
-            children: proposal != null ? _proposalActions(proposal) : _caseActions(supCase!),
+            children: proposal == null
+                ? _caseActions(supCase!)
+                : proposal.request != null
+                    ? _requestActions(proposal)
+                    : _proposalActions(proposal),
           ),
         ]),
       ),
@@ -383,6 +400,42 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
           icon: const Icon(Icons.open_in_new, size: 18),
           label: const Text('Open session'),
         );
+
+  /// #829 - a request: decide it, or put it off. No hours to pick (it lives one), nothing to tell the
+  /// supervisor (it did not ask), and the person's own words only where the server takes them.
+  List<Widget> _requestActions(SupervisorCard c) {
+    final off = _gone || _expired;
+    return [
+      FilledButton.tonal(
+        key: const ValueKey('sup-approve'),
+        onPressed: off
+            ? null
+            : () => _pick('Approved', 'Not approved', () => widget.feed.decideSupervisorCard(widget.card, decision: 'approve')),
+        child: const Text('Approve'),
+      ),
+      TextButton(
+        key: const ValueKey('sup-dismiss'),
+        onPressed: off
+            ? null
+            : () => _pick('Dismissed', 'Not dismissed', () => widget.feed.decideSupervisorCard(widget.card, decision: 'dismiss')),
+        child: const Text('Dismiss'),
+      ),
+      if (c.request!.canSend)
+        TextButton(
+          key: const ValueKey('sup-edit'),
+          onPressed: off ? null : () => unawaited(_editAndSend(c)),
+          child: const Text('Edit, then send'),
+        ),
+      ?_openButton,
+      TextButton(
+        key: const ValueKey('sup-later'),
+        onPressed: off
+            ? null
+            : () => unawaited(_later(kMcRequestLater, () => widget.feed.decideSupervisorCard(widget.card, decision: 'later'))),
+        child: const Text('Later'),
+      ),
+    ];
+  }
 
   List<Widget> _proposalActions(SupervisorCard c) {
     final gone = _gone;

@@ -26,6 +26,9 @@ import 'supervisor_answer.dart';
 /// SharedPreferences key of the requests closed on this device: card id -> when it expires (ms).
 const String kRequestsClosedPrefKey = 'wt.requestsClosed';
 
+/// The server's id of the request card [c].
+String requestIdOf(McCard c) => c.id.startsWith(kSupervisorCardPrefix) ? c.id.substring(kSupervisorCardPrefix.length) : c.id;
+
 const String kRequestGoneWords = 'This request is no longer waiting.';
 const String kRequestExpiredWords = 'Expired, nothing was done.';
 
@@ -137,7 +140,7 @@ class RequestPopup extends ChangeNotifier {
     if (feed == null || c == null) return;
     _outcomes.remove(c.id);
     // No hours: how long a request is put off is the server's (15 minutes, back before it expires).
-    await _send(feed, c, 'Not put off', () => feed.lives.later(c, 1, () => feed.decideSupervisorCard(c, decision: 'later')));
+    await _send(feed, c, 'Not put off', () => feed.lives.later(c, kMcRequestLater, () => feed.decideSupervisorCard(c, decision: 'later')));
     _sync();
   }
 

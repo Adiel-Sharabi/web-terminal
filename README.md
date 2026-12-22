@@ -488,6 +488,11 @@ only on what can be undone, and only through the gated prompt of the session's o
   `GET /api/sessions/:id/attention` over the private network - the question with its options, the tool that
   asks for permission, or a finished turn's TL;DR. No answer in 5 s: the notification says so. A tap opens
   the session at once; a summary of several opens Now.
+- **A request that waits for your Approve pops up (#829).** A start, a message, a close or an Azure DevOps change someone
+  asked for opens over whatever screen the companion is on: who asks for what, the machine, the time left (an hour), with
+  Approve / Dismiss / Later (15 minutes) / Close. It takes no key from the terminal, and its buttons wake a second after it
+  appears. Its phone notification is its own and says what is asked; tapping it opens the pop-up. On Now these cards come
+  first. A desktop window that is not in front raises a toast.
 - **Quiet hours.** Nights (`22:00-08:00`), **Shabbat and every Yom Tov** (Israeli calendar) by
   Jerusalem times, from 1 h before candle-lighting (40 min before sunset) to 1 h after tzeit (8.5°),
   computed on the server with no outside service. Owner-wait, approval, API-error, auto-resume and
