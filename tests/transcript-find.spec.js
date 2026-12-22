@@ -52,6 +52,10 @@ test('one miss never answers for another name or another root; a missing root is
   fs.writeFileSync(path.join(other, 'proj-a', ID), '');
   const find = createBasenameFinder({ now: () => 0 });
   expect(find(root, ID)).toBe('');
+  const second = '22222222-2222-2222-2222-222222222222.jsonl';
+  fs.writeFileSync(path.join(root, 'proj-b', second), '');
+  expect(find(root, second), 'another name, same root, same tick').toBe(path.join(root, 'proj-b', second));
+  expect(find(root, ''), 'no name').toBe('');
   expect(find(other, ID)).toBe(path.join(other, 'proj-a', ID));
   expect(find(path.join(root, 'nope'), ID)).toBe('');
   fs.rmSync(root, { recursive: true, force: true });
