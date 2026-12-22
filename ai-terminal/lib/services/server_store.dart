@@ -26,6 +26,12 @@
 /// same in-flight/completed load. Until the load completes, [servers] returns
 /// the synchronous seed (matching the app's previous hardcoded single server),
 /// so early readers never see an empty list by accident.
+///
+/// **Several windows (#845).** On Windows a detached session window is another
+/// process with its own [ServerStore] on the same settings file. What this one
+/// holds may therefore be old, so there every change is made to the list as it
+/// is on DISK ([_editFile]), never by writing back the list in memory, and
+/// [syncFromDisk] takes over what another window saved.
 library;
 
 import 'dart:async';
@@ -33,10 +39,20 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
 import '../spike_config.dart' as spike;
+import 'shared_json_file.dart';
+import 'shared_prefs_store.dart';
+
+/// One change to the server list: the list after it, or null for "nothing to do".
+typedef _ListChange = List<ServerConfig>? Function(List<ServerConfig> list);
+
+/// How often each window looks for a server list another window saved (#845). A renewed token's
+/// predecessor lives a week, but a healed one was already dead: that window waits this long.
+const Duration kServerSyncEvery = Duration(seconds: 30);
 
 /// Singleton store of the persisted, user-editable [ServerConfig] list.
 class ServerStore {
@@ -93,11 +109,36 @@ class ServerStore {
     if (raw == null) {
       // First run: persist the seed so the choice sticks across launches.
       _servers = _seed();
-      await _persist(prefs);
+      final file = _sharedPrefs;
+      if (file == null) {
+        await _persist(prefs);
+      } else {
+        String? stored;
+        await file.edit((json) {
+          stored = json[_fileKey] as String?;
+          if (stored != null) return false; // another window was first
+          json[_fileKey] = _encode(_servers);
+          return true;
+        });
+        _adopt(stored);
+      }
     } else {
       _servers = _decode(raw);
     }
     _emit();
+  }
+
+  /// Takes over the list as another window last saved it (#845): a renewed or healed token, a
+  /// server added or removed. Emits when that changes anything, which is what moves an open
+  /// session screen to the new token. Does nothing where the app is one process (every platform
+  /// but Windows), and keeps the list held when the file cannot be read.
+  Future<void> syncFromDisk() async {
+    final file = _sharedPrefs;
+    if (file == null) return;
+    await init();
+    try {
+      _adopt((await file.read())[_fileKey]);
+    } catch (_) {/* unreadable now: keep what we hold, the next round asks again */}
   }
 
   /// #830 - the configured server at [baseUrl] as stored now, or null: for the push isolate, which
@@ -120,44 +161,58 @@ class ServerStore {
     if (c.baseUrl.isEmpty) {
       throw ArgumentError.value(config.baseUrl, 'config.baseUrl', 'must not be empty');
     }
-    final next = List<ServerConfig>.of(_servers);
-    final idx = next.indexWhere((s) => s.baseUrl == c.baseUrl);
-    if (idx >= 0) {
-      next[idx] = c;
-    } else {
-      next.add(c);
-    }
-    await _commit(next);
+    await _commit((list) {
+      final next = List<ServerConfig>.of(list);
+      final idx = next.indexWhere((s) => s.baseUrl == c.baseUrl);
+      if (idx >= 0) {
+        next[idx] = c;
+      } else {
+        next.add(c);
+      }
+      return next;
+    });
   }
 
   /// Replaces the server at [index] with [config]. Any other entry that would
   /// collide with the updated base URL is dropped so uniqueness holds. Persists
   /// and emits. Throws [RangeError] if [index] is out of range.
+  ///
+  /// A token the caller left as it was is not an edit: the one stored now stays, which another
+  /// window may have renewed since this one read the list (#845).
   Future<void> update(int index, ServerConfig config) async {
     _checkIndex(index);
     final c = _normalize(config);
     if (c.baseUrl.isEmpty) {
       throw ArgumentError.value(config.baseUrl, 'config.baseUrl', 'must not be empty');
     }
-    final next = <ServerConfig>[];
-    for (var i = 0; i < _servers.length; i++) {
-      if (i == index) {
-        next.add(c);
-      } else if (_servers[i].baseUrl == c.baseUrl) {
-        continue; // collides with the updated URL → drop the stale duplicate
-      } else {
-        next.add(_servers[i]);
+    final old = _servers[index];
+    await _commit((list) {
+      final next = <ServerConfig>[];
+      var found = false;
+      for (final s in list) {
+        if (s.baseUrl == old.baseUrl) {
+          found = true;
+          next.add(c.bearerToken == old.bearerToken ? c.copyWith(bearerToken: s.bearerToken) : c);
+        } else if (s.baseUrl == c.baseUrl) {
+          continue; // collides with the updated URL → drop the stale duplicate
+        } else {
+          next.add(s);
+        }
       }
-    }
-    await _commit(next);
+      if (!found) next.add(c); // removed in another window meanwhile: this save is the later word
+      return next;
+    });
   }
 
   /// Removes the server at [index]. Persists and emits. Throws [RangeError] if
   /// [index] is out of range.
   Future<void> removeAt(int index) async {
     _checkIndex(index);
-    final next = List<ServerConfig>.of(_servers)..removeAt(index);
-    await _commit(next);
+    final url = _servers[index].baseUrl;
+    await _commit((list) => [
+          for (final s in list)
+            if (s.baseUrl != url) s,
+        ]);
   }
 
   /// Replaces the entire list with [configs], normalizing base URLs and dropping
@@ -172,7 +227,7 @@ class ServerStore {
       if (!seen.add(c.baseUrl)) continue;
       next.add(c);
     }
-    await _commit(next);
+    await _commit((_) => next);
   }
 
   /// Reconciles the list against what the cluster currently advertises (#97).
@@ -203,31 +258,30 @@ class ServerStore {
       advertised.putIfAbsent(c.baseUrl, () => c);
     }
 
-    final next = <ServerConfig>[];
-    final kept = <String>{};
-    for (final existing in _servers) {
-      if (existing.origin == ServerOrigin.manual) {
-        next.add(existing);
+    return _commit((list) {
+      final next = <ServerConfig>[];
+      final kept = <String>{};
+      for (final existing in list) {
+        if (existing.origin == ServerOrigin.manual) {
+          next.add(existing);
+          kept.add(existing.baseUrl);
+          continue;
+        }
+        final fresh = advertised[existing.baseUrl];
+        if (fresh == null) continue; // left the cluster -> drop it
+        next.add(existing.copyWith(
+          name: fresh.name.isEmpty ? existing.name : fresh.name,
+          bearerToken:
+              fresh.bearerToken.isEmpty ? existing.bearerToken : fresh.bearerToken,
+          origin: ServerOrigin.cluster,
+        ));
         kept.add(existing.baseUrl);
-        continue;
       }
-      final fresh = advertised[existing.baseUrl];
-      if (fresh == null) continue; // left the cluster -> drop it
-      next.add(existing.copyWith(
-        name: fresh.name.isEmpty ? existing.name : fresh.name,
-        bearerToken:
-            fresh.bearerToken.isEmpty ? existing.bearerToken : fresh.bearerToken,
-        origin: ServerOrigin.cluster,
-      ));
-      kept.add(existing.baseUrl);
-    }
-    for (final entry in advertised.entries) {
-      if (!kept.contains(entry.key)) next.add(entry.value);
-    }
-
-    if (_sameList(next, _servers)) return false;
-    await _commit(next);
-    return true;
+      for (final entry in advertised.entries) {
+        if (!kept.contains(entry.key)) next.add(entry.value);
+      }
+      return _sameList(next, list) ? null : next;
+    });
   }
 
   /// Swaps ONE entry's token and nothing else (#781): the name, URL and origin stay, and a
@@ -252,11 +306,17 @@ class ServerStore {
     if (token.isEmpty) return false;
     final prefs = await _prefsInstance();
     final key = _normUrl(baseUrl);
-    final i = _servers.indexWhere((s) => s.baseUrl == key);
-    if (i < 0 || _servers[i].bearerToken != expected) return false;
+    List<ServerConfig>? swap(List<ServerConfig> list) {
+      final i = list.indexWhere((s) => s.baseUrl == key);
+      if (i < 0 || list[i].bearerToken != expected) return null;
+      return List<ServerConfig>.of(list)..[i] = list[i].copyWith(bearerToken: token);
+    }
+
+    final file = _sharedPrefs;
+    if (file != null) return _editFile(file, swap);
     final before = _servers;
-    final next = List<ServerConfig>.of(_servers)
-      ..[i] = _servers[i].copyWith(bearerToken: token);
+    final next = swap(_servers);
+    if (next == null) return false;
     _servers = next;
     _emit();
     var saved = false;
@@ -296,10 +356,19 @@ class ServerStore {
         changed = true;
       }
     }
-    if (changed) {
-      _emit();
+    if (!changed) return;
+    _emit();
+    final file = _sharedPrefs;
+    if (file == null) {
       unawaited(_persist());
+      return;
     }
+    // Every window calls this whenever a server answers, so this was the write that put a detached
+    // window's old tokens back (#845): the name goes into the stored list, and nothing else does.
+    unawaited(_editFile(file, (list) {
+      final i = list.indexWhere((s) => s.baseUrl == key && s.name != name);
+      return i < 0 ? null : (List<ServerConfig>.of(list)..[i] = list[i].copyWith(name: name));
+    }));
   }
 
   /// Probes [config] by calling `GET /api/version` with its token, returning the
@@ -322,14 +391,78 @@ class ServerStore {
 
   // --- internals ----------------------------------------------------------
 
-  Future<void> _commit(List<ServerConfig> next) async {
+  /// Applies [change] to the current list, then persists and emits. [change] returns null for
+  /// "nothing to do". Returns whether anything changed.
+  Future<bool> _commit(_ListChange change) async {
     // Await prefs before mutating/emitting so any pending onListen replay
     // microtask fires against the pre-mutation state first — keeping the
     // `changes` stream strictly ordered (mirrors FavoritesService).
     final prefs = await _prefsInstance();
+    final file = _sharedPrefs;
+    if (file != null) return _editFile(file, change, keepUnsaved: true);
+    final next = change(_servers);
+    if (next == null) return false;
     _servers = next;
     _emit();
     await prefs.setString(storageKey, _encode(_servers));
+    return true;
+  }
+
+  /// The settings file shared with the other windows, or null where the app is one process.
+  static SharedJsonFile? get _sharedPrefs {
+    final store = SharedPreferencesStorePlatform.instance;
+    return store is SharedPrefsStore ? store.file : null;
+  }
+
+  static const String _fileKey = '${SharedPrefsStore.keyPrefix}$storageKey';
+
+  /// Changes the user made that could not be saved. The list held is always the stored one with
+  /// these on top, and the next save that works includes them.
+  final List<_ListChange> _unsaved = [];
+
+  /// Applies [change] to the list on disk, in one step no other window can come between, and takes
+  /// the outcome over. Returns whether a change was made: not when [change] says null, and not when
+  /// the save failed - unless [keepUnsaved], which then keeps it in [_unsaved].
+  Future<bool> _editFile(SharedJsonFile file, _ListChange change, {bool keepUnsaved = false}) async {
+    String? stored;
+    var changed = false;
+    final late = List<_ListChange>.of(_unsaved);
+    final saved = await file.edit((json) {
+      final raw = json[_fileKey];
+      stored = raw is String ? raw : null;
+      final base = _tryDecode(stored) ?? _servers;
+      final before = _applyAll(late, base);
+      final next = change(before);
+      changed = next != null;
+      if (!changed && identical(before, base)) return false;
+      json[_fileKey] = stored = _encode(next ?? before);
+      return true;
+    });
+    if (saved) {
+      _unsaved.removeWhere(late.contains);
+      _adopt(stored);
+      return changed;
+    }
+    final kept = keepUnsaved ? change(_servers) : null;
+    if (kept == null) return false;
+    _unsaved.add(change);
+    _servers = kept;
+    _emit();
+    return true;
+  }
+
+  static List<ServerConfig> _applyAll(List<_ListChange> changes, List<ServerConfig> list) =>
+      changes.fold(list, (l, change) => change(l) ?? l);
+
+  /// Makes the stored list [raw] the one held. One that is missing or damaged changes nothing: an
+  /// app that forgot its servers over it would be locked out.
+  void _adopt(Object? raw) {
+    final stored = raw is String ? _tryDecode(raw) : null;
+    if (stored == null) return;
+    final list = _applyAll(_unsaved, stored);
+    if (_sameList(list, _servers)) return;
+    _servers = list;
+    _emit();
   }
 
   void _checkIndex(int index) {
@@ -392,7 +525,11 @@ class ServerStore {
 
   /// Parses the stored JSON array, normalizing base URLs and dropping malformed,
   /// empty-URL and duplicate entries. Corrupt storage decodes to an empty list.
-  static List<ServerConfig> _decode(String raw) {
+  static List<ServerConfig> _decode(String raw) => _tryDecode(raw) ?? <ServerConfig>[];
+
+  /// As [_decode], but null when [raw] is missing or corrupt.
+  static List<ServerConfig>? _tryDecode(String? raw) {
+    if (raw == null) return null;
     try {
       final decoded = jsonDecode(raw);
       if (decoded is List) {
@@ -415,8 +552,8 @@ class ServerStore {
         }
         return out;
       }
-    } catch (_) {/* corrupt value → treat as empty */}
-    return <ServerConfig>[];
+    } catch (_) {/* corrupt value → the caller decides */}
+    return null;
   }
 
   /// Returns [config] with its base URL trailing-slash-normalized (cheaply
