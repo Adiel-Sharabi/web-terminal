@@ -131,6 +131,112 @@ test.describe('#769 lib/scoped-tokens: the store', () => {
     expect(def).toMatch(rt.TOKEN_SHAPE);
   });
 
+  test('a bridge token renews by itself when used with under 30 days left: its own life again, never more, never wider, never back from the end', () => {
+    const DAY = 86400000; const T0 = 1_800_000_000_000;
+    const dir = scratchDir();
+    try {
+      const f = path.join(dir, 'scoped-tokens.json');
+      const cli = rt.createStore(f); const server = rt.createStore(f);
+      const raw = {};
+      const bridge = rt.mint(raw, 'b', ['bridge'], T0); const read = rt.mint(raw, 'r', ['read'], T0); const said = rt.mint(raw, 'n', ['bridge'], T0);
+      raw[rt.hashOf(said)].renews = false;
+      cli.save(raw);
+      const bytes = fs.readFileSync(f, 'utf8');
+      expect(server.renew(bridge, T0 + 59 * DAY), 'not due with 31 days left').toBeNull();
+      expect(server.renew(bridge, T0 + 61 * DAY)).toBe(T0 + 151 * DAY);
+      expect(rt.verify(server.load(T0 + 120 * DAY), bridge, T0 + 120 * DAY)).toMatchObject({ label: 'b', grants: ['bridge'], expires: T0 + 151 * DAY });
+      expect(server.renew(bridge, T0 + 62 * DAY), 'once, not on every use').toBeNull();
+      expect(server.renew(bridge, T0 + 130 * DAY), 'the second renewal gives the life it was minted with, not a longer one').toBe(T0 + 220 * DAY);
+      // Neither a read token nor one whose owner said no; and never one that has ended.
+      for (const t of [read, said]) { expect(server.renew(t, T0 + 80 * DAY)).toBeNull(); expect(rt.verify(server.load(T0 + 91 * DAY), t, T0 + 91 * DAY)).toBeNull(); }
+      expect(server.renew(bridge, T0 + 221 * DAY)).toBeNull();
+      expect(rt.verify(server.load(T0 + 221 * DAY), bridge, T0 + 221 * DAY)).toBeNull();
+      // The store is the CLI's: a renewal does not write it, holds no token, and is still there after a restart.
+      expect(fs.readFileSync(f, 'utf8')).toBe(bytes);
+      expect(fs.readdirSync(dir).sort()).toEqual(['scoped-tokens.json', 'scoped-tokens.renewed.json']);
+      expect(fs.readFileSync(path.join(dir, 'scoped-tokens.renewed.json'), 'utf8')).not.toContain(bridge);
+      expect(rt.verify(rt.createStore(f).load(T0 + 200 * DAY), bridge, T0 + 200 * DAY)).not.toBeNull();
+      // Revoked at the CLI: gone at once, renewed or not, and a later renewal of another one does not bring it back.
+      const now = cli.read().tokens; rt.revokeById(now, rt.idOf(rt.hashOf(bridge))); cli.save(now);
+      expect(rt.verify(server.load(T0 + 200 * DAY), bridge, T0 + 200 * DAY)).toBeNull();
+      expect(server.renew(bridge, T0 + 200 * DAY)).toBeNull();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('the owner is told once per stage of a token that should have renewed and did not; one that did is never named', () => {
+    const DAY = 86400000; const T0 = 1_800_000_000_000;
+    const dir = scratchDir();
+    try {
+      const f = path.join(dir, 'scoped-tokens.json');
+      const s = rt.createStore(f); const raw = {};
+      const idle = rt.mint(raw, 'idle', ['bridge'], T0); const used = rt.mint(raw, 'used', ['bridge'], T0); rt.mint(raw, 'read', ['read'], T0);
+      s.save(raw);
+      s.renew(used, T0 + 70 * DAY);
+      const at = (d) => s.notices(T0 + d * DAY).map((n) => { s.told(n); return `${n.label}:${n.stage}`; });
+      expect(at(75)).toEqual([]);
+      expect(s.notices(T0 + 77 * DAY)).toHaveLength(1); // not delivered: it is still owed
+      expect(at(77)).toEqual(['idle:soon']);
+      expect(at(78)).toEqual([]);
+      expect(rt.createStore(f).notices(T0 + 78 * DAY), 'not again after a restart').toEqual([]);
+      expect(at(88)).toEqual(['idle:last']);
+      expect(at(91)).toEqual(['idle:ended']);
+      expect(at(92)).toEqual([]);
+      expect(JSON.stringify(s.notices(T0 + 159 * DAY))).not.toContain(idle);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('a renewal that cannot be read or saved costs nothing it has: never written over, tried again an hour later', () => {
+    const DAY = 86400000; const T0 = 1_800_000_000_000; const HOUR = 3600000;
+    const dir = scratchDir();
+    try {
+      const f = path.join(dir, 'scoped-tokens.json'); const rf = path.join(dir, 'scoped-tokens.renewed.json');
+      const raw = {}; const a = rt.mint(raw, 'a', ['bridge'], T0); const b = rt.mint(raw, 'b', ['bridge'], T0);
+      rt.createStore(f).save(raw);
+      rt.createStore(f).renew(a, T0 + 65 * DAY);
+      const good = fs.readFileSync(rf, 'utf8');
+      fs.writeFileSync(rf, good.slice(0, -3)); // cut short: unreadable, not empty
+      const s = rt.createStore(f); const at = T0 + 70 * DAY;
+      expect(() => s.renew(b, at)).toThrow();
+      for (const n of s.notices(T0 + 80 * DAY)) s.told(n);
+      expect(fs.readFileSync(rf, 'utf8'), 'nothing was written over it').toBe(good.slice(0, -3));
+      expect(s.notices(T0 + 80 * DAY), 'told once all the same').toEqual([]);
+      expect(rt.verify(s.load(at), a, at), 'a token still has its own end').not.toBeNull();
+      fs.writeFileSync(rf, good);
+      expect(rt.verify(s.load(T0 + 100 * DAY), a, T0 + 100 * DAY), 'readable again: the renewal counts again').not.toBeNull();
+      expect(s.renew(b, at + HOUR / 2), 'not at every use').toBeNull();
+      expect(s.renew(b, at + 2 * HOUR)).toBe(at + 2 * HOUR + 90 * DAY);
+      // A folder in the way of the write: the old file stays, and no temporary file is left.
+      expect(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('a renewal counts only over the end it was given for and within the token\'s own life; those of a revoked token are dropped', () => {
+    const DAY = 86400000; const T0 = 1_800_000_000_000;
+    const dir = scratchDir();
+    try {
+      const f = path.join(dir, 'scoped-tokens.json'); const rf = path.join(dir, 'scoped-tokens.renewed.json');
+      const raw = {}; const a = rt.mint(raw, 'a', ['bridge'], T0); const h = rt.hashOf(a);
+      const s = rt.createStore(f); s.save(raw);
+      const live = (d) => rt.verify(s.load(T0 + d * DAY), a, T0 + d * DAY) !== null;
+      // A clock 80 days ahead renews it; put right, the token has its own end and renews again in its time.
+      expect(s.renew(a, T0 + 80 * DAY)).toBe(T0 + 170 * DAY);
+      expect(s.load(T0 + DAY)[h].expires).toBe(T0 + 90 * DAY);
+      expect(live(120)).toBe(true);
+      // The owner shortens it by hand: that end holds.
+      s.save({ [h]: { ...raw[h], expires: T0 + 85 * DAY } });
+      expect(live(86)).toBe(false);
+      s.save(raw);
+      for (const bad of [{ from: T0 + 90 * DAY, expires: 1e15 }, { from: T0 + 90 * DAY, expires: null }, { expires: T0 + 150 * DAY }, null, 'x', 7]) {
+        fs.writeFileSync(rf, JSON.stringify({ [h]: bad, __proto__: null, padding: String(bad && JSON.stringify(bad)) }));
+        expect(live(89), JSON.stringify(bad)).toBe(true);
+        expect(live(100), JSON.stringify(bad)).toBe(false);
+      }
+      // Revoked, then an old copy of the store is put back: the renewal is gone with the revoke.
+      s.renew(a, T0 + 80 * DAY); s.save({}); s.notices(T0 + 81 * DAY); s.save(raw);
+      expect(live(120)).toBe(false);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   test('a generator that returns the wrong shape is refused, and nothing is stored', () => {
     const store = {};
     for (const gen of [() => 'short', () => `${rt.PREFIX}${'!'.repeat(43)}`, () => undefined, () => 'a'.repeat(47)]) {
@@ -953,6 +1059,24 @@ test.describe('#769 scripts/wt-scoped-token.js', () => {
     expect(cli(['frobnicate'], file).status).toBe(2);
   });
 
+  test('a bridge token says it renews by itself; --no-renew and `renew --id` change that, one token at a time', () => {
+    const make = (label, grant, ...extra) => cli(['create', '--label', label, '--grant', grant, '--out', path.join(dir, `${label}.txt`), ...extra], file).stdout;
+    expect(make('b', 'bridge')).toContain('and renews by itself while it is used');
+    expect(make('n', 'bridge', '--no-renew')).not.toContain('renews');
+    expect(make('r', 'read')).not.toContain('renews');
+    const rows = () => Object.fromEntries(cli(['list'], file).stdout.trim().split('\n').map((l) => [l.split('\t')[1], l]));
+    expect(Object.entries(rows()).filter(([, l]) => l.includes('renews by itself')).map(([k]) => k)).toEqual(['b']);
+    const id = rows().r.split('\t')[0];
+    expect(cli(['renew', '--id', id, 'on'], file).status).toBe(0);
+    expect(rows().r).toContain('renews by itself');
+    expect(cli(['renew', '--id', id, 'off'], file).status).toBe(0);
+    expect(rows().r).not.toContain('renews by itself');
+    const before = fs.readFileSync(file, 'utf8');
+    expect(cli(['renew', '--id', '0123456789ab', 'on'], file).status).toBe(1);
+    for (const bad of [['--id', id], ['--id', id, 'on', 'off'], ['on']]) expect(cli(['renew', ...bad], file).status, bad.join(' ')).toBe(2);
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
+  });
+
   test('revoke --id with no match exits 1 and the store file is byte-for-byte unchanged', () => {
     expect(create().status).toBe(0);
     const before = fs.readFileSync(file);
@@ -1077,7 +1201,7 @@ test.describe('#769 one reader: nothing but the auth gate opens the scoped-token
     expect(server.split('scopedTokenStore.load(').length - 1).toBe(1);
     expect(server.split('scopedTokensLib.verify(').length - 1).toBe(1);
     const allow = new Set(['server.js', 'lib/scoped-tokens.js', 'scripts/wt-scoped-token.js', 'scripts/reset-test-run-files.js', 'playwright.config.js',
-      'tests/supervisor-rig.js', 'tests/mc-request-rig.js', 'tests/wt-scoped-token.spec.js', 'tests/wt-scoped-token-requests.spec.js', 'tests/api-tokens-isolation.spec.js']);
+      'tests/supervisor-rig.js', 'tests/mc-request-rig.js', 'tests/wt-scoped-token.spec.js', 'tests/wt-scoped-token-renew.spec.js', 'tests/wt-scoped-token-requests.spec.js', 'tests/api-tokens-isolation.spec.js']);
     const hits = walk(ROOT).map((f) => path.relative(ROOT, f).replace(/\\/g, '/')).filter((rel) => {
       if (allow.has(rel)) return false;
       // code only: a comment may NAME lib/scoped-tokens.js; nothing else may require it or read the store

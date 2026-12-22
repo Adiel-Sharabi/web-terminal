@@ -67,6 +67,7 @@ test.describe('fcm.buildFcmMessage', () => {
 
     expect(fcm.buildFcmMessage('apierror', { sessionId: 's' }).message.android.priority).toBe('high');
     expect(fcm.buildFcmMessage('apierror', { sessionId: 's' }).message.android.ttl).toBe('600s');
+    expect(fcm.buildFcmMessage('access-key', { serverName: 'Home' }).message).toMatchObject({ data: { kind: 'access-key', sessionId: '' }, android: { priority: 'high', ttl: '86400s' } });
     expect(fcm.buildFcmMessage('clear', { sessionId: 's' }).message.android.priority).toBe('high');
     expect(fcm.buildFcmMessage('clear', { sessionId: 's' }).message.android.ttl).toBe(`${fcm.FCM_TTL_SECONDS['owner-wait']}s`); // #748: as long as the longest alert
     // #25: idle is now high-priority too, so an 'all'-level "finished" push

@@ -257,6 +257,19 @@ test.describe('as a process, over two servers', () => {
     }
   });
 
+  test('at its start it uses each server\'s own token once, so neither ends unused; one that is off stops nothing', async () => {
+    const free = async () => { const l = await listen(() => {}); await l.close(); return l.port; };
+    child = run(env({ WT_GATEWAY_PORT: String(await free()) }));
+    await expect.poll(() => [doors.Alpha.reqs, doors.Beta.reqs]).toEqual([['GET /api/scoped-token/self'], ['GET /api/scoped-token/self']]);
+    child.c.kill(); await child.exit;
+    const e = env({ WT_GATEWAY_PORT: String(await free()) });
+    await doors.Alpha.close();
+    child = run(e);
+    await expect.poll(() => doors.Beta.reqs.length).toBe(2);
+    await expect.poll(() => child.stdout).toContain('listening on');
+    expect(child.stderr).toBe('');
+  });
+
   test('it listens on loopback unless told every address, and on nothing else', async () => {
     const free = await listen(() => {});
     await free.close();

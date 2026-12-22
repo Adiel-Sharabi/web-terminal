@@ -99,7 +99,7 @@ class PushService {
         unawaited(RequestPopup.instance.checkRequests());
       }
     }
-    final done = kind == 'clear' || kind == kClaudeReloginKind
+    final done = kind == 'clear' || kServerKinds.contains(kind)
         ? NotificationService.showFromPush(data)
         : Future<void>.value();
     if (refresh != null) {

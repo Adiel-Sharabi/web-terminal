@@ -25,7 +25,7 @@
 const http = require('http');
 const crypto = require('crypto');
 const T = require('../lib/wt-mcp-tools');
-const { respond } = require('./wt-mcp');
+const { respond, touchDoors } = require('./wt-mcp');
 
 const MCP_PATH = '/wt/mcp';
 /** claude.ai cuts a tool call at 240 s: a wait ends well under that, with room for two sleeping servers to wake first. */
@@ -168,6 +168,7 @@ function main() {
   if (host !== '127.0.0.1' && host !== '0.0.0.0') throw new Error('WT_GATEWAY_HOST: 127.0.0.1 or 0.0.0.0');
   const requests = process.env.WT_GATEWAY_REQUESTS === '1';
   createGateway({ isOwner, requests, log }).listen(port, host, () => log(`${new Date().toISOString()}\tlistening on ${host}:${port}${requests ? ', requests on' : ''}`));
+  touchDoors();
 }
 
 if (require.main === module) {

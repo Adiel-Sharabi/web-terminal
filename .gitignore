@@ -84,6 +84,9 @@ api-tokens.test.json
 # #686/#769 - scoped API tokens (hashes only) and the test run's copy
 scoped-tokens.json
 scoped-tokens.test.json
+scoped-tokens.renewed.json
+scoped-tokens.test.renewed.json
+scoped-tokens*.tmp
 # The sessions dashboard's per-session briefs (#298): live work-item state, per machine.
 session-briefs.json
 session-briefs.json.tmp

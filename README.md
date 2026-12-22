@@ -874,8 +874,12 @@ unknown, expired or revoked token answers `401`, and is never retried as another
 never accepted as a WebSocket login or as the key of a direct-terminal token. Mint, list and revoke with the
 CLI on the machine that holds the store, no restart needed: `node scripts/wt-scoped-token.js create --label
 duet-bridge --grant bridge [--days N] --out token.txt` (90 days by default, 180 at most; the token goes to
-the file, only its id is printed), `list`, and `revoke --id <12 hex>`. A renewal is `create` a new one,
-then `revoke --id` the old; two tokens may share a label and are revoked one at a time. On a card, a request
+the file, only its id is printed), `list`, and `revoke --id <12 hex>`. **A `bridge` token renews by itself:**
+used with under 30 days left, it gets the life it was made with again (same token, same grants, nothing for
+its holder to do). `create --no-renew`, or `renew --id <12 hex> off`, stops that; any other token renews only
+with `--renew`. An expired or revoked token never comes back. If a renewing token nears its end anyway (nobody
+used it, or the renewal could not be saved), you get a push at 14 days, at 3 days and when it has ended. To replace one, `create` a new one, then
+`revoke --id` the old; two tokens may share a label and are revoked one at a time. On a card, a request
 filed with one names its credential as `scoped:<label>`. The rules are one table, `lib/wt-grants.js`;
 `tests/wt-scoped-token.spec.js` walks every route of `server.js` under every grant.
 

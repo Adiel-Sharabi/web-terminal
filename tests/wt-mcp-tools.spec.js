@@ -682,7 +682,7 @@ test.describe('remote mode reaches only what a bridge token may (#772)', () => {
   // Direct (no /cluster/ hop) routes: remote mode never uses the proxy. /api/mc/projects is the one table entry the bridge
   // grant does NOT carry: local mode reads it, remote mode must not (a 403 there would read as "token refused").
   const GET_EXAMPLES = [
-    '/api/cluster/sessions', '/api/usage-freeze', '/api/sessions', `/api/sessions/${UUID}/recap`,
+    '/api/scoped-token/self', '/api/cluster/sessions', '/api/usage-freeze', '/api/sessions', `/api/sessions/${UUID}/recap`,
     `/api/sessions/${UUID}/transcript`, `/api/sessions/${UUID}/transcript?limit=6`, `/api/sessions/${UUID}/transcript?limit=6&before=abc123`,
     `/api/sessions/${UUID}/scrollback?offset=0&limit=3000`,
     '/api/mc/start-request/abcdef12', '/api/mc/message-request/abcdef12', '/api/mc/close-request/abcdef12',
