@@ -819,8 +819,22 @@ or either identity unknown -> 403 `refused: 'asker'`. No class keeps a copy; a c
 (`tests/mc-request-gate.spec.js` walks every class through the route and reads `server.js` for a second copy).
 `from` may be left out only by a scoped credential (#769; a full bearer or the cookie still sends it): a close or message
 card then hangs on its target, a start card on no session (`sessionId: null`, `server` where it would start; only Approve,
-Dismiss, expiry or "no longer valid" retire it; **known gap: no phone notification yet** - the companion drops a push that names no session, and the ntfy tap opens the old web app, so the owner finds the card on Now or Mission Control), and "asked by" names the credential's
+Dismiss, expiry or "no longer valid" retire it; an app older than the pop-up (#829) drops its alert, which names no session), and "asked by" names the credential's
 label instead of a session.
+
+### What a waiting request owes the pop-up (#829)
+
+A request must reach the owner wherever they are, not wait in a list. The server's part:
+
+- The card in `GET /api/supervisor/state` carries `request: {asker, on, expiresAt, canSend}` (`requestView`): who asks (the caller's own
+  word), the machine Approve acts on, when it dies, and whether the owner's own words may replace it. No other card has the field.
+- The phone alert stays `kind: owner-wait` (an older app drops an unknown kind) and adds `requestId`, `requestClass`, `askerId` -
+  ids and a class, never the request's words. It has its own collapse key (`request-<id>`), so no other push of the session
+  replaces it, and it lives no longer than the request.
+- It is sent at filing and recorded in the push ladder, so reminders come a full interval later and are the same alert.
+- Approve, Dismiss, expiry and Later each send a `clear` naming `requestId`.
+- **Later** on a request is 15 minutes and always ends 5 minutes before the expiry (`laterUntil`), whatever `hours` a client
+  sends; too close to the expiry it answers 409.
 
 ## Lines of work (#523) - `lib/mc-lines.js`
 A project runs several lines of work side by side (a bug hunt, health checks, a feature, a release
