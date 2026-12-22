@@ -189,6 +189,16 @@ network, with the caller's own Microsoft token. Nothing in this repo starts it: 
 The owner's Duet app reaches the cluster through ONE Claude Code session that uses this MCP server in remote mode: its
 `WT_MCP_CONFIG` file and system prompt are written by `scripts/duet-bridge.js` and its scoped `bridge` tokens are read from the
 per-machine bridge folder. Verbs: `install | login | start | stop | status | restart | move`; see the README section "Duet bridge" and `bridge/`.
+Moving it between machines: [DUET-BRIDGE-MOVE.md](DUET-BRIDGE-MOVE.md).
+
+What the bridge adds on top of remote mode:
+
+- **A session around the server.** Claude Code with Remote Control on, its own login, a system prompt from `bridge/`, run as a
+  service session and, with `keeper-install`, restarted when its claude process ends.
+- **A closed tool list.** The `wt` tools above, `ToolSearch`, and named Azure DevOps read tools when `bridge.json` sets `ado.command`.
+  It has no shell, file or web tools, and anything else is refused without asking.
+- **`ado.mode`** decides what it may change in Azure DevOps: `read` removes `wt_ado`, `card` (default) leaves every change to an
+  approved card, `full` adds named write tools that write without one.
 
 ## Safety
 

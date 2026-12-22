@@ -113,6 +113,10 @@ node scripts/duet-bridge.js start | stop | restart | status [--host Name]
 node scripts/duet-bridge.js move --to Name                                # stop here, start there
 ```
 
+**Moving it** is one command once the new machine is prepared. What to prepare, what the owner sees in Duet, what to do
+when it does not come back and how to switch `ado.mode` (Azure DevOps: `read`, `card`, the default, or `full`):
+**[docs/DUET-BRIDGE-MOVE.md](docs/DUET-BRIDGE-MOVE.md)**.
+
 Per machine everything lives in `~/.wt-bridge/` (owner-only; `WT_BRIDGE_HOME` redirects it): `bridge.json`, the bridge's own
 `claude-home/` login, one scoped `bridge` token per entry server and the stop marker. **Tokens are minted by the owner**
 (`install` prints the command to run on each entry server) and are never printed, logged or copied. `start` checks
@@ -1395,6 +1399,7 @@ Full list: **[docs/FEATURES.md](docs/FEATURES.md)**.
 | **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | How the three-process design works |
 | **[docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md)** | The weekly retrospective: the operations recorders (test runs, leases, delivery, health, reviews) and the report |
 | **[docs/USAGE-LEDGER.md](docs/USAGE-LEDGER.md)** | The fleet usage ledger: what is recorded, replication, work versus private, the report, quality by context, size |
+| **[docs/DUET-BRIDGE-MOVE.md](docs/DUET-BRIDGE-MOVE.md)** | Moving the Duet bridge to another machine, preparing a new host, recovery, `ado.mode` |
 | **[docs/MCP.md](docs/MCP.md)** | The MCP server: Claude Code sessions list, read and wait on every machine's sessions, at almost no token cost |
 | **[docs/mission-control.md](docs/mission-control.md)** | Mission Control's wire contract: work-item details, projects and areas, stage, subjects and runs, Answer now and My to-do, Ask, Start work, questions with context, lines of work |
 | **[AGENTS.md](AGENTS.md)** | Point an AI agent at this repo and it can install and operate it |
