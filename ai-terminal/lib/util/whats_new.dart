@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.158.0', [
+    'One Approve now sends a message to a session. If the session is working, or something else keeps it from taking the message, the card says "Approved, waiting to send" and why, and the message goes by itself as soon as it can. Before, the card came back at every press. "Do not send it" takes it back. (It needs server 1.200.0.)',
+    'If the session cannot take it for an hour, or its agent has exited, the card comes back once and says so.',
+  ]),
   WhatsNewEntry('1.157.0', [
     'The app now renews its own sign-in to each server before it runs out (under 30 days left), so a server you added by hand no longer locks you out after 90 days. A sign-in the server already refuses is replaced through another server you are signed in to, without asking for the password again; only if no other server can vouch for it do you need to sign in again.',
     'When a sign-in has under 14 days left and could not be renewed, Settings > Servers shows how many days are left under that server, and a banner on the session list says so before anything stops working.',

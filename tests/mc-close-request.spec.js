@@ -65,8 +65,9 @@ test.describe('#771 close request rules (lib/mc-close-request.js, pure)', () => 
   test('case 10: filingRefusal - what the scan shows will fail, in the gate\'s own terms', () => {
     const ok = { by: 'agent', wait: { on: 'done' }, openAsks: 0 };
     expect(K.filingRefusal(ok)).toBeNull();
-    expect(K.filingRefusal({ ...ok, by: 'human' })).toBe('owner');
-    expect(K.filingRefusal({ ...ok, by: null })).toBe('owner');
+    // #763 - whose session it is bars no request: the owner's Approve is what closes it.
+    expect(K.filingRefusal({ ...ok, by: 'human' })).toBeNull();
+    expect(K.filingRefusal({ ...ok, by: null })).toBeNull();
     expect(K.filingRefusal({ ...ok, wait: { on: 'self' } })).toBe('not-done');
     expect(K.filingRefusal({ ...ok, wait: null })).toBe('not-done');
     expect(K.filingRefusal({ ...ok, openAsks: 2 })).toBe('open-asks');
@@ -153,7 +154,7 @@ test.describe('#771 close request rules (lib/mc-close-request.js, pure)', () => 
     expect(step({}, { asks: cfg.maxAsks })).toEqual({ why: 'no-answer' });
     expect(step({ wait: { on: 'self', at: NOW } })).toEqual({ why: 'not-done' });
     expect(step({ openAsks: 1 })).toEqual({ why: 'open-asks' });
-    expect(step({ by: 'human' })).toEqual({ why: 'owner' });
+    expect(step({ by: 'human' })).toEqual({ ask: NOW - 3600_000 });
     expect(step(null)).toEqual({ why: 'not-in-scan' });
     // #543 - clean, but the shared PR it names is watched by nobody: that is unfinished work, as it is for R5.
     const clean = { closeout: { askedAt: NOW - 1000, state: 'clean', left: '', at: NOW - 500, pr: '#5', owner: B } };
@@ -321,7 +322,7 @@ test.describe.serial('#771 close requests over the route (one isolated authority
       expect(j.refused, how).toBe(refused);
       expect(j.error, how).toBe(C.refusalText(refused, 'alpha'));
     };
-    await same(mine, 'owner', 'a session the owner opened');
+    await same(mine, 'not-done', 'a session the owner opened, not done either'); // #763 - never `owner`: the owner approves this close
     await same(waiting, 'not-done', 'a session that is not done');
     await same(asking, 'open-asks', 'a session that holds decisions');
     expect((await closeCards()).length).toBe(before);
@@ -573,6 +574,46 @@ test.describe.serial('#771 close requests over the route (one isolated authority
   });
 });
 
+test.describe.serial('#763 a close request for a session that counts as the owner\'s', () => {
+  test.setTimeout(120000);
+  /** @type {any} */ let X;
+  const decide = (id, data, who = 'owner') => X.decide(who, id, data);
+  const status = async (id) => (await (await X.c.asker.get(`/api/mc/close-request/${id}`)).json());
+  const filed = async (target) => {
+    const r = await X.c.asker.post('/api/mc/close-request', { data: { session: target, from: X.from } });
+    expect(r.status(), await r.text()).toBe(202);
+    return (await r.json()).id;
+  };
+  const inSessions = async (id) => (await (await X.c.owner.get('/api/sessions')).json()).some((s) => s.id === id);
+  test.beforeAll(async () => {
+    X = await bootRig('c763own', 18840);
+    X.from = await X.open('w763-asker', { agent: false });
+    await X.inScan(X.from);
+  });
+  test.afterAll(async () => { if (X) await X.stop(); });
+
+  test('#763 a session the owner opened within minutes of its start is closed by their one Approve; the supervisor never closes it', async () => {
+    // Found live 2026-12-22: Claude's first session from an approved start was opened by the owner at once, so its close request was refused.
+    const mine = await X.open('w771-mine', { person: true });
+    await X.turn(mine, DONE);
+    await until(async () => (await X.node(mine))?.wait?.on === 'done', 'the finished turn in the scan');
+    expect((await X.node(mine)).by).toBe('human');
+    const id = await filed(mine);
+    const card = await X.cardOf(id);
+    expect(card.request.note).toContain('It counts as your own session: only your Approve closes it.');
+    // The supervisor's own close is barred as before.
+    const r5 = await X.c.owner.post(`/api/sessions/${mine}/close`, { data: { closeoutAt: Date.now() } });
+    expect((await r5.json()).refused).toBe('owner');
+    expect((await decide(id, { decision: 'approve' }, 'asker')).status()).toBe(403);
+    expect(await inSessions(mine)).toBe(true);
+    expect(await (await decide(id, { decision: 'approve' })).json()).toMatchObject({ closing: true });
+    await until(async () => (await X.node(mine))?.closeout?.askedAt > 0, 'the close-out question');
+    expect(X.closeout(mine, 'clean').status).toBe(0);
+    await until(async () => (await status(id)).status === 'closed', 'the close', 60000);
+    expect(await inSessions(mine)).toBe(false);
+  });
+});
+
 test.describe.serial('#771 case 25: the supervisor switched off here', () => {
   test.setTimeout(60000);
   /** @type {any} */ let X;
@@ -680,8 +721,10 @@ test.describe.serial('#771 a close request for a session on another machine: clo
     peer.mode[ID.owner] = 'refuse:owner';
     const b = await decide(owner, { decision: 'approve' });
     expect(b.status(), await b.text()).toBe(409);
-    expect(await b.json()).toMatchObject({ closed: false, refused: 'owner', retired: true });
-    expect(await status(owner)).toMatchObject({ status: 'withdrawn', reason: 'no longer valid' });
+    // Only a machine from before 1.200.0 still says it of an approved close: the card stays, and says to update it.
+    expect(await b.json()).toMatchObject({ closed: false, refused: 'owner', reason: expect.stringContaining('older version') });
+    expect(await status(owner)).toMatchObject({ status: 'pending', stopped: 'owner' });
+    expect((await decide(owner, { decision: 'dismiss' })).status()).toBe(200);
   });
 
   test('D12 (#770): a service session takes no request, and the gate\'s `service` at Approve retires the card', async () => {

@@ -171,7 +171,7 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
                 if (c?.title != null) line(c!.title!, key: const ValueKey('req-title'), style: theme.textTheme.titleMedium),
                 if (p.updated && gone == null) line('Updated while you were looking: read it again.', style: warn),
                 if (gone == null && r != null) ...[
-                  if (r.stopped && r.said != null) line(r.said!, key: const ValueKey('req-said'), style: warn),
+                  if (r.cameBack && r.said != null) line(r.said!, key: const ValueKey('req-said'), style: warn),
                   const SizedBox(height: 2),
                   // The asker's own words: kept inside this box.
                   Container(

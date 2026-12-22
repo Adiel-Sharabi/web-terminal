@@ -314,9 +314,9 @@ class RequestPopup extends ChangeNotifier {
         if (fresh != null) _take(fresh);
         _gone = null;
       } else if (fresh != null && !fresh.isOpenRequest) {
-        // Approved (here or elsewhere) and closing by itself: said, with nothing to decide.
+        // Approved (here or elsewhere) and carried out by itself: said, with nothing to decide.
         _take(fresh);
-        _gone = fresh.proposal!.request!.said ?? kRequestClosingWords;
+        _gone = fresh.proposal!.request!.said ?? (fresh.proposal!.request!.closing ? kRequestClosingWords : kRequestSendingWords);
       } else if (_spent(fresh ?? card)) {
         final o = _outcomes[card.id];
         if (o == null) {

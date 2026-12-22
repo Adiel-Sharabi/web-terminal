@@ -149,7 +149,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         'edit',
         (kept) => McTextDialog(
           title: c.types ? 'Edit, then send' : 'Write to $_name',
-          explain: 'Typed into "$_name" as you write it here, instead of ${c.request == null ? 'what the supervisor proposed' : 'what was asked'}. It is refused if the session is busy or has unsent text in its box.',
+          explain: 'Typed into "$_name" as you write it here, instead of ${c.request == null ? 'what the supervisor proposed' : 'what was asked'}. ${c.request == null ? 'It is refused if the session is busy or has unsent text in its box.' : 'If the session is busy, it goes by itself as soon as it can.'}',
           action: 'Send to $_name',
           initial: kept?.text ?? (c.types ? c.text : ''),
           hint: 'Your message to $_name',
@@ -219,7 +219,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
     final w = life.shown ?? '';
     final c = widget.card;
     // #763 - approved, and the server says how it goes from there: its own words, never a folded "Answered".
-    if (life.state == McLife.answered && c.proposal?.request?.closing == true) return null;
+    if (life.state == McLife.answered && c.proposal?.request?.underWay == true) return null;
     switch (life.state) {
       case McLife.answered:
         return mcFoldedRow(context, c,
@@ -289,7 +289,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Icon(r.closing ? Icons.hourglass_top : Icons.front_hand_outlined, size: 18, color: AppColors.caution),
+            Icon(r.underWay ? Icons.hourglass_top : Icons.front_hand_outlined, size: 18, color: AppColors.caution),
             const SizedBox(width: 6),
             Expanded(
               child: Wrap(spacing: 6, runSpacing: 4, children: [
@@ -300,8 +300,8 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
             if (mcExpiry(widget.card.expiresAt, now: widget.now) case final left?)
               Text(left, key: const ValueKey('req-expiry'), style: theme.textTheme.bodySmall?.copyWith(color: AppColors.caution)),
           ]),
-          // What the server says of a close it took comes before what this app remembers of the press.
-          if ((r.closing ? returned ?? r.said : r.said ?? returned) case final words?)
+          // What the server says of an answer it took comes before what this app remembers of the press.
+          if ((r.underWay ? returned ?? r.said : r.said ?? returned) case final words?)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: DirectionalText(words, key: const ValueKey('mc-card-status'), style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.caution)),
@@ -332,7 +332,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
               child: OutlinedButton(
                 key: const ValueKey('sup-dismiss'),
                 style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                onPressed: _gone ? null : (r.closing ? _keepOpen : _dismiss),
+                onPressed: _gone ? null : (r.underWay ? _takeBack : _dismiss),
                 child: Text(r.dismissLabel),
               ),
             ),
@@ -504,9 +504,9 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   void _closeAnyway(int read) =>
       _pick('Close anyway', 'Not closed', () => widget.feed.decideSupervisorCard(widget.card, decision: 'approve', anyway: read));
 
-  /// #763 - takes an approved close back while it is under way. Sent at once, past the fold: this card's Approve
-  /// is already answered, and the session may close any moment.
-  void _keepOpen() =>
+  /// #763 - takes an approved close or message back while it is under way. Sent at once, past the fold: this card's
+  /// Approve is already answered, and the session may close, or take the message, any moment.
+  void _takeBack() =>
       unawaited(_send('Not taken back', () => widget.feed.decideSupervisorCard(widget.card, decision: 'dismiss')));
 
   void _dismiss() => _pick('Dismissed', 'Not dismissed', () => widget.feed.decideSupervisorCard(widget.card, decision: 'dismiss'));
