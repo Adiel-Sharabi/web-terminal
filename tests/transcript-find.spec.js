@@ -58,6 +58,13 @@ test('one miss never answers for another name or another root; a missing root is
   fs.rmSync(other, { recursive: true, force: true });
 });
 
+test('a name that is a path finds nothing, though the file it points at exists', () => {
+  const root = tree();
+  fs.writeFileSync(path.join(root, 'proj-b', ID), '');
+  expect(createBasenameFinder()(root, `../proj-b/${ID}`)).toBe('');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('the server\'s transcript io uses it', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   expect(src).toContain('findByBasename: (name) => findTranscriptByName(root, name),');
