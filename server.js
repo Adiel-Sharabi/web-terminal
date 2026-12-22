@@ -9125,10 +9125,17 @@ async function mcCloseStep(k, { by, anyway = false }) {
     supervisorLog({ event: 'card-approved', cardId: k.id, id: k.sessionId, outcome, ...(anyway ? { anyway: true } : {}) });
     supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: 'close-request', text: k.text, outcome, caseId: k.caseId });
   };
-  const s = anyway ? {} : mcCloseReq.closeStep(n, { now, cfg, asks: (_co.asks[k.sessionId] || []).filter((t) => t >= (k.closing || now)).length });
+  // The press is on record before anything is asked or closed: a crash in between keeps the approval.
+  if (!anyway && !k.closing) {
+    casesEvent({ event: 'closing', cardId: k.id, by });
+    supervisorLog({ event: 'card-closing', cardId: k.id, id: k.sessionId, server: k.server });
+  }
+  const read = anyway ? k.stopped : null; // what the owner read when they said "anyway"
+  const s = mcCloseReq.closeStep(n, { now, cfg, graph: _sup.graph, asks: (_co.asks[k.sessionId] || []).filter((t) => t >= (k.closing || now)).length });
   let c = s;
-  if (anyway || s.close) c = await supervisorClose({ id: k.sessionId, server: k.server, ...(s.close ? { closeoutAt: s.close } : {}), owner: anyway ? 'anyway' : 'approved' });
-  else if (s.ask !== undefined) {
+  if (read || s.close) {
+    c = await supervisorClose({ id: k.sessionId, server: k.server, ...(s.close ? { closeoutAt: s.close } : {}), owner: { waive: read ? read.waive : [], turnAt: read ? read.turnAt : null } });
+  } else if (s.ask !== undefined) {
     const d = await closeoutAsk({ key: `closeout|${n.id}|${s.ask}`, id: n.id, server: n.server, expectWaitAt: s.ask }, 'asked to close out: you approved closing it');
     c = d.gone ? { gone: true } : { why: d.delivered || d.uncertain ? 'asked' : d.why };
   }
@@ -9141,30 +9148,22 @@ async function mcCloseStep(k, { by, anyway = false }) {
     supRetireCard(k, 'no longer valid');
     return { why: c.why, reason: `${supCases.refusalText(c.why, k.server)} The card was retired.`, retired: true };
   }
-  if (!anyway && mcCloseReq.waitsOut(c.why, k, { now, cfg })) {
-    if (!k.closing) {
-      casesEvent({ event: 'closing', cardId: k.id, by });
-      supervisorLog({ event: 'card-closing', cardId: k.id, id: k.sessionId, server: k.server, why: c.why });
-    }
-    return { closing: true };
-  }
-  const reason = mcCloseReq.stoppedText(c.why, s.left) || mcCloseReq.nothingClosedText(c.why, k.server) || supCases.refusalText(c.why, k.server);
-  casesEvent({ event: 'close-stopped', cardId: k.id, why: c.why, said: reason, anyway: !mcCloseReq.NOT_ANYWAY.includes(c.why) });
+  if (!anyway && mcCloseReq.waitsOut(c.why, k, { now, cfg })) return { closing: true };
+  const reason = mcCloseReq.stoppedText(c.why, c.left) || mcCloseReq.nothingClosedText(c.why, k.server) || supCases.refusalText(c.why, k.server);
+  casesEvent({ event: 'close-stopped', cardId: k.id, why: c.why, said: reason, anyway: !mcCloseReq.NOT_ANYWAY.includes(c.why),
+    waive: [...new Set([...(read ? read.waive : []), ...mcCloseReq.waivedBy(c.why)])], turnAt: c.turnAt !== undefined ? c.turnAt : n ? n.turnAt : null });
   supervisorLog({ event: 'card-close-stopped', cardId: k.id, id: k.sessionId, server: k.server, why: c.why });
   return { why: c.why, reason };
 }
 
-/** Each scan: every approved close that is still under way is tried again. One that comes back to the owner is pushed at once,
- *  like the request itself was: nobody is looking at the card any more. */
+/** Each scan: every approved close that is still under way is tried again. One that comes back is the owner's again: the same
+ *  scan's owner ladder pushes it (lib/supervisor-cases.js ownerItems). */
 async function mcClosings() {
   casesLoad();
   for (const k of Object.values(_disp.state.cards)) {
     if (!k.closing || k.decision || _cardActing.has(k.id)) continue;
     _cardActing.add(k.id);
-    try {
-      const r = await mcCloseStep(k, { by: k.closingBy });
-      if (r.reason && !r.retired) await ownerPush(k.sessionId, k.server, k.name, r.reason, { ask: 'close' });
-    } finally { _cardActing.delete(k.id); }
+    try { await mcCloseStep(k, { by: k.closingBy }); } finally { _cardActing.delete(k.id); }
   }
 }
 
@@ -10206,12 +10205,13 @@ app.post('/api/sessions/:id/prompt', express.json({ limit: '8kb' }), async (req,
 // a person may have opened the session since. Never the owner's session; only after the clean
 // close-out it names. The slow reads come first and the last look last, with nothing awaited
 // between the look and the kill (the #351 reaper's order).
-/** [owner] (#763): the owner's own word on this session's close request, `approved` or `anyway` (lib/closeout.js closeRefusal). */
+/** [owner] (#763): the owner's own word on this session's close request, `{waive, turnAt}` (lib/closeout.js closeRefusal). A refusal
+ *  then carries this session's turn, so the next "close anyway" can say which state of it was read. */
 async function gatedClose(id, closeoutAt, by, owner = null) {
   const refuse = (why) => {
     if (_gatedPromptRefused.get(`${id}|close|${by}`) !== why) supervisorLog({ event: 'close-refused', id, why, by });
     _gatedPromptRefused.set(`${id}|close|${by}`, why);
-    return { status: 409, json: { closed: false, refused: why } };
+    return { status: 409, json: { closed: false, refused: why, ...(owner ? { turnAt: (getBriefEntry(id) || {}).turnAt || null } : {}) } };
   };
   if (_gatedPromptBusy.has(id)) return refuse('busy');
   _gatedPromptBusy.add(id);
@@ -10229,9 +10229,9 @@ async function gatedClose(id, closeoutAt, by, owner = null) {
       children: sessions.filter((s) => s.id !== id && (spawnStore.field(s.id) || {}).parentId === id).length,
     });
     if (why) return refuse(why);
-    await killLocalSession(id, owner === 'anyway' ? 'closed' : 'closed-out');
+    await killLocalSession(id, owner && owner.waive.length ? 'closed' : 'closed-out');
     _gatedPromptRefused.delete(`${id}|close|${by}`);
-    supervisorLog({ event: 'closed-out', id, by, ...(owner ? { owner } : {}) });
+    supervisorLog({ event: 'closed-out', id, by, ...(owner ? { owner: true, waive: owner.waive } : {}) });
     return { status: 200, json: { closed: true } };
   } catch (e) {
     if (/not found/i.test(e.message)) return { status: 404, json: { error: 'session not found' } };
@@ -10244,9 +10244,12 @@ app.post('/api/sessions/:id/close', express.json({ limit: '1kb' }), async (req, 
   if (!_HOOK_UUID_RE.test(id)) return res.status(404).json({ error: 'session not found' });
   const at = req.body && req.body.closeoutAt;
   // #763 - what the owner said on the authority's card. A caller that reaches this route may already end any session (DELETE), so this widens nothing.
-  const owner = (req.body && req.body.owner) || null;
-  if (owner !== null && owner !== 'approved' && owner !== 'anyway') return res.status(400).json({ error: 'owner must be approved or anyway' });
-  if (owner !== 'anyway' && (!Number.isInteger(at) || at <= 0)) return res.status(400).json({ error: 'closeoutAt must be the "at" of the clean close-out it acts on (epoch ms)' });
+  const said = req.body && req.body.owner;
+  const owner = said && typeof said === 'object' && Array.isArray(said.waive) && said.waive.length <= 12 && said.waive.every((x) => typeof x === 'string')
+    ? { waive: said.waive, turnAt: Number.isFinite(said.turnAt) ? said.turnAt : null } : null;
+  if (said !== undefined && !owner) return res.status(400).json({ error: 'owner must be {waive: [reason codes], turnAt}' });
+  const answered = Number.isInteger(at) && at > 0;
+  if (!answered && !(owner && owner.waive.includes('not-clean') && at === undefined)) return res.status(400).json({ error: 'closeoutAt must be the "at" of the clean close-out it acts on (epoch ms)' });
   const out = await gatedClose(id, at, (req._wtAuth && req._wtAuth.label) || null, owner);
   res.status(out.status).json(out.json);
 });
@@ -11233,6 +11236,7 @@ async function supCardDecide(k, req, res) {
     if (gated.retire) supRetireCard(k, gated.retire);
     return res.status(gated.status).json(gated.json);
   }
+  if (decision === 'later' && k.closing) return res.status(409).json({ error: 'already approved', reason: 'You approved this: it is closing. Dismiss it to keep the session open.' });
   if (decision === 'later') {
     const { until, error } = supLaterUntil(b.hours);
     if (error) return res.status(400).json({ error });
@@ -11380,15 +11384,17 @@ function closeoutOwnerItems() {
  *  request went out and no answer came), or `{why}`. */
 async function supervisorClose(x) {
   const owner = x.owner || null; // #763 - the owner's word on a close request; absent on every close the rules decide
-  if (owner !== 'anyway' && !Number.isInteger(x.closeoutAt)) return { why: 'no-closeout' };
+  if (!Number.isInteger(x.closeoutAt) && !(owner && owner.waive.includes('not-clean'))) return { why: 'no-closeout' };
+  const turn = (json) => (owner && json && Number.isFinite(json.turnAt) ? { turnAt: json.turnAt } : {});
   if (x.server === getServerName()) {
     const out = await gatedClose(x.id, x.closeoutAt, 'supervisor', owner);
-    return out.json && out.json.closed ? { closed: true } : supRefusal(out.status, out.json);
+    return out.json && out.json.closed ? { closed: true } : { ...supRefusal(out.status, out.json), ...turn(out.json) };
   }
   const r = await supervisorPeerPost(x.server, `/api/sessions/${encodeURIComponent(x.id)}/close`, { ...(Number.isInteger(x.closeoutAt) ? { closeoutAt: x.closeoutAt } : {}), ...(owner ? { owner } : {}) });
   if (r.why || r.uncertain) return r;
   if (r.ok && r.json.closed) return { closed: true };
-  return supRefusal(r.status, r.json);
+  if (owner && r.status === 400) return { why: 'old-server' }; // a peer from before 1.196.0 takes no close without a close-out
+  return { ...supRefusal(r.status, r.json), ...turn(r.json) };
 }
 /** POST [body] to [route] on cluster peer [server] with its stored token: `{ok, status, json}`,
  *  `{why}` (no such server, no token, unreachable), or `{uncertain: true}` (sent, no answer). */
@@ -11450,7 +11456,8 @@ async function supervisorCloseout(cfg, graph) {
     const keep = ts.filter((t) => now - t < 24 * 60 * 60 * 1000);
     if (keep.length) _co.asks[id] = keep; else delete _co.asks[id];
   }
-  const skip = new Set([supSettings().dispatcherId].filter(Boolean));
+  // #763 - and a session whose approved close the owner took back stays open.
+  const skip = new Set([supSettings().dispatcherId, ...mcCloseReq.keptOpen(_disp.state.cards, now)].filter(Boolean));
   const plan = closeoutLib.closeoutPlan({ graph, asks: _co.asks, skip, now, cfg: ccfg });
   _co.plan = plan;
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));

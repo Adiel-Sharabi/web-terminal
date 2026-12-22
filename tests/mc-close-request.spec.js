@@ -155,6 +155,26 @@ test.describe('#771 close request rules (lib/mc-close-request.js, pure)', () => 
     expect(step({ openAsks: 1 })).toEqual({ why: 'open-asks' });
     expect(step({ by: 'human' })).toEqual({ why: 'owner' });
     expect(step(null)).toEqual({ why: 'not-in-scan' });
+    // #543 - clean, but the shared PR it names is watched by nobody: that is unfinished work, as it is for R5.
+    const clean = { closeout: { askedAt: NOW - 1000, state: 'clean', left: '', at: NOW - 500, pr: '#5', owner: B } };
+    const watcher = (wait) => ({ graph: { complete: true, nodes: wait ? [{ id: B, wait }] : [] } });
+    expect(step(clean, watcher({ on: 'external' }))).toEqual({ close: NOW - 500 });
+    expect(step(clean, watcher({ on: 'done' }))).toMatchObject({ why: 'blocked', left: expect.stringContaining('PR #5') });
+    expect(step(clean, watcher(null))).toMatchObject({ why: 'blocked' });
+    expect(step(clean, { graph: { complete: false, nodes: [] } })).toEqual({ why: 'work-unknown' });
+  });
+
+  test('#763 what "close anyway" waives is what was read; a close taken back keeps the session open for a day', () => {
+    expect(K.waivedBy('draft')).toEqual(['draft']);
+    expect(K.waivedBy('live-work')).toEqual(['live-work']);
+    expect(K.waivedBy('blocked')).toEqual(['not-clean']);
+    expect(K.waivedBy('open-asks')).toEqual(['open-asks', 'not-clean']);
+    for (const why of ['changed', 'not-done']) expect(K.waivedBy(why)).toEqual(expect.arrayContaining(['not-done', 'not-clean', 'not-idle']));
+    for (const why of K.NOT_ANYWAY) expect(K.waivedBy(why), why).toEqual([]);
+    const k = (id, over) => ({ id, cls: 'close-request', sessionId: id, decision: 'dismiss', decidedAt: NOW, ...over });
+    const cards = { a: k('a', { closing: NOW - 1 }), b: k('b', { stopped: { why: 'draft' } }), c: k('c'), d: k('d', { closing: 1, decision: 'approve' }), e: k('e', { closing: 1, cls: 'close' }) };
+    expect(K.keptOpen(cards, NOW + 1000)).toEqual(['a', 'b']);
+    expect(K.keptOpen(cards, NOW + 25 * 3600_000)).toEqual([]);
   });
 
   test('#763 what clears by itself is waited out, for a while; unfinished work and an unknown reason come back at once, in words', () => {
@@ -187,7 +207,8 @@ test.describe('#771 close request rules (lib/mc-close-request.js, pure)', () => 
     expect(v.request).toMatchObject({ state: 'closing', decisions: ['dismiss'], expiresAt: null });
     expect(v).not.toHaveProperty('closingBy');
     const T = NOW + 900_000;
-    const stopped = read([...events, { event: 'close-stopped', cardId: card.id, why: 'draft', said: 'Not closed: there is unsent text in its box.', anyway: true, at: T }]);
+    const stopped = read([...events, { event: 'close-stopped', cardId: card.id, why: 'draft', said: 'Not closed: there is unsent text in its box.', anyway: true, waive: ['draft', 5], turnAt: 7, at: T }]);
+    expect(stopped.stopped).toMatchObject({ waive: ['draft'], turnAt: 7 });
     expect(C.cardView(stopped, null)).toMatchObject({ at: T, request: { state: 'stopped', said: 'Not closed: there is unsent text in its box.', anyway: T, decisions: ['approve', 'later', 'dismiss'], expiresAt: T + R.TTL_MS } });
     expect(K.statusOf(stopped, T)).toMatchObject({ status: 'pending', stopped: 'draft', expiresAt: T + R.TTL_MS });
     expect(R.expired(stopped, T + R.TTL_MS - 1)).toBe(false);
@@ -431,7 +452,16 @@ test.describe.serial('#771 close requests over the route (one isolated authority
     // The asker never closes anyway.
     expect((await decide(id, { decision: 'approve', anyway: stopped.anyway }, 'asker')).status()).toBe(403);
     expect(await inSessions(target)).toBe(true);
-    const ok = await decide(id, { decision: 'approve', anyway: stopped.anyway });
+    // It is given new work after the card was read: "anyway" does not close over that. The card says so, and is asked again.
+    await X.hook(target, { hook_event_name: 'UserPromptSubmit', session_id: uuid(), prompt: 'one more thing' });
+    const over = await decide(id, { decision: 'approve', anyway: stopped.anyway });
+    expect(over.status(), await over.text()).toBe(409);
+    expect(await over.json()).toMatchObject({ closed: false, refused: 'changed' });
+    expect(await inSessions(target)).toBe(true);
+    const newer = (await X.cardOf(id)).request;
+    expect(newer.said).toContain('started something new');
+    expect(newer.anyway).toBeGreaterThan(stopped.anyway);
+    const ok = await decide(id, { decision: 'approve', anyway: newer.anyway });
     expect(ok.status(), await ok.text()).toBe(200);
     expect(await ok.json()).toEqual({ closed: true });
     await until(async () => !(await inSessions(target)), 'the session gone');
@@ -631,7 +661,7 @@ test.describe.serial('#771 a close request for a session on another machine: clo
     expect(r.status(), await r.text()).toBe(200);
     expect(await r.json()).toEqual({ closed: true });
     expect(peer.posts[ID.ok]).toBe(1);
-    expect(peer.bodies[ID.ok]).toEqual({ closeoutAt: peer.T, owner: 'approved' });
+    expect(peer.bodies[ID.ok]).toEqual({ closeoutAt: peer.T, owner: { waive: [], turnAt: null } });
     expect(await status(id)).toMatchObject({ status: 'closed', server: 'beta' });
   });
 

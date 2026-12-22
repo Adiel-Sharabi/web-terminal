@@ -305,7 +305,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
               Text(left, key: const ValueKey('req-expiry'), style: theme.textTheme.bodySmall?.copyWith(color: AppColors.caution)),
           ]),
           // What the server says of a close it took comes before what this app remembers of the press.
-          if (r.said ?? returned case final words?)
+          if ((r.closing ? returned ?? r.said : r.said ?? returned) case final words?)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: DirectionalText(words, key: const ValueKey('mc-card-status'), style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.caution)),

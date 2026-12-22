@@ -234,20 +234,31 @@ test.describe('#469 the gated close, re-checked by the session\'s own server (cl
     expect(why({ brief: { ...ok().brief, reported: { ...ok().brief.reported, asks: [] } } })).toBeNull();
   });
 
-  test('#763 the owner\'s word: `approved` waives who looks at it, never unfinished work; `anyway` waives all but what is not theirs', () => {
+  test('#763 the owner\'s word: Approve waives who looks at it, never unfinished work; "anyway" waives only what they read, on the turn they read it', () => {
     const why = (owner, patch) => co.closeRefusal({ ...ok(), ...patch, owner });
-    for (const looks of [{ viewers: 1 }, { viewers: undefined }, { row: { status: 'idle', clients: 1 } }, { favorite: true }, { typing: true }]) expect(why('approved', looks), JSON.stringify(looks)).toBeNull();
+    const approved = { waive: [], turnAt: null };
+    for (const looks of [{ viewers: 1 }, { viewers: undefined }, { row: { status: 'idle', clients: 1 } }, { favorite: true }, { typing: true }]) expect(why(approved, looks), JSON.stringify(looks)).toBeNull();
+    const brief = (over) => ({ brief: { ...ok().brief, ...over } });
     const work = { draft: { draft: true }, 'live-child': { children: 1 }, 'live-work': { work: [{ kind: 'command' }] }, 'work-unknown': { work: null },
-      'not-idle': { row: { status: 'working', clients: 0 } }, 'not-clean': { brief: { ...ok().brief, closeout: null } }, stale: { closeoutAt: T0 },
-      'not-done': { brief: { ...ok().brief, reported: { wait: { on: 'self', what: 'x', at: T0 } } } },
-      'open-asks': { brief: { ...ok().brief, reported: { ...ok().brief.reported, asks: [{ question: 'q' }] } } } };
+      'not-idle': { row: { status: 'working', clients: 0 } }, 'not-clean': brief({ closeout: null }), stale: { closeoutAt: T0 },
+      'not-done': brief({ reported: { wait: { on: 'self', what: 'x', at: T0 } } }),
+      'open-asks': brief({ reported: { ...ok().brief.reported, asks: [{ question: 'q' }] } }) };
     for (const [w, patch] of Object.entries(work)) {
-      expect(why('approved', patch), w).toBe(w);
-      expect(why('anyway', patch), w).toBeNull();
+      expect(why(approved, patch), w).toBe(w);
+      expect(why({ waive: [w === 'stale' ? 'not-clean' : w], turnAt: null }, patch), w).toBeNull();
+      // Told about something else: this one still keeps it.
+      expect(why({ waive: ['other'], turnAt: null }, patch), w).toBe(w);
     }
+    // Two reasons, one read: the other comes back.
+    expect(why({ waive: ['not-clean'], turnAt: null }, { ...brief({ closeout: null }), draft: true })).toBe('draft');
+    expect(why({ waive: ['not-clean', 'draft'], turnAt: null }, { ...brief({ closeout: null }), draft: true })).toBeNull();
+    // A turn begun since they read it is work they never heard of.
+    expect(why({ waive: ['not-clean'], turnAt: T0 }, brief({ closeout: null, turnAt: T0 }))).toBeNull();
+    expect(why({ waive: ['not-clean'], turnAt: T0 }, brief({ closeout: null, turnAt: T0 + 1 }))).toBe('changed');
+    const all = { waive: Object.keys(work), turnAt: null };
     for (const [w, patch] of Object.entries({ service: { service: true }, 'restart-hold': { hold: true }, handoff: { handoff: 'handoff' }, owner: { by: 'human' } })) {
-      expect(why('approved', patch), w).toBe(w);
-      expect(why('anyway', patch), w).toBe(w);
+      expect(why(approved, patch), w).toBe(w);
+      expect(why(all, patch), w).toBe(w);
     }
   });
 

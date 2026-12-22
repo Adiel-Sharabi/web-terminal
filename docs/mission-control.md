@@ -739,17 +739,19 @@ A session closed on the owner's word: the start request's shape, for an agent th
   or `withdrawn` (with `reason`). Never the card text; another class's id is a 404.
 - **One Approve is enough (#763, the owner's rule, 2026-12-22).** The press is recorded at once and the close is tried on the
   session as the LATEST scan shows it (`closeStep`): a clean close-out's `at` goes to the gated close, and the session's own
-  server re-checks `closeRefusal` at the kill, with the owner's word on it (`owner: 'approved'`: a viewer, a favorite mark and
+  server re-checks `closeRefusal` at the kill, with the owner's word on it (`owner: {waive: [], turnAt}`: a viewer, a favorite mark and
   recent typing no longer keep it; unfinished work does). With no close-out yet, the session is ASKED at once, whoever has it open.
   - **What clears by itself is waited out** (`WAITS`): asked and not answered yet, finishing a turn, not in the last scan, its
     machine unreachable, a restart hold, its usage limit. The card then says "Approved, closing" (journal event `closing`, so a
     restart keeps it), Approve answers 200 `{closed: false, closing: true}`, and every scan tries again (`mcClosings`). Dismiss
-    takes the approval back.
-  - **What is unfinished comes back once** (`close-stopped`), 409 when it shows at the press and a push when it shows later: what the
+    ("Keep it open") takes the approval back, and the supervisor's own close leaves that session alone for a day (`keptOpen`).
+  - **What is unfinished comes back once** (`close-stopped`), 409 when it shows at the press, the owner ladder's push when it shows later: what the
     session says is open, unsent text, running work, an open child session, decisions it holds, a question on its screen, no answer in
     `supervisor.closeout.closingMin` (15). The card says which, and offers "Close anyway" or "Keep it open". `anyway` is the `at` of
-    the reason the owner read: a reason that changed since is 409 `changed`. It waives everything but a service, a restart hold, a
-    hand-off and a session no agent opened, and passes the same request gate, so the asker never says it.
+    the reason the owner read (409 `changed` when another stands). It waives ONLY what was read (`waivedBy`), and only on the turn it
+    was read on: a session given new work since is `changed`, and a second reason (unsent text behind an open PR) comes back with its
+    own words. A service, a restart hold, a hand-off and a session no agent opened are never waived, and the same request gate runs
+    first, so the asker never says it. A peer from before 1.196.0 does not know the owner's word: the card says to update it.
   - Never "closed" unless it was. Its own server has no such session: decided `ended`. A timeout or cut connection: decided
     `uncertain` ("it may have closed, look before asking again"), never tried again. `owner` and `service` retire the card. `send` and
     `tell` are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).
