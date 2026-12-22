@@ -7,6 +7,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/api/supervisor_models.dart';
 import 'package:ai_terminal/screens/mission_control/home_view.dart';
+import 'package:ai_terminal/screens/mission_control/supervisor_card.dart';
 import 'package:ai_terminal/services/mc_card_life.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/mc_hold.dart';
@@ -235,6 +236,39 @@ void main() {
       expect(on(_k('sup-edit')), findsNothing, reason: 'the server takes no edited start');
       expect(on(_k('sup-more')), findsNothing);
       expect(find.text('The supervisor proposes: Wake it with a fact'), findsOneWidget, reason: 'its own proposals stay as they were');
+    });
+
+    // #763: a start request can carry full instructions. Their start shows, and all of it opens before Approve.
+    testWidgets('a long task shows its start, and a tap opens every word of it in place', (tester) async {
+      final task = '1. Update the first machine.\n${'2. Check the next one and say what you saw. ' * 40}\nTHE END';
+      final long = request();
+      ((long['request'] as Map)['facts'] as List)[2] = {'label': 'Task', 'value': task};
+      final server = _Server()..cards = [long];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      final more = _k('req-fact-more-Task');
+      expect(find.text('Read all of it (${task.length} characters)'), findsOneWidget);
+      expect(find.textContaining('1. Update the first machine.'), findsOneWidget);
+      expect(find.textContaining('THE END'), findsNothing);
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await tester.pump();
+      expect(find.text(task), findsOneWidget);
+      expect(_k('sup-approve'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1)); // the card grows over a moment, clipped meanwhile
+      await tester.ensureVisible(more);
+      await tester.pump();
+      await tester.tap(more);
+      await tester.pump();
+      expect(find.textContaining('THE END'), findsNothing);
+    });
+
+    test('only a long detail is folded', () {
+      expect(mcFactStart('Fix the login page'), isNull);
+      expect(mcFactStart('x' * 500), isNull);
+      expect(mcFactStart('x' * 501), '${'x' * 280}...');
+      expect(mcFactStart(List.filled(11, 'a').join('\n')), '${List.filled(6, 'a').join('\n')}...');
     });
 
     testWidgets('Approve and Dismiss send what they always sent; a message can be edited', (tester) async {
