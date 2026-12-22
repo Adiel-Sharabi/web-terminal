@@ -1576,7 +1576,8 @@ async function pushNotify(kind, { id, name, reason, force, clears, serverName } 
 // server's, for a session that lives there. Only a session of THIS server has a transcript
 // here to quote.
 // [count] (#699): how many a summary push covers - FCM carries it, as a number only.
-async function deliverPush(kind, { id, name, reason, serverName = null, click = undefined, count = undefined, silent = false } = {}) {
+// [brief] (#830): the short text ntfy sends in place of [reason] when ntfy.includeContent is false.
+async function deliverPush(kind, { id, name, reason, brief = undefined, serverName = null, click = undefined, count = undefined, silent = false } = {}) {
   const provider = pushProvider();
   const local = !serverName || serverName === getServerName();
   const ts = Date.now(); // #748: the event's time, before the ntfy POST is awaited
@@ -1594,7 +1595,7 @@ async function deliverPush(kind, { id, name, reason, serverName = null, click = 
     // its own independent transcript read, so that path is unaffected here.
     const includeContent = (liveConfig('ntfy', {}) || {}).includeContent !== false;
     const detail = includeContent && local && id != null ? transcript.lastAssistantText(_nstate(id).transcriptPath) : '';
-    const msg = notifyPush.buildNtfyMessage(kind, { sessionName: name, serverName: serverName || getServerName(), reason, click, detail });
+    const msg = notifyPush.buildNtfyMessage(kind, { sessionName: name, serverName: serverName || getServerName(), reason: !includeContent && brief !== undefined ? brief : reason, click, detail, silent });
     await postNtfy(cfg, msg, { kind, id, ...msg });
   }
   // #608 - each push this server sends (counts and kinds only), whatever its transport.
@@ -2630,6 +2631,16 @@ async function processHookEvent(id, rawEvent, claudeSessionId, body) {
         ns.taskList = taskListLib.foldTaskEvent(ns.taskList, delta);
       }
     } catch { /* a task-list parse must never break status delivery */ }
+  }
+
+  // #830 - which tool asks for permission, for the notification's words: named by the PermissionRequest hook
+  // itself, never guessed from the last tool that ran (a subagent's may run beside it). Any later event of the
+  // main agent drops it; the permission Notification that follows the request does not.
+  if (rawEvent === 'PermissionRequest') {
+    _nstate(id).approvalTool = _tool ? `${agentId ? 'Subagent: ' : ''}${briefLib.describeTool(_tool, body.tool_input)}` : null;
+  } else if (!agentId && ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'].includes(rawEvent)) {
+    const ns = _notifyState.get(id);
+    if (ns) ns.approvalTool = null;
   }
 
   let event = rawEvent;
@@ -10546,7 +10557,7 @@ async function deliverGatedPrompt(a, by) {
 
 /** R4's push for a session on [server] (any machine): through this server's own push
  *  transport, naming the session's server so the phone opens the right one. */
-function ownerPush(id, server, name, text, { count = undefined, silent = false } = {}) {
+function ownerPush(id, server, name, text, { count = undefined, silent = false, brief = undefined } = {}) {
   const local = server === getServerName();
   let click;
   if (id == null) {
@@ -10565,7 +10576,7 @@ function ownerPush(id, server, name, text, { count = undefined, silent = false }
     _remoteAttention.set(id, notifyPush.makeAttention('owner-wait', { reason: text, name }));
     if (_remoteAttention.size > REMOTE_ATTENTION_MAX) _remoteAttention.delete(_remoteAttention.keys().next().value);
   }
-  return deliverPush('owner-wait', { id, name, reason: text, serverName: server, click, count, silent })
+  return deliverPush('owner-wait', { id, name, reason: text, brief, serverName: server, click, count, silent })
     .catch((e) => console.error('notify(owner-wait) failed:', e.message));
 }
 
@@ -10615,14 +10626,14 @@ async function supervisorAct(cfg, graph, verdicts, known) {
   for (const x of o.ended) pushNotify('clear', { id: x.id, clears: 'owner-wait', serverName: x.server });
   for (const x of o.pushes) {
     const text = x.what ? `Waiting on you: ${x.what}` : 'Waiting on you';
-    await ownerPush(x.id, x.server, x.name, notifyPush.ownerWaitText(x), { silent: x.silent === true });
+    await ownerPush(x.id, x.server, x.name, notifyPush.ownerWaitText(x), { silent: x.silent === true, brief: text });
     supervisorLog({ event: 'owner-push', key: x.key, id: x.id, server: x.server, n: x.n });
     supervisorNote({ at: now, id: x.id, server: x.server, rule: 'R4', text, outcome: x.n > 1 ? `reminder ${x.n}` : 'pushed' });
   }
   if (o.summary) {
     // #468 - the morning push also says what the night shift did (section 6a).
     const text = supCases.nightSummary(_sup.actions, _sup.quietFrom || 0, o.summary.count);
-    await ownerPush(o.summary.id, o.summary.server, o.summary.name, notifyPush.ownerSummaryText(text, o.summary.items, o.summary.count), { count: o.summary.count });
+    await ownerPush(o.summary.id, o.summary.server, o.summary.name, notifyPush.ownerSummaryText(text, o.summary.items, o.summary.count), { count: o.summary.count, brief: text });
     supervisorLog({ event: 'owner-summary', keys: Object.keys(o.ladder), count: o.summary.count });
     supervisorNote({ at: now, id: o.summary.id, server: o.summary.server, rule: 'R4', text, outcome: 'summary' });
   }
@@ -12826,7 +12837,7 @@ app.get('/api/sessions/:id/attention', (req, res) => {
     lastAttention: st.lastAttention || _remoteAttention.get(req.params.id),
     lastMessage: transcript.lastAssistantText(st.transcriptPath),
     summary: tldr ? supCases.oneLine(tldr, 400) : '',
-    asked: notifyPush.approvalText(st.pendingQuestion, ((briefStore().sessions[req.params.id] || {}).now || {}).text),
+    asked: notifyPush.approvalText(st.pendingQuestion, st.approvalTool),
   }));
 });
 

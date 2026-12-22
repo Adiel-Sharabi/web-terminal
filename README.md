@@ -486,7 +486,7 @@ only on what can be undone, and only through the gated prompt of the session's o
 - **A notification says what is asked (#830).** The push itself stays content-free: it carries the pushing
   server's URL (`data.origin`), and the phone reads the words from that server's
   `GET /api/sessions/:id/attention` over the private network - the question with its options, the tool that
-  asks for permission, or a finished turn's TL;DR. No answer in 7 s: the notification says so. A tap opens
+  asks for permission, or a finished turn's TL;DR. No answer in 5 s: the notification says so. A tap opens
   the session at once; a summary of several opens Now.
 - **Quiet hours.** Nights (`22:00-08:00`), **Shabbat and every Yom Tov** (Israeli calendar) by
   Jerusalem times, from 1 h before candle-lighting (40 min before sunset) to 1 h after tzeit (8.5°),

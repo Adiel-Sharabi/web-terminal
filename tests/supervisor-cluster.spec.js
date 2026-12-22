@@ -258,6 +258,32 @@ test.describe.serial('#467 the supervisor wakes and reaches the owner across two
     expect((await b.delete(`/api/sessions/${id}`)).status()).toBe(200);
   });
 
+  test('#830 the gap between buzzes is kept by the server, a batch after it has one sound, and a wait over is cleared', async () => {
+    const gap = (min) => {
+      const f = path.join(dirA, 'config.json');
+      const c = JSON.parse(fs.readFileSync(f, 'utf8'));
+      fs.writeFileSync(f, JSON.stringify({ ...c, supervisor: { ...c.supervisor, pushGapMin: min } }));
+    };
+    await drain(); sink.length = 0;
+    const one = await turnWith(b, B.base, 'sup-gap-1', { on: 'you', what: 'first' });
+    await until(async () => { await drain(); return ownerPushes(one).length === 1; }, 'the first push', 30000);
+    try {
+      gap(240);
+      await sleep(6000); // the live config is re-read
+      const two = await turnWith(b, B.base, 'sup-gap-2', { on: 'you', what: 'second' });
+      const three = await turnWith(b, B.base, 'sup-gap-3', { on: 'you', what: 'third' });
+      await until(async () => (await state()).sessions.filter((n) => [two, three].includes(n.id) && n.wait).length === 2, 'both waits scanned', 30000);
+      await sleep(4000);
+      await drain();
+      expect([...ownerPushes(two), ...ownerPushes(three)]).toEqual([]);
+      gap(0);
+      await until(async () => { await drain(); return ownerPushes(two).length === 1 && ownerPushes(three).length === 1; }, 'the batch', 30000);
+      expect([ownerPushes(two)[0].data.silent, ownerPushes(three)[0].data.silent].filter((x) => x === '1')).toHaveLength(1);
+      for (const id of [one, two, three]) expect((await b.delete(`/api/sessions/${id}`)).status()).toBe(200);
+      await until(async () => (await (await a.get(`/api/sessions/${two}/attention`)).json()).cleared === true, 'cleared on the server that pushed', 30000);
+    } finally { gap(0); }
+  });
+
   test('R4 on the authority itself: a wait on the owner of one of ITS OWN sessions pushes too', async () => {
     // The supervisor reads its own server through the /api/sessions rows (sessionsListRows),
     // reason included; a slimmer local row once lacked it, so a local wait never pushed.

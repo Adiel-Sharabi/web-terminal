@@ -303,6 +303,10 @@ test.describe('#468 escalations and cards reach the owner', () => {
     expect(f.keys.has('R3|a|1')).toBe(true);
     const items = cases.ownerItems(f);
     expect(items.map((x) => x.key)).toEqual(['case|c1c1c1c1', 'card|aaaa0001']);
+    // #830 - a card is pushed at once; a request was pushed when it was filed; a case stands first.
+    expect(items.map((x) => [x.urgent, x.told])).toEqual([[undefined, undefined], [true, undefined]]);
+    const req = cases.foldCases([{ event: 'card', at: 4, card: { id: 'aaaa0002', cls: 'message', sessionId: id(1), server: 'alpha', text: 'hi', at: 4 } }]);
+    expect(cases.ownerItems(req).map((x) => [x.urgent, x.told])).toEqual([[undefined, true]]);
     cases.foldCases([{ event: 'resolved', at: 5, caseId: 'c1c1c1c1', how: 'done' }, { event: 'decided', at: 6, cardId: 'aaaa0001', decision: 'approve' }], f);
     expect(cases.ownerItems(f)).toEqual([]);
     expect(cases.autonomyRecord(cfg, f.cards).owner).toMatchObject({ approved: 1, dismissed: 0 });

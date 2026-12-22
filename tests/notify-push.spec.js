@@ -159,6 +159,7 @@ test.describe('attention record pure logic', () => {
     expect(np.approvalText(q(3), null)).toBe('Q1?\n- A\n- B\nand 2 more questions');
     expect(np.approvalText(null, 'Bash · deploy')).toBe('Wants to run: Bash · deploy');
     expect(np.approvalText(null, null)).toBe('');
+    expect(np.buildNtfyMessage('owner-wait', { silent: true }).priority).toBe(2);
   });
 
   test('buildAttentionResponse: cleared flag is reflected (and coerced to a real boolean)', () => {

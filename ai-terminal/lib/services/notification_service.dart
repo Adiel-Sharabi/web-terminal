@@ -192,7 +192,8 @@ class NotificationService {
   /// the kind it retracts (`clears`), and both are ordered by the server's `ts`.
   /// Pushes are handled one at a time ([_pushQueue]), so a clear never races an alert.
   /// The words come from the server that pushed ([readAttention]), asked for before the push
-  /// takes its turn, so a slow server does not add up over a batch.
+  /// takes its turn. (Android runs background pushes one after the other, so there a server that
+  /// does not answer costs each push [kWordsWait].)
   /// A [kClaudeReloginKind] push names no session and is shown all the
   /// same (#814); any other kind without one is dropped. Never throws.
   static Future<void> showFromPush(Map<String, String> data) {
@@ -210,7 +211,7 @@ class NotificationService {
   static Future<void> _pushQueue = Future.value();
 
   /// How long a notification waits for its words: Android gives a background push about 20 s.
-  static const Duration kWordsWait = Duration(seconds: 7);
+  static const Duration kWordsWait = Duration(seconds: 5);
 
   /// Reads what a push is about from the server at `origin` (`GET /api/sessions/:id/attention`).
   /// Only a server configured in this app is asked, so its token never goes anywhere else.

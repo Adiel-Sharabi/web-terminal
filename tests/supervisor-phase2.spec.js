@@ -431,6 +431,32 @@ test.describe('#830 fewer, fuller owner pushes', () => {
     expect(s.pushes).toEqual([{ key: 'card|a', id: ID(9), server: 'Home', name: 'c', what: 'Approve?', n: 1 }]);
   });
 
+  test('a stream of urgent cards never starves a wait: what is due goes along, silent', () => {
+    const s0 = step([you(1, T0)], {}, T0);
+    const extra = [{ key: 'card|b', id: ID(9), server: 'Home', name: 'c', what: 'Approve?', at: T0, urgent: true }];
+    const s = step([you(1, T0)], s0.ladder, T0 + 10 * MIN, { extra, lastPushAt: T0 + 9 * MIN });
+    expect(s.pushes.map((p) => [p.id, p.silent])).toEqual([[ID(1), undefined], [ID(9), true]]);
+  });
+
+  test('a request its route already pushed is retracted when decided, though the ladder never pushed it', () => {
+    const extra = [{ key: 'card|r', id: ID(9), server: 'Home', name: 'c', what: 'Approve?', at: T0, told: true }];
+    const s1 = step([], {}, T0, { extra });
+    expect(s1.pushes).toEqual([]);
+    const s2 = step([], s1.ladder, T0 + 5 * MIN);
+    expect(s2.ended).toEqual([{ id: ID(9), server: 'Home' }]);
+    expect(step([], s2.ladder, T0 + 6 * MIN).ended).toEqual([]);
+  });
+
+  test('a new wait still standing does not keep the answered one\'s notification; one pushed now replaces it', () => {
+    const s1 = step([you(1, T0)], step([you(1, T0)], {}, T0).ladder, T0 + 10 * MIN);
+    expect(s1.pushes).toHaveLength(1);
+    const next = you(1, T0 + 11 * MIN);
+    expect(step([next], s1.ladder, T0 + 11 * MIN).ended).toEqual([{ id: ID(1), server: 'Home' }]);
+    const now = SV.ownerPlan({ graph: { nodes: [next], complete: true }, ladder: s1.ladder, quiet: false, now: T0 + 11 * MIN, cfg: SV.supervisorConfig({ pushAfterMin: 0, pushGapMin: 0 }) });
+    expect(now.pushes).toHaveLength(1);
+    expect(now.ended).toEqual([]);
+  });
+
   test('the decision a wait carries reaches the push', () => {
     const row = (decision) => ({ id: ID(1), name: 's1', brief: { wait: { on: 'you', what: 'x', at: T0, decision } }, reason: { kind: 'you', source: 'reported' } });
     const n = SV.nodeOf(row({ question: 'Ship?', context: 'long', options: [{ label: 'Yes', consequence: 'c' }, { label: 'No' }], recommended: 1 }), 'Home');

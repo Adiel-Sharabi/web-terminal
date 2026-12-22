@@ -23,6 +23,11 @@ test.describe('fcm.buildFcmMessage', () => {
     expect(m.message.data.deepLink).toBe('https://h/app/abc-123');
   });
 
+  test('#830 a "waits on you" push lives as long as the time to its daily reminder', () => {
+    const { REMIND_EVERY_MIN } = require('../lib/supervisor');
+    expect(fcm.FCM_TTL_SECONDS['owner-wait']).toBe(REMIND_EVERY_MIN * 60);
+  });
+
   test('#830 origin and silent ride on an alert only, and silent only when true', () => {
     const d = (kind, x) => fcm.buildFcmMessage(kind, { sessionId: 's', ...x }).message.data;
     expect(d('owner-wait', { origin: 'https://o', silent: true })).toMatchObject({ origin: 'https://o', silent: '1' });
