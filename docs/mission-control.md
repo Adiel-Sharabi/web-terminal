@@ -709,13 +709,27 @@ not type into a session itself. Authority only, and only while the supervisor is
   (`edited: true` when the owner sent words of their own instead), `uncertain` (it went out and no plain answer
   came back: a timeout, a cut connection, a server error or an answer that does not say delivered; it may have
   been typed, so it is never sent again), `dismissed`, `expired`, or `withdrawn` (with `reason`).
-- **Approve** and **Edit, then send** are the card route's own typing paths, through the gated prompt on the
-  session's server. A refusal (the session is working, has unsent text, a freeze) leaves the card pending, to
-  approve again. Both are refused to the credential that asked (403, `refused: 'asker'`) and after the hour
-  (409, `refused: 'expired'`). `tell` is refused (400): it would type the asker's words to the supervisor as the
-  owner's. One decision runs at a time: while it does, another on the card is refused `busy` (409), the scan
-  does not retire it, and it reads `pending`. **Later** is at least an hour, the request's whole life, so a
-  request put off always ends `expired`. The same hold covers every card, start requests included.
+- **One Approve is enough (#763, the owner's rule, 2026-12-22).** Approve, or **Edit, then send**, goes to the gated prompt on the
+  session's own server at once, as the owner's press (`owner: true`). The press keeps every gate but one: the quiet period behind a
+  keystroke is `OWNER_QUIET_MIN` (15 s), not `checkIn.typingQuietMin` (10 min).
+  - **What clears by itself, or once the owner acts in that session, is waited out** (`WAITS_FOR`): it is working, a question or a menu is
+    open, unsent text in its box, its agent still starting, its usage limit, a freeze, a restart hold, its machine away. The card says
+    "Approved, waiting to send" and why (journal event `sending`, so a restart keeps it), the answer is 200 `{delivered: false,
+    waiting: true, reason}`, and every scan tries again (`mcSendings`; it asks the session's server only when the scan shows it free).
+    Dismiss takes it back. `GET` adds `approved: true, waitsFor: <code>` to `pending`.
+  - **It comes back once** (`send-stopped`, the card's `request.state` is `unsent`, `GET` adds `unsent: <code>`) when waiting cannot help (its
+    agent has exited, it handed off, an answer this server does not know) or an hour after the press: 409 when it shows at the press, the owner
+    ladder's push when it shows later. Approve then sends the words the card shows (the owner's own, once they put them there), for another hour.
+  - **Typed at most once.** `applying` is on disk before the request goes out, so a server that dies in the middle reads the card as
+    `uncertain` at the next start (`settleApplying`, the Azure DevOps rule), and an answer that does not rule out that it was typed is
+    `uncertain` too: neither is tried again.
+  - The same gate runs first: the credential that asked is refused (403, `refused: 'asker'`), and so is a press after the hour (409,
+    `refused: 'expired'`). `tell` is refused (400): it would type the asker's words to the supervisor as the owner's. One decision runs at a
+    time: while it does, another on the card is refused `busy` (409), and the scan does not retire it. **Later** is 15 minutes (#829).
+  - **Found 2026-12-22:** an approved message's card came back at every press. The quiet period counts from the server's own start
+    (what was typed before it is not known), and from the owner's own keys and answers in that session, so for ten minutes after a
+    restart every Approve was refused; a turn under way refused it as well. Reproduced on an isolated server: `tests/mc-message-request.spec.js`.
+  - A peer from before 1.200.0 ignores `owner` and keeps its ten minutes: the message waits them out.
 - What confines an asker is as for a start request, and `message` is never an autonomy class either.
 
 ## Close requests (#771) - `lib/mc-close-request.js`
@@ -730,8 +744,10 @@ A session closed on the owner's word: the start request's shape, for an agent th
   names its successor, and the successor is never closed by a card filed for its predecessor. Refused: the session
   itself (400), the supervisor's own session (400), a service session (#770, the node's `service` field: 400 `service`), and an ANCESTOR of `from` through `parentId`/`leadId` (409
   `family`: closing the session that supervises you escapes that supervision; its own children are fine). Filing also
-  refuses, in the close gate's own words, what cannot mend inside the hour without the session acting: not an agent's
-  session (`owner`), not reporting done (`not-done`), open questions (`open-asks`). It files whether or not the
+  refuses, in the close gate's own words, what cannot mend inside the hour without the session acting: not reporting
+  done (`not-done`), open questions (`open-asks`). Whose session it is bars nothing (#763): the owner's Approve is what closes it, and the
+  card says when it counts as their own. (`by: human` means that someone looked at it within two minutes of its start, which is what an
+  owner who approved that start does, so the first session started from a request could not be asked to close.) It files whether or not the
   session has closed out yet: Approve checks again. It becomes the supervisor's card of class `close-request` ("Close it
   (asked)": the machine, name, full id, status, live work, unsent draft yes/no, live children and close-out state, and for a
   peer "if it does not answer, nothing is closed") on the session it is FOR, so it retires when that session is proven
@@ -754,10 +770,10 @@ A session closed on the owner's word: the start request's shape, for an agent th
     `supervisor.closeout.closingMin` (15). The card says which, and offers "Close anyway" or "Keep it open". `anyway` is the `at` of
     the reason the owner read (409 `changed` when another stands). It waives ONLY what was read (`waivedBy`), and only on the turn it
     was read on: a session given new work since is `changed`, and a second reason (unsent text behind an open PR) comes back with its
-    own words. A service, a restart hold, a hand-off and a session no agent opened are never waived, and the same request gate runs
+    own words. A service, a restart hold and a hand-off are never waived, and the same request gate runs
     first, so the asker never says it. A peer from before 1.197.0 does not know the owner's word: the card says to update it.
   - Never "closed" unless it was. Its own server has no such session: decided `ended`. A timeout or cut connection: decided
-    `uncertain` ("it may have closed, look before asking again"), never tried again. `owner` and `service` retire the card. `send` and
+    `uncertain` ("it may have closed, look before asking again"), never tried again. `service` retires the card. `send` and
     `tell` are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).
   - The request's hour stops while it is closing, and starts again when it comes back. `GET` adds `closing: true` or `stopped: <code>` to
     `pending`, never the session's words.
@@ -830,7 +846,7 @@ Every card of a request class carries `request` in `GET /api/supervisor/state` (
 value}], note, decisions, expiresAt}`. `title` is one sentence, who asks for what ("Claude from Duet asks to start a new session"); `facts` are
 the machine, the project and the whole task or message; `decisions` is what the class takes, and the app offers nothing else. "Claude from
 Duet" is read off the CREDENTIAL (the bridge's own token label), never off `from`, which is the caller's own word. The companion (1.154.0) draws such
-a card first on Now, framed as "Waiting for your approval" (a close can also read "Approved, closing" or "Not closed yet", from `state` and `said`), never as a proposal of the supervisor; while the list holds still (#649) the pill
+a card first on Now, framed as "Waiting for your approval" (a close can also read "Approved, closing" or "Not closed yet", a message "Approved, waiting to send" or "Not sent yet", from `state` and `said`; companion 1.157.0 for a message), never as a proposal of the supervisor; while the list holds still (#649) the pill
 says that a request waits. A detail over 500 characters (a long task) shows its start with "Read all of it (N characters)" (companion 1.155.0; 1.154.0 shows it whole). Its phone push carries `ask` (`start`, `message`, `close`, `devops`), one word and no content.
 Found 2026-12-22: the first real start request read "The supervisor proposes: Start a session" below the sessions' cards, and was missed.
 

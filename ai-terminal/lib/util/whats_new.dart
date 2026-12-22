@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.157.0', [
+    'One Approve now sends a message to a session. If the session is working, or something else keeps it from taking the message, the card says "Approved, waiting to send" and why, and the message goes by itself as soon as it can. Before, the card came back at every press. "Do not send it" takes it back. (It needs server 1.200.0.)',
+    'If the session cannot take it for an hour, or its agent has exited, the card comes back once and says so.',
+  ]),
   WhatsNewEntry('1.156.0', [
     'A request that waits for your Approve (start a session, send a message, close a session, change Azure DevOps) now pops up over whatever screen you are on: what is asked, the details, how long is left, with the same choices as its card on Now, and Close. It never takes a key from the terminal, and its buttons wake a second after it appears. (It needs server 1.198.0.)',
     'Tapping its phone notification opens the pop-up. An approved close that something stops pops up again and says what is left.',

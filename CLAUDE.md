@@ -27,7 +27,7 @@ Walkthrough: `docs/ARCHITECTURE.md`; module inventory: `docs/findings/operations
 - Pure rules: `lib/submit-frames.js`, `submit-confirm.js`, `agent-ready.js`, `usage-limit.js`, `reconnect-buffer.js`, `task-list.js`, `cluster-token.js` (60 s HMAC). `lib/notification-shape.js` is **instrumentation only** - promoting an unknown notification to a permission ask would park a session on a false "waiting" forever.
 - Not served: `terminal.html` (`/s/:id` → **302** to `/app/:id`, #218; `tests/legacy-route-redirect.spec.js`). `lobby.html` is legacy at `/lobby`; `sw.js` is the PWA worker.
 - `scripts/rig/` - isolated rig and real-agent probes. The typing probe and WS latency harnesses in `scripts/` belong to the sanitisation workstream - coordinate first. `WT_LATENCY_DEBUG=1` / `?rtt=1`: latency instrumentation.
-- `scripts/wt-gateway.js` - the read-only MCP tools over HTTP for a small server OUTSIDE the cluster (#763, `docs/MCP.md`): owner's Microsoft sign-in only, never on a public address; nothing here starts it.
+- `scripts/wt-gateway.js` - the MCP tools over HTTP for a small server OUTSIDE the cluster (#763, `docs/MCP.md`; read-only unless `WT_GATEWAY_REQUESTS=1` adds the request tools): owner's Microsoft sign-in only, never on a public address; nothing here starts it.
 - `scripts/wt-mcp.js` + `lib/wt-mcp-tools.js` + `lib/wt-mcp-remote.js` - the agents' MCP server over the cluster API (`docs/MCP.md`; owner-gated POSTs `wt_start`, `wt_send`, `wt_close` #772, `wt_ado` #777; `WT_MCP_CONFIG` = remote mode); token rules gated in `tests/wt-mcp-tools.spec.js`.
 
 ## Rules that bind — by area

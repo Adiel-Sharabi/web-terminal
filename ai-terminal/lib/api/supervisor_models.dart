@@ -237,8 +237,9 @@ class OwnerRequest {
   /// The decisions the server takes on it (`approve`, `send`, `later`, `dismiss`).
   final Set<String> decisions;
 
-  /// A close only, once approved: `closing` (it closes by itself) or `stopped` ([said] is what keeps the
-  /// session open, and the choice is the person's again); null while it waits for Approve.
+  /// Once approved. A close: `closing` (it closes by itself) or `stopped` ([said] is what keeps the session open, and
+  /// the choice is the person's again). A message: `sending` (it goes by itself once its session can take it) or
+  /// `unsent` (it came back, and [said] is why). Null while it waits for Approve.
   final String? state;
   final String? said;
 
@@ -252,13 +253,25 @@ class OwnerRequest {
   bool get closing => state == 'closing';
   bool get stopped => state == 'stopped';
 
+  /// Approved, and the server carries it out by itself: nothing for the person to decide, but to take it back.
+  bool get underWay => closing || state == 'sending';
+
+  /// Approved, and back with the person: [said] is why.
+  bool get cameBack => stopped || state == 'unsent';
+
   // #829 - what the card on Now and the pop-up both show, defined once.
 
   /// What an Approve must name to close all the same; null when this Approve waives nothing.
   int? get waive => stopped && said != null ? anyway : null;
-  String get approveLabel => waive != null ? 'Close anyway' : stopped ? 'Try again' : 'Approve';
-  String get dismissLabel => closing || stopped ? 'Keep it open' : 'Dismiss';
-  String get headingWords => closing ? 'Approved, closing' : stopped ? 'Not closed yet' : 'Waiting for your approval';
+  String get approveLabel => waive != null ? 'Close anyway' : cameBack ? 'Try again' : 'Approve';
+  String get dismissLabel => closing || stopped ? 'Keep it open' : underWay ? 'Do not send it' : 'Dismiss';
+  String get headingWords => switch (state) {
+        'closing' => 'Approved, closing',
+        'stopped' => 'Not closed yet',
+        'sending' => 'Approved, waiting to send',
+        'unsent' => 'Not sent yet',
+        _ => 'Waiting for your approval',
+      };
   String get expiredWords => stopped ? 'Expired. The session stays open.' : 'Expired, nothing was done.';
 
   /// The facts to show. With none served, the whole of [text] (the card's): an Azure DevOps change is only there.

@@ -842,7 +842,7 @@ class McFeed extends ChangeNotifier {
     // #829 - an Approve held for Take it back was given to the card as it was read. If the close has since come
     // back stopped, its reason was not read: it is not sent. "Close anyway" names its reason; the server judges that.
     final latest = home?.requests.where((c) => c.id == card.id).firstOrNull?.proposal;
-    if ((decision == 'approve' || decision == 'send') && anyway == null && latest?.request?.stopped == true && latest?.at != card.proposal?.at) {
+    if ((decision == 'approve' || decision == 'send') && anyway == null && latest?.request?.cameBack == true && latest?.at != card.proposal?.at) {
       _supervisorActed();
       throw const ApiException(409, 'What keeps that session open has changed. Read the card again.');
     }

@@ -256,10 +256,14 @@ test.describe('#469 the gated close, re-checked by the session\'s own server (cl
     expect(why({ waive: ['not-clean'], turnAt: T0 }, brief({ closeout: null, turnAt: T0 }))).toBeNull();
     expect(why({ waive: ['not-clean'], turnAt: T0 }, brief({ closeout: null, turnAt: T0 + 1 }))).toBe('changed');
     const all = { waive: Object.keys(work), turnAt: null };
-    for (const [w, patch] of Object.entries({ service: { service: true }, 'restart-hold': { hold: true }, handoff: { handoff: 'handoff' }, owner: { by: 'human' } })) {
+    for (const [w, patch] of Object.entries({ service: { service: true }, 'restart-hold': { hold: true }, handoff: { handoff: 'handoff' } })) {
       expect(why(approved, patch), w).toBe(w);
       expect(why(all, patch), w).toBe(w);
     }
+    // #763 - whose session it is: the owner approved this close. Without their word it is never closed.
+    expect(why(approved, { by: 'human' })).toBeNull();
+    expect(why(approved, { by: null })).toBeNull();
+    expect(why(null, { by: 'human' })).toBe('owner');
   });
 
   test('the ask\'s own gate: still done, and not already asked', () => {
