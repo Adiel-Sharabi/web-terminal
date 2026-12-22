@@ -958,6 +958,18 @@ class ApiClient {
     });
   }
 
+  /// #814 - asks for the signed Claude-logins link (`POST
+  /// /api/claude-account/relogin/link`, #797) and returns until when the renewal it is
+  /// for waits (null: not said). The token is dropped: the link works only on the PC it
+  /// is opened on. A server without the route answers 404, nothing waiting 409. The
+  /// server may ask its peers first, so the deadline is longer than the default.
+  Future<DateTime?> claudeReloginWaitingUntil() async {
+    final res = await _send('POST', '/api/claude-account/relogin/link',
+        body: const <String, Object?>{}, timeout: const Duration(seconds: 30));
+    final at = _asMap(_decode(res))['expiresAt'];
+    return at is num ? DateTime.fromMillisecondsSinceEpoch(at.toInt()) : null;
+  }
+
   /// Creates a new session (`POST /api/sessions`).
   ///
   /// The create endpoint returns only `{id, name}`, so the returned [Session] is
