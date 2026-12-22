@@ -78,14 +78,6 @@ class McProjectsNavigatorState extends State<McProjectsNavigator> {
     if (exit != null) WidgetsBinding.instance.addPostFrameCallback((_) => exit());
   });
 
-  /// Shows [projectId]'s page, over the list.
-  void openProject(String projectId) {
-    final nav = _nav.currentState;
-    if (nav == null) return;
-    nav.popUntil((r) => r.isFirst);
-    nav.push(_projectRoute(projectId));
-  }
-
   /// Shows line [lineId]'s page, over the list (#523).
   void openLine(String lineId) {
     final nav = _nav.currentState;
