@@ -738,7 +738,8 @@ A session closed on the owner's word: the start request's shape, for an agent th
   (the session was gone or replaced, with `reason`: nothing was closed by this card), `uncertain`, `dismissed`, `expired`,
   or `withdrawn` (with `reason`). Never the card text; another class's id is a 404.
 - **Approve** is the gated close, no new rule: the server reads the session from the LATEST scan (up to an hour passes
-  after filing) and sends its clean close-out's `at` as it stands now, never one stored at filing, and the session's own
+  after filing) and sends its clean close-out's `at` as it stands now (no clean one yet: 409 `not-clean`, in words that say when the
+  supervisor asks for it; found 2026-12-22, when a test session was asked to close before that and Approve kept coming back), never one stored at filing, and the session's own
   server re-checks `closeRefusal` at the kill. A session that is working, holds a draft, has a live child or live work, or
   has no clean close-out is refused in the gate's words (409, the card stays pending); `owner` (the owner opened it after
   filing) and `service` (#770: it was flagged a service after filing) also retire the card, as that cannot change back. Not in the last scan: 409 `not-in-scan`, pending. Its own

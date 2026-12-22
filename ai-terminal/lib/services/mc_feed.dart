@@ -176,6 +176,10 @@ class McFeed extends ChangeNotifier {
 
   /// #729 - the cards whose answer went out but got no confirmation (the server's `uncertain`).
   final Set<String> supervisorUnconfirmed = {};
+
+  /// #763 - why the server refused the last answer to a card that still waits, by card id: the card keeps
+  /// saying it, since a card that only comes back reads as a button that does nothing.
+  final Map<String, String> supervisorRefused = {};
   ServerConfig? _servedBy;
   String? _message;
   DateTime? _at;

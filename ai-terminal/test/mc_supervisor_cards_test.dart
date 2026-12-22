@@ -325,8 +325,15 @@ void main() {
       await _pump(tester, feed);
       await tester.tap(_k('sup-approve'));
       await _afterUndo(tester);
-      expect(find.text('Not approved: That session has unsent text in its box.'), findsOneWidget);
+      // #763 - in passing, and on the card, which only coming back read as a button that does nothing.
+      final why = find.text('Not approved: That session has unsent text in its box.');
+      expect(find.descendant(of: _k('sup-card-sup-card:k1'), matching: why), findsOneWidget);
+      expect(why, findsNWidgets(2));
       expect(_k('sup-approve'), findsOneWidget);
+      server.refuse = null;
+      await tester.tap(_k('sup-approve'));
+      await _afterUndo(tester);
+      expect(find.descendant(of: _k('sup-card-sup-card:k1'), matching: why), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -428,7 +435,7 @@ void main() {
     await tester.pump();
     await tester.tap(_k('sup-dialog-send'));
     await tester.pumpAndSettle();
-    expect(find.text('Not sent: That session is busy.'), findsOneWidget);
+    expect(find.text('Not sent: That session is busy.'), findsWidgets);
     server.refuse = null;
     await tester.tap(_k('sup-edit'));
     await tester.pumpAndSettle();

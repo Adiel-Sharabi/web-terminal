@@ -18,6 +18,7 @@ class WhatsNewEntry {
 const List<WhatsNewEntry> kWhatsNew = [
   WhatsNewEntry('1.153.0', [
     'When Claude, from Duet or from another session, asks to start a session, to write to one, to close one or to change an Azure DevOps item, its card now comes first on Now, framed, and says who asks for what: the machine, the project, the whole task and how long it can still be approved. It is no longer shown as a proposal of the supervisor. Approve and Dismiss work as before. (It needs server 1.195.0.)',
+    'When Approve or Dismiss is refused, the card keeps saying why. Before, the reason showed for a few seconds and the card just came back.',
     'The phone now also tells you when such a request asks for a new session or an Azure DevOps change; before, that notice was dropped without showing. Tapping it opens the card.',
   ]),
   WhatsNewEntry('1.152.0', [

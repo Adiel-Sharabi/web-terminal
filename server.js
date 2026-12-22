@@ -9107,7 +9107,7 @@ async function mcCloseApprove(k, decide, res) {
   const note = (outcome) => supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: 'close-request', text: k.text, outcome, caseId: k.caseId });
   if (!n) return pending('not-in-scan', supCases.refusalText('not-in-scan', k.server));
   const closeoutAt = mcCloseReq.cleanCloseoutAt(n);
-  if (closeoutAt === null) return pending('not-clean', supCases.refusalText('not-clean', n.server));
+  if (closeoutAt === null) return pending('not-clean', mcCloseReq.notCleanText(n, Math.round(closeoutCfg().askAfterMs / 60000)));
   const c = await supervisorClose({ id: n.id, server: n.server, closeoutAt });
   if (c.closed) { decide('closed'); note('closed'); return res.json({ closed: true }); }
   if (c.uncertain) {

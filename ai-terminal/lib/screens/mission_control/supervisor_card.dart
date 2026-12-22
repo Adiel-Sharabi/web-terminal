@@ -69,6 +69,9 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
 
   bool get _gone => widget.state == McHeldState.gone;
 
+  /// Why the card is back: the lifecycle's reason, else the server's last refusal (#763).
+  String? get _back => _life?.returned == true ? _life!.reason : widget.feed.supervisorRefused[widget.card.id];
+
   String get _name => widget.card.sessionName ?? 'the session';
 
   @override
@@ -102,6 +105,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
 
   /// One answer to the server; false (with the server's plain words said, after [failed]) when refused.
   Future<bool> _send(String failed, Future<void> Function() ask) async {
+    widget.feed.supervisorRefused.remove(widget.card.id);
     try {
       await ask();
       if (widget.feed.supervisorUnconfirmed.contains(widget.card.id)) {
@@ -109,6 +113,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
       }
       return true;
     } on ApiException catch (e) {
+      widget.feed.supervisorRefused[widget.card.id] = '$failed: ${e.message}';
       _say('$failed: ${e.message}');
     } catch (e) {
       _say('$failed: $e');
@@ -271,7 +276,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   Widget _requestFace(BuildContext context, SupervisorCard c, OwnerRequest r) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    final returned = _life?.returned == true ? _life!.reason : null;
+    final returned = _back;
     final heldTag = mcHeldTag(widget.state, widget.card);
     final takes = r.decisions.contains;
     return Card(
@@ -362,7 +367,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
     final proposal = c.proposal;
     final supCase = c.supCase;
     final age = mcCardAge(c, now: widget.now);
-    final returned = _life?.returned == true ? _life!.reason : null;
+    final returned = _back;
     final heldTag = mcHeldTag(widget.state, c);
     final why = proposal?.why ?? supCase?.whyYou;
     final session = [?c.sessionName, ?c.server].join(' · ');
