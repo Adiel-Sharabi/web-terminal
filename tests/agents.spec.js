@@ -220,6 +220,14 @@ test('a provider that throws does not abort the search', () => {
   expect(res).toEqual({ path: 'roll.jsonl', agent: 'codex' });
 });
 
+test('an agent with several roots is looked up in each, in order (#821)', () => {
+  const io = (root, has) => ({ root, join: (...p) => p.join('/'), exists: () => has, findByBasename: () => '' });
+  const look = (ios) => resolveTranscriptFor({ cwd: 'C:' + BS + 'x', agentSessionId: 'sid' }, 'claude', () => ios, (p) => p, { discover: false }).path;
+  expect(look([io('host', false), io('bridge', true)])).toMatch(/^bridge\/.*sid\.jsonl$/);
+  expect(look([io('host', true), io('bridge', true)])).toMatch(/^host\//);
+  expect(look([io('host', false), io('bridge', false)])).toBe('');
+});
+
 test('an unknown preferred agent degrades to the default instead of throwing', () => {
   const res = resolveTranscriptFor({ cwd: 'C:' + BS + 'x', agentSessionId: null }, 'nope',
     () => ({ root: 'r', join: path.join, listRollouts: () => [], readFirstLine: () => '' }), () => '');

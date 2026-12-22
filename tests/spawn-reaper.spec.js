@@ -105,6 +105,14 @@ test.describe('#351 shouldClose - every gate, alone', () => {
     expect(R.combineWork(undefined, [])).toBeNull();
   });
 
+  test('combineWork: a service session\'s background MCP call is not work, everything else is (#821)', () => {
+    const mcp = { id: 'k1', kind: 'mcp' }, cmd = { id: 'b1', kind: 'command' }, p = { pid: 4 };
+    expect(R.combineWork([mcp], [])).toEqual([mcp]); // an ordinary session keeps it
+    expect(R.combineWork([mcp], [], { service: true })).toEqual([]);
+    expect(R.combineWork([mcp, cmd], [p], { service: true })).toEqual([cmd, p]);
+    expect(R.combineWork([mcp], null, { service: true })).toBeNull(); // unreadable shells stay "cannot tell"
+  });
+
   test('the idle clock is the NEWEST of created / last viewed / last output', () => {
     const idle = 6 * HOUR;
     const c = R.reaperConfig(6);
