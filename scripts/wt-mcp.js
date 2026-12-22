@@ -476,16 +476,12 @@ const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRe
 
 // ---------------------------------------------------------------- protocol
 
-async function onMessage(m) {
-  const isRequest = m && typeof m === 'object' && m.id !== undefined && m.id !== null && typeof m.method === 'string';
-  if (m && m.method === 'notifications/cancelled') {
-    const c = inflight.get(m.params && m.params.requestId);
-    if (c) c.abort();
-    return;
-  }
-  if (!isRequest) return;   // other notifications (initialized, ...) and responses: nothing to answer
-  const reply = (result) => send({ jsonrpc: '2.0', id: m.id, result });
-  const fail = (code, message) => send({ jsonrpc: '2.0', id: m.id, error: { code, message } });
+/** The JSON-RPC answer to the request [m], or null when it gets none (a cancelled call: MCP says the receiver SHOULD NOT
+ *  respond). [ctl] stops the call. [tools] is the whole list: a tool that is not in it is unknown. Shared by stdio (below)
+ *  and HTTP (scripts/wt-gateway.js). */
+async function respond(m, ctl, tools = T.TOOLS) {
+  const reply = (result) => ({ jsonrpc: '2.0', id: m.id, result });
+  const fail = (code, message) => ({ jsonrpc: '2.0', id: m.id, error: { code, message } });
   switch (m.method) {
     case 'initialize': {
       const asked = m.params && m.params.protocolVersion;
@@ -497,31 +493,42 @@ async function onMessage(m) {
       });
     }
     case 'ping': return reply({});
-    case 'tools/list': return reply({ tools: T.TOOLS });
+    case 'tools/list': return reply({ tools });
     case 'tools/call': {
       const name = m.params && m.params.name;
-      const fn = Object.prototype.hasOwnProperty.call(HANDLERS, name) ? HANDLERS[name] : null;
+      const fn = tools.some((t) => t.name === name) && Object.prototype.hasOwnProperty.call(HANDLERS, name) ? HANDLERS[name] : null;
       if (!fn) return fail(-32602, `unknown tool: ${String(name).slice(0, 60)}`);
       const args = m.params.arguments && typeof m.params.arguments === 'object' ? m.params.arguments : {};
-      const ctl = new AbortController();
-      ctl.wait = name === 'wt_wait' || name === 'wt_start' || name === 'wt_send' || name === 'wt_close' || name === 'wt_ado';
-      inflight.set(m.id, ctl);
       try {
         T.unknownArgs(name, args);
         const text = await fn(args, ctl.signal);
-        if (!ctl.signal.aborted) reply({ content: [{ type: 'text', text: T.capText(text) }] });
+        return ctl.signal.aborted ? null : reply({ content: [{ type: 'text', text: T.capText(text) }] });
       } catch (e) {
-        // A cancelled call gets no answer at all (MCP: the receiver SHOULD NOT respond).
-        if (!(e instanceof Cancelled) && !ctl.signal.aborted) {
-          reply({ content: [{ type: 'text', text: T.capText(`${name}: ${T.line(e && e.message, 600)}`) }], isError: true });
-        }
-      } finally {
-        inflight.delete(m.id);
-        exitWhenIdle();
+        if (e instanceof Cancelled || ctl.signal.aborted) return null;
+        return reply({ content: [{ type: 'text', text: T.capText(`${name}: ${T.line(e && e.message, 600)}`) }], isError: true });
       }
-      return undefined;
     }
     default: return fail(-32601, `method not found: ${String(m.method).slice(0, 60)}`);
+  }
+}
+
+async function onMessage(m) {
+  const isRequest = m && typeof m === 'object' && m.id !== undefined && m.id !== null && typeof m.method === 'string';
+  if (m && m.method === 'notifications/cancelled') {
+    const c = inflight.get(m.params && m.params.requestId);
+    if (c) c.abort();
+    return;
+  }
+  if (!isRequest) return;   // other notifications (initialized, ...) and responses: nothing to answer
+  const ctl = new AbortController();
+  const name = m.method === 'tools/call' && m.params ? m.params.name : null;
+  ctl.wait = name === 'wt_wait' || name === 'wt_start' || name === 'wt_send' || name === 'wt_close' || name === 'wt_ado';
+  if (name) inflight.set(m.id, ctl);
+  try {
+    const answer = await respond(m, ctl);
+    if (answer) send(answer);
+  } finally {
+    if (name) { inflight.delete(m.id); exitWhenIdle(); }
   }
 }
 
@@ -545,4 +552,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { onMessage, HANDLERS };
+module.exports = { onMessage, respond, HANDLERS };

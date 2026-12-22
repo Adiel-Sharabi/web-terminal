@@ -217,6 +217,63 @@ class SupervisorServer {
   }
 }
 
+/// #763 - what the server says of a card that is a REQUEST (`request` on the card, lib/mc-start-request.js
+/// `requestView`): an agent - Claude from the owner's Duet app, mostly - asks to start, write to or close a
+/// session, or to change an Azure DevOps item, and nothing happens until the owner's Approve. Every word is
+/// the server's; the app shows it apart from the supervisor's own proposals.
+class OwnerRequest {
+  /// One sentence: who asks for what ("Claude from Duet asks to start a new session").
+  final String title;
+
+  /// The details, whole, in the served order: machine, project, task.
+  final List<({String label, String value})> facts;
+
+  /// What else Approve means; empty when the server says nothing more.
+  final String note;
+
+  /// Until when it can be approved (authority clock); null when unsaid.
+  final int? expiresAt;
+
+  /// The decisions the server takes on it (`approve`, `send`, `later`, `dismiss`).
+  final Set<String> decisions;
+
+  /// A close only, once approved: `closing` (it closes by itself) or `stopped` ([said] is what keeps the
+  /// session open, and the choice is the person's again); null while it waits for Approve.
+  final String? state;
+  final String? said;
+
+  /// Set when a stopped close can go ahead all the same: sent back with that Approve, so the server knows
+  /// which reason was read.
+  final int? anyway;
+
+  bool get closing => state == 'closing';
+  bool get stopped => state == 'stopped';
+
+  const OwnerRequest({required this.title, this.facts = const [], this.note = '', this.expiresAt, this.decisions = const {'approve', 'dismiss'},
+      this.state, this.said, this.anyway});
+
+  /// Null without a title: the card is then shown as any other.
+  static OwnerRequest? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final title = _str(j['title']);
+    if (title == null) return null;
+    final decisions = {if (j['decisions'] is List) for (final d in j['decisions'] as List) ?_str(d)};
+    return OwnerRequest(
+      title: title,
+      facts: _list<({String label, String value})>(j['facts'], (f) {
+        final label = f is Map ? _str(f['label']) : null, value = f is Map ? _str(f['value']) : null;
+        return label == null || value == null ? null : (label: label, value: value);
+      }),
+      note: _str(j['note']) ?? '',
+      expiresAt: _ms(j['expiresAt']),
+      decisions: decisions.isEmpty ? const {'approve', 'dismiss'} : decisions,
+      state: _str(j['state']),
+      said: _str(j['said']),
+      anyway: _ms(j['anyway']),
+    );
+  }
+}
+
 /// #492 - a recommendation card (`GET /api/supervisor/state` `cards[]`, lib/supervisor-cases.js):
 /// an action the supervisor would take on a session, held until the owner approves it
 /// (`POST /api/supervisor/cards/:id {decision}`) or dismisses it. The server decides what
@@ -260,8 +317,12 @@ class SupervisorCard {
   /// #498 - put off with Later until this time (authority clock); null when not.
   final int? laterUntil;
 
+  /// #763 - set when the card is a request that waits for the owner's Approve; null for the supervisor's
+  /// own proposal, and from a server older than 1.197.0.
+  final OwnerRequest? request;
+
   const SupervisorCard({required this.id, this.cls, this.sessionId, this.server, this.name, this.text = '', this.why, this.at, this.decision,
-      this.title, this.does, this.targetStatus, this.targetHeadline, this.targetItems = const [], this.laterUntil});
+      this.title, this.does, this.targetStatus, this.targetHeadline, this.targetItems = const [], this.laterUntil, this.request});
 
   bool get pending => decision == null;
 
@@ -293,6 +354,7 @@ class SupervisorCard {
           for (final i in t['items'] as List) ?SupervisorItem.fromJson(i),
       ],
       laterUntil: _ms(j['laterUntil']),
+      request: OwnerRequest.fromJson(j['request']),
     );
   }
 }

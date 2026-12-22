@@ -53,6 +53,17 @@ test.describe('#512 Start work: the request', () => {
       .toMatchObject({ hunt: false, subjects: [], brief: 'Make the export faster' });
   });
 
+  // #763: a bridge may not read the project list, so the refusal itself has to name the ids (Dec 22: it knew none, and asked nothing).
+  test('a refused project names the ids that exist: none given, a wrong one, many, and none configured', () => {
+    const known = 'The ids are: widgets, billing, nofolder';
+    expect(parse({ hunt: true, server: 'a' }).error).toBe(`project is required: a project id. ${known}`);
+    expect(parse({ project: 'nope', hunt: true, server: 'a' }).error).toBe(`no project "nope": add it under Projects in Settings first. ${known}`);
+    const refusal = (list) => S.parseStart({ project: 'nope' }, { projects: list, parseRef }).error;
+    expect(refusal(Array.from({ length: 11 }, (_, i) => ({ id: `p${i}`, name: `Name ${i}` }))))
+      .toBe('no project "nope": add it under Projects in Settings first. The ids are: p0, p1, p2, p3, p4, p5, p6, p7, and 3 more');
+    expect(refusal([])).toBe('no project "nope": add it under Projects in Settings first. No project is configured');
+  });
+
   test('refusals say why: unknown project, no folder, a ref nobody can qualify, a bad ref, no server, too long', () => {
     expect(parse({ project: 'nope', hunt: true, server: 'a' }).error).toContain('no project "nope"');
     expect(parse({ hunt: true, server: 'a' }).error).toContain('project is required');

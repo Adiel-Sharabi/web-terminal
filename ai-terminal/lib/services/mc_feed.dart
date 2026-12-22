@@ -176,6 +176,10 @@ class McFeed extends ChangeNotifier {
 
   /// #729 - the cards whose answer went out but got no confirmation (the server's `uncertain`).
   final Set<String> supervisorUnconfirmed = {};
+
+  /// #763 - why the server refused the last answer to a card that still waits, by card id: the card keeps
+  /// saying it, since a card that only comes back reads as a button that does nothing.
+  final Map<String, String> supervisorRefused = {};
   ServerConfig? _servedBy;
   String? _message;
   DateTime? _at;
@@ -379,6 +383,8 @@ class McFeed extends ChangeNotifier {
   /// when the authority sends the home, else Now's (Answer now, then My to-do).
   McCard? cardForSession(String sessionId) {
     final home = this.home;
+    // #763 - a tap about no session is about a request that hangs on none.
+    if (sessionId.isEmpty) return home?.requests.where((c) => c.sessionId == null).firstOrNull;
     final cards = home != null ? home.cardsInOrder : [...?_now?.answerNow, ...?_now?.actions];
     for (final c in cards) {
       if (c.sessionId == sessionId) return c;
@@ -774,10 +780,10 @@ class McFeed extends ChangeNotifier {
   /// `dismiss`, `send` ([text]), `tell` ([note], [dontAsk]) or `later` ([hours]). The server can refuse;
   /// its reason is thrown ([ApiClient.decideSupervisorCard]).
   Future<void> decideSupervisorCard(McCard card,
-      {required String decision, String? text, String? note, bool? dontAsk, int? hours}) async {
+      {required String decision, String? text, String? note, bool? dontAsk, int? hours, int? anyway}) async {
     supervisorUnconfirmed.remove(card.id);
     try {
-      final r = await _authority().decideSupervisorCard(card.proposal!.id, decision: decision, text: text, note: note, dontAsk: dontAsk, hours: hours);
+      final r = await _authority().decideSupervisorCard(card.proposal!.id, decision: decision, text: text, note: note, dontAsk: dontAsk, hours: hours, anyway: anyway);
       if (r['uncertain'] == true) supervisorUnconfirmed.add(card.id);
       if (decision != 'later') answered(card);
     } finally {

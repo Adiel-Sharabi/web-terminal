@@ -53,7 +53,7 @@ void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? fo
     return;
   }
   nav.popUntil((route) => route.isFirst);
-  (focus ?? McFocus.instance).request(tap.sessionId, kind: tap.kind, toSession: !tap.summary);
+  (focus ?? McFocus.instance).request(tap.sessionId, kind: tap.kind, toSession: !tap.summary && tap.sessionId.isNotEmpty);
 }
 
 /// FCM push + local notifications are mobile-only (firebase_messaging has no

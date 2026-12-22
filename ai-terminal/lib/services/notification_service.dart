@@ -41,7 +41,7 @@ const String kNotifyLevelActionId = 'notify-level';
 
 /// #814 - the push kind that says the Claude logins need the owner (server #797): a
 /// renewal waits for their Authorize, or a due one could not be started (nothing to
-/// click yet), so the words promise neither. The one kind that is about no session.
+/// click yet), so the words promise neither. Always about no session.
 const String kClaudeReloginKind = 'claude-relogin';
 
 /// #814 - its title. Content-free: no account and no machine name.
@@ -52,10 +52,12 @@ const String kClaudeReloginTitle = 'Claude logins need your attention';
 class NotificationTap {
   const NotificationTap(this.sessionId, this.kind, {this.pickLevel = false, this.serverName, this.summary = false});
 
-  /// #830 - the notification spoke for several sessions ([sessionId] is its top one).
+  /// #830 - the notification spoke for several sessions ([sessionId] is its top one), or (#763) for a
+  /// request about [sessionId] that waits for Approve: the tap goes to Now, on its card.
   final bool summary;
 
-  /// Empty for a [kClaudeReloginKind] tap, which is about no session.
+  /// Empty for a tap about no session: [kClaudeReloginKind], and a request that waits for the
+  /// owner's Approve and hangs on none (an `owner-wait` push without a session, #763).
   final String sessionId;
 
   /// #814 - the server that pushed. Set only for a [kClaudeReloginKind] tap.
@@ -194,8 +196,9 @@ class NotificationService {
   /// The words come from the server that pushed ([readAttention]), asked for before the push
   /// takes its turn. (Android runs background pushes one after the other, so there a server that
   /// does not answer costs each push [kWordsWait].)
-  /// A [kClaudeReloginKind] push names no session and is shown all the
-  /// same (#814); any other kind without one is dropped. Never throws.
+  /// Two pushes name no session and are shown all the same: a [kClaudeReloginKind] (#814) and an
+  /// `owner-wait` (#763, a request that waits for the owner's Approve); any other kind without one
+  /// is dropped. Never throws.
   static Future<void> showFromPush(Map<String, String> data) {
     final kind = data['kind'] ?? '';
     final sessionId = data['sessionId'] ?? '';
@@ -247,7 +250,10 @@ class NotificationService {
         await _showClaudeRelogin(serverName);
         return;
       }
-      if (sessionId.isEmpty) return;
+      if (sessionId.isEmpty) {
+        if (kind == 'owner-wait') await _showRequest(serverName, data['ask']);
+        return;
+      }
 
       final key = notifKey(sessionId);
       final tag = key.tag;
@@ -269,7 +275,7 @@ class NotificationService {
       if (isOver(kind, info, count: count)) return;
       final cached = await _lookupName(sessionId);
       final (:title, :body) = wordsFor(kind,
-          name: cached ?? info?.name, serverName: serverName, info: info, count: count, asked: (data['origin'] ?? '').isNotEmpty);
+          name: cached ?? info?.name, serverName: serverName, info: info, count: count, asked: (data['origin'] ?? '').isNotEmpty, ask: data['ask']);
 
       await _plugin.show(
         id: id,
@@ -289,7 +295,7 @@ class NotificationService {
             styleInformation: BigTextStyleInformation(body),
           ),
         ),
-        payload: payloadFor(kind, sessionId, serverName, count: count),
+        payload: payloadFor(kind, sessionId, serverName, count: count, request: kind == 'owner-wait' && requestBody(data['ask'], null) != null),
       );
       await _withLedger((l) => l.shown(sessionId, kind, ts, count: count));
     } catch (_) {
@@ -321,6 +327,47 @@ class NotificationService {
       ),
       payload: payloadFor(kClaudeReloginKind, '', serverName),
     );
+  }
+
+  /// #763 - a request that hangs on no session (the Duet bridge asks for a new session, or
+  /// for an Azure DevOps change): its card waits on Now, and nothing else says so. One id,
+  /// so a second request replaces the first: Now lists them all. It has no "Notify level"
+  /// button (there is no session to set one on).
+  static Future<void> _showRequest(String serverName, String? ask) async {
+    final spec = _specFor('owner-wait')!;
+    final key = notifKey('owner-request');
+    final body = requestBody(ask, null) ?? 'A request waits for your Approve';
+    await _plugin.show(
+      id: key.id,
+      title: serverName.isEmpty ? 'Web Terminal' : serverName,
+      body: body,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          spec.channelId,
+          spec.channelName,
+          importance: spec.importance,
+          priority: spec.priority,
+          tag: key.tag,
+          autoCancel: true,
+          styleInformation: BigTextStyleInformation(body),
+        ),
+      ),
+      payload: payloadFor('owner-wait', '', serverName),
+    );
+  }
+
+  /// #763 - the words of a request that waits for the owner's Approve: [ask] is the class the push names
+  /// (lib/fcm.js), [name] the session it is about. Null for a push that is no request (or from an older server).
+  @visibleForTesting
+  static String? requestBody(String? ask, String? name) {
+    final n = (name == null || name.isEmpty) ? 'a session' : name;
+    return switch (ask) {
+      'start' => 'Claude asks to start a new session. Approve or dismiss.',
+      'message' => 'Claude asks to send a message to $n. Approve or dismiss.',
+      'close' => 'Claude asks to close $n. Approve or dismiss.',
+      'devops' => 'Claude asks to change Azure DevOps. Approve or dismiss.',
+      _ => null,
+    };
   }
 
   /// #823 - the buttons of a phone notification. A held summary ([count] > 1) is
@@ -370,7 +417,7 @@ class NotificationService {
   /// and ([asked]) that the details could not be read.
   @visibleForTesting
   static ({String title, String body}) wordsFor(String kind,
-      {String? name, required String serverName, AttentionInfo? info, int? count, bool asked = false}) {
+      {String? name, required String serverName, AttentionInfo? info, int? count, bool asked = false, String? ask}) {
     final server = serverName.isEmpty ? 'Web Terminal' : serverName;
     final known = info != null && info.kind == kind;
     final reason = known ? (info.reason ?? '').trim() : '';
@@ -388,6 +435,9 @@ class NotificationService {
     };
     final named = name != null && name.isNotEmpty;
     if (text.isNotEmpty) return (title: named ? '$name · $server' : server, body: text);
+    // #763 - a request says what is asked by itself, without its server's words.
+    final request = kind == 'owner-wait' ? requestBody(ask, name) : null;
+    if (request != null) return (title: server, body: request);
     final plain = buildBody(kind, name);
     return (title: server, body: asked && info == null ? '$plain. Could not read the details from its server.' : plain);
   }
@@ -498,6 +548,7 @@ class NotificationService {
       final j = jsonDecode(payload!);
       if (j is Map && j['kind'] is String) kind = j['kind'] as String;
       if (j is Map && j['count'] is int) summary = (j['count'] as int) > 1;
+      if (j is Map && j['request'] == true) summary = true; // #763 - its card is on Now, not in the session
     } catch (_) {/* ignore */}
     return NotificationTap(id, kind, pickLevel: actionId == kNotifyLevelActionId, summary: summary);
   }
@@ -577,12 +628,13 @@ class NotificationService {
   /// The payload a notification of [kind] carries, which [tapFromPayload] reads back on
   /// a tap: the kind decides where the tap goes (#492).
   @visibleForTesting
-  static String payloadFor(String kind, String sessionId, String serverName, {int? count}) =>
+  static String payloadFor(String kind, String sessionId, String serverName, {int? count, bool request = false}) =>
       jsonEncode({
         'kind': kind,
         'sessionId': sessionId,
         'serverName': serverName,
         if (count != null && count > 1) 'count': count,
+        if (request) 'request': true,
       });
 
   /// Whether an alert is older than its clear. An unreadable ledger is "not stale": a

@@ -7,6 +7,13 @@ const crypto = require('crypto');
 const fcm = require('../lib/fcm');
 
 test.describe('fcm.buildFcmMessage', () => {
+  test('#763 a request names its class, one word of a fixed list, and nothing else ever rides in it', () => {
+    const { REQUEST_CLASSES } = require('../lib/mc-start-request');
+    const data = (ask) => fcm.buildFcmMessage('owner-wait', { serverName: 'Home', token: 'T', ask }).message.data;
+    for (const c of Object.values(REQUEST_CLASSES)) expect(data(c.ask).ask).toBe(c.ask);
+    for (const bad of [undefined, '', 'fix the secret thing', 'constructor']) expect(data(bad)).not.toHaveProperty('ask');
+  });
+
   test('data payload is content-free and all-strings', () => {
     const m = fcm.buildFcmMessage('approval', {
       serverName: 'Home', sessionId: 'abc-123', ts: 1720000000000,

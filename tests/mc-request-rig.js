@@ -29,7 +29,7 @@ async function bootRig(label, portBase, { config = {}, env = {}, peerUrl = null 
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     serverName: 'alpha', publicUrl: url, leases: { authority: 'alpha' },
     cluster: [{ name: 'alpha', url }, ...(peerUrl ? [{ name: 'beta', url: peerUrl }] : [])],
-    supervisor: { closeout: { askAfterMin: 1440, closeAfterMin: 10000 } },
+    supervisor: { closeout: { askAfterMin: 1440, closeAfterMin: 10000, closingMin: 1440 } },
     projects: [{ id: 'widgets', name: 'Widgets', match: { repos: ['acme/widgets'], paths: [projectDir] } }],
     mc: { startCommand: 'echo' }, checkIn: { typingQuietMin: 0.01, deliverMs: 1000 },
     ...config,
