@@ -13,6 +13,10 @@
 /// has, and the peer mints a token for THIS device. Then hand the result to
 /// [ServerStore.syncDiscovered], which owns the merge rule.
 ///
+/// **Tokens are kept alive here too (#781).** Every round first lets [TokenRenewal] renew the
+/// tokens that are running out, and a MANUAL entry whose token the server refuses is healed
+/// below with a re-mint through a reachable peer - only its token changes.
+///
 /// **Failure is not removal.** A server that is unreachable contributes nothing
 /// to this round, and a round that learned nothing at all makes no changes —
 /// otherwise every flaky network moment would delete the user's whole list. Only
@@ -27,9 +31,7 @@ import '../api/api_client.dart';
 import '../api/models.dart';
 import 'server_store.dart';
 import 'session_repository.dart';
-
-/// Builds a client for a server — injectable so tests never touch the network.
-typedef ApiClientBuilder = ApiClient Function(ServerConfig server);
+import 'token_renewal.dart';
 
 /// Whether the token we hold for [baseUrl] was REFUSED by that server (a 401 on
 /// the last refresh), keyed by the server's own `baseUrl` exactly as
@@ -43,11 +45,15 @@ class ClusterDiscovery {
     ApiClientBuilder? clientBuilder,
     String deviceLabel = 'companion',
     StaleTokenProbe? staleToken,
+    TokenRenewal? renewal,
     // `this._store` is what the lint would prefer, but Dart forbids a PRIVATE
     // named parameter, so the field has to be assigned in the initializer list.
   })  : _build = clientBuilder ?? ApiClient.new,
         _label = deviceLabel,
         _stale = staleToken ?? _refusedByRepository,
+        // The renewal is shared per store, not per instance: both call sites build their own
+        // ClusterDiscovery, and the pacing and single flight must outlive each of them.
+        _renewal = renewal ?? TokenRenewal.shared(store, clientBuilder: clientBuilder),
         // ignore: prefer_initializing_formals
         _store = store;
 
@@ -55,6 +61,7 @@ class ClusterDiscovery {
   final ApiClientBuilder _build;
   final String _label;
   final StaleTokenProbe _stale;
+  final TokenRenewal _renewal;
 
   /// The production probe. Defaulted here rather than required at each call
   /// site on purpose: there are two (`main.dart` and the dashboard's pull), and
@@ -73,6 +80,13 @@ class ClusterDiscovery {
     if (_running) return false;
     _running = true;
     try {
+      if (_store.servers.isEmpty) return false;
+
+      // #781: renew what is running out BEFORE the list is read for this round, so the token
+      // carried into `syncDiscovered` below is the renewed one, and so a 401 the renewal just
+      // saw (the repository may not have polled yet at app start) already counts as refused.
+      // It never throws and never touches an entry it could not renew.
+      await _renewal.run();
       final known = _store.servers;
       if (known.isEmpty) return false;
 
@@ -130,17 +144,36 @@ class ClusterDiscovery {
         final peer = entry.value;
         final existing = byUrl[url];
 
-        // Already ours by hand: leave it entirely alone (the store enforces this
-        // too, but not asking for a token avoids pointless work and log noise).
-        //
-        // KNOWN GAP, deliberate: this means a MANUALLY-added server whose token
-        // has expired is not healed by the re-mint below either. Widening it
-        // would also mean changing `syncDiscovered`, which refuses to touch a
-        // manual entry at all — a bigger blast radius than this fix wants, and
-        // overwriting a credential the user typed is a decision, not a repair.
-        // Deleting the entry and letting discovery re-add it converts it to a
-        // cluster entry, after which it self-heals for good.
-        if (existing != null && existing.origin == ServerOrigin.manual) continue;
+        // #781: whether the server REFUSED the token we hold. The renewal's question is about
+        // exactly this token; the repository's poll is keyed by URL, so it can still be
+        // reporting the token a user has since replaced.
+        final refusedToken = existing != null && _renewal.refused(existing);
+        final refused = existing != null && (_stale(existing.baseUrl) || refusedToken);
+
+        // Already ours by hand: `syncDiscovered` never touches it and neither do we, with ONE
+        // exception. A token the server refuses is a dead credential, not a decision the user
+        // made: it used to lock the app out of the server it was first signed in to (the
+        // tablet, 2026-12-20) until the password was typed again. Replace ONLY the token,
+        // through a peer that can vouch for the server; the name, the URL and the origin
+        // stay, so it is still the user's entry. No peer able to mint (or none reachable)
+        // leaves the entry exactly as it was. Only the token-exact refusal counts here: a
+        // credential the user has just typed must never be replaced on a flag that was raised
+        // about the one before it.
+        if (existing != null && existing.origin == ServerOrigin.manual) {
+          if (refusedToken && peer.hasToken && _renewal.mayMint(existing)) {
+            // Claimed BEFORE the await: a second ClusterDiscovery (each pull builds one) that
+            // arrives while this mint is in flight must find it taken, or each would leave a
+            // live token behind on the server for the one that is saved.
+            _renewal.markMinted(existing);
+            final fresh = await _mintVia(known, url);
+            if (fresh != null) {
+              await _store.replaceToken(existing.baseUrl, fresh, expected: existing.bearerToken);
+            } else {
+              _renewal.unmarkMinted(existing);
+            }
+          }
+          continue;
+        }
 
         // "Usable" USED TO MEAN "the string is not empty", which is a fact about
         // our storage and not about the server. An app token carries a 90-day
@@ -150,7 +183,6 @@ class ClusterDiscovery {
         // 2026-09-21: office's companion token expired, was pruned at 00:17,
         // and the phone showed "Office is unreachable" with office healthy and
         // this very re-mint path available and unused.
-        final refused = existing != null && _stale(existing.baseUrl);
         if (existing != null && existing.bearerToken.isNotEmpty && !refused) {
           // Known and usable — refresh the name, keep the token.
           discovered.add(existing.copyWith(

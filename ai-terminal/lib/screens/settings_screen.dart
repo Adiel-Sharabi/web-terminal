@@ -33,9 +33,12 @@ import '../services/launch_settings.dart';
 import '../services/pin_started_settings.dart';
 import '../services/server_store.dart';
 import '../services/speech_service.dart';
+import '../services/token_renewal.dart';
 import '../theme/app_theme.dart';
+import '../theme/status_colors.dart';
 import 'quiet_hours_screen.dart';
 import '../widgets/app_bottom_sheet.dart';
+import '../widgets/token_expiry_banner.dart';
 import '../services/ui_events.dart';
 
 /// The SharedPreferences key holding the global terminal font size, shared
@@ -46,11 +49,13 @@ const String kTermFontSizeKey = 'wt.termFontSize';
 typedef ProbeFn = Future<ServerInfo> Function(ServerConfig config);
 
 class SettingsScreen extends StatelessWidget {
-  SettingsScreen({super.key, ServerStore? store, ProbeFn? probe})
+  SettingsScreen({super.key, ServerStore? store, ProbeFn? probe, TokenRenewal? renewal})
     : _store = store ?? ServerStore.instance,
-      _probe = probe ?? (store ?? ServerStore.instance).probe;
+      _probe = probe ?? (store ?? ServerStore.instance).probe,
+      _renewal = renewal ?? TokenRenewal.shared(store ?? ServerStore.instance);
 
   final ServerStore _store;
+  final TokenRenewal _renewal;
   final ProbeFn _probe;
 
   @override
@@ -127,9 +132,29 @@ class SettingsScreen extends StatelessWidget {
                       title: Text(
                         server.name.isEmpty ? server.baseUrl : server.name,
                       ),
-                      subtitle: Text(
-                        server.baseUrl,
-                        style: const TextStyle(fontFamily: 'monospace'),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            server.baseUrl,
+                            style: const TextStyle(fontFamily: 'monospace'),
+                          ),
+                          // #781: days left once under two weeks, the same threshold the
+                          // server flags (`tokenExpiring`). Silent otherwise.
+                          ListenableBuilder(
+                            listenable: _renewal,
+                            builder: (context, _) {
+                              final st = _renewal.statusOf(server);
+                              final now = _renewal.now();
+                              if (st == null || !st.expiring(now)) return const SizedBox.shrink();
+                              return Text(
+                                key: ValueKey('token-days-${server.baseUrl}'),
+                                'Token expires ${TokenExpiryBanner.when(st.daysLeft(now)!)}',
+                                style: TextStyle(color: StatusColor.serverNeedsAuth),
+                              );
+                            },
+                          ),
+                        ],
                       ),
                       onTap: () =>
                           _openEditor(context, index: i, existing: server),
