@@ -21,7 +21,12 @@ function restartHandlerSource() {
   // The handler ends at the first top-level `});` after the route opens.
   const end = src.indexOf('\n});', start);
   expect(end).toBeGreaterThan(start);
-  return src.slice(start, end);
+  // #763: the route and the authority's own restart share restartSelf, which does the work: both are read.
+  const route = src.slice(start, end);
+  expect(route).toMatch(/restartSelf\(/);
+  const self = src.indexOf('\nfunction restartSelf(');
+  expect(self).toBeGreaterThan(-1);
+  return route + src.slice(self, src.indexOf('\n}', self));
 }
 
 /** Code only: a comment may name what the route must never do. */
