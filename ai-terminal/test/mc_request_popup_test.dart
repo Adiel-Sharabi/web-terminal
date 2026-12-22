@@ -783,6 +783,25 @@ void main() {
     expect(server.posts.single.$2, {'decision': 'approve', 'anyway': _at + skew + 5000});
   });
 
+  testWidgets('e. an Approve still held is not sent when the close came back stopped meanwhile', (tester) async {
+    // The same card as it was before it stopped: still waiting for Approve.
+    final pending = _stopped();
+    pending['request'] = <String, dynamic>{...(pending['request'] as Map).cast<String, dynamic>()}
+      ..remove('state')
+      ..remove('said')
+      ..remove('anyway');
+    final server = _Server([pending]);
+    final h = await _pump(tester, server);
+    await _arm(tester);
+    await tester.tap(_key('req-approve'));
+    await tester.pump();
+    server.cards = [_stopped(after: 9000, said: 'Not closed: a pull request is open.')];
+    await h.feed.checkRequests();
+    await _send(tester);
+    expect(server.posts, isEmpty);
+    expect(_text(tester, 'req-refusal'), contains('has changed'));
+  });
+
   testWidgets('e. a changed reason disarms the buttons', (tester) async {
     final server = _Server([_stopped()]);
     final h = await _pump(tester, server);
