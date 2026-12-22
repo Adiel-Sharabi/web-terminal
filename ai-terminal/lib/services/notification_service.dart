@@ -47,6 +47,14 @@ const String kClaudeReloginKind = 'claude-relogin';
 /// #814 - its title. Content-free: no account and no machine name.
 const String kClaudeReloginTitle = 'Claude logins need your attention';
 
+/// #763 - the push kind that says an access key which renews by itself has not: it ends soon, or
+/// has ended. Always about no session, and its tap only opens the app.
+const String kAccessKeyKind = 'access-key';
+const String kAccessKeyTitle = 'An access key needs your attention';
+
+/// The pushes that are about a server, never a session.
+const Set<String> kServerKinds = {kClaudeReloginKind, kAccessKeyKind};
+
 /// A tapped notification: the session it is about and the kind of push that raised it
 /// (`approval`, `owner-wait`, ...). The kind decides where the tap goes (#492).
 class NotificationTap {
@@ -201,14 +209,14 @@ class NotificationService {
   /// The words come from the server that pushed ([readAttention]), asked for before the push
   /// takes its turn. (Android runs background pushes one after the other, so there a server that
   /// does not answer costs each push [kWordsWait].)
-  /// Some pushes name no session and are shown all the same: a [kClaudeReloginKind] (#814), the alert of a
+  /// Some pushes name no session and are shown all the same: the [kServerKinds] (#814), the alert of a
   /// request (`requestId`, #829), which has its own notification, and an `owner-wait` without one (#763, from
   /// a server older than 1.198.0); any other kind without a session is dropped. Never throws.
   static Future<void> showFromPush(Map<String, String> data) {
     final kind = data['kind'] ?? '';
     final sessionId = data['sessionId'] ?? '';
     final origin = data['origin'] ?? '';
-    final info = kind == 'clear' || kind == kClaudeReloginKind || sessionId.isEmpty || origin.isEmpty || _requestOf(data) != null
+    final info = kind == 'clear' || kServerKinds.contains(kind) || sessionId.isEmpty || origin.isEmpty || _requestOf(data) != null
         ? Future<AttentionInfo?>.value()
         : _read(origin, sessionId);
     final next = _pushQueue.then((_) => _showFromPush(data, info));
@@ -258,7 +266,11 @@ class NotificationService {
       final serverName = data['serverName'] ?? '';
       // #814 - about no session: the server counts it as sent, so it must be shown.
       if (kind == kClaudeReloginKind) {
-        await _showClaudeRelogin(serverName);
+        await _showAboutServer(kind, kClaudeReloginTitle, buildBody(kind, null), serverName);
+        return;
+      }
+      if (kind == kAccessKeyKind) {
+        await _showAboutServer(kind, kAccessKeyTitle, buildBody(kind, serverName), serverName);
         return;
       }
       final requestId = _requestOf(data);
@@ -389,16 +401,15 @@ class NotificationService {
     }
   }
 
-  /// #814 - the Claude-logins notice, on the "Waiting on you" channel. One id, so the
-  /// next day's notice replaces it. [serverName] goes in the payload only (the tap asks
-  /// that server), never in the words.
-  static Future<void> _showClaudeRelogin(String serverName) async {
-    final spec = _specFor(kClaudeReloginKind)!;
-    final key = notifKey(kClaudeReloginKind);
-    final body = buildBody(kClaudeReloginKind, null);
+  /// A notice about a server and no session ([kServerKinds]), on the "Waiting on you" channel. One id per
+  /// kind, so the next one replaces it: the Claude logins (#814) have one for all servers and leave
+  /// [serverName] to the payload (the tap asks that server), an access key has one per server.
+  static Future<void> _showAboutServer(String kind, String title, String body, String serverName) async {
+    final spec = _specFor(kind)!;
+    final key = notifKey(kind == kClaudeReloginKind ? kind : '$kind-$serverName');
     await _plugin.show(
       id: key.id,
-      title: kClaudeReloginTitle,
+      title: title,
       body: body,
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
@@ -411,7 +422,7 @@ class NotificationService {
           styleInformation: BigTextStyleInformation(body),
         ),
       ),
-      payload: payloadFor(kClaudeReloginKind, '', serverName),
+      payload: payloadFor(kind, '', serverName),
     );
   }
 
@@ -554,6 +565,8 @@ class NotificationService {
         return '$n waits on you';
       case kClaudeReloginKind:
         return 'Open Claude logins on your PC';
+      case kAccessKeyKind:
+        return 'A key that something uses to reach ${name == null || name.isEmpty ? 'a server' : name} did not renew itself. It ends soon, or has ended';
       default:
         return n;
     }
@@ -625,6 +638,7 @@ class NotificationService {
         final server = j['serverName'];
         return NotificationTap('', kClaudeReloginKind, serverName: server is String ? server : null);
       }
+      if (j is Map && j['kind'] == kAccessKeyKind) return null; // #763 - there is no screen for it: the tap opens the app where it was
     } catch (_) {/* not JSON: no tap, below */}
     // #829 - a request's tap: it may be about no session.
     try {
@@ -785,6 +799,7 @@ class NotificationService {
             channelApiError, 'API Error', Importance.high, Priority.high);
       case 'owner-wait':
       case kClaudeReloginKind: // #814 - a wait on the owner too
+      case kAccessKeyKind:
         return const _KindSpec(
             channelOwnerWait, 'Waiting on you', Importance.high, Priority.high);
       case 'idle':

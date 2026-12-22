@@ -3,11 +3,14 @@
 // #686/#769 - mint, list and revoke scoped tokens (lib/scoped-tokens.js). The only way one is
 // ever made: no HTTP route mints or changes a token or its grants.
 //
-//   node scripts/wt-scoped-token.js create --label <label> --grant read|bridge [--days 1..180] --out <file>   # token goes to <file>, never to the screen
-//   node scripts/wt-scoped-token.js list                       # id, label, grants and expiry only
+//   node scripts/wt-scoped-token.js create --label <label> --grant read|bridge [--days 1..180] [--renew|--no-renew] --out <file>   # token goes to <file>, never to the screen
+//   node scripts/wt-scoped-token.js list                       # id, label, grants, expiry, and whether it renews by itself
+//   node scripts/wt-scoped-token.js renew --id <12 hex> on|off  # whether ONE token renews by itself
 //   node scripts/wt-scoped-token.js revoke --id <12 hex>      # ONE token, by the id `create` and `list` print
 //
-// Renewal: `create` a new token (the same label is fine), switch the holder to it, then `revoke --id` the
+// A `bridge` token renews by itself when it is used with under 30 days left (--no-renew: it does not); any other only with
+// --renew. Same token, same grants, the life it was made with. An ended or revoked token never comes back.
+// Replacing one: `create` a new token (the same label is fine), switch the holder to it, then `revoke --id` the
 // old one; both are valid in between. There is no revoke by label: it dropped the new token with the old.
 // --grant may be repeated; lib/wt-grants.js names the grants. A token lives 90 days unless --days says
 // otherwise (a whole number 1..180). The store is scoped-tokens.json beside server.js (override:
@@ -29,7 +32,7 @@ const store = st.createStore(file);
 
 function usage(msg) {
   if (msg) console.error(msg);
-  console.error(`usage: wt-scoped-token.js create --label <label> --grant <${GRANT_NAMES.join('|')}> [--days 1-${st.MAX_DAYS}] --out <file> | list | revoke --id <${'x'.repeat(12)}>`);
+  console.error(`usage: wt-scoped-token.js create --label <label> --grant <${GRANT_NAMES.join('|')}> [--days 1-${st.MAX_DAYS}] [--renew|--no-renew] --out <file> | list | renew --id <${'x'.repeat(12)}> on|off | revoke --id <${'x'.repeat(12)}>`);
   process.exitCode = 2;
 }
 const expiry = (days) => (days < 0 ? 'expired' : `expires in ${days} days`);
@@ -54,11 +57,12 @@ if (cmd === 'create') {
     let wrote = false; // the --out file is ours only once `wx` created it
     if (tokens) try {
       const token = st.mint(tokens, label, grants, Date.now(), days);
+      if (rest.includes('--renew') || rest.includes('--no-renew')) tokens[st.hashOf(token)].renews = !rest.includes('--no-renew');
       fs.writeFileSync(path.resolve(out), token, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
       wrote = true;
       store.save(tokens);
       const e = st.verify(tokens, token);
-      console.log(`created token ${e.id} "${label}" (grants: ${e.grants.join(', ')}), expires in ${days} days; plaintext written to ${path.resolve(out)} (shown nowhere else)`);
+      console.log(`created token ${e.id} "${label}" (grants: ${e.grants.join(', ')}), expires in ${days} days${st.renewsItself(tokens[st.hashOf(token)]) ? ' and renews by itself while it is used' : ''}; plaintext written to ${path.resolve(out)} (shown nowhere else)`);
     } catch (e) {
       let note = '';
       if (wrote) { // the store never took it: the plaintext of an unregistered token must not stay on disk (nor block a retry)
@@ -70,9 +74,21 @@ if (cmd === 'create') {
   }
 } else if (cmd === 'list') {
   const tokens = readOrRefuse();
-  const rows = tokens ? st.list(tokens) : [];
+  const rows = tokens ? st.list(store.load()) : [];
   if (tokens && !rows.length) console.log('no scoped tokens');
-  for (const r of rows) console.log(`${r.id}\t${r.label}\t${r.grants.join(',') || '(no grants)'}\t${r.daysLeft === null ? 'no expiry date' : expiry(r.daysLeft)}`);
+  for (const r of rows) console.log(`${r.id}\t${r.label}\t${r.grants.join(',') || '(no grants)'}\t${r.daysLeft === null ? 'no expiry date' : expiry(r.daysLeft)}${r.renews ? '\trenews by itself' : ''}`);
+} else if (cmd === 'renew') {
+  const id = flag('id'); const on = rest.includes('on');
+  if (!st.ID_SHAPE.test(id || '') || on === rest.includes('off')) usage('renew needs --id <12 hex> and on or off (run `list` for the ids)');
+  else {
+    const tokens = readOrRefuse();
+    if (tokens) {
+      const h = Object.keys(tokens).find((k) => st.idOf(k) === id);
+      if (h) { tokens[h].renews = on; store.save(tokens); }
+      console.log(h ? `token ${id} ${on ? 'renews by itself while it is used' : 'no longer renews by itself'}` : `no token with id ${id}`);
+      if (!h) process.exitCode = 1;
+    }
+  }
 } else if (cmd === 'revoke') {
   if (rest.includes('--label')) usage('revoke takes --id, not --label: a label can hold several tokens (a renewal holds two). Run `list` for the ids.');
   else if (!flag('id')) usage('revoke needs --id <12 hex> (run `list` for the ids)');

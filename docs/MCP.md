@@ -127,6 +127,10 @@ set but empty, it is a refusal, never a fall-back to local.
 - **Mint a token per server** on that server: `node scripts/wt-scoped-token.js create --label <label> --grant bridge --days <n> --out <file>`
   (the token goes to the file, never the screen; revoke with `revoke --id <12 hex>`). The file is re-read on every call, so a replaced
   token or server list takes effect at once, with no restart of the bridge.
+- **The tokens renew by themselves.** A `bridge` token used with under 30 days left gets its own life again. Reads go to the first server
+  that answers, so the other's token could end unused: `scripts/wt-gateway.js` therefore uses each entry's token once at its start and
+  every 12 hours. A server that was off is tried again next time. A bridge that runs as a session's own MCP process does not do this: use its
+  second server now and then, or go by the push that server sends the owner 14 days before the end.
 - **Reads** go to the first server that answers; the second is tried only when the first is unreachable or answers 5xx itself, and the
   result then carries a second line naming which was skipped. Both down is one plain line. A status that comes back through the
   first server's proxy from a PEER (a 401 or 502 on a `/cluster/...` route) is the peer's: it is said as a plain error naming the

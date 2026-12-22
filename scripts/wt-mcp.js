@@ -558,6 +558,20 @@ function main() {
   });
 }
 
+const TOUCH_EVERY_MS = 12 * 60 * 60 * 1000;
+/** REMOTE: use every entry server's own token once now, and twice a day. A token near its end renews when it is used, and in daily
+ *  work only the first server that answers is asked, so the other one's would end unused. A server that is off, or refuses, is
+ *  tried again next time; that server tells the owner itself when its token nears its end. */
+function touchDoors() {
+  const once = async () => {
+    let doors = [];
+    try { const c = context(); if (c.remote) doors = c.doors; } catch { return; } // an unusable config is said by the next call
+    await Promise.all(doors.map((d) => request(d, 'GET', '/api/scoped-token/self', undefined, new AbortController().signal).catch(() => {})));
+  };
+  setInterval(once, TOUCH_EVERY_MS).unref();
+  return once();
+}
+
 if (require.main === module) main();
 
-module.exports = { onMessage, respond, HANDLERS };
+module.exports = { onMessage, respond, touchDoors, HANDLERS };

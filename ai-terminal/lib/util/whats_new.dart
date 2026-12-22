@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.159.0', [
+    'The phone now tells you when an access key that should renew itself has not (the key something outside your computers uses to reach a server), while there is still time to do something about it.',
+  ]),
   WhatsNewEntry('1.158.1', [
     'On Windows, a session opened in its own window no longer undoes what another window saved. Before, it could put a server\'s old sign-in back after the app had renewed it, which could end in typing the password again; drafts and settings could be lost the same way.',
     'That window now also takes a renewed sign-in over by itself, within half a minute, so its terminal keeps connecting without closing and reopening it.',
