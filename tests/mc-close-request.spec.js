@@ -440,6 +440,8 @@ test.describe.serial('#771 close requests over the route (one isolated authority
     const target = await X.open('w771-blocked');
     await X.turn(target, DONE);
     await X.inScan(target);
+    // In the scan is not yet DONE in the scan: a request filed between the two is refused as `not-done`.
+    await until(async () => (await X.node(target))?.wait?.on === 'done', 'the finished turn in the scan');
     const id = await filed(target);
     expect(await (await decide(id, { decision: 'approve' })).json()).toMatchObject({ closing: true });
     await until(async () => (await X.node(target))?.closeout?.askedAt > 0, 'the close-out question');
