@@ -24,6 +24,7 @@ const { createThreadedExec } = require('./lib/background-listing-exec');
 const gitFreshness = require('./lib/git-freshness');
 const notifyPush = require('./lib/notify-push');
 const transcript = require('./lib/transcript');
+const findTranscriptByName = require('./lib/transcript-find').createBasenameFinder(); // #834
 const processTree = require('./lib/process-tree');
 const callerSession = require('./lib/caller-session');
 const slowLog = require('./lib/slow-log');
@@ -685,26 +686,12 @@ function transcriptIoAt(root) {
       } finally { fs.closeSync(fd); }
     },
     exists: (p) => { try { return fs.existsSync(p); } catch { return false; } },
-    // The first file under the root with this EXACT basename, or ''. Claude's layout is
-    // <projects>/<encoded-cwd>/<conversation-id>.jsonl and the id is a UUID, so a
+    // The file of this EXACT basename in one of the root's project folders, or ''. Claude's
+    // layout is <projects>/<encoded-cwd>/<conversation-id>.jsonl and the id is a UUID, so a
     // basename match identifies one conversation with no ambiguity — which is what makes
-    // it safe where "newest in this cwd" is not. Short-circuits on the first hit and only
-    // runs when the cwd derivation missed.
-    findByBasename: (name) => {
-      let found = '';
-      const walk = (dir) => {
-        let entries;
-        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-        for (const e of entries) {
-          if (found) return;
-          const p = path.join(dir, e.name);
-          if (e.isDirectory()) walk(p);
-          else if (e.name === name) { found = p; return; }
-        }
-      };
-      walk(root);
-      return found;
-    },
+    // it safe where "newest in this cwd" is not. Only runs when the cwd derivation missed;
+    // its cost and its short memory of misses are lib/transcript-find.js's (#834).
+    findByBasename: (name) => findTranscriptByName(root, name),
   };
 }
 
