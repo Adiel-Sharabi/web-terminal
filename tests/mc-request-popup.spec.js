@@ -14,7 +14,7 @@ const { bootRig, DONE } = require('./mc-request-rig');
 const NOW = 1_800_000_000_000;
 const MIN = 60 * 1000;
 const card = (cls, extra = {}) => ({ id: 'ab12cd34', cls, sessionId: 's-target', server: 'alpha', name: 'the target', text: 't',
-  why: 'w', at: NOW, askedBy: 'h', asker: { name: 'Duet bridge', duet: true }, askerId: 's-asker', ...extra });
+  why: 'w', at: NOW, askedBy: 'h', asker: { name: 'Duet bridge', duet: true }, ...extra });
 const RESERVED = /^(from$|notification$|message_type$|google|gcm)/;
 
 test.describe('#829 request pop-up: pure rules', () => {
@@ -94,7 +94,7 @@ test.describe('#829 request pop-up: pure rules', () => {
     for (const cls of Object.keys(R.REQUEST_CLASSES)) {
       const m = fcm.buildFcmMessage('owner-wait', { serverName: 'alpha', sessionId: cls === 'ado-change' ? null : 's-target', ts: NOW + 40 * MIN,
         deepLink: '', token: 't', ...R.pushData(card(cls)) }).message;
-      expect(m.data).toMatchObject({ kind: 'owner-wait', requestId: 'ab12cd34', ask: R.REQUEST_CLASSES[cls].ask, askerId: 's-asker' });
+      expect(m.data).toMatchObject({ kind: 'owner-wait', requestId: 'ab12cd34', ask: R.REQUEST_CLASSES[cls].ask });
       for (const [k, v] of Object.entries(m.data)) {
         expect(typeof v, k).toBe('string');
         expect(k).not.toMatch(RESERVED);
@@ -154,7 +154,7 @@ test.describe.serial('#829 request pop-up: a real authority', () => {
     await drain();
     const alerts = seen.filter((m) => m.data.kind === 'owner-wait' && m.data.sessionId === to);
     expect(alerts.length).toBeGreaterThan(0);
-    for (const m of alerts) expect(m.data).toMatchObject({ requestId: id, ask: 'message', askerId: from });
+    for (const m of alerts) expect(m.data).toMatchObject({ requestId: id, ask: 'message' });
     const later = await X.decide('owner', id, { decision: 'later' });
     expect(later.status(), await later.text()).toBe(200);
     expect((await later.json()).laterUntil).toBeLessThanOrEqual(k.request.expiresAt - 5 * MIN);

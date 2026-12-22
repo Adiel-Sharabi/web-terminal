@@ -15,7 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 const _channel = MethodChannel('dexterous.com/flutter/local_notifications');
 
 Map<String, String> _push(String kind, {String id = 'ab12', String session = 's1', String ts = '100', String ask = 'start', Map<String, String> more = const {}}) =>
-    {'kind': kind, 'sessionId': session, 'serverName': 'Home', 'ts': ts, 'origin': 'https://home.test', 'requestId': id, 'ask': ask, 'askerId': 'asker-1', ...more};
+    {'kind': kind, 'sessionId': session, 'serverName': 'Home', 'ts': ts, 'origin': 'https://home.test', 'requestId': id, 'ask': ask, ...more};
 
 class _Popup extends RequestPopup {
   final List<String> opened = [];

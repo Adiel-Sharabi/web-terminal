@@ -849,8 +849,8 @@ A request must reach the owner wherever they are, not wait in a list. The server
 
 - The card in `GET /api/supervisor/state` carries `request` (`requestView`, #763): the pop-up shows its title, facts and note, offers
   only its `decisions` (Later only when the card names `later`, the minutes it puts it off), and counts down to its `expiresAt` (null while an approved close is under way). No other card has it.
-- The phone alert stays `kind: owner-wait` (an older app drops an unknown kind) and adds `requestId` and `askerId` beside `ask` -
-  ids and one word, never the request's words. It has its own collapse key (`request-<id>`), so no other push of the session
+- The phone alert stays `kind: owner-wait` (an older app drops an unknown kind) and adds `requestId` beside `ask` -
+  an id and one word, never the request's words. It has its own collapse key (`request-<id>`), so no other push of the session
   replaces it, and it lives no longer than the request.
 - It is sent at filing, at once. One still undecided is said again by the supervisor's ladder after `pushAfterMin` (#830),
   in the same slot. A request has that slot of its own, so it holds no session's notification.
