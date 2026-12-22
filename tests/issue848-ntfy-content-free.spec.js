@@ -59,6 +59,19 @@ test.describe('#848 the words', () => {
   });
 });
 
+// A kind the server sends with no words of its own would read as the vague default when content is off.
+test('#848 every push kind the server sends has its own content-free words', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
+  const kinds = [...new Set([...src.matchAll(/deliverPush\('([a-z-]+)'/g)].map((m) => m[1]))];
+  expect(kinds).toContain('access-key');
+  const vague = np.plainWords('a-kind-nobody-added');
+  for (const kind of kinds) {
+    const msg = np.buildNtfyMessage(kind, { serverName: 'rig', contentFree: true });
+    expect(msg.message, kind).not.toBe(vague);
+    expect(msg.tags, kind).not.toContain('white_check_mark');
+  }
+});
+
 test.describe.serial('#848 a real authority with includeContent off', () => {
   /** @type {any} */
   let X;
