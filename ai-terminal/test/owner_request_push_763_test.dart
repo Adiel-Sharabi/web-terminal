@@ -51,6 +51,22 @@ void main() {
     expect(android['actions'] ?? const [], isEmpty, reason: 'there is no session to set a level on');
   });
 
+  test('it says what is asked when the push names it, also for a request about a session', () async {
+    final calls = _mockPlugin();
+    for (final ask in ['start', 'devops', 'nonsense']) {
+      await NotificationService.showFromPush({..._push, 'ask': ask});
+    }
+    await NotificationService.showFromPush({..._push, 'sessionId': 's1', 'ask': 'close'});
+    await NotificationService.showFromPush({..._push, 'sessionId': 's2'});
+    expect([for (final n in _shown(calls)) n['body']], [
+      'Claude asks to start a new session. Approve or dismiss.',
+      'Claude asks to change Azure DevOps. Approve or dismiss.',
+      'A request waits for your Approve',
+      'Claude asks to close a session. Approve or dismiss.',
+      'A session waits on you',
+    ]);
+  });
+
   test('a second request replaces the first, and never a session\'s own notification', () async {
     final calls = _mockPlugin();
     await NotificationService.showFromPush(_push);

@@ -378,6 +378,8 @@ class McFeed extends ChangeNotifier {
   /// #702 - the first card Now shows for [sessionId], in screen order; null: none. The home's cards
   /// when the authority sends the home, else Now's (Answer now, then My to-do).
   McCard? cardForSession(String sessionId) {
+    // #763 - a tap about no session is about a request that hangs on none.
+    if (sessionId.isEmpty) return home?.requests.where((c) => c.sessionId == null).firstOrNull;
     final home = this.home;
     final cards = home != null ? home.cardsInOrder : [...?_now?.answerNow, ...?_now?.actions];
     for (final c in cards) {

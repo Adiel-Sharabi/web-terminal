@@ -292,12 +292,15 @@ class McHomeViewState extends State<McHomeView> {
   Widget _latestPill(McHome? latest) {
     final label = mcHoldPillLabel(_hold.fresh(latest), _hold.done(latest));
     if (label == null) return const SizedBox.shrink();
+    // #763 - a request that arrived while the list holds still says what it is: it expires.
+    final asks = _hold.fresh(latest, where: (c) => c.isRequest) > 0;
     return Center(
       child: ActionChip(
         key: const ValueKey('mc-home-latest'),
         elevation: 4,
         avatar: const Icon(Icons.arrow_upward, size: 16),
-        label: Text('$label - show the latest'),
+        backgroundColor: asks ? AppColors.cautionContainer : null,
+        label: Text(asks ? 'A request waits for your approval - show it' : '$label - show the latest'),
         tooltip: 'The list holds still while you answer; this shows what changed',
         onPressed: widget.feed.showLatest,
       ),

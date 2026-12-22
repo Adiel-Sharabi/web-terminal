@@ -198,6 +198,83 @@ void main() {
     });
   });
 
+  // #763 - a request (the server's `request` on the card) was drawn as one more proposal of the supervisor, and missed.
+  group('a request that waits for the person', () {
+    Map<String, dynamic> request({String id = 'r1', String cls = 'start', String? sessionId, List<String> decisions = const ['approve', 'later', 'dismiss']}) => {
+          ..._proposal(id: id, cls: cls),
+          'sessionId': sessionId,
+          'name': null,
+          'at': _now,
+          'why': 'Asked by credential "client:duet-bridge". Nothing starts unless you approve.',
+          'request': {
+            'ask': 'start',
+            'title': 'Claude from Duet asks to start a new session',
+            'facts': [
+              {'label': 'Machine', 'value': 'Alpha'},
+              {'label': 'Project', 'value': 'Widgets'},
+              {'label': 'Task', 'value': 'Fix the login page'},
+            ],
+            'note': 'It starts with claude, with no approval per command.',
+            'decisions': decisions,
+            'expiresAt': _now + 42 * 60000 + 30000,
+          },
+        };
+
+    testWidgets('it comes before everything, says who asks for what and until when, and never "the supervisor"', (tester) async {
+      final server = _Server()..cards = [_proposal(), request()];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      expect(feed.home!.cardsInOrder.map((c) => c.id), ['sup-card:r1', 'sup-card:k1'], reason: 'the proposal is the older one');
+      final card = _k('sup-card-sup-card:r1');
+      Finder on(Finder f) => find.descendant(of: card, matching: f);
+      for (final words in ['Waiting for your approval', 'Claude from Duet asks to start a new session', 'Alpha', 'Widgets', 'Fix the login page', 'Expires in 42 min']) {
+        expect(on(find.text(words)), findsOneWidget, reason: words);
+      }
+      expect(on(find.textContaining('supervisor')), findsNothing);
+      expect(on(_k('sup-edit')), findsNothing, reason: 'the server takes no edited start');
+      expect(on(_k('sup-more')), findsNothing);
+      expect(find.text('The supervisor proposes: Wake it with a fact'), findsOneWidget, reason: 'its own proposals stay as they were');
+    });
+
+    testWidgets('Approve and Dismiss send what they always sent; a message can be edited', (tester) async {
+      final server = _Server()
+        ..cards = [request(), request(id: 'r2'), request(id: 'r3', cls: 'message', sessionId: 's-1', decisions: const ['approve', 'send', 'later', 'dismiss'])];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      Finder on(String id, String key) => find.descendant(of: _k('sup-card-sup-card:$id'), matching: _k(key));
+      expect(on('r3', 'sup-edit'), findsOneWidget);
+      await tester.tap(on('r1', 'sup-approve'));
+      await _afterUndo(tester);
+      await tester.tap(on('r2', 'sup-dismiss'));
+      await _afterUndo(tester);
+      expect({for (final p in server.posts) p.$1: p.$2}, {
+        '/api/supervisor/cards/r1': {'decision': 'approve'},
+        '/api/supervisor/cards/r2': {'decision': 'dismiss'},
+      });
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    test('a tap about no session finds the request that hangs on none', () async {
+      final server = _Server()..cards = [_proposal(), request(id: 'r3', sessionId: 's-1'), request()];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await feed.refresh();
+      expect(feed.cardForSession('')!.id, 'sup-card:r1');
+      expect(feed.cardForSession('s-1')!.id, 'sup-card:r3', reason: 'the request comes before the supervisor\'s card of the same session');
+      server.cards = [_proposal()];
+      await feed.refresh(show: true);
+      expect(feed.cardForSession(''), isNull);
+    });
+
+    test('a card an older server sends without the field is drawn as it was', () {
+      final card = supervisorCardsOf(_parsed(_state(cards: [_proposal(cls: 'start')]))).single;
+      expect(card.isRequest, isFalse);
+      expect(card.title, startsWith('The supervisor proposes'));
+    });
+  });
+
   test('a card gone from the answer is gone, never "not heard from", even when its machine is silent', () {
     final card = supervisorCardsOf(_parsed(_state(cards: [_proposal()]))).single;
     McHome home(List<McCard> cards, {bool silent = false}) => McHome(

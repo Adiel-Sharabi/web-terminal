@@ -207,7 +207,7 @@ class NotificationService {
         return;
       }
       if (sessionId.isEmpty) {
-        if (kind == 'owner-wait') await _showRequest(serverName);
+        if (kind == 'owner-wait') await _showRequest(serverName, data['ask']);
         return;
       }
 
@@ -228,7 +228,7 @@ class NotificationService {
 
       final name = await _lookupName(sessionId);
       final count = int.tryParse(data['count'] ?? '');
-      final body = buildBody(kind, name, count: count);
+      final body = (kind == 'owner-wait' ? requestBody(data['ask'], name) : null) ?? buildBody(kind, name, count: count);
       final title = serverName.isEmpty ? 'Web Terminal' : serverName;
 
       await _plugin.show(
@@ -286,13 +286,14 @@ class NotificationService {
   /// for an Azure DevOps change): its card waits on Now, and nothing else says so. One id,
   /// so a second request replaces the first: Now lists them all. It has no "Notify level"
   /// button (there is no session to set one on).
-  static Future<void> _showRequest(String serverName) async {
+  static Future<void> _showRequest(String serverName, String? ask) async {
     final spec = _specFor('owner-wait')!;
     final key = notifKey('owner-request');
+    final body = requestBody(ask, null) ?? 'A request waits for your Approve';
     await _plugin.show(
       id: key.id,
       title: serverName.isEmpty ? 'Web Terminal' : serverName,
-      body: 'A request waits for your Approve',
+      body: body,
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           spec.channelId,
@@ -301,10 +302,25 @@ class NotificationService {
           priority: spec.priority,
           tag: key.tag,
           autoCancel: true,
+          styleInformation: BigTextStyleInformation(body),
         ),
       ),
       payload: payloadFor('owner-wait', '', serverName),
     );
+  }
+
+  /// #763 - the words of a request that waits for the owner's Approve: [ask] is the class the push names
+  /// (lib/fcm.js), [name] the session it is about. Null for a push that is no request (or from an older server).
+  @visibleForTesting
+  static String? requestBody(String? ask, String? name) {
+    final n = (name == null || name.isEmpty) ? 'a session' : name;
+    return switch (ask) {
+      'start' => 'Claude asks to start a new session. Approve or dismiss.',
+      'message' => 'Claude asks to send a message to $n. Approve or dismiss.',
+      'close' => 'Claude asks to close $n. Approve or dismiss.',
+      'devops' => 'Claude asks to change Azure DevOps. Approve or dismiss.',
+      _ => null,
+    };
   }
 
   /// #823 - the buttons of a phone notification. A held summary ([count] > 1) is

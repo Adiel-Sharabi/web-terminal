@@ -17,7 +17,8 @@ class WhatsNewEntry {
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
   WhatsNewEntry('1.153.0', [
-    'When Claude Duet asks to start a session, or to change an Azure DevOps item, the phone now says so ("A request waits for your Approve"). Before, that notice was dropped without showing. Tapping it opens Now, where the card waits under Needs you.',
+    'When Claude, from Duet or from another session, asks to start a session, to write to one, to close one or to change an Azure DevOps item, its card now comes first on Now, framed, and says who asks for what: the machine, the project, the whole task and how long it can still be approved. It is no longer shown as a proposal of the supervisor. Approve and Dismiss work as before. (It needs server 1.195.0.)',
+    'The phone now also tells you when such a request asks for a new session or an Azure DevOps change; before, that notice was dropped without showing. Tapping it opens the card.',
   ]),
   WhatsNewEntry('1.152.0', [
     'When your Claude logins need you, the phone now says so ("Claude logins need your attention"). Before, that notice was dropped without showing.',

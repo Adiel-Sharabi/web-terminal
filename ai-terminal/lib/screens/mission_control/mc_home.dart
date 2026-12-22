@@ -398,7 +398,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         if (ModalRoute.of(context)?.isCurrent == false) return;
         _openSession(sessionId);
       case McFocusNow():
-        break; // #763 - no session to open: Now is on screen, and that read showed its latest cards.
+        break; // #763 - no session to open, and no request waits any more: Now is on screen.
     }
   }
 

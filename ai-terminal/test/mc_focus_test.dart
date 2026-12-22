@@ -82,9 +82,10 @@ void main() {
     test('no fresh read opens the session even with a card in hand', () {
       expect(planMcFocus(_s1, fresh: false, card: card), isA<McFocusSession>());
     });
-    test('#763 a tap about no session is Now itself, read or not: there is no session to open', () {
+    test('#763 a tap about no session shows its request, and with none Now itself: there is no session to open', () {
+      expect((planMcFocus('', fresh: true, card: card) as McFocusCard).card, same(card));
       expect(planMcFocus('', fresh: true, card: null), isA<McFocusNow>());
-      expect(planMcFocus('', fresh: false, card: null), isA<McFocusNow>());
+      expect(planMcFocus('', fresh: false, card: card), isA<McFocusNow>());
     });
   });
 

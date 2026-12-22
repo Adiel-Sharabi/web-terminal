@@ -108,6 +108,31 @@ test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
     expect(C.CLASSES).not.toContain('start');
   });
 
+  // #763: the owner missed the first request from Duet: it read as one more proposal of the supervisor.
+  test('a request says for itself who asks for what, where and until when; nothing else is a request', () => {
+    const checked = { project: 'p', projectName: 'Widgets', server: 'Home', command: 'claude --x' };
+    const card = (n, label) => {
+      const c = R.cardOf({ brief: 'fix the build', project: 'p', server: 'Home', paste: false }, checked, n, label);
+      return C.cardView({ id: 'abcd1234', cls: 'start', sessionId: n ? n.id : null, server: 'Home', name: n ? n.name : null, text: c.text, at: NOW, start: c.start, asker: c.asker, askedBy: 'ffff' }, null).request;
+    };
+    expect(card(null, 'client:duet-bridge')).toEqual({ ask: 'start', title: 'Claude from Duet asks to start a new session',
+      facts: [{ label: 'Machine', value: 'Home' }, { label: 'Project', value: 'Widgets' }, { label: 'Task', value: 'fix the build' }],
+      note: 'It starts with claude --x, with no approval per command.', decisions: ['approve', 'later', 'dismiss'], expiresAt: NOW + R.TTL_MS });
+    expect(card(null, 'scoped:client:duet-bridge').title).toContain('Claude from Duet');
+    // `from` is the caller's own word: a session that calls itself the bridge is named, never taken for it.
+    expect(card({ id: FROM, name: 'duet-bridge' }, 'client:wt-mcp').title).toBe('"duet-bridge" asks to start a new session');
+    expect(card(null, null).title).toBe('An agent asks to start a new session');
+
+    const view = (over) => C.cardView({ id: 'abcd1234', sessionId: FROM, server: 'Home', name: 'parser', text: 'run the tests', at: NOW, asker: { name: 'x', duet: true }, ...over }, null);
+    const message = view({ cls: 'message' }).request;
+    expect(message).toMatchObject({ ask: 'message', title: 'Claude from Duet asks to send a message to "parser"', facts: [{ label: 'Machine', value: 'Home' }, { label: 'Message', value: 'run the tests' }] });
+    expect(message.decisions).toContain('send');
+    const close = view({ cls: 'close-request' });
+    expect(close.request).toMatchObject({ ask: 'close', title: 'Claude from Duet asks to close "parser"', note: close.does });
+    for (const cls of ['wake', 'close', 'spawn', 'owner']) expect(view({ cls }).request, cls).toBeNull();
+    for (const c of Object.values(R.REQUEST_CLASSES)) expect(typeof c.ask).toBe('string');
+  });
+
   // #772: a task that ends in its own full stop made the card read "to: fix the build.." (the sentence dot came on top).
   test('the card does not double the full stop of a task that ends in one', () => {
     const checked = { project: 'p', projectName: 'Widgets', server: 'Home', command: 'claude --dangerously-skip-permissions' };
