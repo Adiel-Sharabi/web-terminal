@@ -275,7 +275,7 @@ void main() {
       while (!s.calls.contains('renew with office-tok')) {
         await Future<void>.delayed(Duration.zero);
       }
-      await st.update(0, _office.copyWith(bearerToken: 'typed-by-user'));
+      await st.update(_office, _office.copyWith(bearerToken: 'typed-by-user'));
       s.renewGate!.complete();
       await run;
 

@@ -16,6 +16,11 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.158.1', [
+    'On Windows, a session opened in its own window no longer undoes what another window saved. Before, it could put a server\'s old sign-in back after the app had renewed it, which could end in typing the password again; drafts and settings could be lost the same way.',
+    'That window now also takes a renewed sign-in over by itself, within half a minute, so its terminal keeps connecting without closing and reopening it.',
+    'Settings are saved in a way that a crash or power cut in the middle of a save can no longer damage.',
+  ]),
   WhatsNewEntry('1.158.0', [
     'One Approve now sends a message to a session. If the session is working, or something else keeps it from taking the message, the card says "Approved, waiting to send" and why, and the message goes by itself as soon as it can. Before, the card came back at every press. "Do not send it" takes it back. (It needs server 1.200.0.)',
     'If the session cannot take it for an hour, or its agent has exited, the card comes back once and says so.',

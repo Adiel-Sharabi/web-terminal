@@ -2,11 +2,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path_provider_windows/path_provider_windows.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+import 'shared_json_file.dart';
+import 'shared_prefs_store.dart';
 
 /// Issue #486 — a crash must never cost the app its window.
 ///
 /// On Windows, shared_preferences stores everything in ONE JSON file, which
-/// its plugin (shared_preferences_windows 2.4.1) rewrites IN PLACE
+/// its plugin (shared_preferences_windows 2.4.1; replaced by [SharedPrefsStore]
+/// since #845, so the file is no longer written that way) rewrites IN PLACE
 /// (`writeAsStringSync`, no temp file + rename) and reads back with an
 /// unguarded `json.decode`. A hard crash mid-write left that file the right
 /// size but entirely NUL bytes; on the next launch `SharedPreferences
@@ -14,8 +19,8 @@ import 'package:path_provider_windows/path_provider_windows.dart';
 /// shows its window only after the first frame) stayed alive with nothing on
 /// screen — no window, no error, one more invisible process per click.
 ///
-/// We do not own the plugin, so this guard runs BEFORE anything opens
-/// SharedPreferences:
+/// A disk or power failure can still damage it, so this guard runs BEFORE
+/// anything opens SharedPreferences:
 ///  * a good file is copied to [lastGoodSuffix] at every launch (temp file +
 ///    rename, so a crash can never zero the copy as well);
 ///  * an unusable file is moved aside to `.corrupt-<time>` — never deleted, it
@@ -91,20 +96,7 @@ String _when(DateTime? t) {
 /// good file that is merely locked must never be moved aside.
 String? readUsablePrefs(File file) {
   final bytes = file.readAsBytesSync();
-  try {
-    final text = utf8.decode(bytes);
-    return json.decode(text) is Map ? text : null;
-  } on FormatException {
-    return null;
-  }
-}
-
-/// Writes [text] to [path] via a temp file + rename, so [path] is never left
-/// half-written.
-void _writeAtomically(String path, String text) {
-  final tmp = File('$path.tmp');
-  tmp.writeAsStringSync(text, flush: true);
-  tmp.renameSync(path);
+  return decodeJsonObject(bytes) == null ? null : utf8.decode(bytes);
 }
 
 /// Checks the prefs file in [dir] and repairs it (see the library comment).
@@ -120,20 +112,45 @@ void _writeAtomically(String path, String text) {
 /// throws leaves the damaged file where it was, so the startup error screen
 /// shows and the next launch tries again, and the next launch can never
 /// mistake an empty default file for a good one and overwrite [lastGoodSuffix].
+///
+/// It holds the [SettingsLock] throughout (#845): it moves the file aside and
+/// puts another in its place, and a window saving in between would lose one of
+/// the two. A lock that stays taken for [lockWait] throws like any other step.
 Future<PrefsGuardResult> guardPrefsFile(
   Directory dir, {
   DateTime? now,
   int attempts = 3,
   Duration retryDelay = const Duration(milliseconds: 250),
+  Duration lockWait = kLockWait,
 }) async {
-  final live = File('${dir.path}${Platform.pathSeparator}$prefsFileName');
+  final live = _prefsFileIn(dir);
+  if (!live.existsSync()) return const PrefsGuardResult(PrefsRecovery.none);
+  final lock = await SettingsLock.tryTake(live.path, wait: lockWait);
+  if (lock == null) {
+    throw FileSystemException('the settings file stayed locked by another window', live.path);
+  }
+  try {
+    return await _guardLocked(live, now: now, attempts: attempts, retryDelay: retryDelay);
+  } finally {
+    await lock.release();
+  }
+}
+
+File _prefsFileIn(Directory dir) => File('${dir.path}${Platform.pathSeparator}$prefsFileName');
+
+Future<PrefsGuardResult> _guardLocked(
+  File live, {
+  required DateTime? now,
+  required int attempts,
+  required Duration retryDelay,
+}) async {
   final lastGood = File('${live.path}$lastGoodSuffix');
 
   for (var i = 0; i < attempts; i++) {
     if (!live.existsSync()) return const PrefsGuardResult(PrefsRecovery.none);
     final text = readUsablePrefs(live);
     if (text != null) {
-      _writeAtomically(lastGood.path, text);
+      await replaceFile(lastGood.path, utf8.encode(text));
       return const PrefsGuardResult(PrefsRecovery.none);
     }
     if (i < attempts - 1) await Future<void>.delayed(retryDelay);
@@ -188,10 +205,13 @@ Future<Directory?> prefsDirForPlatform({PathProviderWindows? provider}) async {
   return path == null ? null : Directory(path);
 }
 
-/// The production entry point: guards the file in [prefsDirForPlatform].
-/// [provider] is for tests, which hand the plugin the same one.
-Future<PrefsGuardResult> guardPrefsFileForPlatform({PathProviderWindows? provider}) async {
+/// The production entry point, before anything opens SharedPreferences: puts
+/// [SharedPrefsStore] in place of the plugin (#845) and guards the file in
+/// [prefsDirForPlatform]. In that order: a guard that throws is survived, and
+/// the app must not then run on the plugin. [provider] is for tests.
+Future<PrefsGuardResult> openPrefsFileForPlatform({PathProviderWindows? provider}) async {
   final dir = await prefsDirForPlatform(provider: provider);
   if (dir == null) return const PrefsGuardResult(PrefsRecovery.none);
+  SharedPreferencesStorePlatform.instance = SharedPrefsStore(SharedJsonFile(_prefsFileIn(dir).path));
   return guardPrefsFile(dir);
 }

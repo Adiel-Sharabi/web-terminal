@@ -519,13 +519,38 @@ void main() {
           calls,
           tokenStatus: {'http://office:7681': 401},
           onMint: () => st.update(
-            st.servers.indexWhere((x) => x.baseUrl == 'http://office:7681'),
+            st.servers.firstWhere((x) => x.baseUrl == 'http://office:7681'),
             manualOffice.copyWith(bearerToken: 'typed-by-user'),
           ),
         ),
       );
       await disco.refresh();
       expect(office(st).bearerToken, 'typed-by-user');
+    });
+
+    test('a CLUSTER entry whose token changed while the round ran keeps the new one (#845)', () async {
+      // The user signs in again while the peer is minting: the heal made its request with the
+      // OLD token and must not overwrite the new one.
+      final st = await _store([_home, manualOffice.copyWith(origin: ServerOrigin.cluster)]);
+      final calls = <String>[];
+      final disco = ClusterDiscovery(
+        store: st,
+        staleToken: (b) => b == 'http://office:7681',
+        clientBuilder: (s) => _FakeClient(
+          s,
+          {
+            'http://home:7681': const [
+              ClusterPeer(name: 'Office', url: 'http://office:7681', hasToken: true),
+            ],
+          },
+          {'http://office:7681': 'fresh-tok'},
+          calls,
+          tokenStatus: {'http://office:7681': 401},
+          onMint: () => st.replaceToken('http://office:7681', 'renewed-meanwhile', expected: office(st).bearerToken),
+        ),
+      );
+      await disco.refresh();
+      expect(office(st).bearerToken, 'renewed-meanwhile');
     });
 
     test('the repository\'s URL-keyed 401 alone never overwrites a manual token (review of #781)', () async {

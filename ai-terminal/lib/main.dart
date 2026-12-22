@@ -119,13 +119,13 @@ Future<void> main(List<String> args) async {
   // unguarded decode then threw out of ServerStore.init() before runApp - the
   // process lived on with no window at all. bootApp owns the order.
   final root = await bootApp(
-    guard: guardPrefsFileForPlatform,
+    guard: openPrefsFileForPlatform,
     store: () => ServerStore.instance,
     settingsDir: () async => (await prefsDirForPlatform())?.path,
     app: (notice) => AiTerminalApp(detached: detached, startupNotice: notice),
   );
-  // The main window only (#781): a detached window is its own process with its own copy of the
-  // server list. That copy can still put a replaced token back on any save (#845).
+  // The main window only (#781): one process is enough to renew, and the others take the new token
+  // over from the settings file (#845, _syncServers below).
   if (root is AiTerminalApp && detached == null) {
     // #97: adopt any peer the cluster advertises that this device does not
     // have yet. Deliberately NOT awaited - it makes network calls, and a slow
@@ -161,6 +161,7 @@ class _AiTerminalAppState extends State<AiTerminalApp>
     with WidgetsBindingObserver {
   StreamSubscription<NotificationTap>? _tapSub;
   Timer? _tokenTimer;
+  Timer? _serversTimer;
 
   /// #781: renew a token that is nearly spent, and heal one the server refuses, while the app is
   /// simply left open (see [TokenCheckSchedule]).
@@ -169,10 +170,16 @@ class _AiTerminalAppState extends State<AiTerminalApp>
         .runIfDue(() => ClusterDiscovery(store: ServerStore.instance).refresh()));
   }
 
+  /// #845: take over what another window saved to the server list - above all a renewed or healed
+  /// token, without which this window's terminal stops connecting. EVERY window: a detached one never
+  /// renews by itself, and nothing stops a second main window.
+  void _syncServers() => unawaited(ServerStore.instance.syncFromDisk());
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (DetachWindow.supported) _serversTimer = Timer.periodic(kServerSyncEvery, (_) => _syncServers());
     if (widget.detached == null) _tokenTimer = Timer.periodic(kTokenCheckEvery, (_) => _checkTokens());
     final notice = widget.startupNotice;
     if (notice != null) {
@@ -251,6 +258,7 @@ class _AiTerminalAppState extends State<AiTerminalApp>
     if (onView != null) UiEvents.instance.setForeground(onView);
     switch (state) {
       case AppLifecycleState.resumed:
+        if (DetachWindow.supported) _syncServers();
         if (widget.detached == null) _checkTokens();
         SessionRepository.instance.startForeground();
         // #152 — the load view polls a process query out of every server; a
@@ -270,6 +278,7 @@ class _AiTerminalAppState extends State<AiTerminalApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _tokenTimer?.cancel();
+    _serversTimer?.cancel();
     _tapSub?.cancel();
     super.dispose();
   }
