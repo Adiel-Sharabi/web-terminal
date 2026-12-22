@@ -82,6 +82,10 @@ class Fake {
     this.redirectTo = null;
     this.scopedTokens = new Map();
     this.execStatus = 200;
+    this.hold = null; // a restart hold (#359): `{reason, startedAt}`; a server under it refuses a new session
+    this.holdStatus = 200; // what /api/maintenance/status answers with
+    this.downAfterCreateRefused = false; // the other servers stop seeing this one once it refused a create
+    this.keeperInstall = { exit: 0, lines: ['started it: the keeper is running'] }; // what the stub answers for `keeper-install`: never run for real
     this.screen = '';
     this.inject = null; // a row added to ANOTHER fake right after this one creates a session
     this.markerAtDelete = [];
@@ -140,9 +144,11 @@ class Fake {
     if (!auth || auth.startsWith('wts_')) return send(403, { error: 'a bridge token never creates or lists sessions' }); // D17: only the host's own credential does
     let m;
     if (req.method === 'GET' && p === '/api/cluster/sessions') return send(200, this.graph());
+    if (req.method === 'GET' && p === '/api/maintenance/status') return this.holdStatus === 200 ? send(200, { hold: this.hold, safeToRestart: this.hold ? true : null, sessions: [] }) : send(this.holdStatus, { error: 'worker did not answer' });
     if (req.method === 'GET' && p === '/api/sessions') return send(200, this.rows.map((r) => ({ id: r.id, name: r.name, status: r.status, agentReady: r.agentReady, blockedPrompt: r.blockedPrompt, ...(r.agentGone ? { agentGone: true } : {}) })));
     if (req.method === 'POST' && p === '/api/sessions') {
-      if (this.createStatus !== 200) return send(this.createStatus, { error: 'cannot create' });
+      if (this.hold) return send(503, { error: 'Restart hold on this machine' });
+      if (this.createStatus !== 200) { if (this.downAfterCreateRefused) this.up = false; return send(this.createStatus, { error: 'cannot create' }); }
       const row = {
         id: uuid(), name: body.name, cwd: body.cwd, status: 'idle', agent: body.agent, service: body.service, agentReady: this.ready === true,
         blockedPrompt: this.ready === 'blocked' ? { id: 'folder-trust', options: [], at: Date.now() } : null, spawn: { createdAt: Date.now() },
@@ -164,6 +170,7 @@ class Fake {
     if ((m = /^\/api\/sessions\/([^/]+)\/scrollback$/.exec(p)) && req.method === 'GET') return send(200, { total: this.screen.length, data: this.screen });
     if (req.method === 'POST' && p === '/api/exec') {
       if (this.execStatus !== 200) return send(this.execStatus, { error: 'remote exec is off' });
+      if (/duet-bridge\.js' keeper-install /.test(body.command)) return send(200, { stdout: `${JSON.stringify({ verb: 'keeper-install', ...this.keeperInstall, data: {} })}\n`, stderr: '', exitCode: this.keeperInstall.exit });
       const r = await runProcess(BASH, ['-c', body.command], this.env);
       return send(200, { stdout: r.stdout, stderr: r.stderr, exitCode: r.code });
     }
@@ -213,7 +220,7 @@ async function makeWorld(names = ['Home'], opts = {}) {
     f.stubDir = path.join(dir, `stub-${f.name}`);
     fs.mkdirSync(f.stubDir);
     for (const d of ['tokens', 'claude-home']) rmChildren(path.join(f.bridgeHome, d)); // the folders stay: they carry the ACL install gave them
-    for (const x of ['stopped', 'lock', 'last-session', 'seen.json', 'bridge.json', ...D.FILE_NAMES]) fs.rmSync(path.join(f.bridgeHome, x), { force: true });
+    for (const x of ['stopped', 'lock', 'last-session', 'seen.json', 'bridge.json', 'keeper.json', ...D.FILE_NAMES]) fs.rmSync(path.join(f.bridgeHome, x), { force: true });
     const api = path.join(dir, `${f.name}.api-tokens.json`);
     fs.writeFileSync(api, JSON.stringify({ [f.fullToken]: { label: 'test', expires: new Date(Date.now() + 30 * DAY).toISOString() } }));
     const peers = {};
@@ -223,7 +230,7 @@ async function makeWorld(names = ['Home'], opts = {}) {
     w.secrets.push(f.fullToken, f.peerToken);
     f.env = {
       ...process.env, WT_BRIDGE_HOME: f.bridgeHome, WT_API_TOKENS_FILE: api, WT_CLUSTER_TOKENS_FILE: cluster, WT_SESSION_PORT: String(f.port),
-      WT_USAGE_FREEZE_FILE: w.freeze, WT_BRIDGE_CLAUDE: path.join(TMP, 'stub-claude.js'), STUB_DIR: f.stubDir, WT_BRIDGE_POLL_MS: '50', WT_BRIDGE_READY_MS: '1500', WT_BRIDGE_ADMIN_MEMBERS: '',
+      WT_USAGE_FREEZE_FILE: w.freeze, WT_BRIDGE_CLAUDE: path.join(TMP, 'stub-claude.js'), STUB_DIR: f.stubDir, WT_BRIDGE_POLL_MS: '50', WT_BRIDGE_READY_MS: '1500', WT_BRIDGE_ADMIN_MEMBERS: '', WT_KEEPER_TASK_NAME: 'no such task!',
     };
     delete f.env.WT_MCP_CONFIG;
     for (const e of entry) {
@@ -289,7 +296,8 @@ test.describe('install', () => {
     expect(j.exit).toBe(0);
     expect(j.data.tokenCommands.map((c) => c.server)).toEqual(['Alpha', 'Beta']);
     for (const c of j.data.tokenCommands) {
-      expect(c.command).toMatch(/^node '.*\/scripts\/wt-scoped-token\.js' create --label client:duet-bridge --grant bridge --days 90 --out '.*\/tokens\/(Alpha|Beta)\.token'$/);
+      // no server is known to be this machine: minted there into a temporary file (#846: the path on THIS host means nothing there)
+      expect(c.command).toMatch(/^node scripts\/wt-scoped-token\.js create --label client:duet-bridge --grant bridge --days 90 --out "\$HOME\/duet-bridge-(Alpha|Beta)\.token"$/);
       expect(c.command).not.toMatch(/wts_/);
     }
     expect(fs.readdirSync(path.join(home, 'tokens'))).toEqual([]);
@@ -759,8 +767,8 @@ test.describe('move', () => {
     expect(w.home.markerAtDelete).toEqual([true]);
     expect(fs.existsSync(w.lay().stopped)).toBe(true); // A stays down on purpose
     expect(fs.existsSync(w.lay(w.xps).stopped)).toBe(false);
-    const order = [...w.xps.calls.filter((c) => c.path === '/api/exec').map((c) => c.body.command.match(/duet-bridge\.js' (\w+)/)[1])];
-    expect(order).toEqual(['check', 'start']);
+    const order = [...w.xps.calls.filter((c) => c.path === '/api/exec').map((c) => c.body.command.match(/duet-bridge\.js' ([\w-]+)/)[1])];
+    expect(order).toEqual(['check', 'start', 'keeper-install']);
     expect(w.xps.calls.find((c) => c.path === '/api/exec' && /start/.test(c.body.command)).body.command).toContain(`'--except' '${old.id}'`);
   });
 
@@ -991,4 +999,195 @@ test('usage errors exit 2 with the usage line on stderr', async () => {
     expect(r.code, args.join(' ')).toBe(2);
     expect(r.stderr).toMatch(/usage: duet-bridge\.js install/);
   }
+});
+
+// ---------------------------------------------------------------- #841, #847: what `move` sees and says
+
+const keeperCalls = (fake) => fake.calls.filter((c) => c.path === '/api/exec' && /duet-bridge\.js' keeper-install /.test(c.body.command));
+const HOLD = { reason: 'a fix that needs a restart', startedAt: Date.now() };
+
+test.describe('a restart hold (#841)', () => {
+  test('check reports it, and move leaves the old bridge running', async () => {
+    const w = await makeWorld(['Home', 'Xps']);
+    w.home.add({});
+    w.xps.hold = HOLD;
+    const c = await w.cli(['check'], { on: w.xps, env: {} });
+    expect(c.code, c.text).toBe(1);
+    expect(c.text).toMatch(/problem: Xps is under a restart hold \(a fix that needs a restart\)/);
+    const r = await w.cli(['move', '--to', 'Xps']);
+    refused(r, /Xps is not ready, so Home is left running/);
+    expect(r.text).toMatch(/restart hold/);
+    expect(w.home.deletes()).toHaveLength(0);
+    expect(w.xps.posts()).toHaveLength(0);
+    expect(fs.existsSync(w.lay().stopped)).toBe(false);
+  });
+
+  test('start creates nothing and restart deletes nothing while the hold is on', async () => {
+    const w = await makeWorld(['Home']);
+    w.home.hold = HOLD;
+    refused(await w.cli(['start']), /restart hold/);
+    expect(w.home.posts()).toHaveLength(0);
+    w.home.add({});
+    refused(await w.cli(['restart']), /restart hold/);
+    expect(w.home.deletes()).toHaveLength(0);
+    expect(w.home.posts()).toHaveLength(0);
+    expect(fs.existsSync(w.lay().stopped)).toBe(false);
+    w.home.hold = null; // the control: the same restart goes through once it is cancelled
+    const ok = await w.cli(['restart']);
+    expect(ok.code, ok.text).toBe(0);
+    expect(w.home.deletes()).toHaveLength(1);
+  });
+
+  test('a server that does not say whether a hold is on is not read as "no hold"', async () => {
+    const w = await makeWorld(['Home', 'Xps']);
+    w.home.add({});
+    w.xps.holdStatus = 500;
+    const r = await w.cli(['move', '--to', 'Xps']);
+    refused(r, /Xps is not ready, so Home is left running/);
+    expect(r.text).toMatch(/Xps did not say whether a restart hold is on \(worker did not answer\)/);
+    expect(w.home.deletes()).toHaveLength(0);
+  });
+});
+
+test.describe('move: the way back after a failed start (#847)', () => {
+  test('a session left on the target is stopped first', async () => {
+    const w = await makeWorld(['Home', 'Xps']);
+    w.home.add({});
+    w.xps.ready = false;
+    const r = await w.cli(['move', '--to', 'Xps']);
+    refused(r, /the bridge did not start on Xps; it is stopped on Home too\./);
+    expect(r.text).toContain('A bridge session is still listed on Xps: keep the bridge there, or bring it back with "duet-bridge.js stop --host Xps" and then "duet-bridge.js start --host Home"');
+    refused(await w.cli(['start', '--host', 'Home']), /Xps already runs a bridge session/); // why the old advice failed
+    expect((await w.cli(['stop', '--host', 'Xps'])).code).toBe(0);
+    const back = await w.cli(['start', '--host', 'Home']);
+    expect(back.code, back.text).toBe(0);
+  });
+
+  test('a target that stops answering may hold a session: the advice says to stop it first', async () => {
+    const w = await makeWorld(['Home', 'Xps']);
+    w.home.add({});
+    w.xps.createStatus = 500;
+    w.xps.downAfterCreateRefused = true;
+    const r = await w.cli(['move', '--to', 'Xps']);
+    refused(r, /Whether a session was left on Xps is not known: bring it back with "duet-bridge\.js stop --host Xps"/);
+  });
+});
+
+// ---------------------------------------------------------------- #846: a new host, and the keeper after a move
+
+test.describe('move installs the keeper where there is none (#846)', () => {
+  test('no heartbeat on the target: keeper-install runs there, once', async () => {
+    const w = await makeWorld(['Home', 'Xps']);
+    w.home.add({});
+    const r = await w.cli(['move', '--to', 'Xps']);
+    expect(r.code, r.text).toBe(0);
+    expect(r.text).toContain('installed the keeper on Xps');
+    expect(keeperCalls(w.xps)).toHaveLength(1);
+    expect(keeperCalls(w.home)).toHaveLength(0);
+  });
+
+  test('a keeper with a fresh heartbeat is left alone; an install that fails is a warning, the move stands', async () => {
+    const w = await makeWorld(['Home', 'Xps']);
+    w.home.add({});
+    fs.writeFileSync(w.lay(w.xps).keeperJson, JSON.stringify({ at: Date.now(), state: 'watching' }));
+    const r = await w.cli(['move', '--to', 'Xps']);
+    expect(r.code, r.text).toBe(0);
+    expect(keeperCalls(w.xps)).toHaveLength(0);
+    const w2 = await makeWorld(['Home', 'Xps']);
+    w2.home.add({});
+    w2.xps.keeperInstall = { exit: 1, lines: ['the boot task was not registered'] };
+    const s2 = await w2.cli(['move', '--to', 'Xps']);
+    expect(s2.code, s2.text).toBe(0);
+    expect(s2.text).toContain('warning: the keeper install on Xps was not confirmed');
+    expect(s2.text).toContain('the boot task was not registered');
+    expect(s2.text).toContain('moved the bridge from Home to Xps');
+  });
+});
+
+test.describe('install --from: the settings of a host that has a bridge (#846)', () => {
+  const PAT = 'abcdefghij0123456789abcdefghij0123456789abcdefghij01'; // the shape of an Azure DevOps PAT, not one
+  const settings = (w, ado) => ({ title: 'Duet of the house', model: 'opus', servers: [{ name: 'Home', url: w.home.url }], hosts: ['Home', 'Xps'], ado });
+
+  test('writes the other host\'s settings, and no token or login', async () => {
+    const w = await makeWorld(['Home', 'Xps']);
+    w.writeConfig(w.xps, settings(w, { mode: 'read', command: 'node', args: ['ado.js', 'some-org', '--authentication', 'envvar'] }));
+    fs.rmSync(w.lay().config);
+    fs.rmSync(w.lay().tokens, { recursive: true, force: true });
+    const r = await w.cli(['install', '--from', 'Xps']);
+    expect(r.code, r.text).toBe(0);
+    expect(JSON.parse(fs.readFileSync(w.lay().config, 'utf8'))).toEqual(JSON.parse(fs.readFileSync(w.lay(w.xps).config, 'utf8')));
+    expect(fs.readdirSync(w.lay().tokens)).toEqual([]);
+    expect(r.text).toContain('run this on this machine'); // the entry server is this one: minted in place
+    expect(r.data.tokenCommands.map((c) => c.server)).toEqual(['Home']);
+  });
+
+  test('an ado command line that holds a credential stays where it is, and is never printed', async () => {
+    const w = await makeWorld(['Home', 'Xps']);
+    w.writeConfig(w.xps, settings(w, { mode: 'card', command: 'node', args: ['ado.js', '--pat', PAT] }));
+    fs.rmSync(w.lay().config);
+    const r = await w.cli(['install', '--from', 'Xps']);
+    expect(r.code, r.text).toBe(0);
+    const got = JSON.parse(fs.readFileSync(w.lay().config, 'utf8'));
+    expect(got.ado).toEqual({ mode: 'card' });
+    expect(got.title).toBe('Duet of the house');
+    expect(r.text).toContain('are not copied, because a part of them could be a credential: set them by hand');
+    expect(r.text).toContain('Azure DevOps reads are off');
+    expect(`${r.stdout}${r.stderr}`).not.toContain(PAT);
+  });
+
+  test('refusals: --from this machine, --from with --server, a source with no bridge.json; an existing file is left', async () => {
+    const w = await makeWorld(['Home', 'Xps']);
+    const before = fs.readFileSync(w.lay().config, 'utf8');
+    const kept = await w.cli(['install', '--from', 'Xps']);
+    expect(kept.text).toContain('bridge.json exists: left as it is, --from ignored');
+    expect(fs.readFileSync(w.lay().config, 'utf8')).toBe(before);
+    refused(await w.cli(['install', '--from', 'Xps', '--server', 'A=http://127.0.0.1:9']), /give --from or --server, not both/);
+    fs.rmSync(w.lay().config);
+    refused(await w.cli(['install', '--from', 'Home']), /--from names this machine/);
+    fs.rmSync(w.lay(w.xps).config);
+    refused(await w.cli(['install', '--from', 'Xps']), /could not read bridge\.json from Xps[\s\S]*no bridge\.json on this machine/);
+    expect(fs.existsSync(w.lay().config)).toBe(false);
+  });
+
+  test('a token for ANOTHER entry server is minted there, into a temporary file that is carried by hand', async () => {
+    const w = await makeWorld(['Home', 'Xps'], { entry: ['Xps'] });
+    fs.rmSync(path.join(w.lay().tokens, 'Xps.token'));
+    const r = await w.cli(['install']);
+    expect(r.code, r.text).toBe(0);
+    expect(r.data.tokenCommands[0].command).toBe('node scripts/wt-scoped-token.js create --label client:duet-bridge --grant bridge --days 90 --out "$HOME/duet-bridge-Xps.token"');
+    expect(r.text).toContain('run this ON Xps, in its web-terminal checkout');
+    expect(r.text).toMatch(/copy that file over a private channel to .*\/tokens\/Xps\.token on this machine, and delete it on Xps/);
+  });
+});
+
+// ---------------------------------------------------------------- #820: Azure DevOps reads
+
+test.describe('Azure DevOps reads that are off are said (#820)', () => {
+  const OFF = 'Azure DevOps reads are off: bridge.json has no "ado.command"';
+
+  test('install, check, start and status all say it, and none of them refuses for it', async () => {
+    const w = await makeWorld(['Home']);
+    for (const verb of ['install', 'check', 'status', 'start']) {
+      const r = await w.cli([verb]);
+      expect(r.code, `${verb}: ${r.text}`).toBe(0);
+      expect(r.text, verb).toContain(OFF);
+    }
+    expect((await w.cli(['status'])).data.ado).toEqual({ mode: 'card', reads: false });
+  });
+
+  test('with a command they are on; one that names a file this machine does not have is said', async () => {
+    const w = await makeWorld(['Home']);
+    const config = (args) => w.writeConfig(w.home, { servers: [{ name: 'Home', url: w.home.url }], ado: { command: process.execPath, args } });
+    config([path.join(ROOT, 'scripts', 'duet-bridge.js')]);
+    const on = await w.cli(['status']);
+    expect(on.text).toContain('Azure DevOps: reads on, mode card');
+    expect(on.data.ado).toEqual({ mode: 'card', reads: true });
+    // `/c` is an option, not a file that is missing
+    w.writeConfig(w.home, { servers: [{ name: 'Home', url: w.home.url }], ado: { command: 'cmd', args: ['/c', 'npx', '-y', '@azure-devops/mcp', 'org'] } });
+    expect((await w.cli(['status'])).data.ado).toEqual({ mode: 'card', reads: true });
+    config([path.join(w.dir, 'not-here.js')]);
+    const gone = await w.cli(['check']);
+    expect(gone.code, gone.text).toBe(0);
+    expect(gone.text).toContain('Azure DevOps reads will not work: "ado" in bridge.json names a file that is not on this machine');
+  });
 });

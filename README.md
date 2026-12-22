@@ -119,6 +119,7 @@ installs and drives it; the kit it starts from is `bridge/` (a system prompt, a 
 
 ```
 node scripts/duet-bridge.js install --server Name=https://host.example   # once per machine: folder, ACLs, bridge.json, token commands
+node scripts/duet-bridge.js install --from Name                           # or: take the settings of a machine that has a bridge
 node scripts/duet-bridge.js login                                         # the owner signs the bridge in (its own login, never copied)
 node scripts/duet-bridge.js start | stop | restart | status [--host Name]
 node scripts/duet-bridge.js move --to Name                                # stop here, start there
@@ -130,11 +131,11 @@ when it does not come back and how to switch `ado.mode` (Azure DevOps: `read`, `
 
 Per machine everything lives in `~/.wt-bridge/` (owner-only; `WT_BRIDGE_HOME` redirects it): `bridge.json`, the bridge's own
 `claude-home/` login, one scoped `bridge` token per entry server and the stop marker. **Tokens are minted by the owner**
-(`install` prints the command to run on each entry server) and are never printed, logged or copied. `start` checks
+(`install` prints the command to run on each entry server) and are never printed, logged or copied by the script: `install --from` copies settings only; an `ado` command line goes along only when every part of it is recognised (so a credential written into it stays behind). Without `ado.command` the bridge cannot READ Azure DevOps, and `install`, `check`, `start` and `status` say so. `start` checks
 everything first (usage freeze, ACLs, login, server versions, and that no other bridge runs anywhere: a server that does
 not answer blocks unless `--ignore-down <Name>` overrides it), takes a per-host lock, creates the session as a service
 session and then removes itself if another host won the race. `stop` writes the stop marker before it deletes, so
-a restore cannot bring the bridge back; `status` proves each token against its server. The bridge's claude has no built-in tool but `ToolSearch` (`--tools`) and runs with `--system-prompt-snapshot off`, so an edited guide reaches a resumed conversation. `--host` runs a verb through that machine's own copy of the script (`--remote-repo <path>` when its checkout is elsewhere there); `move` first asks the target's `check` (its whole start gate, the cluster included) and stops nothing unless it passes. A `restart` resumes the bridge's conversation on the same machine; a `move` is always a NEW Duet
+a restore cannot bring the bridge back; `status` proves each token against its server. The bridge's claude has no built-in tool but `ToolSearch` (`--tools`) and runs with `--system-prompt-snapshot off`, so an edited guide reaches a resumed conversation. `--host` runs a verb through that machine's own copy of the script (`--remote-repo <path>` when its checkout is elsewhere there); `move` first asks the target's `check` (its whole start gate, the cluster and a restart hold included) and stops nothing unless it passes, then installs the keeper on the target when none runs there. `start` and `restart` refuse under a restart hold too. A `restart` resumes the bridge's conversation on the same machine; a `move` is always a NEW Duet
 thread (the conversation and the login never leave the old machine), and it says so.
 A Linux runner is a design note only: the verbs go through one runner object, so a second runner can be added without
 touching the rules (`lib/duet-bridge.js`: pure; `scripts/duet-bridge.js`: I/O).
