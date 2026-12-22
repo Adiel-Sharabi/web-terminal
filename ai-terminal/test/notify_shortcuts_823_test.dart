@@ -31,7 +31,7 @@ const _session = Session(
   server: _office,
 );
 
-Future<SessionRepository> _repo() async {
+Future<SessionRepository> _repo({String? serverLevel}) async {
   SharedPreferences.setMockInitialValues({
     ServerStore.storageKey: jsonEncode([
       {'name': _office.name, 'baseUrl': _office.baseUrl, 'bearerToken': 't'},
@@ -41,7 +41,12 @@ Future<SessionRepository> _repo() async {
   await store.init();
   return SessionRepository.forTest(
     store: store,
-    clientFactory: (s) => ApiClient(s, httpClient: MockClient((_) async => http.Response('{}', 404))),
+    clientFactory: (s) => ApiClient(s, httpClient: MockClient((req) async {
+      if (serverLevel != null && req.url.path == '/api/sessions') {
+        return http.Response(jsonEncode([{'id': 's1', 'name': 'session s1', 'cwd': '/w', 'status': 'idle', 'notifyLevel': serverLevel}]), 200);
+      }
+      return http.Response('{}', 404);
+    })),
   );
 }
 
@@ -76,6 +81,20 @@ void main() {
     await tester.tapAt(const Offset(3, 3));
     await tester.pumpAndSettle();
     expect(find.text('Notify me on this session'), findsNothing);
+  });
+
+  testWidgets('the sheet shows the level its server has now, not the one held at the press', (tester) async {
+    final repo = await _repo(serverLevel: 'off');
+    repo.debugSetSessions([_session]); // holds 'important'
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(navigatorKey: nav, home: const Scaffold()));
+    openNotifyFromNotification(nav.currentState!, 's1', repository: repo);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(find.text('Notify me on this session'), findsOneWidget);
+    expect(tester.widget<RadioGroup<String>>(find.byType(RadioGroup<String>)).groupValue, 'off');
+    await tester.tapAt(const Offset(3, 3));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('a session no server lists says so instead of doing nothing', (tester) async {

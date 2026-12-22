@@ -115,8 +115,10 @@ Future<void> openNotifyControl(
   final api = apiFor?.call(session.server);
   if (at != null && notifyWide(context)) {
     final overlay = Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
+    // The navigator's context, not the row's: the menu outlives a card the feed removes, and
+    // the pick must still be written.
     return showNotifyLevelMenu(
-      context,
+      Navigator.of(context).overlay!.context,
       session,
       position: RelativeRect.fromRect(Rect.fromLTWH(at.dx, at.dy, 0, 0), Offset.zero & overlay.size),
       onChanged: repo.refresh,
@@ -157,6 +159,14 @@ Future<void> openNotifyFromNotification(
       session = await found.future;
       timer.cancel();
       unawaited(sub.cancel());
+    }
+    if (session != null) {
+      // The list held at a press is usually old (polling stops in the background, a cold start
+      // reads the disk cache), and the sheet keeps what it opened with: read its server again.
+      await repo
+          .refreshServer(session.server.baseUrl)
+          .timeout(const Duration(seconds: 2), onTimeout: () => false);
+      session = mcSessionById(repo.current, sessionId, null) ?? session;
     }
     final context = nav.overlay?.context;
     if (context == null || !context.mounted) return;

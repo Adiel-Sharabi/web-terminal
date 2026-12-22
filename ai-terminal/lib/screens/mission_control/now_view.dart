@@ -1263,7 +1263,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
         // phone face the full context is ONE expand: a tap unfolds it in place (More context stays under More).
         // #823 - long-press / right-click: the session's notify level, as on a Sessions row.
         onLongPress: c.sessionId == null ? null : () => openNotifyControl(context, sessionId: c.sessionId, serverName: c.server),
-        onSecondaryTapDown: c.sessionId == null
+        onSecondaryTapUp: c.sessionId == null
             ? null
             : (d) => openNotifyControl(context, sessionId: c.sessionId, serverName: c.server, at: d.globalPosition),
         onTap: gone
@@ -1939,7 +1939,7 @@ class McActionCard extends StatelessWidget {
         onTap: ctx == null || gone ? null : () => McCardContextSheet.open(context, card: c, port: ctx, now: now),
         // #823 - long-press / right-click: the session's notify level, as on a Sessions row.
         onLongPress: c.sessionId == null ? null : () => openNotifyControl(context, sessionId: c.sessionId, serverName: c.server),
-        onSecondaryTapDown: c.sessionId == null
+        onSecondaryTapUp: c.sessionId == null
             ? null
             : (d) => openNotifyControl(context, sessionId: c.sessionId, serverName: c.server, at: d.globalPosition),
         child: Padding(
