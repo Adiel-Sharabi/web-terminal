@@ -226,6 +226,8 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
     if (life == null) return null;
     final w = life.shown ?? '';
     final c = widget.card;
+    // #763 - approved, and the server says how it goes from there: its own words, never a folded "Answered".
+    if (life.state == McLife.answered && c.proposal?.request?.closing == true) return null;
     switch (life.state) {
       case McLife.answered:
         return mcFoldedRow(context, c,
@@ -291,21 +293,22 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            const Icon(Icons.front_hand_outlined, size: 18, color: AppColors.caution),
+            Icon(r.closing ? Icons.hourglass_top : Icons.front_hand_outlined, size: 18, color: AppColors.caution),
             const SizedBox(width: 6),
             Expanded(
               child: Wrap(spacing: 6, runSpacing: 4, children: [
-                Text('Waiting for your approval', style: theme.textTheme.labelLarge?.copyWith(color: AppColors.caution)),
+                Text(r.closing ? 'Approved, closing' : r.stopped ? 'Not closed yet' : 'Waiting for your approval', style: theme.textTheme.labelLarge?.copyWith(color: AppColors.caution)),
                 ?heldTag,
               ]),
             ),
             if (mcExpiry(widget.card.expiresAt, now: widget.now) case final left?)
               Text(left, key: const ValueKey('req-expiry'), style: theme.textTheme.bodySmall?.copyWith(color: AppColors.caution)),
           ]),
-          if (returned != null)
+          // What the server says of a close it took comes before what this app remembers of the press.
+          if ((r.closing ? returned ?? r.said : r.said ?? returned) case final words?)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text(returned, key: const ValueKey('mc-card-status'), style: theme.textTheme.bodySmall?.copyWith(color: AppColors.caution)),
+              child: DirectionalText(words, key: const ValueKey('mc-card-status'), style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.caution)),
             ),
           Padding(
             padding: const EdgeInsets.only(top: 8, bottom: 2),
@@ -325,21 +328,23 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
             Padding(padding: const EdgeInsets.only(top: 4), child: DirectionalText(c.why!, key: const ValueKey('sup-why'), style: muted)),
           const SizedBox(height: 10),
           Row(children: [
-            Expanded(
-              child: FilledButton(
-                key: const ValueKey('sup-approve'),
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                onPressed: _gone ? null : _approve,
-                child: const Text('Approve'),
+            if (takes('approve')) ...[
+              Expanded(
+                child: FilledButton(
+                  key: const ValueKey('sup-approve'),
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                  onPressed: _gone ? null : (r.anyway == null ? _approve : () => _closeAnyway(r.anyway!)),
+                  child: Text(r.anyway != null ? 'Close anyway' : r.stopped ? 'Try again' : 'Approve'),
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
+              const SizedBox(width: 10),
+            ],
             Expanded(
               child: OutlinedButton(
                 key: const ValueKey('sup-dismiss'),
                 style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                onPressed: _gone ? null : _dismiss,
-                child: const Text('Dismiss'),
+                onPressed: _gone ? null : (r.closing ? _keepOpen : _dismiss),
+                child: Text(r.closing || r.stopped ? 'Keep it open' : 'Dismiss'),
               ),
             ),
           ]),
@@ -494,6 +499,15 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         );
 
   void _approve() => _pick('Approved', 'Not approved', () => widget.feed.decideSupervisorCard(widget.card, decision: 'approve'));
+
+  /// #763 - the close goes ahead although something is left: [read] is the reason the card showed.
+  void _closeAnyway(int read) =>
+      _pick('Close anyway', 'Not closed', () => widget.feed.decideSupervisorCard(widget.card, decision: 'approve', anyway: read));
+
+  /// #763 - takes an approved close back while it is under way. Sent at once, past the fold: this card's Approve
+  /// is already answered, and the session may close any moment.
+  void _keepOpen() =>
+      unawaited(_send('Not taken back', () => widget.feed.decideSupervisorCard(widget.card, decision: 'dismiss')));
 
   void _dismiss() => _pick('Dismissed', 'Not dismissed', () => widget.feed.decideSupervisorCard(widget.card, decision: 'dismiss'));
 

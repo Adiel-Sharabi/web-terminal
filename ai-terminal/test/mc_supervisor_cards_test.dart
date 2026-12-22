@@ -256,6 +256,51 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    // #763 - one Approve is enough: what the server says of an approved close replaces the folded "Answered".
+    testWidgets('an approved close says it is closing; one that something stops asks once more, with that reason', (tester) async {
+      Map<String, dynamic> close(Map<String, dynamic> extra, {int? at}) {
+        final card = request(id: 'r1', cls: 'close-request', sessionId: 's-1');
+        return {...card, 'at': ?at, 'request': {...card['request'] as Map<String, dynamic>, 'title': 'Claude from Duet asks to close "Build"', ...extra}};
+      }
+
+      final first = close(const {});
+      final server = _Server()
+        ..keepDecided = true
+        ..cards = [first];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      expect(feed.home!.requests.single.isOpenRequest, isTrue);
+      await tester.tap(_k('sup-approve'));
+      server.cards = [
+        close(const {'state': 'closing', 'said': 'Approved. It closes by itself.', 'decisions': ['dismiss'], 'expiresAt': null}, at: first['at'] as int),
+      ];
+      await _afterUndo(tester);
+      await feed.refresh(show: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Approved, closing'), findsOneWidget);
+      expect(find.text('Approved. It closes by itself.'), findsOneWidget);
+      expect(_k('sup-approve'), findsNothing);
+      expect(find.text('Keep it open'), findsOneWidget);
+      expect(feed.home!.requests.single.isOpenRequest, isFalse);
+
+      final stoppedAt = (first['at'] as int) + 5000;
+      server.cards = [
+        close({'state': 'stopped', 'said': 'Not closed: there is unsent text in its box.', 'anyway': stoppedAt}, at: stoppedAt),
+      ];
+      await feed.refresh(show: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Not closed yet'), findsOneWidget);
+      expect(find.text('Not closed: there is unsent text in its box.'), findsOneWidget);
+      await tester.tap(find.text('Close anyway'));
+      await _afterUndo(tester);
+      expect(server.posts.map((p) => p.$2), [
+        {'decision': 'approve'},
+        {'decision': 'approve', 'anyway': stoppedAt},
+      ]);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     test('a tap about no session finds the request that hangs on none', () async {
       final server = _Server()..cards = [_proposal(), request(id: 'r3', sessionId: 's-1'), request()];
       final feed = server.feed();

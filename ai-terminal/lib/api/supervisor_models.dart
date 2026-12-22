@@ -237,7 +237,20 @@ class OwnerRequest {
   /// The decisions the server takes on it (`approve`, `send`, `later`, `dismiss`).
   final Set<String> decisions;
 
-  const OwnerRequest({required this.title, this.facts = const [], this.note = '', this.expiresAt, this.decisions = const {'approve', 'dismiss'}});
+  /// A close only, once approved: `closing` (it closes by itself) or `stopped` ([said] is what keeps the
+  /// session open, and the choice is the person's again); null while it waits for Approve.
+  final String? state;
+  final String? said;
+
+  /// Set when a stopped close can go ahead all the same: sent back with that Approve, so the server knows
+  /// which reason was read.
+  final int? anyway;
+
+  bool get closing => state == 'closing';
+  bool get stopped => state == 'stopped';
+
+  const OwnerRequest({required this.title, this.facts = const [], this.note = '', this.expiresAt, this.decisions = const {'approve', 'dismiss'},
+      this.state, this.said, this.anyway});
 
   /// Null without a title: the card is then shown as any other.
   static OwnerRequest? fromJson(dynamic j) {
@@ -254,6 +267,9 @@ class OwnerRequest {
       note: _str(j['note']) ?? '',
       expiresAt: _ms(j['expiresAt']),
       decisions: decisions.isEmpty ? const {'approve', 'dismiss'} : decisions,
+      state: _str(j['state']),
+      said: _str(j['said']),
+      anyway: _ms(j['anyway']),
     );
   }
 }

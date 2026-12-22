@@ -293,7 +293,7 @@ class McHomeViewState extends State<McHomeView> {
     final label = mcHoldPillLabel(_hold.fresh(latest), _hold.done(latest));
     if (label == null) return const SizedBox.shrink();
     // #763 - a request that arrived while the list holds still says what it is: it expires.
-    final asks = _hold.fresh(latest, where: (c) => c.isRequest) > 0;
+    final asks = _hold.fresh(latest, where: (c) => c.isOpenRequest) > 0;
     return Center(
       child: ActionChip(
         key: const ValueKey('mc-home-latest'),

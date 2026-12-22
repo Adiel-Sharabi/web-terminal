@@ -336,10 +336,8 @@ test.describe('#771 a close-request card', () => {
     // #763: a session with no clean close-out cannot be closed yet. The card says so before the press, and the refusal says what clears it.
     expect(v.does).not.toContain('refused until');
     for (const closeout of [null, { askedAt: 1, state: 'blocked', at: 5, left: 'a PR' }]) {
-      expect(cases.cardView(req(), node({ closeout })).does).toContain('Approve is refused until its close-out is clean.');
+      expect(cases.cardView(req(), node({ closeout })).does).toContain(closeout ? 'Approve shows you what before it closes' : 'Approve first asks it whether anything is left open');
     }
-    expect(K.notCleanText(node({ closeout: null }), 5)).toContain('about 5 min after it reports done');
-    expect(K.notCleanText(node({ closeout: { askedAt: 1, state: 'blocked', at: 5, left: 'a PR' } }), 5)).toContain('something is still open');
     // A session the last scan does not hold: the card says so (Approve refuses until it shows).
     const gone = cases.cardView(req(), null);
     expect(gone.does).toContain('not in the last scan');

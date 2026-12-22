@@ -737,19 +737,29 @@ A session closed on the owner's word: the start request's shape, for an agent th
 - `GET /api/mc/close-request/:id` -> `{id, server, session, status}`: `pending` (with `expiresAt`), `closed`, `ended`
   (the session was gone or replaced, with `reason`: nothing was closed by this card), `uncertain`, `dismissed`, `expired`,
   or `withdrawn` (with `reason`). Never the card text; another class's id is a 404.
-- **Approve** is the gated close, no new rule: the server reads the session from the LATEST scan (up to an hour passes
-  after filing) and sends its clean close-out's `at` as it stands now (no clean one yet: 409 `not-clean`, in words that say when the
-  supervisor asks for it; found 2026-12-22, when a test session was asked to close before that and Approve kept coming back), never one stored at filing, and the session's own
-  server re-checks `closeRefusal` at the kill. A session that is working, holds a draft, has a live child or live work, or
-  has no clean close-out is refused in the gate's words (409, the card stays pending); `owner` (the owner opened it after
-  filing) and `service` (#770: it was flagged a service after filing) also retire the card, as that cannot change back. Not in the last scan: 409 `not-in-scan`, pending. Its own
-  server answering that it has no such session: decided `ended` (`{closed: false, ended: true}`), never "closed". A
-  machine that is unreachable or has no stored token: 409, "nothing was closed", pending. A timeout or cut connection:
-  decided `uncertain` ("it may have closed, look before asking again"). A server error: 409, pending. `send` and `tell`
-  are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).
-- **v1 closes only what the gate closes today**: an agent-opened session that reported done and closed out clean. It
-  exists to close one NOW (the supervisor's own R5 `close` card waits `askAfterMs`). Whether the owner's Approve may
-  override `not-done`/`not-clean` is an owner decision, a flag on `closeRefusal`, not built.
+- **One Approve is enough (#763, the owner's rule, 2026-12-22).** The press is recorded at once and the close is tried on the
+  session as the LATEST scan shows it (`closeStep`): a clean close-out's `at` goes to the gated close, and the session's own
+  server re-checks `closeRefusal` at the kill, with the owner's word on it (`owner: {waive: [], turnAt}`: a viewer, a favorite mark and
+  recent typing no longer keep it; unfinished work does). With no close-out yet, the session is ASKED at once, whoever has it open.
+  - **What clears by itself is waited out** (`WAITS`): asked and not answered yet, finishing a turn, not in the last scan, its
+    machine unreachable, a restart hold, its usage limit. The card then says "Approved, closing" (journal event `closing`, so a
+    restart keeps it), Approve answers 200 `{closed: false, closing: true}`, and every scan tries again (`mcClosings`). Dismiss
+    ("Keep it open") takes the approval back, and the supervisor's own close leaves that session alone for a day (`keptOpen`).
+  - **What is unfinished comes back once** (`close-stopped`), 409 when it shows at the press, the owner ladder's push when it shows later: what the
+    session says is open, unsent text, running work, an open child session, decisions it holds, a question on its screen, no answer in
+    `supervisor.closeout.closingMin` (15). The card says which, and offers "Close anyway" or "Keep it open". `anyway` is the `at` of
+    the reason the owner read (409 `changed` when another stands). It waives ONLY what was read (`waivedBy`), and only on the turn it
+    was read on: a session given new work since is `changed`, and a second reason (unsent text behind an open PR) comes back with its
+    own words. A service, a restart hold, a hand-off and a session no agent opened are never waived, and the same request gate runs
+    first, so the asker never says it. A peer from before 1.196.0 does not know the owner's word: the card says to update it.
+  - Never "closed" unless it was. Its own server has no such session: decided `ended`. A timeout or cut connection: decided
+    `uncertain` ("it may have closed, look before asking again"), never tried again. `owner` and `service` retire the card. `send` and
+    `tell` are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).
+  - The request's hour stops while it is closing, and starts again when it comes back. `GET` adds `closing: true` or `stopped: <code>` to
+    `pending`, never the session's words.
+  - **Found 2026-12-22:** a test session was approved for ten minutes and never closed. Approve needed a clean close-out, only R5 asks
+    for one, and R5 asks nothing of a session with any socket on it (`doneIdle`, a phone in the background counts), so it waited for an
+    answer to a question that was never put. Read in the code; the session was closed by hand before it could be seen live.
 - **What confines an asker.** `from` is the caller's own word, so the family check guards an honest mistake, not a
   boundary; the boundary is the owner's Approve plus the gate, and the asker key (the caller that filed it never approves).
   An R5 `close` card may stand on the same session: approving either closes it, and the other retires on the next scans.
@@ -816,7 +826,7 @@ Every card of a request class carries `request` in `GET /api/supervisor/state` (
 value}], note, decisions, expiresAt}`. `title` is one sentence, who asks for what ("Claude from Duet asks to start a new session"); `facts` are
 the machine, the project and the whole task or message; `decisions` is what the class takes, and the app offers nothing else. "Claude from
 Duet" is read off the CREDENTIAL (the bridge's own token label), never off `from`, which is the caller's own word. The companion (1.153.0) draws such
-a card first on Now, framed as "Waiting for your approval", never as a proposal of the supervisor; while the list holds still (#649) the pill
+a card first on Now, framed as "Waiting for your approval" (1.154.0: a close can also read "Approved, closing" or "Not closed yet", from `state` and `said`), never as a proposal of the supervisor; while the list holds still (#649) the pill
 says that a request waits. Its phone push carries `ask` (`start`, `message`, `close`, `devops`), one word and no content.
 Found 2026-12-22: the first real start request read "The supervisor proposes: Start a session" below the sessions' cards, and was missed.
 

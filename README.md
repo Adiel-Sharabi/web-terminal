@@ -655,7 +655,7 @@ hook token only). The rules are `lib/closeout.js`.
   turns every close into a card; Approve closes it.
 - Config `supervisor.closeout`: `enabled` (false: no asks, no closes; Ready to close is plain
   done-and-idle), `close` (false: ask and mark, never close), `askAfterMin` (5), `answerMin` (60),
-  `closeAfterMin` (15), `maxAsks` (3). The #351 reaper keeps running until R5 has proved itself.
+  `closeAfterMin` (15), `maxAsks` (3), `closingMin` (15: how long a close you approved waits for the session before it comes back to you). The #351 reaper keeps running until R5 has proved itself.
 
 **The supervisor, phase 5: replacement sessions (#470)** — a job whose session can no longer
 carry it gets a **replacement** on the same machine (its working folder exists only there),
