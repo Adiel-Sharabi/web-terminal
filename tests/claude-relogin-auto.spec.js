@@ -511,6 +511,15 @@ test.describe('the tick, after the final review', () => {
     expect(c.relayCalls.length).toBeGreaterThan(0);
   });
 
+  test('an attempt that expired after midnight does not cost the new day: it was yesterday\'s try', async () => {
+    const now = new Date(2026, 5, 16, 9, 0, 0, 0).getTime();
+    const started = new Date(2026, 5, 15, 17, 0, 0, 0).getTime();
+    const c = cluster({ Home: { logins: [L('a@x.com', 3)], relogins: [R('a@x.com', 'expired', { createdAt: started, finishedAt: started + 8 * HOUR })] } });
+    c.clock.now = now;
+    await c.orchs.Home.autoTick();
+    expect(c.starts).toHaveLength(1);
+  });
+
   test('a wrong-account approval is restarted even when that login is not itself within alertDays', async () => {
     const c = cluster({ Home: { logins: [L('a@x.com', 20)], relogins: [R('a@x.com', 'wrong-account', { finishedAt: NOW - HOUR })] } });
     await c.orchs.Home.autoTick();
