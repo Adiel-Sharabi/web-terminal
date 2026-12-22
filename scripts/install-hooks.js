@@ -50,6 +50,9 @@ const EVENTS = [
   'SubagentStart',
   'SubagentStop',
   'Notification',
+  // #833 - WHO asks for a permission, and for which tool. The Notification that follows ~6 s later
+  // says neither (measured on claude 2.1.355), and it stays the one that alerts.
+  'PermissionRequest',
   'Stop',
   'PreCompact',
   // #470 (the hook half of #373) - the agent exiting ON PURPOSE (`/exit`, Ctrl-C twice: reason

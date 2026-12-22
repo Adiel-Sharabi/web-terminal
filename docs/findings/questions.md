@@ -616,3 +616,23 @@ Detail that CLAUDE.md no longer carries; the operative rule stays there.
 - (under #423/#441 Chat about this) a result line whose `toolUseResult` is `User rejected tool use` is cleared as PostToolUse + Stop, so it reads idle; Chat's (`Error: ...`) reads working until Claude's own Stop.
 - (under #423/#441 Chat about this) `Enter` on the Other row un-ticks it" (multi-select Other; digit `n+1` only toggles the box).
 - (under #423/#441 Chat about this) A write is lost only when the worker link is down, never on a socket write's `false` (backpressure; the bytes still go); an app pause used to null the socket mid-answer" (#271).
+
+### A permission was withdrawn by ANOTHER agent's tool (#833)
+
+Found 2026-12-22 while testing #830: with a permission on screen, a subagent's `PreToolUse` moved the session
+`waiting` -> `working`, and `statusEndsAttention` then took the approval's notification off the phone. #236 guards a
+QUESTION (`questionPending`); a plain permission had no such fact.
+
+**What Claude sends (measured 2026-12-22 on 2.1.355, a real permission of the main agent and of a subagent):** the
+`PermissionRequest` hook at once, with `tool_name`, `tool_input` and, for a subagent, its `agent_id`; 6 s later a
+`Notification` (`permission_prompt`) with neither. The fleet had only the Notification installed, so WHO asked was
+unknowable; `scripts/install-hooks.js` now installs both. The hook records the asker in the worker's
+`permissionAskers` and sets `waiting`; the Notification stays the one alert (provider field `permissionNotice`), so a
+permission answered within 6 s alerts nobody. A tool event removes only its own agent, a `SubagentStop` or the main
+`Stop` ends its own request, a prompt a person TYPED and an idle flip forget all of them (a background task's notification also arrives as a prompt, with the dialog still up). Without the hook nobody is recorded and
+any tool event answers, as before.
+
+Known limits, accepted: a permission REJECTED by the person fires no hook, so beside a running subagent the session
+reads `waiting` until the next prompt or idle event; an APPROVED long command reads `waiting` until its
+`PostToolUse` (as it already did with no subagent); two parallel tool calls of ONE agent are not told apart. How often
+the bug happened in real use was not measured.

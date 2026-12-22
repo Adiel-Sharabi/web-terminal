@@ -331,6 +331,18 @@ test.describe('restart hold (#359)', () => {
     expect(M.canSendBack(agentRow({ status: 'working' }))).toBe(false);
     expect(M.canSendBack(agentRow({ agentReady: false }))).toBe(false);
   });
+
+  test('#844 a restored session (no hook yet) is told once its composer was SEEN, never on a guess', () => {
+    const restored = (over = {}) => agentRow({ status: 'active', composerUp: true, ...over });
+    expect(M.canSendBack(restored())).toBe(true);
+    expect(M.promptBlock(restored())).toBeNull();
+    expect(M.promptBlock(restored({ composerUp: false }))).toBe('not-idle'); // ready by the fallback: maybe a shell
+    expect(M.promptBlock(restored({ composerUp: undefined }))).toBe('not-idle'); // an older worker
+    expect(M.promptBlock(restored({ agentReady: false }))).toBe('not-ready');
+    expect(M.promptBlock(restored({ inMenu: true }))).toBe('menu');
+    expect(M.promptBlock(agentRow({ status: 'working', composerUp: true }))).toBe('not-idle');
+    expect(M.promptBlock(agentRow({ status: 'waiting', composerUp: true }))).toBe('not-idle');
+  });
 });
 
 test.describe('restart hold: a yes with work still running is asked about it, once (#410)', () => {

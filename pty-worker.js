@@ -36,7 +36,7 @@ const blockingPrompt = require('./lib/blocking-prompt');
 const capSample = require('./lib/cap-sample');
 
 const WORKER_STARTED_AT = Date.now();
-const WORKER_VERSION = '0.10.0'; // 0.10.0: usage freeze (lib/usage-freeze.js) - while the freeze file is present the worker types nothing that restarts spending: the 5h auto-resume `continue` is deferred (re-armed, never consumed), the API-error continue / compact and the compact replay are skipped. 0.9.0: #406 - the ping reply carries `pid` and `startedAt`, so the restart hold (lib/maintenance.js) can tell a new worker from the old one. 0.8.0: #316 - a Claude session whose composer is covered by a panel or menu (/status, /usage, /model, /config, Agent View) publishes `inMenu` (lib/menu-state.js, by the ORDER of the composer marker and a panel footer in the PTY stream). 0.7.0: #179 — a client submit that produces no agent activity within the provider's submitConfirm window is reported as `submitUnconfirmed`, so a prompt swallowed by a TUI that was not at its composer stops vanishing silently. Prior 0.6.2: a session restored from a scrollback that ends mid-alt-screen (Claude killed while in /tui fullscreen, so ?1049l never arrived) gets a corrective ?1049l appended, instead of stranding xterm in the alt buffer showing a frozen frame over a live shell. Prior 0.6.1: the submit gap is measured against the wire, not the frame.
+const WORKER_VERSION = '0.11.0'; // 0.11.0: a permission is answered only by the agent that asked (#833); the summary says whether the composer was seen (`composerUp`, #844). 0.10.0: usage freeze (lib/usage-freeze.js) - while the freeze file is present the worker types nothing that restarts spending: the 5h auto-resume `continue` is deferred (re-armed, never consumed), the API-error continue / compact and the compact replay are skipped. 0.9.0: #406 - the ping reply carries `pid` and `startedAt`, so the restart hold (lib/maintenance.js) can tell a new worker from the old one. 0.8.0: #316 - a Claude session whose composer is covered by a panel or menu (/status, /usage, /model, /config, Agent View) publishes `inMenu` (lib/menu-state.js, by the ORDER of the composer marker and a panel footer in the PTY stream). 0.7.0: #179 — a client submit that produces no agent activity within the provider's submitConfirm window is reported as `submitUnconfirmed`, so a prompt swallowed by a TUI that was not at its composer stops vanishing silently. Prior 0.6.2: a session restored from a scrollback that ends mid-alt-screen (Claude killed while in /tui fullscreen, so ?1049l never arrived) gets a corrective ?1049l appended, instead of stranding xterm in the alt buffer showing a frozen frame over a live shell. Prior 0.6.1: the submit gap is measured against the wire, not the frame.
 
 // --- Optional latency instrumentation (opt-in via WT_LATENCY_DEBUG=1) -----
 const _LATENCY_DEBUG = process.env.WT_LATENCY_DEBUG === '1';
@@ -1180,6 +1180,9 @@ function termWrite(session, data, trackAs) {
   // deliver() because a live `/`-line is streamed as you type and its submit frame can
   // be a bare CR: the frame alone cannot tell the two apart, the accumulated line can.
   if (session._submitLine) session._submitLine.push(trackAs === undefined ? data : trackAs);
+  // #844 - a line entered, or Ctrl-C / Ctrl-D: with no hook to say what became of it, the agent may be
+  // mid-turn, at a dialog, or gone. The session no longer counts as sitting at an untouched composer.
+  if (session._ready && session._ready.ready && /[\r\n\x03\x04]/.test(String(data))) session._composerUsed = true;
   session.term.write(data);
 }
 
@@ -1939,9 +1942,29 @@ function subagentSet(session) {
 // Called whenever the turn provably ended (new user prompt, Esc interrupt, stale
 // correction). Without this a subagent that dies without firing SubagentStop would
 // keep the set non-empty and the session could never reach idle again.
-function resetSubagentTracking(session) {
+function resetSubagentTracking(session, { keepAskers = false } = {}) {
   subagentSet(session).clear();
+  if (!keepAskers) permissionAskers(session).clear();
   session.heldStop = null;
+}
+
+// #833 - WHO is waiting for the user's permission: an agent_id, or MAIN_AGENT. Agents run
+// beside each other, so a tool event answers only its own agent's request; any other one
+// used to move the session off 'waiting' and take the approval's notification off the phone
+// while the approval still stood (#236's rule for a question, applied to a permission).
+// Only the PermissionRequest hook names the asker; the Notification that follows it never
+// does, so it adds nobody: with no named asker any tool event answers, as before.
+// Claude fires no hook when a permission is rejected and the turn ends there: the asker is
+// then forgotten by the next prompt, an idle flip or its SubagentStop.
+const MAIN_AGENT = 'main';
+function permissionAskers(session) {
+  if (!(session.permissionAskers instanceof Set)) session.permissionAskers = new Set();
+  return session.permissionAskers;
+}
+const owesUser = (session) => !!session.questionPending || permissionAskers(session).size > 0;
+// [agent] stopped with its request unanswered: the session waits only for what is left.
+function dropPermissionAsker(session, agent) {
+  if (permissionAskers(session).delete(agent) && session.status === 'waiting' && !owesUser(session)) session.status = 'working';
 }
 
 // --- The idle decision (#61) ------------------------------------------------
@@ -2031,6 +2054,7 @@ function applyIdle(session, event) {
   if (!sessions.has(sessionIdOf(session))) return;
   const prevStatus = session.status;
   session.status = 'idle';
+  permissionAskers(session).clear(); // #833
   // If a /compact recovery is in flight, Claude reaching idle means compact
   // finished — replay the captured prompt now (the fallback timer is a backstop).
   // Ignore the immediate settle-idle right after we sent it.
@@ -2216,6 +2240,8 @@ function sessionSummary(id, s) {
     // detector reads as ready too: the gate must fail OPEN, because a client that
     // wrongly believes a live session is starting can never submit to it again.
     agentReady: s._ready ? s._ready.ready : true,
+    // #844 - its composer was seen in the output (never the fallback's guess) and nothing was entered since.
+    composerUp: !!(s._ready && s._ready.markerSeen) && !s._composerUsed,
     // #359 - how many subagents are live, so "working" can say what it is waiting on,
     // and when the agent's turn last ended (applyIdle), so a restart hold can tell that a
     // session answered its wrap-up prompt whatever channel reports its turns.
@@ -2583,7 +2609,9 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
       // reported SubagentStop died with it. Reset here (and only here): this is
       // the one event that provably comes from the MAIN agent, so it cannot be a
       // subagent's own tool call clearing the parent's deferred Stop.
-      resetSubagentTracking(session);
+      // #833 - a prompt nobody typed (a background task's notification) starts a turn while another agent's
+      // permission is still on screen; a person can only type one once no dialog is.
+      resetSubagentTracking(session, { keepAskers: typeof prompt === 'string' && !!prompt.trim() && !typedTextOf(prompt) });
       // #461 - once the compact replay is written, a new turn is the replay's (or the user's):
       // its Stop is a real turn end, even if our /compact's own Stop never arrived.
       if (session._awaitCompactStop && !session._compactReplay) session._awaitCompactStop = false;
@@ -2614,7 +2642,10 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
       // after it, so it arrives with no opinion at all, the flag survives, and this line
       // then reads 'waiting' — which is the whole point of the ternary. This is #79/#98's
       // third and last polarity: green was fixed, idle was fixed, working was not.
-      session.status = session.questionPending ? 'waiting' : 'working';
+      //
+      // #833 - and a permission another agent is still waiting for keeps it 'waiting' too.
+      permissionAskers(session).delete(agentId || MAIN_AGENT);
+      session.status = owesUser(session) ? 'waiting' : 'working';
       // Something is running, so a debounced idle flip was a false alarm.
       cancelPendingIdle(session);
       // Only the MAIN agent working again invalidates a held stop: it proves the
@@ -2696,6 +2727,7 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
       const live = subagentSet(session);
       if (fromSubagent) live.delete(agentId);
       else live.clear(); // no id to match (shouldn't happen) — don't strand the session
+      if (fromSubagent) dropPermissionAsker(session, agentId);
       if (live.size === 0 && session.heldStop) {
         const held = session.heldStop;
         session.heldStop = null;
@@ -2712,6 +2744,7 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
       // "done" fired while two agents were still working. Hold the stop; the last
       // SubagentStop above releases it through the same debounce.
       const live = subagentSet(session);
+      if (event === 'Stop' && !fromSubagent) dropPermissionAsker(session, MAIN_AGENT);
       if (live.size > 0) {
         // #461 - a held Stop is the turn-end fact: a later idle Notification never replaces it.
         if (session.heldStop !== 'Stop') session.heldStop = event;
@@ -2728,6 +2761,12 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
     case 'PermissionRequest':
       session.status = 'waiting';
       cancelPendingIdle(session);
+      if (opts && opts.askNamed) {
+        permissionAskers(session).add(agentId || MAIN_AGENT);
+        session._askAnnounced = !agents.announcesPermission(sessionAgent(session));
+        if (!session._askAnnounced) break; // its own Notification follows and alerts
+      } else if (session._askAnnounced && permissionAskers(session).size) break; // already alerted
+      else session._askAnnounced = true;
       notifyType = 'approval_needed';
       // The agent's own label from the registry — this event now reaches the phone for
       // Codex too, and a Codex approval that says "Claude needs your approval" sends
@@ -2910,7 +2949,7 @@ const rpcHandlers = {
     const session = sessions.get(requireUuid(params.id));
     if (!session) throw new Error('session not found');
     return handleHook(session, params.event, params.claudeSessionId, params.prompt, params.agentId,
-      { questionPending: params.questionPending });
+      { questionPending: params.questionPending, askNamed: params.askNamed === true });
   },
 
   // #69 — server.js calls this whenever sessionMetrics() learns (or loses) this
