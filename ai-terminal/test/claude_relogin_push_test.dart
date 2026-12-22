@@ -1,5 +1,5 @@
-// #814 - the push that says a Claude login renewal waits for the owner's click. It names no
-// session, so it was dropped: the server recorded the day's notice as sent and nothing showed.
+// #814 - the push that says the Claude logins need the owner: a renewal waits for their click,
+// or a due one could not be started. It names no session, so it was dropped: the server recorded the day's notice as sent and nothing showed.
 // Here: it is shown (foreground and background share showFromPush), its tap asks the server
 // that pushed (POST .../relogin/link) and says in words what a phone can do.
 import 'dart:convert';
@@ -57,7 +57,7 @@ void main() {
       await NotificationService.showFromPush(_push);
 
       final n = _shown(calls).single;
-      expect(n['title'], 'Claude logins need your click');
+      expect(n['title'], 'Claude logins need your attention');
       expect(n['body'], 'Open Claude logins on your PC');
       final android = n['platformSpecifics'] as Map<Object?, Object?>;
       expect(android['channelId'], NotificationService.channelOwnerWait);
@@ -143,7 +143,7 @@ void main() {
       final asked = await open(tester, body: waiting);
       expect(asked.single.method, 'POST');
       expect(asked.single.url.toString(), 'http://office:7681/api/claude-account/relogin/link');
-      expect(find.text('Claude logins need your click'), findsOneWidget);
+      expect(find.text('Claude logins need your attention'), findsOneWidget);
       expect(find.textContaining('this phone cannot do it'), findsOneWidget);
       expect(find.textContaining('/claude-logins'), findsOneWidget);
       expect(find.textContaining('waits for your Authorize, at the latest until 2:30 PM'), findsOneWidget);
@@ -159,6 +159,10 @@ void main() {
     testWidgets('a refusal shows the server\'s own reason', (tester) async {
       await open(tester, status: 409, body: {'error': 'no renewal waits for an approval, so there is no link'});
       expect(find.textContaining('no renewal waits for an approval'), findsOneWidget);
+      // The notice is also sent when nothing could be started: no words may promise a click.
+      expect(find.textContaining('has to be clicked'), findsNothing);
+      expect(find.textContaining('need your click'), findsNothing);
+      expect(find.textContaining('see what needs you'), findsOneWidget);
     });
 
     testWidgets('an unreachable server says so', (tester) async {
@@ -191,7 +195,7 @@ void main() {
       final focus = McFocus();
       handleNotificationTap(nav.currentState!, const NotificationTap('', 'claude-relogin', serverName: 'Nowhere'), focus: focus);
       await tester.pumpAndSettle();
-      expect(find.text('Claude logins need your click'), findsOneWidget);
+      expect(find.text('Claude logins need your attention'), findsOneWidget);
       expect(focus.pending, isNull);
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();

@@ -1,8 +1,10 @@
-/// #814 - what a tap on the "Claude logins need your click" notification opens.
+/// #814 - what a tap on the "Claude logins need your attention" notification opens.
 ///
-/// The approval has to return to 127.0.0.1 of the PC it is clicked on (#797), so a
+/// An approval has to return to 127.0.0.1 of the PC it is clicked on (#797), so a
 /// phone cannot give it. The dialog says that, says where to go on the PC, and asks
-/// the server that pushed until when the renewal waits (in words when it cannot say).
+/// the server that pushed until when a renewal waits (in words when it cannot say).
+/// The same notice is sent when nothing could be started, so nothing here promises
+/// that something waits for a click.
 /// Only a phone gets here: the desktop app has no FCM.
 library;
 
@@ -101,8 +103,8 @@ class _ClaudeLoginsNoticeState extends State<_ClaudeLoginsNotice> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Authorize has to be clicked on your PC: the sign-in returns to the machine '
-                'it is clicked on, so this phone cannot do it.'),
+            const Text('Open Claude logins on your PC to see what needs you. It is done there: an '
+                'Authorize sign-in returns to the machine it is clicked on, so this phone cannot do it.'),
             const SizedBox(height: 12),
             const SelectableText('On that PC open web-terminal and go to /claude-logins '
                 '(usually http://localhost:7681/claude-logins).'),

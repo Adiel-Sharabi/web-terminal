@@ -35,12 +35,13 @@ void notificationTapBackground(NotificationResponse response) {
 /// #823 - the id of the "Notify level" button on a phone notification.
 const String kNotifyLevelActionId = 'notify-level';
 
-/// #814 - the push kind that says a Claude login renewal waits for the owner's click
-/// (server #797). The one kind that is about no session.
+/// #814 - the push kind that says the Claude logins need the owner (server #797): a
+/// renewal waits for their Authorize, or a due one could not be started (nothing to
+/// click yet), so the words promise neither. The one kind that is about no session.
 const String kClaudeReloginKind = 'claude-relogin';
 
 /// #814 - its title. Content-free: no account and no machine name.
-const String kClaudeReloginTitle = 'Claude logins need your click';
+const String kClaudeReloginTitle = 'Claude logins need your attention';
 
 /// A tapped notification: the session it is about and the kind of push that raised it
 /// (`approval`, `owner-wait`, ...). The kind decides where the tap goes (#492).

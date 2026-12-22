@@ -17,8 +17,8 @@ class WhatsNewEntry {
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
   WhatsNewEntry('1.152.0', [
-    'When a Claude login renewal waits for your click, the phone now says so ("Claude logins need your click"). Before, that notice was dropped without showing.',
-    'Tapping it says what to do: Authorize has to be clicked on your PC, on the Claude logins page. It also says until when the renewal waits.',
+    'When your Claude logins need you, the phone now says so ("Claude logins need your attention"). Before, that notice was dropped without showing.',
+    'Tapping it says to open Claude logins on your PC, and until when a waiting renewal can be approved.',
   ]),
   WhatsNewEntry('1.151.0', [
     'Set how a session notifies you in more places: long-press (or right-click) a card on Now, or the session name at the top of its screen.',
