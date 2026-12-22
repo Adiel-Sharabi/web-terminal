@@ -15,6 +15,8 @@
 /// `session_action_sheet.dart`; the session lookup is [mcSessionById], the one Mission Control uses.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../api/api_client.dart';
@@ -122,6 +124,51 @@ Future<void> openNotifyControl(
     );
   }
   return showNotifyLevelPicker(context, session, onChanged: repo.refresh, api: api);
+}
+
+/// Sessions whose picker a notification button is already opening or showing: one press can
+/// arrive twice (the launch details and the tap stream), and must not stack two sheets.
+final Set<String> _fromNotification = {};
+
+/// #823 - the "Notify level" button of a notification: opens the picker for [sessionId] over
+/// whatever is on screen. A cold start has no sessions yet, so it waits up to [wait] for the
+/// servers, and says so when none of them lists the session.
+Future<void> openNotifyFromNotification(
+  NavigatorState nav,
+  String sessionId, {
+  SessionRepository? repository,
+  ApiClient Function(ServerConfig)? apiFor,
+  Duration wait = const Duration(seconds: 10),
+}) async {
+  if (!_fromNotification.add(sessionId)) return;
+  try {
+    final repo = repository ?? SessionRepository.instance;
+    var session = mcSessionById(repo.current, sessionId, null);
+    if (session == null) {
+      final found = Completer<Session?>();
+      final sub = repo.sessions.listen((list) {
+        final s = mcSessionById(list, sessionId, null);
+        if (s != null && !found.isCompleted) found.complete(s);
+      });
+      final timer = Timer(wait, () {
+        if (!found.isCompleted) found.complete(null);
+      });
+      unawaited(repo.refresh());
+      session = await found.future;
+      timer.cancel();
+      unawaited(sub.cancel());
+    }
+    final context = nav.overlay?.context;
+    if (context == null || !context.mounted) return;
+    if (session == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+          content: Text('That session was not found. Its server may be offline.')));
+      return;
+    }
+    await showNotifyLevelPicker(context, session, onChanged: repo.refresh, api: apiFor?.call(session.server));
+  } finally {
+    _fromNotification.remove(sessionId);
+  }
 }
 
 /// The ONE choice between the desktop menu and the phone sheet (#765): on a wide window the

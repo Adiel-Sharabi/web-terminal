@@ -28,6 +28,7 @@ import 'services/session_repository.dart';
 
 import 'services/ui_events.dart';
 import 'theme/app_theme.dart';
+import 'widgets/notify_bell.dart' show openNotifyFromNotification;
 
 
 /// Lets the notification-tap listener navigate without a `BuildContext`.
@@ -40,6 +41,11 @@ final navigatorKey = GlobalKey<NavigatorState>();
 /// shows the card, or opens the session when Now lists none ([planMcFocus]).
 /// A seam apart from the widget, so the wiring is testable with a navigator.
 void handleNotificationTap(NavigatorState nav, NotificationTap tap, {McFocus? focus}) {
+  // #823 - the "Notify level" button opens the picker where the person is; nothing is popped.
+  if (tap.pickLevel) {
+    unawaited(openNotifyFromNotification(nav, tap.sessionId));
+    return;
+  }
   nav.popUntil((route) => route.isFirst);
   (focus ?? McFocus.instance).request(tap.sessionId, kind: tap.kind);
 }

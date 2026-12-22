@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.151.0', [
+    'Set how a session notifies you in more places: long-press (or right-click) a card on Now, or the session name at the top of its screen.',
+    'A phone notification now has a "Notify level" button. It opens the app on that session\'s level picker and leaves the notification in place.',
+  ]),
   WhatsNewEntry('1.150.1', [
     'Typing in the session filter on a phone (Browse > Sessions) no longer blanks the screen: the filter box and the matching sessions stay in view above the keyboard and follow every letter.',
     'The "Answering ... - Undo stops it" message now leaves by itself after 5 seconds on every phone, and its Undo is readable. It used to stay until swiped away when an accessibility service (an automation app, for example) was on.',
