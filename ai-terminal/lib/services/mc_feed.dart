@@ -796,6 +796,12 @@ class McFeed extends ChangeNotifier {
       {required String decision, String? text, String? note, bool? dontAsk, int? hours}) async {
     supervisorUnconfirmed.remove(card.id);
     supervisorUncertainWhy.remove(card.id);
+    // #829 - a request that died (inside the Take it back window too) is not answered.
+    final expires = card.expiresAt;
+    if (expires != null && !expires.isAfter(clock())) {
+      _supervisorActed();
+      throw const ApiException(409, 'Expired, nothing was done');
+    }
     try {
       final r = await _authority().decideSupervisorCard(card.proposal!.id, decision: decision, text: text, note: note, dontAsk: dontAsk, hours: hours);
       if (r['uncertain'] == true) {

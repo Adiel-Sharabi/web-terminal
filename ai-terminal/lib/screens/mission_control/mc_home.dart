@@ -36,6 +36,7 @@ import '../../services/mc_remedy.dart';
 import '../../services/mc_sessions_actions.dart';
 import '../../services/mc_sessions_feed.dart';
 import '../../services/needs_you_actions.dart';
+import '../../services/request_popup.dart';
 import '../../services/session_input.dart';
 import '../../services/session_repository.dart';
 import '../../services/session_selection.dart';
@@ -359,6 +360,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     _missionsShown = _missionsOn;
     _feed.addListener(_syncMissions);
     _feed.active = true;
+    _popup.attach(_feed);
     unawaited(_loadGroup());
     SessionSelection.instance.asked.addListener(_onAsked);
     _focus.addListener(_onFocus);
@@ -367,6 +369,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   }
 
   McFocus get _focus => widget.focus ?? McFocus.instance;
+
+  /// #829 - the request pop-up reads this screen's feed.
+  RequestPopup get _popup => RequestPopup.instance;
 
   /// #702 - the card a tap asked for, handed to every card ([McCardFocus]).
   final ValueNotifier<McCardFocusTarget?> _cardFocus = ValueNotifier<McCardFocusTarget?>(null);
@@ -408,6 +413,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     SessionSelection.instance.asked.removeListener(_onAsked);
     _feed.active = false;
     _feed.removeListener(_syncMissions);
+    _popup.detach(_feed);
     _boardFeed?.dispose();
     _sessionsFeed?.dispose();
     if (widget.feed == null) _feed.dispose();

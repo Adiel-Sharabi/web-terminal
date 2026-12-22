@@ -19,7 +19,9 @@ import 'services/mc_focus.dart';
 import 'services/notification_service.dart';
 import 'services/prefs_file_guard.dart';
 import 'services/push_service.dart';
+import 'services/request_popup.dart';
 import 'services/server_store.dart';
+import 'widgets/request_popup_host.dart';
 import 'services/cluster_discovery.dart';
 import 'services/resource_monitor.dart';
 
@@ -213,6 +215,11 @@ class _AiTerminalAppState extends State<AiTerminalApp>
     handleNotificationTap(nav, tap);
   }
 
+  /// #829 - Back closes the request pop-up first. Here, not in the pop-up's own widget: this observer is
+  /// registered before the Navigator's, so it is asked first.
+  @override
+  Future<bool> didPopRoute() async => widget.detached == null && RequestPopup.instance.closeForBack();
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // #608 - a screen visit never spans the background.
@@ -250,6 +257,10 @@ class _AiTerminalAppState extends State<AiTerminalApp>
       theme: AppTheme.dark,
       darkTheme: AppTheme.dark,
       themeMode: ThemeMode.dark,
+      // #829 - a request waiting for approval pops up over every screen of the main window.
+      builder: widget.detached == null
+          ? (context, child) => RequestPopupHost(child: child ?? const SizedBox.shrink())
+          : null,
       home: widget.detached == null
           ? const HomeShell()
           : SessionScreen(

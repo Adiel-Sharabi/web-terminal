@@ -12,10 +12,17 @@ String requestPhrase(String? cls) => switch (cls) {
       _ => 'asks for your approval',
     };
 
+/// A name on one line, with no direction overrides: it is the asker's own word, and it must not reorder or
+/// push away the words around it.
+String _oneLine(String name) => name
+    .replaceAll(RegExp(r'[\u200E\u200F\u202A-\u202E\u2066-\u2069]'), '')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
 /// "Duet bridge asks to start a session". [asker] null or empty: nobody named ("A session").
 String requestSentence(String? asker, String? cls) {
-  final who = asker == null || asker.isEmpty ? 'A session' : asker;
-  return '$who ${requestPhrase(cls)}';
+  final who = asker == null ? '' : _oneLine(asker);
+  return '${who.isEmpty ? 'A session' : who} ${requestPhrase(cls)}';
 }
 
 /// The time left until [expiresAt], as the person reads it; "expired" once it is past.
