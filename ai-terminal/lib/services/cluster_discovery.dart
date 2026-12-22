@@ -222,7 +222,7 @@ class ClusterDiscovery {
         ));
       }
 
-      return await _store.syncDiscovered(discovered);
+      return await _store.syncDiscovered(discovered, startedFrom: known);
     } finally {
       _running = false;
     }

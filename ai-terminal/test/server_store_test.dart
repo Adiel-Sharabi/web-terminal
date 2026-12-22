@@ -140,9 +140,9 @@ void main() {
   });
 
   group('ServerStore.update', () {
-    test('replaces the entry at the index and persists', () async {
+    test('replaces the entry and persists', () async {
       final store = await loaded([cfg('http://a'), cfg('http://b')]);
-      await store.update(1, cfg('http://c', name: 'C'));
+      await store.update(store.servers[1], cfg('http://c', name: 'C'));
       expect(urls(store.servers), ['http://a', 'http://c']);
       expect(store.servers[1].name, 'C');
       expect(urls(await stored()), ['http://a', 'http://c']);
@@ -152,32 +152,34 @@ void main() {
     test('dropping a collision keeps the updated entry', () async {
       final store = await loaded([cfg('http://a'), cfg('http://b')]);
       // Point index 0 at b's URL: the old b entry must be dropped.
-      await store.update(0, cfg('http://b', name: 'B-new'));
+      await store.update(store.servers[0], cfg('http://b', name: 'B-new'));
       expect(store.servers.length, 1);
       expect(store.servers.single.baseUrl, 'http://b');
       expect(store.servers.single.name, 'B-new');
       await store.dispose();
     });
 
-    test('out-of-range index throws', () async {
+    test('a server no longer in the list is added back: the edit is the later word', () async {
       final store = await loaded([cfg('http://a')]);
-      expect(() => store.update(5, cfg('http://z')), throwsRangeError);
+      await store.update(cfg('http://gone'), cfg('http://z'));
+      expect(urls(store.servers), ['http://a', 'http://z']);
       await store.dispose();
     });
   });
 
-  group('ServerStore.removeAt', () {
+  group('ServerStore.remove', () {
     test('removes the entry and persists', () async {
       final store = await loaded([cfg('http://a'), cfg('http://b')]);
-      await store.removeAt(0);
+      await store.remove(store.servers[0]);
       expect(urls(store.servers), ['http://b']);
       expect(urls(await stored()), ['http://b']);
       await store.dispose();
     });
 
-    test('out-of-range index throws', () async {
+    test('a server that is not in the list removes nothing', () async {
       final store = await loaded([cfg('http://a')]);
-      expect(() => store.removeAt(-1), throwsRangeError);
+      await store.remove(cfg('http://gone'));
+      expect(urls(store.servers), ['http://a']);
       await store.dispose();
     });
   });
@@ -275,7 +277,7 @@ void main() {
       final sub = store.changes.listen((e) => seen.add(urls(e)));
       await store.add(cfg('http://a'));
       await store.add(cfg('http://b'));
-      await store.removeAt(0);
+      await store.remove(store.servers[0]);
       await Future<void>.delayed(Duration.zero);
       expect(seen, [
         <String>[],

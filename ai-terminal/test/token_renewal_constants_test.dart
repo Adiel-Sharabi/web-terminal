@@ -20,7 +20,7 @@ void main() {
     expect(src.contains('Timer.periodic(kTokenCheckEvery'), isTrue);
     expect(src.contains('if (root is AiTerminalApp && detached == null)'), isTrue,
         reason: 'the start-up round is the main window\'s only');
-    expect(RegExp(r'case AppLifecycleState\.resumed:\s*\n\s*if \(widget\.detached == null\) _checkTokens\(\);').hasMatch(src), isTrue);
+    expect(RegExp(r'case AppLifecycleState\.resumed:\s*\n\s*(?:if \(DetachWindow\.supported\) _syncServers\(\);\s*\n\s*)?if \(widget\.detached == null\) _checkTokens\(\);').hasMatch(src), isTrue);
     expect(src.contains('_tokenTimer?.cancel()'), isTrue);
   });
 

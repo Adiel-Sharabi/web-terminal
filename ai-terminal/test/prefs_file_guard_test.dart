@@ -320,7 +320,7 @@ void main() {
       final store = ServerStore.forTest();
 
       final root = await bootApp(
-        guard: () => guardPrefsFileForPlatform(provider: _TempPath(dir.path)),
+        guard: () => openPrefsFileForPlatform(provider: _TempPath(dir.path)),
         store: () => store,
         app: real,
       );
