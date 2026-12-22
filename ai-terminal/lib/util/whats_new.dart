@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.157.0', [
+    'The app now renews its own sign-in to each server before it runs out (under 30 days left), so a server you added by hand no longer locks you out after 90 days. A sign-in the server already refuses is replaced through another server you are signed in to, without asking for the password again; only if no other server can vouch for it do you need to sign in again.',
+    'When a sign-in has under 14 days left and could not be renewed, Settings > Servers shows how many days are left under that server, and a banner on the session list says so before anything stops working.',
+  ]),
   WhatsNewEntry('1.156.0', [
     'A request that waits for your Approve (start a session, send a message, close a session, change Azure DevOps) now pops up over whatever screen you are on: what is asked, the details, how long is left, with the same choices as its card on Now, and Close. It never takes a key from the terminal, and its buttons wake a second after it appears. (It needs server 1.198.0.)',
     'Tapping its phone notification opens the pop-up. An approved close that something stops pops up again and says what is left.',

@@ -103,6 +103,34 @@ class ClusterPeer {
   String toString() => 'ClusterPeer($name, $url, hasToken: $hasToken)';
 }
 
+/// What `GET /api/cluster/token` says of the bearer token it was asked with (#415, #781).
+///
+/// Three answers, kept apart on purpose: a moment ([expires]), "never" ([neverExpires]: a
+/// token minted before expiry existed, the server says `expires: null`), and "the server did
+/// not say" (neither set: an answer without the field is not an answer). Only the first can
+/// ever lead to a renewal or a warning.
+class TokenInfo {
+  const TokenInfo({this.expires, this.neverExpires = false});
+
+  final DateTime? expires;
+  final bool neverExpires;
+
+  @override
+  String toString() => 'TokenInfo(expires: $expires, neverExpires: $neverExpires)';
+}
+
+/// What `POST /api/cluster/token/renew` hands back: the fresh token and when it expires.
+/// The token it replaces keeps working for the server's grace period (7 days).
+class RenewedToken {
+  const RenewedToken({required this.token, required this.expires});
+
+  final String token;
+  final DateTime expires;
+
+  @override
+  String toString() => 'RenewedToken(expires: $expires)'; // never the token
+}
+
 /// A single terminal session as returned by `GET /api/sessions`, tagged with the
 /// [server] it belongs to (the list endpoint itself is per-server).
 class Session {

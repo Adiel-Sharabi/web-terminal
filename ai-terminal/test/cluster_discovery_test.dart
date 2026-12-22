@@ -7,22 +7,42 @@
 //     the list.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/services/cluster_discovery.dart';
 import 'package:ai_terminal/services/server_store.dart';
+import 'package:ai_terminal/services/token_renewal.dart';
 
 /// A fake client: canned peer lists and minted tokens, no network.
 class _FakeClient implements ApiClient {
-  _FakeClient(this.server, this.peers, this.mint, this.calls);
+  _FakeClient(this.server, this.peers, this.mint, this.calls,
+      {this.tokenStatus = const {}, this.onMint});
 
   @override
   final ServerConfig server;
   final Map<String, List<ClusterPeer>> peers; // baseUrl -> advertised peers
   final Map<String, String?> mint; // peer url -> token, or null to fail
   final List<String> calls;
+
+  /// What `GET /api/cluster/token` answers per server: 401 = the token is dead. Absent = 404, a
+  /// server older than #415, which the renewal leaves alone (#781).
+  final Map<String, int> tokenStatus;
+
+  /// Runs while a mint is in flight - the moment the user may change the entry under it.
+  final Future<void> Function()? onMint;
+
+  @override
+  Future<TokenInfo> tokenInfo() async {
+    calls.add('token:${server.baseUrl}');
+    throw ApiException(tokenStatus[server.baseUrl] ?? 404, 'no token routes');
+  }
+
+  @override
+  void close() {}
 
   @override
   Future<List<ClusterPeer>> listClusterServers() async {
@@ -38,6 +58,7 @@ class _FakeClient implements ApiClient {
     String label = 'companion',
   }) async {
     calls.add('mint:$url via ${server.baseUrl}');
+    await onMint?.call();
     final t = mint[url];
     if (t == null) throw const ApiException(0, 'nope');
     return t;
@@ -45,6 +66,18 @@ class _FakeClient implements ApiClient {
 
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+/// A prefs store whose writes can be made to report failure, as a full disk does.
+class _FlakyStore extends InMemorySharedPreferencesStore {
+  _FlakyStore() : super.withData(<String, Object>{});
+  bool reportFailure = false;
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (reportFailure) return false;
+    return super.setValue(valueType, key, value);
+  }
 }
 
 Future<ServerStore> _store(List<ServerConfig> servers) async {
@@ -284,6 +317,7 @@ void main() {
       String? mintResult = 'fresh-tok',
       String peerName = 'Office',
       bool hasToken = true,
+      bool renewal401 = false,
     }) =>
         ClusterDiscovery(
           store: st,
@@ -300,6 +334,7 @@ void main() {
             },
             {'http://office:7681': mintResult},
             calls,
+            tokenStatus: renewal401 ? {'http://office:7681': 401} : const {},
           ),
         );
 
@@ -385,23 +420,211 @@ void main() {
       );
     });
 
-    test('a refused MANUAL entry is left alone (known, deliberate gap)',
-        () async {
-      // Pins the documented limitation so removing it is a decision rather
-      // than an accident: overwriting a credential the user typed by hand is
-      // not a repair, and `syncDiscovered` refuses to touch a manual entry
-      // anyway. Deleting it and letting discovery re-add it heals it for good.
-      final st = await _store([
-        _home,
-        staleOffice.copyWith(origin: ServerOrigin.manual),
-      ]);
+    // #781: this used to pin a "known, deliberate gap" - a refused MANUAL entry was left dead, and
+    // the tablet stayed locked out of Office (2026-12-20) until the password was typed again. The
+    // gap is closed, but ONLY for the token: everything below pins what must NOT change with it.
+    final manualOffice = staleOffice.copyWith(origin: ServerOrigin.manual, name: 'My Office');
+    ServerConfig office(ServerStore st) =>
+        st.servers.firstWhere((s) => s.baseUrl == 'http://office:7681');
+
+    test('a refused MANUAL entry gets a fresh token and keeps everything else (#781)', () async {
+      final st = await _store([_home, manualOffice]);
       final calls = <String>[];
-      await build(st, calls, refused: true).refresh();
-      expect(
-        st.servers.firstWhere((s) => s.baseUrl == 'http://office:7681').bearerToken,
-        'expired-tok',
-      );
+      await build(st, calls, refused: false, renewal401: true).refresh();
+      expect(office(st).bearerToken, 'fresh-tok');
+      expect(office(st).origin, ServerOrigin.manual, reason: 'still the user\'s entry, never converted');
+      expect(office(st).name, 'My Office', reason: 'the name the user gave it is not the cluster\'s to change');
+      expect(office(st).baseUrl, 'http://office:7681');
+      expect(calls, contains('mint:http://office:7681 via http://home:7681'));
+    });
+
+    test('a manual entry that is NOT refused is never re-minted', () async {
+      // The load-bearing negative: without the refusal gating it, every refresh would rotate a
+      // credential the user typed.
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      await build(st, calls, refused: false).refresh();
+      expect(office(st).bearerToken, 'expired-tok');
       expect(calls.any((c) => c.startsWith('mint:')), isFalse);
+    });
+
+    test('a refused manual entry whose re-mint FAILS is left exactly as it was', () async {
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      await build(st, calls, refused: false, renewal401: true, mintResult: null).refresh();
+      expect(office(st), manualOffice);
+    });
+
+    test('a refused manual entry the advertiser cannot vouch for is left alone', () async {
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      await build(st, calls, refused: false, renewal401: true, hasToken: false).refresh();
+      expect(office(st), manualOffice);
+      expect(calls.any((c) => c.startsWith('mint:')), isFalse);
+    });
+
+    test('with no other server to mint through, a refused manual entry is kept', () async {
+      // Office is the only server held and its token is dead: nobody can vouch for it, and the
+      // row must stay so the app can say "sign in" rather than lose the server.
+      final st = await _store([manualOffice]);
+      final calls = <String>[];
+      await ClusterDiscovery(
+        store: st,
+        staleToken: (_) => true,
+        clientBuilder: (s) => _FakeClient(s, const {}, const {}, calls, tokenStatus: {'http://office:7681': 401}),
+      ).refresh();
+      expect(office(st), manualOffice);
+    });
+
+    test('the renewal\'s own 401 counts as refused before the repository has polled (#781)', () async {
+      // App start: SessionRepository has no answer yet, so the stale probe says "fine". The
+      // token question the renewal just asked is the evidence that heals the entry this round.
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      await ClusterDiscovery(
+        store: st,
+        staleToken: (_) => false,
+        clientBuilder: (s) => _FakeClient(
+          s,
+          {
+            'http://home:7681': const [
+              ClusterPeer(name: 'Office', url: 'http://office:7681', hasToken: true),
+            ],
+          },
+          {'http://office:7681': 'fresh-tok'},
+          calls,
+          tokenStatus: {'http://office:7681': 401},
+        ),
+      ).refresh();
+      expect(calls, contains('token:http://office:7681'));
+      expect(office(st).bearerToken, 'fresh-tok');
+    });
+
+    test('a re-typed token wins over a heal that was still in flight (#781)', () async {
+      // The user signs in again while the peer is minting: the heal made its request with the
+      // OLD token and must not overwrite the new one.
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      final disco = ClusterDiscovery(
+        store: st,
+        staleToken: (b) => b == 'http://office:7681',
+        clientBuilder: (s) => _FakeClient(
+          s,
+          {
+            'http://home:7681': const [
+              ClusterPeer(name: 'Office', url: 'http://office:7681', hasToken: true),
+            ],
+          },
+          {'http://office:7681': 'fresh-tok'},
+          calls,
+          tokenStatus: {'http://office:7681': 401},
+          onMint: () => st.update(
+            st.servers.indexWhere((x) => x.baseUrl == 'http://office:7681'),
+            manualOffice.copyWith(bearerToken: 'typed-by-user'),
+          ),
+        ),
+      );
+      await disco.refresh();
+      expect(office(st).bearerToken, 'typed-by-user');
+    });
+
+    test('the repository\'s URL-keyed 401 alone never overwrites a manual token (review of #781)', () async {
+      // The repository keys its flag by URL, not by token: after the user types a working token it
+      // can still be reporting the one before. Only the server's answer about THIS token counts.
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      await build(st, calls, refused: true).refresh(); // stale flag up, the server says nothing (404)
+      expect(office(st), manualOffice);
+      expect(calls.any((c) => c.startsWith('mint:')), isFalse);
+    });
+
+    test('two refreshes at once mint ONE token, not one each (gate review of #781)', () async {
+      // Each pull builds its own ClusterDiscovery, so the in-flight guard of one is blind to the
+      // other. Both would pass the pacing check before either had finished minting, and the one
+      // whose save is refused leaves a live token behind on the server for 90 days.
+      final st = await _store([_home, manualOffice]);
+      final gate = Completer<void>();
+      final calls = <String>[];
+      ApiClient builder(ServerConfig s) => _FakeClient(
+            s,
+            {
+              'http://home:7681': const [
+                ClusterPeer(name: 'Office', url: 'http://office:7681', hasToken: true),
+              ],
+            },
+            {'http://office:7681': 'fresh-tok'},
+            calls,
+            tokenStatus: {'http://office:7681': 401},
+            onMint: () => gate.future,
+          );
+      final renewal = TokenRenewal(store: st, clientBuilder: builder);
+      ClusterDiscovery disco() =>
+          ClusterDiscovery(store: st, renewal: renewal, clientBuilder: builder, staleToken: (_) => false);
+
+      final first = disco().refresh();
+      final second = disco().refresh();
+      for (var i = 0; i < 50; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      gate.complete();
+      await Future.wait([first, second]);
+
+      expect(calls.where((c) => c.startsWith('mint:')).length, 1);
+      expect(office(st).bearerToken, 'fresh-tok');
+    });
+
+    test('a mint that produced nothing may be retried at the next refresh (no token was made)', () async {
+      final st = await _store([_home, manualOffice]);
+      final calls = <String>[];
+      await build(st, calls, refused: false, renewal401: true, mintResult: null).refresh();
+      await build(st, calls, refused: false, renewal401: true, mintResult: null).refresh();
+      // The shared renewal paces its own questions, so the second refresh asks only the mint again
+      // when the first one left nothing claimed.
+      expect(calls.where((c) => c.startsWith('mint:')).length, 2);
+    });
+
+    test('a mint whose token cannot be saved is not repeated on every refresh (review of #781)', () async {
+      // The write fails, so the minted token is one nobody holds. Without the pacing each refresh
+      // would leave another behind on the server.
+      final flaky = _FlakyStore();
+      SharedPreferencesStorePlatform.instance = flaky;
+      SharedPreferences.resetStatic();
+      await flaky.setValue('String', 'flutter.${ServerStore.storageKey}', jsonEncode([
+        for (final s in [_home, manualOffice])
+          {'name': s.name, 'baseUrl': s.baseUrl, 'bearerToken': s.bearerToken, 'origin': s.origin.name},
+      ]));
+      final st = ServerStore.forTest();
+      await st.init();
+      var now = DateTime.utc(2026, 12, 20, 12);
+      final calls = <String>[];
+      ApiClient builder(ServerConfig s) => _FakeClient(
+            s,
+            {
+              'http://home:7681': const [
+                ClusterPeer(name: 'Office', url: 'http://office:7681', hasToken: true),
+              ],
+            },
+            {'http://office:7681': 'fresh-tok'},
+            calls,
+            tokenStatus: {'http://office:7681': 401},
+          );
+      final renewal = TokenRenewal(store: st, clientBuilder: builder, clock: () => now);
+      ClusterDiscovery disco() =>
+          ClusterDiscovery(store: st, renewal: renewal, clientBuilder: builder, staleToken: (_) => false);
+      int mints() => calls.where((c) => c.startsWith('mint:')).length;
+
+      flaky.reportFailure = true;
+      await disco().refresh();
+      await disco().refresh();
+      await disco().refresh();
+      expect(mints(), 1, reason: 'three refreshes, one token minted');
+      expect(office(st), manualOffice, reason: 'the old token is what is still held');
+
+      flaky.reportFailure = false;
+      now = now.add(kTokenCheckEvery + const Duration(minutes: 1));
+      await disco().refresh();
+      expect(mints(), 2, reason: 'asked again once the interval has passed');
+      expect(office(st).bearerToken, 'fresh-tok');
     });
   });
 }
