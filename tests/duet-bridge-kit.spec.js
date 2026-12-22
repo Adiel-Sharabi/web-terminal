@@ -618,3 +618,34 @@ test.describe('scripts/wt-api.js call', () => {
     } finally { await new Promise((r) => srv.close(r)); }
   });
 });
+
+// #846: what `install --from` may carry. A miss here sends a credential to another machine.
+test('secretLike: a credential on an ado command line is recognised, an ordinary command line is not', () => {
+  const base32 = 'abcdefghij2345672345abcdefghij2345672345abcdefghij23'; // 52 letters and digits, the shape of a PAT
+  for (const v of ['--pat', '--pat=x', '--token', '--api-key', '--password=hunter2', '-key', base32, `PAT=${base32}`, `Bearer abc.def`, 'ghp_abcdefghij', 'https://me:secret@example.test/x']) {
+    expect(D.secretLike(v), v).toBe(true);
+  }
+  for (const v of ['node', 'npx', '-y', '@azure-devops/mcp', 'some-org', '--authentication', 'envvar', '--token-env-var', 'C:/dev/claude-memory/ado-mcp.js',
+    'C:\\Program Files\\nodejs\\node.exe', '123e4567-e89b-12d3-a456-426614174000', '--organization=contoso', 'https://dev.azure.com/contoso']) {
+    expect(D.secretLike(v), v).toBe(false);
+  }
+});
+
+test('adoCarriable: an ado command line is copied only when every part of it is recognised', () => {
+  for (const [command, args] of [
+    ['node', ['C:/dev/tools/ado-mcp.js']], ['node', ['C:\\Program Files\\tools\\ado.js', 'some-org', '--authentication', 'envvar']],
+    ['npx', ['-y', '@azure-devops/mcp', 'contoso', '-d', 'core', 'work-items']], ['cmd', ['/c', 'npx', '-y', '@azure-devops/mcp@latest', 'contoso']],
+    ['C:\\Program Files\\nodejs\\node.exe', ['ado.js']],
+  ]) expect(D.adoCarriable(command, args), `${command} ${args.join(' ')}`).toBe(true);
+  // Each of these passed a filter for what a secret looks like. None is recognised, so none leaves the machine.
+  for (const args of [
+    ['ado.js', '--client-secret', 'abc8Q~abcdefghij0123456789abcdefghij'], ['ado.js', '--access-token', 'hunter2secretvalue'], ['ado.js', '--auth-token=zz91kfjq02'],
+    ['ado.js', '--personal-access-token', 'short1234'], ['/c', 'node ado.js --pat hunter2'], ['/c', 'set AZURE_DEVOPS_EXT_PAT=shortpw12&& npx x'],
+    ['-p', 'hunter2'], ['ado.js', 'PAT=short1234'], ['/c', 'node ado.js -p hunter2 x.js'], ['ado.js', 'abcdefghij2345672345abcdefghij2345672345abcdefghij23'],
+  ]) {
+    expect(D.adoCarriable('node', args), args.join(' ')).toBe(false);
+    const out = D.carriedConfig(JSON.stringify({ servers: [{ name: 'A', url: 'https://a.example.test' }], ado: { mode: 'card', command: 'node', args } }));
+    expect(out.config.ado, args.join(' ')).toEqual({ mode: 'card' });
+    expect(out.left).toHaveLength(1);
+  }
+});
