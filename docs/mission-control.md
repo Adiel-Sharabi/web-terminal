@@ -751,7 +751,7 @@ A session closed on the owner's word: the start request's shape, for an agent th
     the reason the owner read (409 `changed` when another stands). It waives ONLY what was read (`waivedBy`), and only on the turn it
     was read on: a session given new work since is `changed`, and a second reason (unsent text behind an open PR) comes back with its
     own words. A service, a restart hold, a hand-off and a session no agent opened are never waived, and the same request gate runs
-    first, so the asker never says it. A peer from before 1.196.0 does not know the owner's word: the card says to update it.
+    first, so the asker never says it. A peer from before 1.197.0 does not know the owner's word: the card says to update it.
   - Never "closed" unless it was. Its own server has no such session: decided `ended`. A timeout or cut connection: decided
     `uncertain` ("it may have closed, look before asking again"), never tried again. `owner` and `service` retire the card. `send` and
     `tell` are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).

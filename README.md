@@ -938,6 +938,41 @@ and renewals), `GET .../relogin/overview` (every machine), `POST .../relogin/sta
 `.../alert-check`; advertised as the `claude-relogin` capability. No response, log or push carries a
 token, and the authorize address leaves the server only while a login waits for its approval.
 
+**Renewal starts by itself and the approvals open without a password** (#797) — nobody presses
+Renew, and the PC you sit at needs no web-terminal login. **Who acts:** among the reachable machines
+that can renew and have a registered push device, the first by name (case-insensitive) is the
+*actor*; each machine computes the same answer from `GET /api/claude-account/relogin` (booleans
+`canNotify`, `auto`, `frozen`, never a device), and the overview's `auto` says who it is, or why
+nobody (for example no machine has a push device). **When it starts:** every 5 minutes (and once
+90 s after boot) the actor looks; when a login on any reachable machine is within `alertDays` of its
+deadline or past it, it starts every login in the `windowDays` window, so the clicks come in one
+sitting a month. This covers the Duet bridge's login too, as its own login beside the host's. It
+starts nothing before 08:00 (the actor's own clock) or during quiet hours (`supervisor.quietHours`; the
+first tick after both does), nothing on a machine under a usage freeze (the notice says so; a manual Renew still
+works), and never while a renewal is already waiting or verifying. A renewal that ended expired,
+refused, failed or cancelled is started again the next day, not sooner; a **wrong-account** approval
+is restarted at once (from 08:00), at most twice per login a day, whether or not that login is itself
+within `alertDays`. When logins are due and nothing reached a waiting approval (every start refused, or
+the machines frozen), a "could not start" notice goes out instead, once a day and without a link; a
+refused start is logged. **The notice:** one a day, through your own push
+(FCM wake, plus ntfy when the provider sends it; kind `claude-relogin`), naming the accounts and
+machines to click, and which machines were not reachable or under a freeze ("not started"). **The
+link:** the ntfy tap target is `http://127.0.0.1:<port>/claude-logins?t=<signed link>`, which opens
+the page on the PC that taps it, so the relay for the approvals binds on that PC. The link is
+HMAC-signed and purpose-bound, ends with the latest waiting renewal and never more than 12 h after it
+was minted, and only the machine that minted it judges it (another PC asks it through the cluster
+token; nothing secret is copied, and clock skew cannot matter). It opens the page, its overview and
+a **Restart** of a renewal the overview lists (an already approved login is tested again, not thrown
+away), and nothing else: it is read from a header, never
+sets a cookie, and every other route refuses it. The page strips it from the address bar. No link
+goes into ntfy when `ntfy.includeContent` is false, and none into FCM, a log or a push record. An
+expired or invalid link shows a plain "this link has expired" page. A signed-in client (the
+companion) gets a link with `POST /api/claude-account/relogin/link` (answered by the actor).
+The PC that opens the link must run this version; an older one shows its login page. **Off switch:**
+`"relogin": { "auto": false }` on a machine stops it acting (default true). The page groups the
+approvals by account: "Sign in to claude.ai as <email> in this browser, then click each Authorize
+below"; advertised as the `claude-relogin-auto` capability. State in `relogin-auto.json` (gitignored).
+
 **Helper sessions don't pile up** — an agent that starts a session with `POST /api/sessions`
 (often on another machine) and never closes it used to hold one of the machine's session slots
 for as long as it lived. Now a session nobody opens within two minutes of creating it counts as

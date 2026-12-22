@@ -318,7 +318,7 @@ class SupervisorCard {
   final int? laterUntil;
 
   /// #763 - set when the card is a request that waits for the owner's Approve; null for the supervisor's
-  /// own proposal, and from a server older than 1.196.0.
+  /// own proposal, and from a server older than 1.197.0.
   final OwnerRequest? request;
 
   const SupervisorCard({required this.id, this.cls, this.sessionId, this.server, this.name, this.text = '', this.why, this.at, this.decision,
