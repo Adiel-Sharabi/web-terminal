@@ -252,7 +252,7 @@ test.describe('/api/claude-account/relogin on an isolated server', () => {
       const before = fs.readFileSync(file, 'utf8');
       try {
         fs.writeFileSync(file, JSON.stringify({ serverName: 'rig-764', ...config }));
-        await new Promise((r) => setTimeout(r, 3000)); // the live config is re-read after its short cache
+        await new Promise((r) => setTimeout(r, 5500)); // the live config is re-read after its short cache
         fs.rmSync(path.join(dir, 'alert-day.json'), { force: true }); // one notice a day: this case starts a new one
         await ctx.get('/api/push/ntfy-test-sink'); // drain
         expect(await (await ctx.post('/api/claude-account/relogin/alert-check')).json()).toMatchObject({ sent: true, due: 1 });
@@ -262,7 +262,7 @@ test.describe('/api/claude-account/relogin on an isolated server', () => {
         expect(JSON.stringify(pushed)).not.toMatch(/rig-764|example\.com/);
       } finally {
         fs.writeFileSync(file, before);
-        await new Promise((r) => setTimeout(r, 3000));
+        await new Promise((r) => setTimeout(r, 5500));
       }
     });
   }
