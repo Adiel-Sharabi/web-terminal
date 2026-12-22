@@ -549,6 +549,22 @@ void main() {
     }
   });
 
+  // #763: a start task can be thousands of characters. The pop-up folds it as the card on Now does.
+  testWidgets('a long task shows its start, opens in place, and the buttons do not move', (tester) async {
+    final task = '1. Update the first machine.\n${'2. Check the next one and say what you saw. ' * 100}\nTHE END';
+    final server = _Server([_request(does: task)]);
+    await _pump(tester, server);
+    await _arm(tester);
+    expect(find.textContaining('THE END'), findsNothing);
+    final approve = tester.getRect(_key('req-approve'));
+    await tester.ensureVisible(_key('req-fact-more-Task'));
+    await tester.tap(_key('req-fact-more-Task'));
+    await tester.pumpAndSettle();
+    expect(find.text(task), findsOneWidget);
+    expect(tester.getRect(_key('req-approve')), approve);
+    expect(server.posts, isEmpty);
+  });
+
   testWidgets('an older server sends no request: nothing pops', (tester) async {
     final server = _Server([_request()..remove('request')]);
     await _pump(tester, server);

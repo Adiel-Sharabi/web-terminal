@@ -48,6 +48,8 @@ test.describe('lib/first-prompt', () => {
     const late = { now: held.at + lib.FIRST_PROMPT_WAIT_MS + 1, draft: false, agentRunning: false, frozen: false, hold: false };
     expect(lib.firstPromptStep(held, null, { ...late, now: 2000 })).toBe('drop');
     expect(lib.firstPromptStep(held, { agentReady: false }, late)).toBe('drop');
+    // #763: our own hold or freeze is no sign that the agent failed, however long it lasts.
+    for (const k of ['frozen', 'hold']) expect(lib.firstPromptStep(held, { agentReady: true }, { ...late, [k]: true }), k).toBe('wait');
     // A folder-trust selector still waits for the person: the prompt waits with it.
     expect(lib.firstPromptStep(held, { agentReady: false, blockedPrompt: { kind: 'trust' } }, late)).toBe('wait');
   });

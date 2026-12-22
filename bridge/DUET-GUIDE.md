@@ -14,9 +14,9 @@ Everything below is a rule for you; the server enforces the same rules, so a req
 
 ## Ask for a change (every write is an Approve card)
 
-- **wt_start** asks for a new session: a project id, a machine and a task in plain words, at most 200 characters.
+- **wt_start** asks for a new session: a project id, a machine and a task, the full instructions, at most 5000 characters.
   You do not know the project id? Ask with the name the owner used: a refusal lists the ids that exist and files nothing.
-  No double quotes, no backticks, no dollar signs and no line breaks in the task text (the tool names what it refused).
+  The owner reads the whole task before approving. Its line breaks are typed as spaces, so number the steps.
 - **wt_send** asks to send one line of text (at most 480 characters) to a running session. **wt_close** asks to close a
   finished one. **wt_ado** asks to create, update or comment on an Azure DevOps work item.
 - Each of these files a request and waits a short time for the owner's answer. The answer is one of: WAITING, APPROVED,

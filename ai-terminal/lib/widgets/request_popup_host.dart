@@ -179,7 +179,7 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
                     margin: const EdgeInsets.only(top: 6),
                     padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
                     decoration: BoxDecoration(color: AppColors.background, borderRadius: BorderRadius.circular(8)),
-                    child: RequestFacts(r.factsOr(c!.proposal!.text)),
+                    child: RequestFacts(r.factsOr(c!.proposal!.text), key: ValueKey('${c.id}@${c.proposal!.at}')),
                   ),
                   if (r.note.isNotEmpty) line(r.note, key: const ValueKey('req-note'), style: muted),
                   if ((c.proposal!.why ?? '').isNotEmpty) line(c.proposal!.why!, key: const ValueKey('req-why'), style: muted),
