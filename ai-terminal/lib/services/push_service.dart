@@ -2,7 +2,8 @@
 /// data-only background handler that renders notifications with the app killed.
 ///
 /// Push messages are content-free wake-ups. In the **foreground** an incoming
-/// message just triggers an in-app refresh (no notification). In the
+/// message just triggers an in-app refresh (no notification, except the two in
+/// [PushService.onForegroundData]). In the
 /// **background/killed** state, [firebaseMessagingBackgroundHandler] runs in a
 /// separate isolate and must self-initialize Firebase + notifications and post
 /// a visible notification — this is the app's critical delivery path.

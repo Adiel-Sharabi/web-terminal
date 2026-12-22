@@ -146,7 +146,7 @@ void main() {
       expect(find.text('Claude logins need your click'), findsOneWidget);
       expect(find.textContaining('this phone cannot do it'), findsOneWidget);
       expect(find.textContaining('/claude-logins'), findsOneWidget);
-      expect(find.textContaining('waits for your Authorize until 2:30 PM'), findsOneWidget);
+      expect(find.textContaining('waits for your Authorize, at the latest until 2:30 PM'), findsOneWidget);
       expect(find.textContaining('abc.def'), findsNothing, reason: 'the token is never shown');
     });
 

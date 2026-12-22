@@ -80,7 +80,7 @@ class _ClaudeLoginsNoticeState extends State<_ClaudeLoginsNotice> {
       final until = await client.claudeReloginWaitingUntil();
       _say((context) => until == null
           ? 'A renewal waits for your Authorize.'
-          : 'A renewal waits for your Authorize until ${TimeOfDay.fromDateTime(until).format(context)}.');
+          : 'A renewal waits for your Authorize, at the latest until ${TimeOfDay.fromDateTime(until).format(context)}.');
     } on ApiException catch (e) {
       _say((_) => switch (e.status) {
             404 => '$name cannot say what waits: update web-terminal on it.',
