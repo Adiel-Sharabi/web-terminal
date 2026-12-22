@@ -17,7 +17,6 @@ import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/lines_view.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/project_view.dart';
-import 'package:ai_terminal/screens/mission_control/now_view.dart';
 import 'package:ai_terminal/screens/mission_control/start_work_sheet.dart';
 import 'package:ai_terminal/screens/mission_control/subject_screen.dart';
 import 'package:ai_terminal/screens/mission_control/subject_widgets.dart';
@@ -108,6 +107,7 @@ class _Authority {
       (d['subject'] as Map<String, dynamic>)['line'] = _lineRef();
       return http.Response(jsonEncode(d), 200);
     }
+    if (path == '/api/mc/home' && withLines) return http.Response(jsonEncode(_homeWithLines()), 200);
     if (path == '/api/mc/lines/move') return http.Response(jsonEncode(move.$2), move.$1);
     if (path == '/api/mc/lines') {
       return withLines ? http.Response(jsonEncode(_lines), 200) : http.Response(jsonEncode({'error': 'Not found'}), 404);
@@ -135,6 +135,40 @@ class _Authority {
         for (final r in requests)
           if (r.url.path == path && r.method == 'POST') jsonDecode(r.body) as Map<String, dynamic>
       ];
+}
+
+/// The home Now shows: nothing waits, and one item nobody runs on each of two lines - a line's page opens
+/// from there.
+Map<String, dynamic> _homeWithLines() => {
+      'projects': [
+        {
+          'id': 'web-terminal',
+          'name': 'Web Terminal',
+          'missions': <Object>[],
+          'cards': <Object>[],
+          'notRunning': [
+            for (final (id, name, key) in [(_hunt, 'Bug hunter', '#50'), (_health, 'Health', '#51')])
+              {
+                'line': {'id': id, 'name': name, 'project': 'web-terminal'},
+                'items': [
+                  {'key': key, 'ref': key, 'title': 'Item $key', 'cls': 'not-started'},
+                ],
+              },
+          ],
+        },
+      ],
+      'order': <String>[],
+      'servers': [
+        {'name': 'alpha', 'ok': true},
+      ],
+      'complete': true,
+    };
+
+Future<void> _openIdle(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('mc-home-rest-toggle')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('mc-idle-toggle')));
+  await tester.pumpAndSettle();
 }
 
 Future<void> _size(WidgetTester tester, Size s) async {
@@ -337,7 +371,7 @@ void main() {
     });
   });
 
-  group('Now', () {
+  group('Lines list', () {
     testWidgets('shows one card per line with its project, counts and stage bar, and no project cards', (tester) async {
       await _size(tester, const Size(900, 1600));
       final auth = _Authority();
@@ -347,11 +381,9 @@ void main() {
       final opened = <String>[];
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
-        home: Scaffold(
-          body: McNowView(feed: feed, onAnswer: (_) {}, onOpenSession: (_) {}, onOpenLine: (l) => opened.add(l.id)),
-        ),
+        home: Scaffold(body: SingleChildScrollView(child: McLinesList(lines: feed.now!.lines!, onOpen: (l) => opened.add(l.id)))),
       ));
-      expect(find.text('Lines of work'), findsOneWidget);
+      expect(find.text('Lines'), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-line-$_hunt')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-line-$_health')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-project-web-terminal')), findsNothing, reason: 'lines replace the projects');
@@ -373,16 +405,17 @@ void main() {
       await feed.refresh();
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
-        home: Scaffold(body: McNowView(feed: feed, onAnswer: (_) {}, onOpenSession: (_) {})),
+        home: McProjectsNavigator(feed: feed, onAnswer: (_) {}, onOpenSession: (_) {}),
       ));
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('mc-project-web-terminal')), findsOneWidget);
-      expect(find.text('Lines of work'), findsNothing);
+      expect(find.text('Projects'), findsWidgets);
       expect(find.byType(McLineCard), findsNothing);
     });
   });
 
   group('Line pages (no Lines tab)', () {
-    testWidgets('a line tapped on Now opens its subjects (read by ?line=), a row opens the subject', (tester) async {
+    testWidgets('a line tapped on Now (on its not-running work) opens its subjects (read by ?line=), a row opens the subject', (tester) async {
       await _size(tester, const Size(1400, 2400));
       final auth = _Authority();
       final feed = auth.feed();
@@ -390,7 +423,8 @@ void main() {
       await tester.pumpWidget(_home(feed));
       await feed.refresh();
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('mc-line-$_hunt')));
+      await _openIdle(tester);
+      await tester.tap(find.byKey(const ValueKey('mc-idle-line-$_hunt')));
       await tester.pumpAndSettle();
       expect(find.byType(McLineScreen), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-line-name')), findsOneWidget);
@@ -400,23 +434,26 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mc-subject-row-acme/widgets#41')));
       await tester.pumpAndSettle();
       expect(find.byType(McSubjectScreen), findsOneWidget);
-      await tester.pageBack();
+      // The system Back steps back through the pages, one at a time.
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      expect(find.byType(McSubjectScreen), findsNothing);
       expect(find.byType(McLineScreen), findsOneWidget);
       // No Lines tab (2026-11-26): Back from the line returns to Now, never to a list no tab shows.
-      await tester.pageBack();
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(McLineScreen), findsNothing);
       expect(find.byKey(const ValueKey('mc-projects-tab')), findsNothing);
-      expect(find.byKey(const ValueKey('mc-line-$_hunt')), findsOneWidget, reason: "Now's own list of lines");
-      // ...and the next line tapped opens again.
-      await tester.tap(find.byKey(const ValueKey('mc-line-$_hunt')));
+      expect(find.byKey(const ValueKey('mc-home-list')), findsOneWidget, reason: 'back on Now');
+      // ...and the next line tapped opens again (the folds may have closed meanwhile).
+      if (find.byKey(const ValueKey('mc-idle-line-$_hunt')).evaluate().isEmpty) await _openIdle(tester);
+      await tester.tap(find.byKey(const ValueKey('mc-idle-line-$_hunt')));
       await tester.pumpAndSettle();
       expect(find.byType(McLineScreen), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('there is no Lines tab; Now lists the lines', (tester) async {
+    testWidgets('there is no Lines tab; Now names the lines on the work nobody runs', (tester) async {
       await _size(tester, const Size(1400, 2400));
       final feed = _Authority().feed();
       addTearDown(feed.dispose);
@@ -425,7 +462,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('mc-nav-projects')), findsNothing);
       expect(find.byKey(const ValueKey('mc-projects-tab')), findsNothing);
-      expect(find.byKey(const ValueKey('mc-line-$_hunt')), findsOneWidget);
+      await _openIdle(tester);
+      expect(find.byKey(const ValueKey('mc-idle-line-$_hunt')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mc-idle-line-$_health')), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 

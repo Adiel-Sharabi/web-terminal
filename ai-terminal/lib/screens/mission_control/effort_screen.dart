@@ -1,28 +1,18 @@
-// #561 - Mission Control's Running home: what RUNS, not what is filed.
+// #561 - an EFFORT (a lead session and every session it started, on any machine): its card
+// ([McEffortCard]) and its page ([McEffortScreen]), opened from the home through its mission.
 //
-// One card per effort (a lead session and every session it started, on any machine), the
-// state the server read off the whole tree (needs you / stuck / moving / waiting), what it
-// is doing, the supervisor's verdict on its wait, its work items, and Answer on the cards
-// that wait for the person. Below them, folded: the work nobody runs, grouped by line.
-// A machine chip per server says how full it is.
-//
-// It renders `GET /api/mc/efforts` (read by [McFeed] beside Now) and re-derives nothing: the
-// order, the state, the verdict kind and the not-running class are the server's
-// (`lib/mc-efforts.js`). The one thing computed here is a set difference of two server lists:
-// a card Now lists that no effort carries (the dispatcher's own, one whose tree has closed)
-// is shown above the efforts, so a wait on the person never disappears from the home.
-// An authority without the efforts keeps the Now screen ([McNowView]) - see [McFeed.efforts].
+// It renders `GET /api/mc/efforts` (read by [McFeed] beside Now) and re-derives nothing: the order, the
+// state, the verdict kind and the remedies are the server's (`lib/mc-efforts.js`).
 
 import 'package:flutter/material.dart';
 
 import '../../api/mc_models.dart';
 import '../../services/mc_feed.dart';
-import '../../services/mc_freshness.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
 import '../../widgets/format_utils.dart';
 import 'effort_sheets.dart';
-import 'now_view.dart';
+import 'mc_cards.dart';
 import '../../services/ui_events.dart';
 
 /// #705 - the colour of an effort's state is its status's colour (one vocabulary).
@@ -37,121 +27,28 @@ String mcEffortStateLabel(String state) => switch (state) {
       _ => state,
     };
 
-/// The words of a not-running class; one this app does not know is shown as sent.
-String mcIdleClassLabel(String cls) => switch (cls) {
-      'waits-test' => 'Waits for test',
-      'not-started' => 'Not started',
-      'stranded' => 'Stranded',
-      'finished' => 'Finished',
-      _ => cls,
-    };
-
-/// The header: one chip per machine, `Home 4/10` (live sessions out of its limit; the limit is left
-/// out when it was not read). A machine that did not answer is greyed.
-class McMachineChips extends StatelessWidget {
-  const McMachineChips({super.key, required this.machines});
-  final List<McMachineSlot> machines;
-
-  @override
-  Widget build(BuildContext context) {
-    if (machines.isEmpty) return const SizedBox.shrink();
-    final small = Theme.of(context).textTheme.labelMedium;
-    return Wrap(
-      key: const ValueKey('mc-machine-chips'),
-      spacing: 6,
-      runSpacing: 4,
-      children: [
-        for (final m in machines)
-          Tooltip(
-            message: m.ok ? '${m.working} working' : '${m.name} did not answer',
-            child: Chip(
-              key: ValueKey('mc-machine-chip-${m.name}'),
-              visualDensity: VisualDensity.compact,
-              avatar: Icon(Icons.circle, size: 10, color: m.ok ? AppColors.primary : AppColors.onSurfaceDisabled),
-              // A machine that did not answer has no count to show: it was never read.
-              label: Text(m.ok ? m.label : '${m.name} - no answer',
-                  style: small?.copyWith(color: m.ok ? null : AppColors.onSurfaceDisabled)),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// #708 - the words of one machine's chip: `Home unreachable - last heard 3 min ago`.
-String mcFreshnessWords(McMachineFreshness f, {DateTime? now}) {
-  final at = f.heardAt;
-  final d = at == null ? null : (now ?? DateTime.now()).difference(at);
-  final age = d == null ? null : (d.isNegative ? Duration.zero : d);
-  if (age == null) return '${f.name} unreachable';
-  final ago = mcAge(age);
-  return '${f.name} unreachable - last heard ${ago == 'just now' ? ago : '$ago ago'}';
-}
-
-/// #708 - on Now: one chip per machine that did not answer, saying when it was last heard. Nothing when
-/// every machine answered; an old read of the whole home is the stale banner's to say (#793, mc_freshness.dart).
-/// Amber, like the stale banner (Fault Red is the status vocabulary's alone); the tooltip says its cards and
-/// rows may be missing.
-class McFreshnessChips extends StatelessWidget {
-  const McFreshnessChips({super.key, required this.machines, this.now});
-  final List<McMachineFreshness> machines;
-  final DateTime? now;
-
-  @override
-  Widget build(BuildContext context) {
-    if (machines.isEmpty) return const SizedBox.shrink();
-    final small = Theme.of(context).textTheme.labelMedium;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Wrap(
-        key: const ValueKey('mc-freshness-chips'),
-        spacing: 6,
-        runSpacing: 4,
-        children: [
-          for (final m in machines)
-            Tooltip(
-              message: '${m.name} did not answer: its cards and work may be missing',
-              child: Chip(
-                key: ValueKey('mc-freshness-${m.name}'),
-                visualDensity: VisualDensity.compact,
-                avatar: const Icon(Icons.cloud_off, size: 14, color: AppColors.caution),
-                label: Text(mcFreshnessWords(m, now: now), style: small),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// One effort: its state, name, machines, what it is doing, the verdict on its wait and a strip of
-/// its work items. [onTap] opens the effort's page; null: not tappable (the page's own header).
+/// The head of an effort's page: its state, name, machines, what it is doing, the verdict on its wait and a
+/// strip of its work items.
 ///
 /// #588 - everything on it that reads as a control is one: an item chip opens the item's page and `+N` the
-/// items list ([onOpenSubject]; null: not tappable), the verdict line opens the why sheet, and a STUCK
-/// verdict that has a remedy shows the first one as a single button ([onRemedy], [showRemedy]). The page's
-/// own header sets [showVerdict] false when its problem strip says the verdict, and [showRemedy] false
-/// since the strip holds the buttons.
+/// items list ([onOpenSubject]; null: not tappable), and the verdict line opens the why sheet ([onRemedy]:
+/// what its remedies run). [showVerdict] is false when the page's problem strip says the verdict.
 class McEffortCard extends StatelessWidget {
   const McEffortCard({
     super.key,
     required this.effort,
-    this.onTap,
     this.now,
     this.onOpenSubject,
     this.onOpenSession,
     this.onRemedy,
     this.showVerdict = true,
-    this.showRemedy = true,
   });
   final McEffort effort;
-  final VoidCallback? onTap;
   final DateTime? now;
   final void Function(String subjectKey)? onOpenSubject;
   final void Function(String sessionId)? onOpenSession;
   final void Function(McVerdict verdict, McVerdictAction action)? onRemedy;
   final bool showVerdict;
-  final bool showRemedy;
 
   static const int _itemChips = 4;
 
@@ -174,9 +71,7 @@ class McEffortCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
+      child: Container(
           decoration: BoxDecoration(border: Border(left: BorderSide(color: color, width: 4))),
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -213,22 +108,6 @@ class McEffortCard extends StatelessWidget {
                     style: theme.textTheme.bodySmall?.copyWith(color: verdictColor, fontWeight: v.isSuspect ? FontWeight.w600 : null)),
               ),
             ],
-            if (v != null && showRemedy && onRemedy != null && v.isSuspect && v.topAction != null)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Tooltip(
-                    message: v.topAction!.consequence ?? v.topAction!.label,
-                    child: FilledButton.tonal(
-                      key: ValueKey('mc-effort-remedy-${e.id}'),
-                      style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                      onPressed: () => onRemedy!(v, v.topAction!),
-                      child: Text(v.topAction!.label),
-                    ),
-                  ),
-                ),
-              ),
             if (e.todoCount > 0) ...[
               const SizedBox(height: 4),
               Text(e.todoCount == 1 ? 'One thing for you is on My to-do.' : '${e.todoCount} things for you are on My to-do.',
@@ -261,7 +140,6 @@ class McEffortCard extends StatelessWidget {
               ]),
             ],
           ]),
-        ),
       ),
     );
   }
@@ -270,104 +148,6 @@ class McEffortCard extends StatelessWidget {
 /// A chip that opens something when [onTap] is set (#588); the chip alone when it is null.
 Widget _tappable(Key key, Widget chip, VoidCallback? onTap) =>
     onTap == null ? KeyedSubtree(key: key, child: chip) : InkWell(key: key, borderRadius: BorderRadius.circular(4), onTap: onTap, child: chip);
-
-/// "Not running (N)": the work nobody runs, folded, grouped by line, in the server's order. A line's
-/// name opens its page; an item has Start work.
-class McNotRunning extends StatefulWidget {
-  const McNotRunning(
-      {super.key, required this.groups, required this.onOpenLine, required this.onStartWork, this.now, this.forceOpen = false});
-  final List<McIdleGroup> groups;
-
-  /// #589 - shown open whatever the person folded (a search on the home that kept some of it).
-  final bool forceOpen;
-  final void Function(String lineId) onOpenLine;
-  final void Function(McIdleItem item, String? projectId) onStartWork;
-  final DateTime? now;
-
-  @override
-  State<McNotRunning> createState() => _McNotRunningState();
-}
-
-class _McNotRunningState extends State<McNotRunning> {
-  bool _open = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final total = widget.groups.fold<int>(0, (n, g) => n + g.items.length);
-    if (total == 0) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          key: const ValueKey('mc-idle-toggle'),
-          onPressed: widget.forceOpen ? null : () => setState(() => _open = !_open),
-          icon: Icon(_open || widget.forceOpen ? Icons.expand_less : Icons.expand_more),
-          label: Text('Not running ($total)'),
-        ),
-      ),
-      if (_open || widget.forceOpen)
-        for (final g in widget.groups)
-          Padding(
-            key: ValueKey('mc-idle-group-${g.line?.id ?? 'none'}'),
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              InkWell(
-                key: ValueKey('mc-idle-line-${g.line?.id ?? 'none'}'),
-                onTap: g.line == null ? null : () => widget.onOpenLine(g.line!.id),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(children: [
-                    Expanded(
-                      child: Text(g.line?.name ?? 'On no line',
-                          style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),
-                    ),
-                    if (g.line?.project != null) Text(g.line!.project!, style: muted),
-                    if (g.line != null) const Icon(Icons.chevron_right, size: 18, color: AppColors.onSurfaceVariant),
-                  ]),
-                ),
-              ),
-              for (final i in g.items) _item(context, g, i),
-            ]),
-          ),
-    ]);
-  }
-
-  Widget _item(BuildContext context, McIdleGroup g, McIdleItem i) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    final state = i.stateLabel;
-    return Card(
-      key: ValueKey('mc-idle-item-${i.key}'),
-      margin: const EdgeInsets.only(bottom: 6),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
-        child: Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${i.refLabel}${i.title == null ? '' : '  ${i.title}'}', maxLines: 2, overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 2),
-              Wrap(spacing: 6, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                McTag(mcIdleClassLabel(i.cls), key: ValueKey('mc-idle-cls-${i.key}'), muted: true),
-                if (state != null) Text(state, style: muted),
-                if (i.updatedAt != null) Text(relativeTime(i.updatedAt!.millisecondsSinceEpoch, now: widget.now), style: muted),
-              ]),
-            ]),
-          ),
-          // A session-local item (`<key>@<session id>`, lib/mc-subjects.js subjectKeyOf) names nothing
-          // the tracker knows: Start work has nothing to bind to.
-          if (!i.key.contains('@'))
-            TextButton(
-              key: ValueKey('mc-idle-start-${i.key}'),
-              onPressed: () => widget.onStartWork(i, g.line?.project),
-              child: const Text('Start work'),
-            ),
-        ]),
-      ),
-    );
-  }
-}
 
 /// An effort's page: its card, then its PROBLEM first (#588: the verdict with the remedies the server offers, and
 /// when the lead has closed, how long ago and where), what waits on the person (the cards to answer, then the
@@ -525,7 +305,6 @@ class _McEffortScreenState extends State<McEffortScreen> {
             onOpenSession: onOpenSession,
             onRemedy: onRemedy,
             showVerdict: !problem,
-            showRemedy: false,
           ),
           _leadClosed(context, e),
           if (problem) ...[

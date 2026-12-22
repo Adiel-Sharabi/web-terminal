@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ai_terminal/screens/mission_control/board_view.dart';
 import 'package:ai_terminal/screens/mission_control/home_view.dart';
-import 'package:ai_terminal/screens/mission_control/running_view.dart';
+import 'package:ai_terminal/screens/mission_control/effort_screen.dart';
 import 'package:ai_terminal/screens/mission_control/sessions_parts.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:ai_terminal/theme/status_vocabulary.dart';

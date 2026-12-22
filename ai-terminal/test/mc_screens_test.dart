@@ -1,6 +1,6 @@
 // #507 - Mission Control's screens against a faked server answering the synthetic
-// fixture: the Now screen shows what the server says (cards, to-dos, moving, projects
-// with areas and a stage bar) and its buttons post the contract calls; the home has a
+// fixture: the cards, the to-do list and the project cards show what the server says
+// (areas, a stage bar) and their buttons post the contract calls; the home has a
 // side nav on desktop and a bottom bar on a phone; the shell runs both homes, opens the
 // one the setting names, and keeps each one's state across a switch.
 import 'dart:async';
@@ -9,13 +9,14 @@ import 'dart:io';
 
 import 'package:ai_terminal/api/agent_catalog.dart';
 import 'package:ai_terminal/api/api_client.dart';
+import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/adaptive_home.dart';
 import 'package:ai_terminal/screens/dashboard_screen.dart';
 import 'package:ai_terminal/screens/home_shell.dart';
 import 'package:ai_terminal/screens/mission_control/machines_view.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
-import 'package:ai_terminal/screens/mission_control/now_view.dart';
+import 'package:ai_terminal/screens/mission_control/mc_projects.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
 import 'package:ai_terminal/screens/settings_screen.dart';
 import 'package:ai_terminal/screens/work_board_screen.dart';
@@ -34,6 +35,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/mc_cards_host.dart';
+
 void _noOpen(Session _) {}
 
 const _a = ServerConfig(name: 'Alpha', baseUrl: 'http://alpha.test:7681', bearerToken: 'ta');
@@ -46,6 +49,21 @@ Future<void> _size(WidgetTester tester, Size s) async {
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+/// The home Now shows, holding the fixture's cards on one project.
+Map<String, dynamic> _home() {
+  final cards = (_fixture()['answerNow'] as List).cast<Map<String, dynamic>>();
+  return {
+    'projects': [
+      {'id': 'web-terminal', 'name': 'Web Terminal', 'owed': cards.length, 'missions': <Object>[], 'cards': cards},
+    ],
+    'order': [for (final c in cards) c['id']],
+    'servers': [
+      {'name': 'Alpha', 'ok': true},
+    ],
+    'complete': true,
+  };
 }
 
 class _Server {
@@ -76,6 +94,7 @@ class _Server {
             return http.Response(jsonEncode({'ok': true}), 200);
           }
           if (nowStatus != 200) return http.Response(jsonEncode({'error': 'Not found'}), nowStatus);
+          if (req.url.path == '/api/mc/home') return http.Response(jsonEncode(_home()), 200);
           return http.Response(jsonEncode({..._fixture(), ...extra}), 200);
         })),
       );
@@ -91,7 +110,7 @@ void main() {
   });
   tearDown(() => SessionSelection.instance.reset());
 
-  group('Now', () {
+  group('Cards and to-do', () {
     late _Server server;
     late McFeed feed;
     late List<String> answered;
@@ -104,11 +123,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
         home: Scaffold(
-          body: McNowView(
-            feed: feed,
-            onAnswer: (c) => answered.add(c.id),
-            onOpenSession: opened.add,
-          ),
+          body: McCardsHost(feed: feed, onAnswer: (c) => answered.add(c.id), onOpenSession: opened.add),
         ),
       ));
       await feed.refresh();
@@ -123,14 +138,12 @@ void main() {
 
     testWidgets('shows the cards in the server order, with project, ref + title, why, age and options', (tester) async {
       await pump(tester);
-      expect(find.text('Answer now (2)'), findsOneWidget);
       final first = find.byKey(const ValueKey('mc-card-alpha|s-1|you:pick'));
       final second = find.byKey(const ValueKey('mc-card-beta|s-9|you:look'));
       expect(first, findsOneWidget);
       expect(second, findsOneWidget);
       expect(tester.getTopLeft(first).dy, lessThan(tester.getTopLeft(second).dy), reason: "the server's order");
       Finder inFirst(Finder f) => find.descendant(of: first, matching: f);
-      expect(inFirst(find.text('Web Terminal')), findsOneWidget);
       expect(inFirst(find.text('#41  Login loops after a token refresh')), findsOneWidget);
       expect(inFirst(find.text('blocks 3 sessions - waiting: Child: write the test, Child: check the docs')), findsOneWidget);
       expect(inFirst(find.text('42 min')), findsOneWidget);
@@ -185,7 +198,7 @@ void main() {
           analyst: McAnalyst(servers: () => const [], client: ApiClient.new),
           onSend: (c, t, shown) async => false,
           onAnswer: (c) => opened.add(c.id),
-          child: Scaffold(body: McNowView(feed: feed, onAnswer: (c) {}, onOpenSession: (_) {})),
+          child: Scaffold(body: McCardsHost(feed: feed)),
         ),
       ));
       await feed.refresh();
@@ -249,8 +262,7 @@ void main() {
         'actions': [action]
       };
       await pump(tester);
-      expect(find.text('Answer now (2)'), findsOneWidget, reason: 'the action is not a question');
-      expect(find.text('My to-do (2)'), findsOneWidget, reason: 'one action, one open to-do');
+      expect(find.text('My to-do (1)'), findsOneWidget, reason: 'the action is a card, not a to-do row');
       final card = find.byKey(const ValueKey('mc-action-alpha|s-3|action:1'));
       expect(card, findsOneWidget);
       expect(find.byKey(const ValueKey('mc-card-alpha|s-3|action:1')), findsNothing);
@@ -261,12 +273,11 @@ void main() {
       expect(inCard(find.text('3.')), findsOneWidget);
       expect(inCard(find.text('Check the map follows you')), findsOneWidget);
       expect(inCard(find.text('Done unblocks: 2 sessions and 1 work item')), findsOneWidget);
-      expect(inCard(find.text('Web Terminal')), findsOneWidget);
       // Never phrased or answered as a question.
       expect(inCard(find.byKey(const ValueKey('mc-card-answer'))), findsNothing);
       expect(inCard(find.textContaining('?')), findsNothing);
       expect(inCard(find.textContaining('nswer')), findsNothing);
-      // Ranked above the parked to-dos.
+      // Above the parked to-dos.
       expect(tester.getTopLeft(card).dy, lessThan(tester.getTopLeft(find.text('Try it on the tablet')).dy));
       await tester.pumpWidget(const SizedBox());
     });
@@ -328,9 +339,6 @@ void main() {
       expect(find.byKey(const ValueKey('mc-action-maybe-told')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-action-done')), findsNothing);
       expect(find.byKey(const ValueKey('mc-action-not-told')), findsNothing);
-      // Answer now is empty, but something waits to be DONE: it never says nothing is stuck.
-      expect(find.text('No question waits on you.'), findsOneWidget);
-      expect(find.text('Nothing is stuck on you.'), findsNothing);
       expect(server.posts, isEmpty);
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 5));
@@ -349,9 +357,12 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     });
 
-    testWidgets('moving counts, and project cards with area labels and a stage bar in the server order', (tester) async {
-      await pump(tester);
-      expect(find.text('4 working · 2 idle · 6 in all'), findsOneWidget);
+    testWidgets('project cards with area labels and a stage bar in the server order', (tester) async {
+      await _size(tester, const Size(1400, 1600));
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark,
+        home: Scaffold(body: ListView(children: [McProjectsSection(projects: McNow.fromJson(_fixture()).projects)])),
+      ));
       final web = find.byKey(const ValueKey('mc-project-web-terminal'));
       expect(find.descendant(of: web, matching: find.text('acme/widgets')), findsOneWidget);
       expect(find.descendant(of: web, matching: find.text('Companion · 3 · 1 need you')), findsOneWidget);
@@ -372,20 +383,10 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('a server without Mission Control: says so, never crashes', (tester) async {
-      server.nowStatus = 404;
-      await pump(tester, size: const Size(420, 900));
-      expect(find.byKey(const ValueKey('mc-state-unsupported')), findsOneWidget);
-      expect(find.text('No Mission Control yet'), findsOneWidget);
-      expect(find.textContaining('This server has no Mission Control yet'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('phone width: one column, nothing overflows', (tester) async {
+    testWidgets('phone width: nothing overflows', (tester) async {
       await pump(tester, size: const Size(360, 2400));
-      expect(find.text('Answer now (2)'), findsOneWidget);
-      expect(tester.getTopLeft(find.text('Moving on its own')).dy,
-          greaterThan(tester.getTopLeft(find.text('My to-do (1)')).dy));
+      expect(find.byKey(const ValueKey('mc-card-alpha|s-1|you:pick')), findsOneWidget);
+      expect(find.text('My to-do (1)'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     });
@@ -442,12 +443,12 @@ void main() {
 
     testWidgets('#531 Answer opens the answer sheet inside Mission Control', (tester) async {
       await pump(tester, const Size(1400, 1000));
-      await tester.tap(find.byKey(const ValueKey('mc-card-answer')).first);
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('mc-card-beta|s-9|you:look')), matching: find.byKey(const ValueKey('mc-card-answer'))));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(const ValueKey('mc-answer-sheet')), findsOneWidget);
-      // The decision card's own options, to answer from here.
-      expect(find.byKey(const ValueKey('mc-answer-option-1')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('mc-answer-sheet')), matching: find.textContaining('Tidy the readme')), findsOneWidget,
+          reason: 'the sheet of the card that was tapped');
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -534,6 +535,18 @@ void main() {
       SessionSelection.instance.select('s-1');
       await tester.pump();
       expect(find.text('sessions 0'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a server without Mission Control: Now says so, never crashes', (tester) async {
+      final server = _Server()..nowStatus = 404;
+      feed = server.feed();
+      await pump(tester, const Size(420, 900));
+      await feed.refresh();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('mc-state-unsupported')), findsOneWidget);
+      expect(find.text('No Mission Control yet'), findsOneWidget);
+      expect(find.textContaining('This server has no Mission Control yet'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 

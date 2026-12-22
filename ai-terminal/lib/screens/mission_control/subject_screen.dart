@@ -21,7 +21,7 @@ import '../../util/terminal_links.dart' show isLaunchableHttpUrl;
 import '../../widgets/conversation_view.dart' show openChatLink;
 import '../../widgets/format_utils.dart';
 import 'lines_view.dart' show showMoveToLineSheet;
-import 'now_view.dart';
+import 'mc_cards.dart';
 import 'subject_widgets.dart';
 import '../../services/ui_events.dart';
 

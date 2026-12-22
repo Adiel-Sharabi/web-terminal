@@ -15,7 +15,8 @@ import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
-import 'package:ai_terminal/screens/mission_control/now_view.dart';
+import 'package:ai_terminal/screens/mission_control/mc_cards.dart';
+import 'package:ai_terminal/screens/mission_control/mc_projects.dart';
 import 'package:ai_terminal/screens/mission_control/project_view.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
 import 'package:ai_terminal/screens/mission_control/subject_screen.dart';
@@ -68,6 +69,22 @@ class _Cluster {
     }
     if (sv.name != 'Alpha') return http.Response(jsonEncode({'error': 'Not found'}), 404);
     if (path == '/api/mc/now') return http.Response(jsonEncode(_json('mc_now.json')), 200);
+    // The home Now shows: Now's cards on one project.
+    if (path == '/api/mc/home') {
+      final cards = (_json('mc_now.json')['answerNow'] as List).cast<Map<String, dynamic>>();
+      return http.Response(
+          jsonEncode({
+            'projects': [
+              {'id': 'web-terminal', 'name': 'Web Terminal', 'missions': <Object>[], 'cards': cards},
+            ],
+            'order': [for (final c in cards) c['id']],
+            'servers': [
+              {'name': 'alpha', 'ok': true},
+            ],
+            'complete': true,
+          }),
+          200);
+    }
     if (path == '/api/mc/subjects') {
       if (subjectsStatus != 200) return http.Response(jsonEncode({'error': 'Not found'}), subjectsStatus);
       return http.Response(jsonEncode(_json('mc_subjects.json')), 200);
@@ -530,36 +547,6 @@ void main() {
   });
 
   group('Mission Control home', () {
-    testWidgets('a project tapped on Now opens its page in the Projects tab; a row opens the subject', (tester) async {
-      await _size(tester, const Size(1400, 2400));
-      final cluster = _Cluster();
-      final feed = cluster.feed();
-      addTearDown(feed.dispose);
-      await tester.pumpWidget(MaterialApp(
-        theme: AppTheme.dark,
-        home: MissionControlHome(
-          feed: feed,
-          sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
-        ),
-      ));
-      await feed.refresh();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('mc-project-web-terminal')));
-      await tester.pumpAndSettle();
-      expect(find.byType(McProjectScreen), findsOneWidget);
-      expect(find.byKey(const ValueKey('mc-rail')), findsOneWidget, reason: 'the side nav stays');
-      await tester.tap(find.byKey(const ValueKey('mc-subject-acme/widgets#41')));
-      await tester.pumpAndSettle();
-      expect(find.byType(McSubjectScreen), findsOneWidget);
-      expect(find.byKey(const ValueKey('mc-node-s-1')), findsOneWidget);
-      // Back: the project, then the list.
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      expect(find.byType(McSubjectScreen), findsNothing);
-      expect(find.byType(McProjectScreen), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
-
     testWidgets("#571 a work item opened from a card's context sheet keeps Mission Control's scope, so its cards answer in place and open their context", (tester) async {
       await _size(tester, const Size(1400, 2400));
       final feed = _Cluster().feed();
@@ -588,41 +575,6 @@ void main() {
       expect(find.byType(McSubjectScreen), findsOneWidget);
       expect(McQuestionScope.maybeOf(tester.element(find.byType(McSubjectScreen))), isNotNull);
       expect(McQuestionScope.maybeOf(tester.element(find.byType(McSubjectScreen)))!.contextPort, isNotNull);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    Future<void> openSubject(WidgetTester tester, McFeed feed) async {
-      await tester.pumpWidget(MaterialApp(
-        theme: AppTheme.dark,
-        home: MissionControlHome(
-          feed: feed,
-          sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
-        ),
-      ));
-      await feed.refresh();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('mc-project-web-terminal')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('mc-subject-acme/widgets#41')));
-      await tester.pumpAndSettle();
-      expect(find.byType(McSubjectScreen), findsOneWidget);
-    }
-
-    testWidgets('the system Back steps back through the Projects pages', (tester) async {
-      await _size(tester, const Size(1400, 2400));
-      final feed = _Cluster().feed();
-      addTearDown(feed.dispose);
-      await openSubject(tester, feed);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.byType(McSubjectScreen), findsNothing);
-      expect(find.byType(McProjectScreen), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.byType(McProjectScreen), findsNothing);
-      // No Lines tab (2026-11-26): the last Back lands on Now, not on a list no tab shows.
-      expect(find.byKey(const ValueKey('mc-projects-tab')), findsNothing);
-      expect(find.byType(McNowView), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   });

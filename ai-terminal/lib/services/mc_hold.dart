@@ -16,7 +16,7 @@
 //    is kept and said so, never "gone". A card ANSWERED from this app has no successor but its own id:
 //    its "Answered" row stays and whatever its session asks next waits behind the pill.
 //
-// #550 held the old Now screen's Answer-now list the same way; the homes that replaced it drew every
+// #550 held the Answer-now list of the screen before this one the same way; the home that replaced it drew every
 // poll as it came, so an answer (re-read every 2 s by `hurry`) made the cards below it jump.
 //
 // Pure: no clock, no I/O, no Flutter.

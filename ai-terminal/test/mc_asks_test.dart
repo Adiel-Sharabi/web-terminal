@@ -11,7 +11,7 @@ import 'package:ai_terminal/api/mc_ask_models.dart';
 import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/ask_reply_dialog.dart';
-import 'package:ai_terminal/screens/mission_control/now_view.dart';
+import 'package:ai_terminal/screens/mission_control/mc_cards.dart';
 import 'package:ai_terminal/services/mc_pick_sender.dart';
 import 'package:ai_terminal/services/needs_you_actions.dart';
 import 'package:ai_terminal/services/server_store.dart';

@@ -1,16 +1,14 @@
-// #561 - Mission Control's Running home: one card per effort (a lead session tree) in the order
-// the server sends, the state, the supervisor's verdict, the machine chips, Answer on the cards
-// that wait, the folded "Not running" work by line, the effort's page - and the older-server
-// fallback (an authority without `/api/mc/efforts` keeps the Now screen). The server owns every
-// rule, so the tests feed its answer and read what is on screen.
+// #561 - the efforts (`GET /api/mc/efforts`): what the model reads, an effort's card (state, machines, the
+// supervisor's verdict, its work items), the home's machine chips and not-running work, and the effort's page.
+// The server owns every rule, so the tests feed its answer and read what is on screen.
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
-import 'package:ai_terminal/screens/mission_control/mc_home.dart';
-import 'package:ai_terminal/screens/mission_control/running_view.dart';
+import 'package:ai_terminal/screens/mission_control/effort_screen.dart';
+import 'package:ai_terminal/screens/mission_control/home_parts.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/session_selection.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
@@ -173,6 +171,12 @@ class _Server {
       );
 }
 
+List<McIdleGroup> _idle(Map<String, dynamic> body) =>
+    [for (final g in body['idle'] as List) ?McIdleGroup.fromJson(g)];
+
+List<McMachineSlot> _machines(Map<String, dynamic> body) =>
+    [for (final m in body['machines'] as List) ?McMachineSlot.fromJson(m)];
+
 Future<void> _size(WidgetTester tester, Size s) async {
   tester.view.physicalSize = s;
   tester.view.devicePixelRatio = 1.0;
@@ -210,20 +214,20 @@ void main() {
       expect(d.efforts[3].verdict!.line, 'unknown');
       expect(d.efforts[4].partial, isTrue);
       expect(d.efforts[4].missing, ['Gamma']);
-      expect(d.idle.length, 2);
-      expect(d.idle.first.line!.id, 'l-auth');
-      expect(d.idle.last.line, isNull);
-      expect(d.idleCount, 3);
-      expect(d.machines.map((m) => m.label), ['Alpha 4/10', 'Beta 2', 'Gamma 0']);
-      expect(d.machines.last.ok, isFalse);
       expect(d.complete, isFalse);
-      expect(d.silent, ['Gamma']);
+      final idle = _idle(_efforts());
+      expect(idle.length, 2);
+      expect(idle.first.line!.id, 'l-auth');
+      expect(idle.last.line, isNull);
+      expect(idle.fold(0, (n, g) => n + g.items.length), 3);
+      expect(_machines(_efforts()).map((m) => m.label), ['Alpha 4/10', 'Beta 2', 'Gamma 0']);
+      expect(_machines(_efforts()).last.ok, isFalse);
     });
 
     test('junk and absent fields are tolerated, never thrown', () {
       expect(McEfforts.fromJson(null).efforts, isEmpty);
       expect(McEfforts.fromJson('junk').efforts, isEmpty);
-      final d = McEfforts.fromJson({
+      final junk = <String, dynamic>{
         'efforts': [
           7,
           {'name': 'no id'},
@@ -238,7 +242,8 @@ void main() {
           {'name': 'M', 'live': -3, 'slots': 0},
           {'name': 'M'},
         ],
-      });
+      };
+      final d = McEfforts.fromJson(junk);
       expect(d.efforts.length, 1, reason: 'no id is no effort; a repeated id is dropped');
       final e = d.efforts.single;
       expect(e.name, 'a');
@@ -247,40 +252,39 @@ void main() {
       expect(e.sessions, isEmpty);
       expect(e.items, isEmpty);
       expect(e.needsYou, isEmpty);
-      expect(d.idle, isEmpty, reason: 'a group with no items is nothing');
-      expect(d.machines.single.live, 0);
-      expect(d.machines.single.slots, isNull, reason: 'a limit that is not positive was not read');
+      expect(_idle(junk), isEmpty, reason: 'a group with no items is nothing');
+      expect(_machines(junk).first.live, 0);
+      expect(_machines(junk).first.slots, isNull, reason: 'a limit that is not positive was not read');
       expect(d.complete, isTrue, reason: 'only the server saying so makes it incomplete');
     });
   });
 
-  group('the Running home', () {
+  group('the effort card and the parts of the home', () {
     late _Server server;
     late McFeed feed;
-    late List<String> answered;
-    late List<String> opened;
-    late List<String> efforts;
     late List<String> lines;
     late List<(String, String?)> started;
 
     Future<void> pump(WidgetTester tester, {Size size = const Size(1000, 5000)}) async {
       await _size(tester, size);
-      answered = [];
-      opened = [];
-      efforts = [];
       lines = [];
       started = [];
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
         home: Scaffold(
-          body: McRunningView(
-            feed: feed,
-            onAnswer: (c) => answered.add(c.id),
-            onOpenSession: opened.add,
-            onOpenEffort: (e) => efforts.add(e.id),
-            onOpenLine: lines.add,
-            onStartWork: (i, p) => started.add((i.key, p)),
-            now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000),
+          body: ListenableBuilder(
+            listenable: feed,
+            builder: (context, _) => ListView(children: [
+              McMachineChips(machines: _machines((server.effortsBody ?? _efforts()) as Map<String, dynamic>)),
+              for (final e in feed.efforts?.efforts ?? const <McEffort>[])
+                McEffortCard(key: ValueKey('mc-effort-${e.id}'), effort: e, now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000)),
+              McNotRunning(
+                groups: _idle((server.effortsBody ?? _efforts()) as Map<String, dynamic>),
+                onOpenLine: lines.add,
+                onStartWork: (i, p) => started.add((i.key, p)),
+                now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000),
+              ),
+            ]),
           ),
         ),
       ));
@@ -293,17 +297,6 @@ void main() {
       feed = server.feed();
     });
     tearDown(() => feed.dispose());
-
-    testWidgets('one card per effort, in the order the server sent', (tester) async {
-      await pump(tester);
-      expect(find.text('Running (5)'), findsOneWidget);
-      final ys = [for (final id in ['e-ask', 'e-stuck', 'e-move', 'e-wait', 'e-part']) _top(tester, 'mc-effort-$id')];
-      for (var i = 1; i < ys.length; i++) {
-        expect(ys[i], greaterThan(ys[i - 1]), reason: "the server's order, never re-sorted");
-      }
-      expect(find.text('Fix the login loop'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
 
     testWidgets('each effort says its state; its machines and sessions; what it is doing', (tester) async {
       await pump(tester);
@@ -355,38 +348,6 @@ void main() {
       expect(find.descendant(of: find.byKey(const ValueKey('mc-machine-chip-Alpha')), matching: find.text('Alpha 4/10')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const ValueKey('mc-machine-chip-Beta')), matching: find.text('Beta 2')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const ValueKey('mc-machine-chip-Gamma')), matching: find.text('Gamma - no answer')), findsOneWidget);
-      expect(find.byKey(const ValueKey('mc-running-incomplete')), findsOneWidget);
-      expect(find.textContaining('Gamma did not answer'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('a complete view has no incomplete note', (tester) async {
-      server.effortsBody = _efforts(complete: true);
-      await pump(tester);
-      expect(find.byKey(const ValueKey('mc-running-incomplete')), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('Answer on the card that waits for the person; a card no effort carries is never hidden', (tester) async {
-      await pump(tester);
-      final inEffort = find.descendant(
-          of: find.byKey(const ValueKey('mc-effort-e-ask')), matching: find.byKey(const ValueKey('mc-card-alpha|s-1|you:pick')));
-      expect(inEffort, findsOneWidget, reason: 'the card sits with its effort');
-      await tester.tap(find.descendant(of: inEffort, matching: find.byKey(const ValueKey('mc-card-answer'))));
-      expect(answered, ['alpha|s-1|you:pick']);
-      // The second card of Now (beta|s-9) is on no effort: shown above them, not dropped.
-      expect(find.byKey(const ValueKey('mc-loose-title')), findsOneWidget);
-      expect(find.text('Also waiting on you (1)'), findsOneWidget);
-      expect(find.byKey(const ValueKey('mc-card-beta|s-9|you:look')), findsOneWidget);
-      expect(_top(tester, 'mc-card-beta|s-9|you:look'), lessThan(_top(tester, 'mc-effort-e-ask')));
-      expect(find.byKey(const ValueKey('mc-card-alpha|s-1|you:pick')), findsOneWidget, reason: 'the carried card is shown once');
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('My to-do stays a section above the efforts', (tester) async {
-      await pump(tester);
-      expect(find.byKey(const ValueKey('mc-todo-title')), findsOneWidget);
-      expect(_top(tester, 'mc-todo-title'), lessThan(_top(tester, 'mc-running-title')));
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -398,23 +359,6 @@ void main() {
       expect(find.text('2 things for you are on My to-do.'), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-effort-todo-e-move')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-effort-todo-e-ask')), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('tapping an effort opens it', (tester) async {
-      await pump(tester);
-      await tester.tap(find.byKey(const ValueKey('mc-effort-name-e-stuck')));
-      expect(efforts, ['e-stuck']);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('nothing running says so', (tester) async {
-      server.effortsBody = {'efforts': <Object>[], 'idle': <Object>[], 'machines': <Object>[], 'complete': true};
-      await pump(tester);
-      expect(find.text('Running (0)'), findsOneWidget);
-      expect(find.byKey(const ValueKey('mc-running-empty')), findsOneWidget);
-      expect(find.byKey(const ValueKey('mc-idle-toggle')), findsNothing, reason: 'no work, no fold');
-      expect(find.byKey(const ValueKey('mc-machine-chips')), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -604,85 +548,18 @@ void main() {
     });
   });
 
-  group('the home picks the Running view, or the Now screen', () {
-    late _Server server;
-    late McFeed feed;
-
-    Future<void> pump(WidgetTester tester) async {
-      await _size(tester, const Size(1400, 2400));
-      await tester.pumpWidget(MaterialApp(
-        theme: AppTheme.dark,
-        home: MissionControlHome(feed: feed),
-      ));
+  group('a failed read of the efforts', () {
+    test('keeps the last efforts: the effort page shows them rather than nothing', () async {
+      final server = _Server();
+      final feed = server.feed();
+      addTearDown(feed.dispose);
       await feed.refresh();
-      await tester.pump();
-      await tester.pump();
-    }
-
-    setUp(() {
-      server = _Server();
-      feed = server.feed();
-    });
-    tearDown(() => feed.dispose());
-
-    testWidgets('an authority that sends efforts: the Running view', (tester) async {
-      await pump(tester);
-      expect(find.byKey(const ValueKey('mc-running-list')), findsOneWidget);
-      expect(find.byKey(const ValueKey('mc-now-list')), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('an older authority (404): the Now screen, unchanged, and not asked again every poll', (tester) async {
-      server.effortsStatus = 404;
-      await pump(tester);
-      expect(feed.efforts, isNull);
-      expect(find.byKey(const ValueKey('mc-now-list')), findsOneWidget);
-      expect(find.byKey(const ValueKey('mc-running-list')), findsNothing);
-      expect(find.text('Answer now (2)'), findsOneWidget);
-      final before = server.effortsCalls;
-      await feed.refresh();
-      await feed.refresh();
-      expect(server.effortsCalls, before, reason: 'a 404 is left alone for a while');
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('an answer with no efforts list is no efforts answer: the Now screen', (tester) async {
-      server.effortsBody = _now();
-      await pump(tester);
-      expect(feed.efforts, isNull);
-      expect(find.byKey(const ValueKey('mc-now-list')), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('a failed read keeps the last efforts on screen and says why they are old', (tester) async {
-      await pump(tester);
-      expect(feed.effortsMessage, isNull);
+      final before = feed.efforts;
+      expect(before, isNotNull);
       server.effortsStatus = 500;
       await feed.refresh();
-      await tester.pump();
-      expect(feed.efforts, isNotNull, reason: 'older efforts that say they are old beat a blank screen');
-      expect(feed.effortsMessage, startsWith('Efforts could not be read'));
-      expect(find.byKey(const ValueKey('mc-running-list')), findsOneWidget);
-      expect(find.byKey(const ValueKey('mc-stale')), findsOneWidget);
+      expect(feed.efforts, same(before));
       expect(feed.status, McStatus.ok, reason: 'Now itself was read');
-      server.effortsStatus = 200;
-      await feed.refresh();
-      await tester.pump();
-      expect(feed.effortsMessage, isNull);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('an effort opens its page over the home; Back returns to the Running home', (tester) async {
-      await pump(tester);
-      await tester.tap(find.byKey(const ValueKey('mc-effort-name-e-stuck')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('mc-effort-page')), findsOneWidget);
-      expect(find.text('Migrate the store'), findsWidgets);
-      await tester.tap(find.byType(BackButton));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('mc-effort-page')), findsNothing);
-      expect(find.byKey(const ValueKey('mc-running-list')), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
     });
   });
 }

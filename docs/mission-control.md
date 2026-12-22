@@ -913,7 +913,7 @@ where it stands).
 The home is what RUNS. One **effort** per lead session tree (a lead and every session it started, on any
 machine, the week's closed ones included), and below them the work nobody runs. Authority only (`mcRefusal`),
 behind auth; capability `mc-efforts` on `/api/version` (an older authority 404s it: the companion then keeps
-its Now screen). Additive: no existing route or field changes except `checkIn` on the tree nodes.
+no effort pages). Additive: no existing route or field changes except `checkIn` on the tree nodes.
 
 ```
 { efforts: [Effort], idle: [{line: {id, name, project, kind}|null, items: [IdleItem]}],
@@ -968,18 +968,16 @@ the station outranks a session's own "done"), `not-started` (no stage, no sessio
 `finished` (tracker closed, station Done, stage tested, or every session said done with no PR still open). Groups
 are ordered by their best class. Tests: `tests/mc-efforts.spec.js` (pure), `tests/mc-efforts-routes.spec.js`.
 
-### The companion's Running home (#561)
+### The companion's effort page (#561, #829)
 
-`ai-terminal/lib/screens/mission_control/running_view.dart` renders this answer; `McFeed` reads it beside
-`GET /api/mc/now` from the server that answered Now. A 404 (an authority older than the route), or a 200 with no
-`efforts` list, keeps the Now screen unchanged (a 404 is not asked again for 5 minutes from the ask that got it, so a
-server upgraded since is picked up; a skipped poll never slides that window); any other failed read keeps
-the last efforts on screen with a note saying why they are old. The app re-derives nothing: it shows the served
-order, `state`, `verdict` and `cls`. The one thing it computes is a set difference of two served lists: a card
-`/api/mc/now` lists that no effort carries in `needsYou` (the dispatcher's own, a card whose tree has closed) is
-shown above the efforts as "Also waiting on you", so a wait on the person never disappears from the home. Known
-limit: unlike Answer now (#550), the home does not hold its order still while a person reaches for a card; the efforts
-re-sort at each 10 s poll.
+`ai-terminal/lib/screens/mission_control/effort_screen.dart` renders one effort of this answer (opened from the
+home through its mission); `McFeed` reads it beside `GET /api/mc/now` from the server that answered Now. A 404
+(an authority older than the route), or a 200 with no `efforts` list, leaves no effort to show (a 404 is not
+asked again for 5 minutes from the ask that got it, so a server upgraded since is picked up; a skipped poll never
+slides that window); any other failed read keeps the last efforts. The app re-derives nothing: it shows the
+served order, `state` and `verdict`. There is no separate list of efforts: the companion's one list is the home
+(#829 removed the Running home and the Now screen behind it). An authority without `GET /api/mc/home` shows why
+there is no home.
 
 ## Home (#589) - `lib/mc-home.js`, `GET /api/mc/home`
 

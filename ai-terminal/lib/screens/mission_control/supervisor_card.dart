@@ -21,7 +21,7 @@ import '../../util/supervisor_cards.dart';
 import '../../widgets/brief_item_row.dart';
 import '../../widgets/directional_text.dart';
 import '../../widgets/timed_snack_bar.dart';
-import 'now_view.dart';
+import 'mc_cards.dart';
 
 /// What the folded raw text of a proposal is, by what Approve does with it.
 String mcSupervisorDetailsLabel(SupervisorCard c) => switch (c.cls) {

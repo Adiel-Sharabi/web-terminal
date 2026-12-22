@@ -15,7 +15,7 @@ import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/home_view.dart';
-import 'package:ai_terminal/screens/mission_control/running_view.dart';
+import 'package:ai_terminal/screens/mission_control/effort_screen.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/mc_remedy.dart';
 import 'package:ai_terminal/services/session_selection.dart';
@@ -522,84 +522,6 @@ void main() {
       await tester.tap(_k('mc-verdict-close'));
       await tester.pumpAndSettle();
       expect(_k('mc-verdict-sheet'), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-  });
-
-  group('the Running list card', () {
-    late _Server server;
-    late McFeed feed;
-    late List<String> efforts;
-    late List<String> subjects;
-    late List<(String?, String)> remedies;
-
-    Future<void> pump(WidgetTester tester) async {
-      await _size(tester, const Size(1000, 5000));
-      efforts = [];
-      subjects = [];
-      remedies = [];
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.dark,
-          home: Scaffold(
-            body: McRunningView(
-              feed: feed,
-              onAnswer: (_) {},
-              onOpenSession: (_) {},
-              onOpenEffort: (e) => efforts.add(e.id),
-              onOpenLine: (_) {},
-              onStartWork: (_, _) {},
-              onOpenSubject: subjects.add,
-              onRemedy: (v, a) => remedies.add((v.sessionId, a.verb)),
-              now: DateTime.fromMillisecondsSinceEpoch(_t0 + 60000),
-            ),
-          ),
-        ),
-      );
-      await feed.refresh();
-      await tester.pump();
-    }
-
-    setUp(() {
-      server = _Server();
-      feed = server.feed();
-    });
-    tearDown(() => feed.dispose());
-
-    testWidgets('a chip opens the item page and +N the items list - neither opens the effort', (tester) async {
-      await pump(tester);
-      await tester.tap(_k('mc-effort-chip-e-gone-acme/widgets#1'));
-      expect(subjects, ['acme/widgets#1']);
-      await tester.tap(_k('mc-effort-more-e-gone'));
-      await tester.pumpAndSettle();
-      expect(_k('mc-items-sheet'), findsOneWidget);
-      expect(efforts, isEmpty);
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
-      await tester.tap(_k('mc-effort-name-e-gone'));
-      expect(efforts, ['e-gone'], reason: 'the card itself still opens the effort');
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('the verdict line opens the why sheet and not the effort', (tester) async {
-      await pump(tester);
-      await tester.tap(_k('mc-effort-verdict-e-full'));
-      await tester.pumpAndSettle();
-      expect(_k('mc-verdict-sheet'), findsOneWidget);
-      expect(efforts, isEmpty);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('a stuck card shows its top remedy as one button; a legit orphan and a no-remedy verdict show none', (tester) async {
-      await pump(tester);
-      expect(_k('mc-effort-remedy-e-full'), findsOneWidget);
-      expect(find.descendant(of: _k('mc-effort-remedy-e-full'), matching: find.text('Take over as lead')), findsOneWidget);
-      expect(find.text('Hand to a lead'), findsNothing, reason: 'one button: the top remedy');
-      expect(_k('mc-effort-remedy-e-gone'), findsNothing, reason: 'it moves: the page offers Take over, the card does not nag');
-      expect(_k('mc-effort-remedy-e-plain'), findsNothing);
-      await tester.tap(_k('mc-effort-remedy-e-full'));
-      expect(remedies, [('orph', 'take-over')]);
-      expect(efforts, isEmpty);
       await tester.pumpWidget(const SizedBox());
     });
   });

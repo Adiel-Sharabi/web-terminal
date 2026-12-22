@@ -34,8 +34,8 @@ import '../../widgets/empty_state.dart';
 import '../../widgets/timed_snack_bar.dart';
 import '../../services/mc_sessions_actions.dart';
 import '../../services/mc_sessions_feed.dart';
-import 'now_view.dart';
-import 'running_view.dart';
+import 'mc_cards.dart';
+import 'home_parts.dart';
 import 'sessions_home_view.dart' show McMissionRows;
 import 'since_strip.dart';
 

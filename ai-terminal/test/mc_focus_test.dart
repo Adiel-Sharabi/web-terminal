@@ -48,6 +48,23 @@ class _Server {
             if (status != 200) return http.Response(jsonEncode({'error': 'no'}), status);
             return http.Response(jsonEncode(body()), 200);
           }
+          // The home Now shows: Now's cards on one project, in the order Now lists them.
+          if (req.url.path == '/api/mc/home' && status == 200) {
+            final b = body();
+            final cards = [...(b['answerNow'] as List? ?? const []), ...(b['actions'] as List? ?? const [])].cast<Map<String, dynamic>>();
+            return http.Response(
+                jsonEncode({
+                  'projects': [
+                    {'id': 'p', 'name': 'P', 'missions': <Object>[], 'cards': cards},
+                  ],
+                  'order': [for (final c in cards) c['id']],
+                  'servers': [
+                    {'name': _a.name, 'ok': true},
+                  ],
+                  'complete': true,
+                }),
+                200);
+          }
           return http.Response(jsonEncode({'error': 'Not found'}), 404);
         })),
       );
@@ -128,7 +145,7 @@ void main() {
       expect(await feed.readFresh(), isFalse);
     });
 
-    test('cardForSession finds the session\'s card in Now (answer now first); none for another session', () async {
+    test('cardForSession finds the session\'s card on Now; none for another session', () async {
       await feed.refresh();
       final c = feed.cardForSession(_s1);
       expect(c, isNotNull);

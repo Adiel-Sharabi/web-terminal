@@ -88,7 +88,7 @@ class McStartWorkSheet extends StatefulWidget {
   final McFeed feed;
   final String? projectId;
 
-  /// #561 - work items to start on, from an item the Running home lists as not running: ticked
+  /// #561 - work items to start on, from an item the home lists as not running: ticked
   /// when the project's list has them, else put in the free field as typed refs.
   final List<String> subjectKeys;
 

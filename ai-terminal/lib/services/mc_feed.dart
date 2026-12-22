@@ -15,12 +15,12 @@
 // list that says how old it is beats a blank one.
 //
 // #561 - beside Now the feed reads the efforts (`GET /api/mc/efforts`) from the server that
-// answered Now. A 404 is an authority without them: [efforts] stays null and the Now screen
-// is what shows (asked again after [kEffortsRetry], so an upgrade is picked up). Any other
-// failure keeps the last efforts on screen with [effortsMessage] saying why they are old.
+// answered Now. A 404 is an authority without them: [efforts] stays null, and it is asked
+// again after [kEffortsRetry], so an upgrade is picked up. Any other failure keeps the last
+// efforts.
 //
 // #589 - the one home (`GET /api/mc/home`) is read the same way, from the same server, with
-// the same rules ([home], [homeMessage]): a 404 leaves [home] null and the Running view shows.
+// the same rules ([home], [homeMessage]): with no home, Now says why.
 
 import 'dart:async';
 import 'dart:convert';
@@ -152,7 +152,6 @@ class McFeed extends ChangeNotifier {
   McStatus _status = McStatus.loading;
   McNow? _now;
   McEfforts? _efforts;
-  String? _effortsMessage;
   final Map<String, DateTime> _noEfforts = {};
   McHome? _home;
   String? _homeMessage;
@@ -196,11 +195,8 @@ class McFeed extends ChangeNotifier {
   McNow? get now => _now;
 
   /// #561 - the last efforts the authority sent, kept through a failed read; null when it has
-  /// none (an older server, or not read yet): the Now screen shows then.
+  /// none (an older server, or not read yet).
   McEfforts? get efforts => _efforts;
-
-  /// Why [efforts] are old (their last read failed), or null.
-  String? get effortsMessage => _effortsMessage;
 
   /// #589 - the last home the authority sent, kept through a failed read; null when it has none (an
   /// older server, a failed first read, or not read yet): Now says which ([homeMessage]).
@@ -238,7 +234,7 @@ class McFeed extends ChangeNotifier {
 
 
   /// #550 - changes whenever the person asks to see what is there NOW: pull-to-refresh, the Refresh
-  /// button, the "N new" pill, coming back to Mission Control. Between two changes the Now screen
+  /// button, the "N new" pill, coming back to Mission Control. Between two changes the screen
   /// holds back the cards that arrived since it last showed the list, so the one the person is
   /// working on never moves because another one popped up.
   int get seenEpoch => _seenEpoch;
@@ -334,7 +330,7 @@ class McFeed extends ChangeNotifier {
   /// Asks the servers again (see the file header). One ask at a time; an ask made while
   /// one is out (after a to-do or a Later, say) runs once it is back, never dropped.
   /// [show]: the person asked to see the latest list (#550): once an answer that was asked for
-  /// AFTER this call arrives, [seenEpoch] changes with it, so the Now screen merges in the cards
+  /// AFTER this call arrives, [seenEpoch] changes with it, so the screen merges in the cards
   /// it held back. A poll or an action's follow-up passes none.
   /// The returned future completes once an answer asked for after this call has arrived (#702): a
   /// call made while an ask is out waits for the ask it queued, not only for the one already out.
@@ -646,18 +642,15 @@ class McFeed extends ChangeNotifier {
   }
 
   void _applyEfforts(ServerConfig sv, (McEfforts?, bool, String?) r) {
-    final (efforts, unsupported, why) = r;
+    // No reason is kept for a failed read: nothing shows one (the last efforts stay).
+    final (efforts, unsupported, _) = r;
     // Another server's efforts are never kept under this one's Now.
     if (_servedBy != null && _servedBy!.baseUrl != sv.baseUrl) _efforts = null;
     if (efforts != null) {
       _noEfforts.remove(sv.baseUrl);
       _efforts = efforts;
-      _effortsMessage = null;
     } else if (unsupported) {
       _efforts = null;
-      _effortsMessage = null;
-    } else {
-      _effortsMessage = _efforts == null ? null : 'Efforts could not be read: ${why ?? 'no answer'}';
     }
   }
 
@@ -743,7 +736,6 @@ class McFeed extends ChangeNotifier {
     if (now == null) {
       _at = null;
       _efforts = null;
-      _effortsMessage = null;
       _forgetHomeRead();
       _homeMessage = null;
       _forgetSupervisor();

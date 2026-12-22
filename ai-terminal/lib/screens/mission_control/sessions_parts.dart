@@ -17,7 +17,7 @@ import '../../theme/status_vocabulary.dart';
 import '../../widgets/notify_bell.dart';
 import '../../widgets/timed_snack_bar.dart';
 import 'card_context_sheet.dart' show McCardContextSheet;
-import 'now_view.dart' show McFold, kMcGoneTag, mcCardAge, mcFoldedRow, mcLifeRow, mcOldWords;
+import 'mc_cards.dart' show mcCardAge, mcFoldedRow, mcLifeRow, McFold, kMcGoneTag, mcOldWords;
 import 'question_panel.dart' show McQuestionScope;
 
 /// The four text sizes of the sessions home.
