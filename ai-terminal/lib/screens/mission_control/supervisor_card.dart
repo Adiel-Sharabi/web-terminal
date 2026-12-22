@@ -38,6 +38,14 @@ String? mcExpiry(DateTime? at, {DateTime? now}) {
   return left.inMinutes < 1 ? 'Expires in under a minute' : 'Expires in ${mcAge(left)}';
 }
 
+/// #763 - the start of a request's long detail (a task can be thousands of characters of instructions), for a card that
+/// opens the rest on a tap; null when [text] is short enough to show whole.
+String? mcFactStart(String text) {
+  final lines = text.split('\n');
+  if (text.length <= 500 && lines.length <= 10) return null;
+  return '${String.fromCharCodes(lines.take(6).join('\n').runes.take(280)).trimRight()}...';
+}
+
 class McSupervisorCard extends StatefulWidget {
   const McSupervisorCard({
     super.key,
@@ -62,6 +70,9 @@ class McSupervisorCard extends StatefulWidget {
 
 class _McSupervisorCardState extends State<McSupervisorCard> {
   final TextEditingController _reply = TextEditingController();
+
+  /// The long details of a request that are open, by label.
+  final Set<String> _openFacts = {};
 
   McCardLives get _lives => widget.feed.lives;
 
@@ -273,6 +284,22 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
     );
   }
 
+  /// One detail of a request: whole, or its start with a button that opens the rest in place, above Approve.
+  Widget _factValue(({String label, String value}) f, TextStyle? style) {
+    final start = mcFactStart(f.value);
+    if (start == null) return DirectionalText(f.value, style: style);
+    final open = _openFacts.contains(f.label);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      DirectionalText(open ? f.value : start, key: ValueKey('req-fact-${f.label}'), style: style),
+      TextButton(
+        key: ValueKey('req-fact-more-${f.label}'),
+        style: TextButton.styleFrom(padding: EdgeInsets.zero),
+        onPressed: () => setState(() => open ? _openFacts.remove(f.label) : _openFacts.add(f.label)),
+        child: Text(open ? 'Show less' : 'Read all of it (${f.value.length} characters)'),
+      ),
+    ]);
+  }
+
   /// #763 - a request that waits for the person's Approve: framed and tagged as what it is, never as the
   /// supervisor's proposal; who asks for what, on which machine and project, and until when, all in view.
   Widget _requestFace(BuildContext context, SupervisorCard c, OwnerRequest r) {
@@ -320,7 +347,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
               padding: const EdgeInsets.only(top: 6),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 SizedBox(width: 76, child: Text(f.label, style: muted)),
-                Expanded(child: DirectionalText(f.value, style: theme.textTheme.bodyLarge)),
+                Expanded(child: _factValue(f, theme.textTheme.bodyLarge)),
               ]),
             ),
           if (r.note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: DirectionalText(r.note, style: muted)),

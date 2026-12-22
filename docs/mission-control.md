@@ -593,7 +593,7 @@ Machine = { name, url,        // url null = the authority itself
 lowest CPU, then list order (this server first); null when none is ok. The hold is each machine's
 `GET /api/maintenance/status` (3 s); one that cannot be read is listed, never suggested.
 
-`POST /api/mc/start {project, subjects: [ref], hunt: bool, server, name?, brief?, mission?, paste?}` ->
+`POST /api/mc/start {project, subjects: [ref], hunt: bool, server, name?, brief?, mission?, paste?, typed?}` ->
 `{server, serverUrl, sessionId, name, agent, agentReady, project, subjects: [key], hunt, mission, parentId, parentName, firstPrompt, generatedAt}`.
 `mission` (#593) = a mission's id on the home (its lead's session id): the session is created with
 `parentId` = that mission's lead while it runs, else its top live session (the shallowest, then the
@@ -606,9 +606,9 @@ first repo; one it cannot qualify is refused); `hunt` = a bug hunt, which needs 
 neither a subject nor a hunt the `brief` IS the task (a start "from a description"), and one of the
 three is required; `server` = a machine name from `/api/mc/machines` (this server, or a peer of its
 `cluster` config by name - never a url from the body); `name` <= 100, `brief` <= 8000 with `paste:
-true` (the caller pastes `firstPrompt`, #650; the companion sends it), else <= 500. Every refusal is
+true` (the caller pastes `firstPrompt`, #650; the companion sends it) or `typed: true` (#763: the session's server types it, "Start requests" below), else <= 500. Every refusal is
 `400 {error}` in words meant for a person: an unknown project, one with no `match.paths` ("has no
-folder"), a bad ref, an unknown machine, and WITHOUT `paste` a brief holding a character a shell acts
+folder"), a bad ref, an unknown machine, and WITHOUT `paste` or `typed` a brief holding a character a shell acts
 on (named) or one too long to share the launch command with the task (by how much). A brief is never
 changed or cut.
 The session is created through the ordinary create path: this server's own `POST /api/sessions`
@@ -656,15 +656,18 @@ and only while the supervisor is enabled there (the request is one of its cards)
 - `POST /api/mc/start-request` `{project, server, task, from}` -> **202**
   `{id, status: 'pending', expiresAt, server, project}`. No other field is taken (no work items: a
   tracker title would ride into the new session's prompt and the card could not show it). `task`
-  becomes the start's `brief` without paste (no one is there to paste it), so Start work's own limits
-  hold: nothing a shell would act on, and the task shares one 500-character launch command with the
-  command itself (beside the default command about 200 characters of task fit), so a task that cannot fit is a 400 when it is FILED (never after the owner's
-  Approve). `from` is the asking session; it must be in the supervisor's last scan (else 409), and
+  is the full instructions, at most 5000 characters, line breaks included; control, hidden and direction-changing
+  characters are refused, so what the owner reads is what runs. It becomes the start's `brief` with `typed: true` (no one is there to
+  paste it): a short plain one rides in the 500-character launch command as before, any other is typed by the new session's own server as its first
+  prompt once the agent is ready (`firstPrompt` on `POST /api/sessions`, #659; its line breaks become spaces, and it never touches a shell). When
+  `mc.startCommand` starts no agent the server can tell is ready, only the command can carry it, and a task that cannot fit is a 400 when it is FILED
+  (never after the owner's Approve). A machine whose server is older than #659 opens the session and types nothing: Approve then answers
+  `untyped: true` with the reason. `from` is the asking session; it must be in the supervisor's last scan (else 409), and
   the card hangs on it (it retires when that session is gone). `from` is the caller's own word, so
   the card also names the credential that filed it. The body is checked as `POST /api/mc/start`
   checks it, with the same 400s; **nothing starts**. It becomes the supervisor's card of class
   `start` ("Start a session", `does` names the machine, the project, the command it runs and the
-  WHOLE task: what the owner reads is the brief Approve runs, never a cut of it) and an
+  WHOLE task: what the owner reads is the brief Approve runs, never a cut of it; the card's one-line `text`, the push and a decided card say that they are cut) and an
   `owner-wait` push. At most 3 requests wait at once and 10 are filed an hour (429), for all askers
   together.
 - `GET /api/mc/start-request/:id` -> `{id, server, project, status}`: `pending` (with
@@ -827,7 +830,7 @@ value}], note, decisions, expiresAt}`. `title` is one sentence, who asks for wha
 the machine, the project and the whole task or message; `decisions` is what the class takes, and the app offers nothing else. "Claude from
 Duet" is read off the CREDENTIAL (the bridge's own token label), never off `from`, which is the caller's own word. The companion (1.154.0) draws such
 a card first on Now, framed as "Waiting for your approval" (a close can also read "Approved, closing" or "Not closed yet", from `state` and `said`), never as a proposal of the supervisor; while the list holds still (#649) the pill
-says that a request waits. Its phone push carries `ask` (`start`, `message`, `close`, `devops`), one word and no content.
+says that a request waits. A detail over 500 characters (a long task) shows its start with "Read all of it (N characters)" (companion 1.155.0; 1.154.0 shows it whole). Its phone push carries `ask` (`start`, `message`, `close`, `devops`), one word and no content.
 Found 2026-12-22: the first real start request read "The supervisor proposes: Start a session" below the sessions' cards, and was missed.
 
 ## The request gate (#771) - `requestRefusal` in `lib/mc-start-request.js`

@@ -871,17 +871,17 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
     expect(posts(B)).toHaveLength(0);
   });
 
-  test('the brief: a single quote is filed, a double quote is refused with the server\'s sentence before any request leaves', async () => {
+  test('the task: thousands of characters are filed as written; what it may hold is the server\'s to refuse, in its words', async () => {
     const posted = [];
     sa.hook = inbox('start', [STARTED], posted);
     spawnRemote();
-    expect((await mcp.call('wt_start', { ...ASK, task: "fix the user's login" })).isError).toBeFalsy();
-    expect(posted[0].task).toBe("fix the user's login");
-    const before = A.reqs.length;
-    const r = await mcp.call('wt_start', { ...ASK, task: 'say "hi"' });
+    const task = `1. Say "hi" & run \`npm test\`.\n2. ${'Then check the next one. '.repeat(150)}\nTHE END`;
+    expect((await mcp.call('wt_start', { ...ASK, task })).isError).toBeFalsy();
+    expect(posted[0].task).toBe(task);
+    sa.hook = (req, body, json) => (req.method === 'POST' ? json(400, { error: 'task must be at most 500 characters' }) || true : false);
+    const r = await mcp.call('wt_start', { ...ASK, task });
     expect(r.isError).toBe(true);
-    expect(r.content[0].text).toContain('the brief is typed into a shell, so it cannot contain " - leave it out');
-    expect(A.reqs).toHaveLength(before);
+    expect(r.content[0].text).toMatch(/NOT filed \(HTTP 400\).*at most 500 characters/);
   });
 
   test('a refused project says the server\'s words and asks nothing else (a bridge may not read the project list)', async () => {

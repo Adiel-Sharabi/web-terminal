@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.155.0', [
+    'When Claude asks to start a session, its request can now carry full instructions, up to 5,000 characters. The card shows how they begin; tap "Read all of it" to read every word before you approve.',
+  ]),
   WhatsNewEntry('1.154.0', [
     'One Approve now closes a session. If it has not confirmed yet that nothing is left open, it is asked at once and closes by itself; the card says "Approved, closing" meanwhile, and "Keep it open" takes it back.',
     'If something is left (an open pull request, unsent text, running work), the card says what it is and you choose: close anyway, or keep it open.',

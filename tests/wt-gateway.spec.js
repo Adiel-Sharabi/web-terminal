@@ -176,7 +176,7 @@ test('the program needs exactly these files and no npm module: what a container 
     }
   }(path.join(root, 'scripts', 'wt-gateway.js')));
   expect([...seen].map((f) => path.relative(root, f).replace(/\\/g, '/')).sort()).toEqual([
-    'lib/ansi.js', 'lib/shell-text.js', 'lib/wt-grants.js', 'lib/wt-mcp-remote.js', 'lib/wt-mcp-tools.js',
+    'lib/ansi.js', 'lib/wt-grants.js', 'lib/wt-mcp-remote.js', 'lib/wt-mcp-tools.js',
     'scripts/wt-api.js', 'scripts/wt-gateway.js', 'scripts/wt-mcp.js']);
   const builtin = require('module').builtinModules;
   expect([...outside].filter((m) => !builtin.includes(m.replace(/^node:/, '')))).toEqual([]);
