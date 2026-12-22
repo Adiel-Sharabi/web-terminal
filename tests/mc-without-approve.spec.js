@@ -106,6 +106,38 @@ test.describe('#763 without Approve: the rules (pure)', () => {
     expect(typed('yes, delete it')).not.toHaveProperty('possibleAsk');
   });
 
+  test('a session whose own turn is over takes a message though its helpers still run; one in its turn does not', () => {
+    const row = { status: 'working', agent: 'claude', agentReady: true };
+    const ctx = { now: NOW, startedAt: NOW - 3600e3, cfg: null, owner: true, brief: {} };
+    expect(SP.promptRefusal(row, { ...ctx, turnOver: true })).not.toBe('not-idle');
+    expect(SP.promptRefusal(row, ctx)).toBe('not-idle');
+    for (const [over, why] of [[{ inMenu: true }, 'menu'], [{ blockedPrompt: { id: 'x' } }, 'blocked-prompt'], [{ waitingFor: 'approval' }, 'waiting'], [{ compacting: true }, 'compacting'], [{ status: 'waiting' }, 'not-idle']]) {
+      expect(SP.promptRefusal({ ...row, .../** @type {any} */ (over) }, { ...ctx, turnOver: true }), String(why)).toBe(why);
+    }
+    expect(M.scanBlock({ status: 'working', turnAt: 5, stoppedAt: 9 })).toBe(null);
+    expect(M.scanBlock({ status: 'working', turnAt: 9, stoppedAt: 5 })).toBe('not-idle');
+    expect(M.scanBlock({ status: 'working', turnAt: 5, stoppedAt: 9, composerDraft: {} })).toBe('draft');
+    expect(M.scanBlock({ status: 'waiting', turnAt: 5, stoppedAt: 9 })).toBe('waiting');
+  });
+
+  test('what goes alone and what waits for the owner are counted apart: neither stops the other', () => {
+    const many = (n, extra) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, { cls: 'message', at: NOW - 1000, decision: null, ...extra }]));
+    const max = R.REQUEST_CLASSES.message;
+    const waits = many(max.pending, { stopped: { at: NOW - 1000 } });
+    expect(R.rateRefusal(waits, NOW, 'message')).toMatch(/already wait for the owner/);
+    expect(R.rateRefusal(waits, NOW, 'message', true)).toBe(null);
+    const held = many(max.pending + 5, { sending: { at: NOW, why: 'not-idle' }, sendingBy: A.BY });
+    expect([R.rateRefusal(held, NOW, 'message'), R.rateRefusal(held, NOW, 'message', true)]).toEqual([null, null]);
+    const sent = many(max.perHourAlone, { decision: 'approve', withoutApprove: true });
+    expect(R.rateRefusal(sent, NOW, 'message', true)).toMatch(/in the last hour/);
+    expect(R.rateRefusal(sent, NOW, 'message')).toBe(null);
+    const starting = Object.fromEntries([1, 2, 3].map((i) => [i, { cls: 'start', at: NOW, decision: null, applying: NOW, applyingBy: A.BY }]));
+    expect(R.rateRefusal(starting, NOW, 'start', true)).toMatch(/are being carried out/);
+    const closing = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [i, { cls: 'close-request', at: NOW, decision: null, closing: NOW, closingBy: A.BY }]));
+    expect(R.rateRefusal(closing, NOW, 'close-request', true)).toBe(null);
+    for (const [cls, c] of Object.entries(R.REQUEST_CLASSES)) expect(Number.isInteger(c.perHourAlone), cls).toBe(cls !== 'ado-change');
+  });
+
   test('a start with no Approve: its agent is told that the owner has not read the task; the model asked for is the one that runs', () => {
     const v = { project: { name: 'Widgets' }, subjects: [], hunt: false, brief: 'Count the files', typed: true };
     const plan = (alone) => S.startPlan(v, { command: 'claude', typable: true, alone });
@@ -279,6 +311,19 @@ test.describe.serial('#763 without Approve, end to end', () => {
     await until(async () => (await status(j.id)).status === 'sent', 'sent by the scan');
     // `sent` is the typing; the terminal shows it a moment later (a slow runner read an empty screen here, twice).
     await until(async () => (await screen(to)).includes('after your turn'), 'the message on the screen');
+  });
+
+  test('a lead whose turn ended while a helper still runs: typed at once, not held until the helper is done', async () => {
+    const to = await X.open('w763-lead');
+    const conv = '11111111-2222-4333-8444-888888888888';
+    await X.hook(to, { hook_event_name: 'UserPromptSubmit', session_id: conv, prompt: 'send the workers out' });
+    await X.report(to, { items: [{ ref: '#1', title: 'request spec', state: 'doing' }], wait: { on: 'self', what: 'a worker' } });
+    await X.hook(to, { hook_event_name: 'Stop', session_id: conv });
+    await X.hook(to, { hook_event_name: 'PreToolUse', session_id: conv, tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'sub-1' });
+    await until(async () => { const n = await X.node(to); return n?.status === 'working' && n.stoppedAt >= n.turnAt; }, 'working by its helper alone');
+    const j = await (await send('bridge', to, 'new priority')).json();
+    expect(j).toMatchObject({ status: 'sent', withoutApprove: true });
+    await until(async () => (await screen(to)).includes('new priority'), 'on the screen');
   });
 
   test('a session that waits on the owner: typed under the tag that says it is not their answer, and the question stays open', async () => {

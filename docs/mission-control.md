@@ -886,6 +886,8 @@ to a phone: they said these need no Approve. (Until 1.204.0 a message that could
 - **A message** is typed at once, or by the scan as soon as its session can take it, for an hour (`sending`, as after an Approve). It goes
   through the gated prompt with every refusal intact (the full typing quiet period too: nobody pressed anything): never into a permission
   prompt, a question, a menu or a person's unsent text.
+- **A lead with helpers still running** takes it as soon as its OWN turn has ended (`turnOver` in `lib/safe-prompt.js`), as it takes a message the owner
+  approved: its status stays `working` while a subagent runs, for hours, and it took no message at all.
 - **It never passes for the owner's word.** It is typed under `DUET_PROMPT_TAG` ("[web-terminal Duet, not the owner's approval]"). A session that
   is idle but waits on the OWNER (`wait.on: you`, a decision it holds in `asks`, or a question its last reply put without reporting it:
   `waitsForOwner` in `lib/session-brief.js`) gets it under `DUET_ASK_PROMPT_TAG` ("[web-terminal Duet, NOT the owner's answer: your question to them
@@ -907,8 +909,8 @@ to a phone: they said these need no Approve. (Until 1.204.0 a message that could
   session that runs without a permission prompt per command can be told to do what this list would not let the bridge ask for. The bridge
   reads text that other people wrote. That is the risk the owner takes with `"message"` and `"start"`; the list is the switch.
 - **Record.** The card stays, decided, with `withoutApprove: true`; the supervisor's feed says "Without your Approve: ..."; the log has
-  `card-without-approve`; `GET` answers `withoutApprove: true`. The allowances are the requests' own (30 messages, 20 restarts, 20 closes, 10 starts an hour), and with no
-  Approve one server restarts at most once in three minutes.
+  `card-without-approve`; `GET` answers `withoutApprove: true`. The allowances are counted apart from what waits for the owner, both ways (90 messages, 40 closes, 20 starts, 20 restarts an
+  hour, 3 starts at a time): the messages held for one busy lead stopped every message to every session (2026-12-23). One server restarts at most once in three minutes.
 
 ## A request as the owner sees it (#763) - `requestView` in `lib/mc-start-request.js`
 
