@@ -1,36 +1,50 @@
 // @ts-check
 // #763 - what the owner lets the Duet bridge do with no Approve per request (lib/mc-no-approve.js, config `mc.withoutApprove`):
-// a message to a running session, and a hot restart. Off unless the config lists it; only for the bridge's own scoped credential;
-// never a start, a close or an Azure DevOps change; a message never into a session that waits for the OWNER's answer, never into a
-// question or a permission prompt, and always under a tag that says it is not the owner's word. What went this way stays on record.
+// a message to a running session, a hot restart, a start and a close, each its own switch. Off unless the config lists it; only for the
+// bridge's own scoped credential; never an Azure DevOps change; a message never into a question or a permission prompt on the screen, and
+// always under a tag that says it is not the owner's word (nor their answer, where the session waits for one); a close never of what only
+// the owner may decide. One that cannot be done ends and says why: it never becomes a card. What went this way stays on record.
 const { test, expect } = require('@playwright/test');
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 const A = require('../lib/mc-no-approve');
 const R = require('../lib/mc-start-request');
 const M = require('../lib/mc-message-request');
 const H = require('../lib/mc-restart-request');
 const SP = require('../lib/safe-prompt');
 const C = require('../lib/supervisor-cases');
-const { classifyUserTurn, USER_KINDS, DUET_PROMPT_TAG } = require('../lib/user-turn');
-const { formatSend } = require('../lib/wt-mcp-tools');
+const B = require('../lib/session-brief');
+const K = require('../lib/mc-close-request');
+const S = require('../lib/mc-start');
+const CO = require('../lib/closeout');
+const { classifyUserTurn, USER_KINDS, DUET_PROMPT_TAG, DUET_ASK_PROMPT_TAG } = require('../lib/user-turn');
+const { formatSend, formatStart, formatClose } = require('../lib/wt-mcp-tools');
 const { bootRig, DONE } = require('./mc-request-rig');
 const { until, sleep } = require('./supervisor-rig');
 
 const BOTH = { withoutApprove: ['message', 'hot-restart'] };
+const ALL = { withoutApprove: ['message', 'hot-restart', 'start', 'close'] };
 const NOW = 1_000_000_000_000;
 
 test.describe('#763 without Approve: the rules (pure)', () => {
   const duet = R.askerOf(null, 'scoped:azure:duet-bridge');
   const ok = { mc: BOTH, asker: duet, scoped: true };
 
-  test('nothing goes alone unless the config names it, and only a message and a hot restart ever can', () => {
-    for (const mc of [null, undefined, {}, { withoutApprove: true }, { withoutApprove: 'message' }, { withoutApprove: ['*', 'all', 'start', 'close', 'close-request', 'ado-change', 'restart'] }]) {
+  test('nothing goes alone unless the config names it, and an Azure DevOps change never does', () => {
+    for (const mc of [null, undefined, {}, { withoutApprove: true }, { withoutApprove: 'message' }, { withoutApprove: ['*', 'all', 'close-request', 'restart-request', 'ado-change', 'ado', 'restart', 'cold-restart'] }]) {
       expect(A.allowedBy(mc), JSON.stringify(mc)).toEqual([]);
       for (const cls of Object.keys(R.REQUEST_CLASSES)) expect(A.goesAlone(cls, { ...ok, mc }), `${cls} ${JSON.stringify(mc)}`).toBe(false);
     }
     const all = { withoutApprove: [...Object.keys(R.REQUEST_CLASSES), ...A.ALLOWED] };
-    expect(Object.keys(R.REQUEST_CLASSES).filter((cls) => A.goesAlone(cls, { ...ok, mc: all })).sort()).toEqual(['message', 'restart-request']);
-    expect(A.goesAlone('restart-request', { ...ok, mc: { withoutApprove: ['message'] } })).toBe(false);
+    expect(Object.keys(R.REQUEST_CLASSES).filter((cls) => A.goesAlone(cls, { ...ok, mc: all })).sort()).toEqual(['close-request', 'message', 'restart-request', 'start']);
+    // Each name is its own switch.
+    const lets = { message: 'message', 'hot-restart': 'restart-request', start: 'start', close: 'close-request' };
+    for (const [name, cls] of Object.entries(lets)) {
+      const mc = { withoutApprove: [name] };
+      expect(Object.keys(R.REQUEST_CLASSES).filter((c) => A.goesAlone(c, { ...ok, mc })), name).toEqual([cls]);
+      expect(Object.keys(R.REQUEST_CLASSES).filter((c) => A.stillAllowed(c, mc)), name).toEqual([cls]);
+    }
   });
 
   test('only the bridge\'s own scoped credential: never a session that calls itself one, never another token', () => {
@@ -43,30 +57,129 @@ test.describe('#763 without Approve: the rules (pure)', () => {
   test('the tag says it is not the owner\'s word, is a system turn, and leaves the message its own words', () => {
     expect(DUET_PROMPT_TAG).toContain('not the owner\'s approval');
     const p = SP.promptOf({ text: 'run the tests', tag: 'duet', owner: true });
-    expect(p).toEqual({ prompt: `${DUET_PROMPT_TAG} run the tests`, owner: true, notOwner: true });
-    expect(classifyUserTurn(p.prompt)).toMatchObject({ kind: USER_KINDS.SYSTEM, from: 'Claude from Duet', body: 'run the tests' });
+    expect(p).toEqual({ prompt: `${DUET_PROMPT_TAG} run the tests`, owner: true, notOwner: true, askPrompt: `${DUET_ASK_PROMPT_TAG} run the tests` });
+    for (const t of [p.prompt, p.askPrompt]) expect(classifyUserTurn(t)).toMatchObject({ kind: USER_KINDS.SYSTEM, from: 'Claude from Duet', body: 'run the tests' });
+    expect(DUET_ASK_PROMPT_TAG).toContain('NOT the owner\'s answer');
     expect(SP.promptOf({ text: 'x', tag: 'supervisor' })).not.toHaveProperty('notOwner');
   });
 
-  test('the gated prompt refuses it where the session waits on the owner, and keeps every other refusal', () => {
+  test('a session that waits on the owner: it goes under the tag that says it is not their answer, and every other refusal stands', () => {
     const row = { status: 'idle', agent: 'claude', agentReady: true };
     const brief = (on) => ({ reported: { wait: { on, what: 'may I do the cold restart?', at: NOW - 1000 } } });
     const ctx = { now: NOW, startedAt: NOW - 3600e3, cfg: null, owner: true };
-    expect(SP.promptRefusal(row, { ...ctx, brief: brief('you'), notOwner: true })).toBe('owner-wait');
+    const p = SP.promptOf({ text: 'look at the log', tag: 'duet' });
+    expect(SP.promptFor(p, brief('you'))).toBe(`${DUET_ASK_PROMPT_TAG} look at the log`);
+    expect(SP.promptFor(p, brief('self'))).toBe(`${DUET_PROMPT_TAG} look at the log`);
+    expect(SP.promptFor(SP.promptOf({ text: 'yes' }), brief('you')), 'the owner\'s own word keeps its tag').toBe('[web-terminal supervisor] yes');
+    // Too long for that tag: refused there, never typed unmarked.
+    const long = SP.promptOf({ text: 'y'.repeat(450), tag: 'duet' });
+    expect(long).toMatchObject({ notOwner: true, askPrompt: null });
+    expect(SP.promptRefusal(row, { ...ctx, brief: brief('you'), unmarked: true })).toBe('owner-wait');
     expect(SP.promptRefusal(row, { ...ctx, brief: brief('you') })).not.toBe('owner-wait');
-    expect(SP.promptRefusal(row, { ...ctx, brief: brief('self'), notOwner: true })).not.toBe('owner-wait');
+    expect(SP.promptRefusal(row, { ...ctx, brief: brief('self'), unmarked: true })).not.toBe('owner-wait');
     for (const [over, why] of [[{ status: 'waiting' }, 'waiting'], [{ blockedPrompt: { id: 'x' } }, 'blocked-prompt'], [{ inMenu: true }, 'menu']]) {
-      expect(SP.promptRefusal({ ...row, .../** @type {any} */ (over) }, { ...ctx, notOwner: true }), String(why)).toBeTruthy();
+      expect(SP.promptRefusal({ ...row, .../** @type {any} */ (over) }, { ...ctx, brief: brief('you') }), String(why)).toBeTruthy();
     }
     // A decision it holds for the owner while it works on, and a question its last reply put without reporting it, count too.
     const held = { reported: { wait: { on: 'done' }, asks: [{ question: 'delete the old data?' }] } };
     const loose = { reported: {}, possibleAsk: { text: 'Should I delete the old data?', at: NOW - 1000 } };
     for (const b of [held, loose]) {
-      expect(SP.promptRefusal(row, { ...ctx, brief: b, notOwner: true }), JSON.stringify(b)).toBe('owner-wait');
-      expect(SP.promptRefusal(row, { ...ctx, brief: b })).not.toBe('owner-wait');
+      expect(SP.promptFor(p, b), JSON.stringify(b)).toBe(`${DUET_ASK_PROMPT_TAG} look at the log`);
+      expect(SP.promptRefusal(row, { ...ctx, brief: b, unmarked: true }), JSON.stringify(b)).toBe('owner-wait');
     }
-    expect([A.waitsOnOwner({ wait: { on: 'done' }, openAsks: 1 }), A.waitsOnOwner({ wait: { on: 'done' }, openAsks: 0 })]).toEqual([true, false]);
-    expect(M.waitsOut('owner-wait', NOW, NOW), 'never waited out: it is the owner\'s to decide').toBe(false);
+    expect([{ openAsks: 1 }, { openAsks: 0, possibleAsk: true }, { openAsks: 0 }].map((x) => A.waitsOnOwner({ wait: { on: 'done' }, ...x }))).toEqual([true, true, false]);
+    expect(M.waitsOut('owner-wait', NOW, NOW), 'waiting cannot make the text shorter').toBe(false);
+  });
+
+  test('what the session asked the owner stays open behind such a message, through the turn it starts', () => {
+    const ask = { question: 'delete the old data?', at: NOW };
+    const e = { ...B.emptyEntry(), reported: { wait: { on: 'you', what: 'x', at: NOW }, asks: [ask] }, possibleAsk: { text: 'Should I delete the old data?', at: NOW } };
+    const typed = (prompt) => { const x = B.foldHook(e, 'UserPromptSubmit', { prompt }, NOW + 1); return B.applyPossibleAsk(B.foldHook(x, 'Stop', {}, NOW + 2), 'Done, the log is clean.', NOW + 3); };
+    const after = typed(`${DUET_ASK_PROMPT_TAG} look at the log`);
+    expect(after.reported).toMatchObject({ wait: { on: 'you' }, asks: [ask] });
+    expect(after.reported.asks[0]).not.toHaveProperty('maybeAnswered');
+    expect(after.possibleAsk).toMatchObject({ text: 'Should I delete the old data?' });
+    expect(B.waitsForOwner(after)).toBe(true);
+    // The next turn's reply is judged as any is, and a person's own prompt ends it.
+    const next = B.foldHook(after, 'UserPromptSubmit', { prompt: '<task-notification>x' }, NOW + 5);
+    expect(B.applyPossibleAsk(B.foldHook(next, 'Stop', {}, NOW + 6), 'All good.', NOW + 7)).not.toHaveProperty('possibleAsk');
+    expect(typed('yes, delete it')).not.toHaveProperty('possibleAsk');
+  });
+
+  test('a session whose own turn is over takes a message though its helpers still run; one in its turn does not', () => {
+    const row = { status: 'working', agent: 'claude', agentReady: true };
+    const ctx = { now: NOW, startedAt: NOW - 3600e3, cfg: null, owner: true, brief: {} };
+    expect(SP.promptRefusal(row, { ...ctx, turnOver: true })).not.toBe('not-idle');
+    expect(SP.promptRefusal(row, ctx)).toBe('not-idle');
+    for (const [over, why] of [[{ inMenu: true }, 'menu'], [{ blockedPrompt: { id: 'x' } }, 'blocked-prompt'], [{ waitingFor: 'approval' }, 'waiting'], [{ compacting: true }, 'compacting'], [{ status: 'waiting' }, 'not-idle']]) {
+      expect(SP.promptRefusal({ ...row, .../** @type {any} */ (over) }, { ...ctx, turnOver: true }), String(why)).toBe(why);
+    }
+    expect(M.scanBlock({ status: 'working', turnAt: 5, stoppedAt: 9 })).toBe(null);
+    expect(M.scanBlock({ status: 'working', turnAt: 9, stoppedAt: 5 })).toBe('not-idle');
+    expect(M.scanBlock({ status: 'working', turnAt: 5, stoppedAt: 9, composerDraft: {} })).toBe('draft');
+    expect(M.scanBlock({ status: 'waiting', turnAt: 5, stoppedAt: 9 })).toBe('waiting');
+  });
+
+  test('what goes alone and what waits for the owner are counted apart: neither stops the other', () => {
+    const many = (n, extra) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, { cls: 'message', at: NOW - 1000, decision: null, ...extra }]));
+    const max = R.REQUEST_CLASSES.message;
+    const waits = many(max.pending, { stopped: { at: NOW - 1000 } });
+    expect(R.rateRefusal(waits, NOW, 'message')).toMatch(/already wait for the owner/);
+    expect(R.rateRefusal(waits, NOW, 'message', true)).toBe(null);
+    const held = many(max.pending + 5, { sending: { at: NOW, why: 'not-idle' }, sendingBy: A.BY });
+    expect([R.rateRefusal(held, NOW, 'message'), R.rateRefusal(held, NOW, 'message', true)]).toEqual([null, null]);
+    const sent = many(max.perHourAlone, { decision: 'approve', withoutApprove: true });
+    expect(R.rateRefusal(sent, NOW, 'message', true)).toMatch(/in the last hour/);
+    expect(R.rateRefusal(sent, NOW, 'message')).toBe(null);
+    const starting = Object.fromEntries([1, 2, 3].map((i) => [i, { cls: 'start', at: NOW, decision: null, applying: NOW, applyingBy: A.BY }]));
+    expect(R.rateRefusal(starting, NOW, 'start', true)).toMatch(/are being carried out/);
+    const closing = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [i, { cls: 'close-request', at: NOW, decision: null, closing: NOW, closingBy: A.BY }]));
+    expect(R.rateRefusal(closing, NOW, 'close-request', true)).toBe(null);
+    for (const [cls, c] of Object.entries(R.REQUEST_CLASSES)) expect(Number.isInteger(c.perHourAlone), cls).toBe(cls !== 'ado-change');
+  });
+
+  test('a start with no Approve: its agent is told that the owner has not read the task; the model asked for is the one that runs', () => {
+    const v = { project: { name: 'Widgets' }, subjects: [], hunt: false, brief: 'Count the files', typed: true };
+    const plan = (alone) => S.startPlan(v, { command: 'claude', typable: true, alone });
+    expect(plan(true).autoCommand || '').toContain('the owner has not read it: ask them before anything that cannot be undone');
+    expect(plan(false).autoCommand).not.toContain('has not read it');
+    const cmd = (model, startCommand) => S.startCommandFor({ startCommand }, model);
+    expect(cmd('fable', 'claude --verbose')).toEqual({ command: 'claude --model fable --verbose' });
+    expect(cmd(null, 'claude --verbose')).toEqual({ command: 'claude --verbose' });
+    expect(cmd('opus', 'claude --model opus')).toEqual({ command: 'claude --model opus' });
+    expect(cmd('opus', 'claude --model sonnet').error).toMatch(/starts every session with model sonnet/);
+    expect(cmd('opus', 'echo').error).toMatch(/no claude call/);
+    const projects = [{ id: 'w', name: 'W', match: { repos: [], paths: ['/tmp'] } }];
+    const parse = (model) => S.parseStart({ project: 'w', server: 'a', brief: 'x', typed: true, model }, { projects, parseRef: () => null });
+    expect(parse('fable').value.model).toBe('fable');
+    expect(parse(undefined).value).not.toHaveProperty('model');
+    for (const bad of ['--print', 'a b', 'x;rm', 5]) expect(parse(bad).error, String(bad)).toMatch(/model must be/);
+    const r = R.parseRequest({ project: 'w', server: 'a', task: 'x', model: 'fable' }, { scoped: true });
+    expect(r.value.start.model).toBe('fable');
+    const card = R.cardOf(r.value.start, { project: 'w', projectName: 'W', server: 'a', command: 'claude --model fable' }, null, 'scoped:duet-bridge', true);
+    expect(R.requestView({ cls: 'start', at: NOW, ...card }, null).facts).toContainEqual({ label: 'Model', value: 'fable' });
+  });
+
+  test('a close the owner did not press for: a favorite, one they turned down and unsaved work stay theirs; the gate holds the rest', () => {
+    const n = { id: 's1', favorite: false, handedOff: null };
+    expect(K.ownersCall(n, {})).toBe(null);
+    expect(K.ownersCall({ ...n, favorite: true }, {})).toBe('favorite');
+    for (const cls of ['close-request', 'close']) expect(K.ownersCall(n, { a: { cls, sessionId: 's1', decision: 'dismiss' } }), cls).toBe('dismissed');
+    expect(K.ownersCall(n, { a: { cls: 'close-request', sessionId: 's2', decision: 'dismiss' }, b: { cls: 'message', sessionId: 's1', decision: 'dismiss' }, c: { cls: 'close-request', sessionId: 's1', decision: 'retire' } })).toBe(null);
+    const left = (h) => K.ownersCall({ ...n, handedOff: { to: 's9', because: null, after: false, ...h } }, {});
+    expect([left({}), left({ because: 'still-busy' }), left({ because: 'unsaved-work' }), left({ because: 'a branch is not pushed' }), left({ after: true })]).toEqual(['unsaved', null, 'unsaved', 'unsaved', 'unsaved']);
+    expect(K.ownersCall({ ...n, possibleAsk: true }, {}), 'a question it put and did not report').toBe('open-asks');
+    for (const why of ['favorite', 'dismissed', 'unsaved', 'not-allowed-now', 'open-asks', 'old-server']) expect(K.aloneText(why)).toMatch(/^Not closed: /);
+    expect(K.aloneText('constructor')).toBe(null);
+    const base = { row: { status: 'idle', clients: 1 }, brief: { reported: { wait: { on: 'done' } }, closeout: { state: 'clean', askedAt: 1, at: 5 } }, by: 'human', viewers: 1, favorite: false,
+      work: [], hold: false, handoff: null, closeoutAt: 5, typing: false };
+    const gate = (over, owner = { waive: [], turnAt: null, alone: true }) => CO.closeRefusal({ ...base, owner, ...over });
+    expect(gate({})).toBe(null);
+    expect([gate({ favorite: true }), gate({ typing: true }), gate({ draft: true }), gate({ work: [1] }), gate({ children: 1 }), gate({ closeoutAt: undefined })]).toEqual(['favorite', 'typing', 'draft', 'live-work', 'live-child', 'stale']);
+    expect(gate({ waitsOnOwner: true }), 'a question asked since the scan').toBe('open-asks');
+    const pressed = { waive: [], turnAt: null };
+    expect(gate({ waitsOnOwner: true }, pressed)).toBe(null);
+    expect([gate({ favorite: true }, pressed), gate({ typing: true }, pressed)], 'the owner\'s own press waives both').toEqual([null, null]);
   });
 
   test('the journal keeps that no Approve was pressed: under way, decided, and in what the caller and the owner read', () => {
@@ -84,11 +197,33 @@ test.describe('#763 without Approve: the rules (pure)', () => {
     expect(C.cardView(o.cards[card.id], null).request.said).toMatch(/^Approved\./);
     C.foldCases([{ event: 'decided', cardId: card.id, decision: 'approve', by: 'companion', outcome: 'delivered', at: NOW + 3 }], o);
     expect(M.statusOf(o.cards[card.id], NOW + 4)).not.toHaveProperty('withoutApprove');
-    // One that came back tells the caller it needs the Approve now; one the server died in keeps who let it through.
-    const b = C.foldCases([{ event: 'card', card, at: NOW }, { event: 'sending', cardId: card.id, by: A.BY, why: 'busy', at: NOW + 1 }, { event: 'send-stopped', cardId: card.id, why: 'owner-wait', said: 'x', at: NOW + 2 }]);
+    // One that could not be sent ended: its asker reads why, and nothing waits for the owner. One the server died in keeps who let it through.
+    const b = C.foldCases([{ event: 'card', card, at: NOW }, { event: 'sending', cardId: card.id, by: A.BY, why: 'busy', at: NOW + 1 }, { event: 'retired', cardId: card.id, reason: 'menu', note: 'Not sent. A menu is open.', at: NOW + 2 }]);
     const back = M.statusOf(b.cards[card.id], NOW + 3);
-    expect(back).toMatchObject({ status: 'pending', unsent: 'owner-wait', withoutApprove: true });
-    expect(formatSend(back, NOW + 3)).toMatch(/NOT SENT, and it needs the owner's Approve now/);
+    expect(back).toMatchObject({ status: 'withdrawn', reason: 'menu', said: 'Not sent. A menu is open.', withoutApprove: true });
+    expect(formatSend(back, NOW + 3)).toMatch(/NOT SENT \(menu\)\. It will not be tried again\.\n<<<data why, in the server's words\nNot sent\. A menu is open\./);
+    // A start and a close the same way.
+    const start = { id: 'aaaa0002', cls: 'start', sessionId: null, server: 'beta', start: { server: 'beta', project: 'w' }, at: NOW, decision: null };
+    const run = C.foldCases([{ event: 'card', card: { ...start }, at: NOW }, { event: 'applying', cardId: start.id, by: A.BY, at: NOW + 1 }]);
+    expect(C.ownerItems(run, NOW + 2), 'nothing for the owner while it runs').toEqual([]);
+    const st = (...ev) => R.statusOf(C.foldCases([{ event: 'card', card: { ...start }, at: NOW }, { event: 'applying', cardId: start.id, by: A.BY, at: NOW + 1 }, ...ev]).cards[start.id], NOW + 3, true);
+    expect(st()).toMatchObject({ status: 'pending', withoutApprove: true });
+    expect(formatStart(st())).toMatch(/NO APPROVE NEEDED, and STARTING/);
+    const up = st({ event: 'decided', cardId: start.id, decision: 'approve', by: A.BY, outcome: 'started', started: { sessionId: 'n1', server: 'beta', name: 'x' }, at: NOW + 2 });
+    expect(up).toMatchObject({ status: 'started', withoutApprove: true });
+    expect(formatStart(up)).toMatch(/NO APPROVE NEEDED and STARTED/);
+    expect(formatStart(st({ event: 'retired', cardId: start.id, reason: 'not started', note: 'Nothing was started: frozen', at: NOW + 2 }))).toMatch(/NOT STARTED\.\n<<<data[^\n]*\nNothing was started: frozen/);
+    const close = { ...card, id: 'aaaa0003', cls: 'close-request' };
+    const cl = (...ev) => C.foldCases([{ event: 'card', card: { ...close }, at: NOW }, { event: 'closing', cardId: close.id, by: A.BY, at: NOW + 1 }, ...ev]).cards[close.id];
+    expect(K.statusOf(cl(), NOW + 2)).toMatchObject({ status: 'pending', closing: true, withoutApprove: true });
+    expect(C.cardView(cl(), null).request.said).toMatch(/^No Approve needed, as you set it\./);
+    const shut = K.statusOf(cl({ event: 'decided', cardId: close.id, decision: 'approve', by: A.BY, outcome: 'closed', at: NOW + 2 }), NOW + 3);
+    expect(formatClose(shut)).toMatch(/NO APPROVE NEEDED and CLOSED/);
+    const open = K.statusOf(cl({ event: 'retired', cardId: close.id, reason: 'blocked', note: 'Not closed: it says something is still open: PR 5', at: NOW + 2 }), NOW + 3);
+    expect(open.withoutApprove).toBe(true);
+    expect(K.doesOf(cl(), { status: 'idle', by: 'human' })).not.toContain('your Approve');
+    expect(K.doesOf(close, { status: 'idle', by: 'human' })).toContain('only your Approve closes it');
+    expect(formatClose(open)).toMatch(/NOT CLOSED \(blocked\)\. Nothing waits for the owner\.\n<<<data[^\n]*\nNot closed: it says/);
     for (const [by, alone] of [[A.BY, true], ['companion', undefined]]) {
       const d = C.foldCases([{ event: 'card', card, at: NOW }, { event: 'applying', cardId: card.id, by, at: NOW + 1 }]);
       expect(C.settleApplying(d)).toEqual([card.id]);
@@ -111,13 +246,30 @@ test.describe.serial('#763 without Approve, end to end', () => {
   /** @type {any} */ let beta;
   const asked = []; // what the stub peer `beta` was asked to do
   let answer = 200;
+  const FAR = '77777777-2222-4333-8444-777777777777'; // a finished session of beta's, closed out clean
+  const farAt = Date.now() - 60_000;
+  /** @type {any} */ let farBody = null;
   test.beforeAll(async () => {
     beta = http.createServer((q, s) => {
+      if (q.method === 'GET' && q.url === '/api/sessions') {
+        s.writeHead(200, { 'Content-Type': 'application/json' });
+        return void s.end(JSON.stringify([{ id: FAR, name: 'far', status: 'idle', agent: 'claude', clients: 0, spawn: { by: 'agent' },
+          brief: { wait: { on: 'done', what: 'finished', at: farAt }, closeout: { askedAt: farAt - 1000, state: 'clean', left: '', at: farAt } } }]));
+      }
+      if (q.method === 'POST' && q.url === `/api/sessions/${FAR}/close`) {
+        let raw = '';
+        q.on('data', (d) => { raw += d; });
+        // As a server from before 1.204.0: it knows `owner: {waive, turnAt}` alone, and refuses any other.
+        return void q.on('end', () => { farBody = JSON.parse(raw); const ok = Array.isArray((farBody.owner || {}).waive);
+          s.writeHead(ok ? 200 : 400, { 'Content-Type': 'application/json' }); s.end(JSON.stringify(ok ? { closed: true } : { error: 'owner must be' })); });
+      }
       if (q.method === 'POST') asked.push({ url: q.url, auth: q.headers.authorization });
       s.writeHead(q.url === '/api/restart' ? answer : 404, { 'Content-Type': 'application/json' }); s.end('{"ok":true}');
     });
     await new Promise((r) => beta.listen(0, '127.0.0.1', () => r(null)));
-    X = await bootRig('c763n', 19300, { config: { mc: { startCommand: 'echo', ...BOTH } }, peerUrl: `http://127.0.0.1:${beta.address().port}` });
+    X = await bootRig('c763n', 19300, { config: { mc: { startCommand: 'echo', ...ALL } }, peerUrl: `http://127.0.0.1:${beta.address().port}`,
+      env: { WT_FCM_TEST: '1', WT_PUSH_PROVIDER: 'fcm' } });
+    expect((await X.c.owner.post('/api/push/devices', { data: { fcmToken: 'spec-device' } })).status()).toBe(200);
     X.from = await X.open('w763-asker', { agent: false });
     await X.inScan(X.from);
   });
@@ -137,7 +289,7 @@ test.describe.serial('#763 without Approve, end to end', () => {
     expect((await screen(to)).replace(/\s+/g, ' ')).toContain('not the owner\'s approval] walk without asking');
     const k = await X.cardOf(j.id);
     expect(k).toMatchObject({ decision: 'approve', outcome: 'delivered', withoutApprove: true });
-    expect(k.why).toBe('Asked by credential "scoped:duet-bridge". You let these go without your Approve; one that cannot go asks you.');
+    expect(k.why).toBe('Asked by credential "scoped:duet-bridge". You let these go without your Approve.');
     expect((await X.state()).actions.some((a) => a.text === 'Without your Approve: walk without asking' && a.outcome === 'delivered')).toBe(true);
 
     const other = await send('asker', to, 'words of an agent', X.from);
@@ -157,63 +309,220 @@ test.describe.serial('#763 without Approve, end to end', () => {
     expect(await screen(to)).not.toContain('after your turn');
     await X.hook(to, { hook_event_name: 'Stop', session_id: '11111111-2222-4333-8444-555555555555' });
     await until(async () => (await status(j.id)).status === 'sent', 'sent by the scan');
-    expect((await screen(to)).split('after your turn').length - 1).toBeGreaterThanOrEqual(1);
+    // `sent` is the typing; the terminal shows it a moment later (a slow runner read an empty screen here, twice).
+    await until(async () => (await screen(to)).includes('after your turn'), 'the message on the screen');
   });
 
-  test('a session that waits on the owner: an ordinary request, typed only by the owner\'s Approve, as their word', async () => {
+  test('a lead whose turn ended while a helper still runs: typed at once, not held until the helper is done', async () => {
+    const to = await X.open('w763-lead');
+    const conv = '11111111-2222-4333-8444-888888888888';
+    await X.hook(to, { hook_event_name: 'UserPromptSubmit', session_id: conv, prompt: 'send the workers out' });
+    await X.report(to, { items: [{ ref: '#1', title: 'request spec', state: 'doing' }], wait: { on: 'self', what: 'a worker' } });
+    await X.hook(to, { hook_event_name: 'Stop', session_id: conv });
+    await X.hook(to, { hook_event_name: 'PreToolUse', session_id: conv, tool_name: 'Bash', tool_input: { command: 'ls' }, agent_id: 'sub-1' });
+    await until(async () => { const n = await X.node(to); return n?.status === 'working' && n.stoppedAt >= n.turnAt; }, 'working by its helper alone');
+    const j = await (await send('bridge', to, 'new priority')).json();
+    expect(j).toMatchObject({ status: 'sent', withoutApprove: true });
+    await until(async () => (await screen(to)).includes('new priority'), 'on the screen');
+  });
+
+  test('a session that waits on the owner: typed under the tag that says it is not their answer, and the question stays open', async () => {
     const to = await X.open('w763-waits');
     await X.turn(to, { on: 'you', what: 'may I do the cold restart now?' });
     await until(async () => (await X.node(to))?.wait?.on === 'you', 'the wait in the scan');
-    const j = await (await send('bridge', to, 'yes, go ahead')).json();
-    expect(j.status).toBe('pending');
-    expect(j).not.toHaveProperty('withoutApprove');
+    const j = await (await send('bridge', to, 'read the log first')).json();
+    expect(j).toMatchObject({ status: 'sent', withoutApprove: true });
+    await until(async () => (await screen(to)).includes('read the log first'), 'on the screen');
+    expect((await screen(to)).replace(/\s+/g, ' ')).toContain('NOT the owner\'s answer: your question to them stays open] read the log first');
+    expect((await X.node(to)).wait).toMatchObject({ on: 'you', what: 'may I do the cold restart now?' });
+    // What the owner did answer is theirs to approve, and is typed as their word.
+    const said = await (await X.c.bridge.post('/api/mc/message-request', { data: { session: to, text: 'yes, go ahead', answer: true } })).json();
+    expect(said.status).toBe('pending');
+    expect(said).not.toHaveProperty('withoutApprove');
     await sleep(1500);
     expect(await screen(to)).not.toContain('yes, go ahead');
-    expect((await X.decide('owner', j.id, { decision: 'approve' })).status()).toBe(200);
-    await until(async () => (await screen(to)).includes('yes, go ahead'), 'typed after the Approve');
-    expect((await screen(to)).replace(/\s+/g, ' ')).toContain('[web-terminal supervisor] yes, go ahead');
-    expect(await status(j.id)).not.toHaveProperty('withoutApprove');
+    expect((await X.decide('owner', said.id, { decision: 'approve' })).status()).toBe(200);
+    await until(async () => (await screen(to)).replace(/\s+/g, ' ').includes('[web-terminal supervisor] yes, go ahead'), 'typed after the Approve, as their word');
+    expect(await status(said.id)).not.toHaveProperty('withoutApprove');
+    // One with no room to say so is an ordinary request: only the owner's Approve types it.
+    const long = await (await send('bridge', to, `long ${'y'.repeat(440)}`)).json();
+    expect(long.status).toBe('pending');
+    expect(long).not.toHaveProperty('withoutApprove');
+    expect((await X.decide('owner', long.id, { decision: 'dismiss' })).status()).toBe(200);
   });
 
-  test('one that starts to wait on the owner while the message waits: it comes back to the owner, untyped', async () => {
+  test('one that starts to wait on the owner while the message waits: typed under that tag too; one too long for it ends, and no card is left', async () => {
     const to = await X.open('w763-turns');
     await X.turn(to, DONE);
     const conv = '11111111-2222-4333-8444-666666666666';
     await X.hook(to, { hook_event_name: 'UserPromptSubmit', session_id: conv, prompt: 'work' });
     await until(async () => (await X.node(to))?.status === 'working', 'working in the scan');
     const j = await (await send('bridge', to, 'sounds good')).json();
-    expect(j).toMatchObject({ approved: true, withoutApprove: true });
+    const long = await (await send('bridge', to, `long ${'y'.repeat(440)}`)).json();
+    for (const x of [j, long]) expect(x).toMatchObject({ approved: true, withoutApprove: true });
     await X.report(to, { items: [{ ref: '#1', title: 'request spec', state: 'doing' }], wait: { on: 'you', what: 'delete the old data?' } });
     await X.hook(to, { hook_event_name: 'Stop', session_id: conv });
-    const st = await until(async () => { const s = await status(j.id); return s.unsent ? s : null; }, 'back with the owner');
-    expect(st).toMatchObject({ status: 'pending', unsent: 'owner-wait' });
-    expect(await screen(to)).not.toContain('sounds good');
-    expect((await X.cardOf(j.id)).request).toMatchObject({ state: 'unsent' });
+    await until(async () => (await status(j.id)).status === 'sent', 'sent by the scan');
+    await until(async () => (await screen(to)).replace(/\s+/g, ' ').includes('stays open] sounds good'), 'typed, marked');
+    const st = await until(async () => { const s = await status(long.id); return s.status === 'withdrawn' ? s : null; }, 'the long one ended');
+    expect(st).toMatchObject({ reason: 'owner-wait' });
+    expect(st.said).toMatch(/too long/);
+    expect(await screen(to)).not.toContain('yyyyyyyy');
+    expect((await X.cards()).filter((k) => !k.decision && k.sessionId === to)).toEqual([]);
   });
 
-  test('a session that is done but holds a decision for the owner: an ordinary request', async () => {
+  test('a session that is done but holds a decision for the owner: marked the same way, and the decision stays', async () => {
     const to = await X.open('w763-holds');
     await X.turn(to, DONE);
     await X.report(to, { items: [{ ref: '#1', title: 'request spec', state: 'done' }], wait: { on: 'done' }, asks: [{ question: 'Delete the old data?', context: 'It is not used any more.',
       options: [{ label: 'Delete', consequence: 'It is gone.' }, { label: 'Keep', consequence: 'It stays.' }], recommended: 1 }] });
     await until(async () => (await X.node(to))?.openAsks === 1, 'the decision in the scan');
-    const j = await (await send('bridge', to, 'yes, delete it')).json();
-    expect(j).toMatchObject({ status: 'pending' });
-    expect(j).not.toHaveProperty('withoutApprove');
-    await sleep(1500);
-    expect(await screen(to)).not.toContain('yes, delete it');
-    expect((await X.decide('owner', j.id, { decision: 'dismiss' })).status()).toBe(200);
+    const j = await (await send('bridge', to, 'count the rows first')).json();
+    expect(j).toMatchObject({ status: 'sent', withoutApprove: true });
+    await until(async () => (await screen(to)).replace(/\s+/g, ' ').includes('stays open] count the rows first'), 'typed, marked');
+    expect((await X.node(to)).openAsks).toBe(1);
   });
 
-  test('a start and a close from the bridge still wait for Approve', async () => {
-    const to = await X.finished('w763-close');
-    const c = await (await X.c.bridge.post('/api/mc/close-request', { data: { session: to } })).json();
-    const s = await (await X.c.bridge.post('/api/mc/start-request', { data: { project: 'widgets', server: 'alpha', task: 'echo hello' } })).json();
-    expect([c.status, s.status]).toEqual(['pending', 'pending']);
+  const ask = async (who, cls, data) => { const r = await X.c[who].post(`/api/mc/${cls}-request`, { data }); expect(r.status(), await r.text()).toBe(202); return r.json(); };
+  const settled = (cls, id) => until(async () => { const s = await (await X.c.bridge.get(`/api/mc/${cls}-request/${id}`)).json(); return s.status === 'pending' ? null : s; }, `${cls} request ${id} settled`);
+  const waiting = async () => (await X.cards()).filter((k) => !k.decision && k.request);
+
+  test('a start: the session runs, told that nobody read its task, and it is on record; a refused one ends; another caller\'s waits', async () => {
+    const j = await ask('bridge', 'start', { project: 'widgets', server: 'alpha', task: 'count the files' });
+    expect(j).toMatchObject({ status: 'pending', withoutApprove: true, project: 'widgets' });
+    const st = await settled('start', j.id);
+    expect(st).toMatchObject({ status: 'started', withoutApprove: true, session: { server: 'alpha' } });
+    X.made.push(st.session.sessionId);
+    await until(async () => (await screen(st.session.sessionId)).replace(/\s+/g, ' ').includes('the owner has not read it: ask them before anything that cannot be undone'), 'the words on its screen');
+    expect(await X.cardOf(j.id)).toMatchObject({ decision: 'approve', outcome: 'started', withoutApprove: true });
+    expect((await X.state()).actions.some((a) => a.text.startsWith('Without your Approve: Start a session on alpha') && a.outcome === 'started')).toBe(true);
+    // A model this start command cannot take is refused before anything is filed.
+    const bad = await X.c.bridge.post('/api/mc/start-request', { data: { project: 'widgets', server: 'alpha', task: 'x', model: 'opus' } });
+    expect([bad.status(), (await bad.json()).error]).toEqual([400, expect.stringMatching(/no claude call/)]);
+    const other = await ask('asker', 'start', { project: 'widgets', server: 'alpha', task: 'echo hello', from: X.from });
     const before = (await X.rows()).length;
-    await sleep(2500);
+    await sleep(2000);
     expect((await X.rows()).length).toBe(before);
-    for (const id of [c.id, s.id]) await X.decide('owner', id, { decision: 'dismiss' });
+    expect((await X.decide('owner', other.id, { decision: 'dismiss' })).status()).toBe(200);
+    expect(await waiting()).toEqual([]);
+  });
+
+  test('a start on a machine that refuses it: it ends with the reason, and no card is left', async () => {
+    const j = await ask('bridge', 'start', { project: 'widgets', server: 'beta', task: 'count the files' }); // the stub peer answers 404
+    const st = await settled('start', j.id);
+    expect(st).toMatchObject({ status: 'withdrawn', reason: 'not started' });
+    expect(st.said).toMatch(/^Nothing was started: /);
+    expect(await waiting()).toEqual([]);
+  });
+
+  test('a close: a finished session closes, one that says something is open does not and its asker reads what; no card either way', async () => {
+    const done = await X.finished('w763-close');
+    const j = await ask('bridge', 'close', { session: done });
+    expect(j).toMatchObject({ withoutApprove: true });
+    expect(await settled('close', j.id)).toMatchObject({ status: 'closed', withoutApprove: true });
+    await until(async () => !(await X.row(done)), 'the session gone');
+    expect(await X.cardOf(j.id)).toMatchObject({ decision: 'approve', outcome: 'closed', withoutApprove: true });
+
+    const open = await X.open('w763-open');
+    await X.turn(open, DONE);
+    expect(X.closeout(open, 'blocked', 'PR 5 is not merged').status).toBe(0);
+    await until(async () => (await X.node(open))?.closeout?.state === 'blocked', 'blocked in the scan');
+    const k = await ask('bridge', 'close', { session: open });
+    const st = await settled('close', k.id);
+    expect(st).toMatchObject({ status: 'withdrawn', reason: 'blocked' });
+    expect(st.said).toContain('PR 5 is not merged');
+    expect(await X.row(open)).toBeTruthy();
+    expect(await waiting()).toEqual([]);
+    expect((await X.state()).actions.some((a) => a.text.startsWith('Without your Approve: Close "w763-open"') && a.outcome === 'not closed')).toBe(true);
+  });
+
+  test('a close that is the owner\'s call waits for their Approve: a favorite, and one they turned down before', async () => {
+    const fav = await X.finished('w763-fav');
+    const mark = async (favorite) => expect((await X.c.owner.patch(`/api/sessions/${fav}/favorite`, { data: { favorite } })).status()).toBe(200);
+    await mark(true);
+    await until(async () => (await X.node(fav))?.favorite === true, 'the favorite in the scan');
+    const kept = await X.finished('w763-kept');
+    const no = await ask('asker', 'close', { session: kept, from: X.from });
+    expect((await X.decide('owner', no.id, { decision: 'dismiss' })).status()).toBe(200);
+    for (const id of [fav, kept]) {
+      const j = await ask('bridge', 'close', { session: id });
+      expect(j.status).toBe('pending');
+      expect(j).not.toHaveProperty('withoutApprove');
+      await sleep(1000);
+      expect(await X.row(id)).toBeTruthy();
+      expect((await X.decide('owner', j.id, { decision: 'dismiss' })).status()).toBe(200);
+    }
+    await mark(false);
+  });
+
+  /** What `mc.withoutApprove` allows from now on (the server re-reads its config within five seconds). */
+  const allow = async (list) => {
+    const f = path.join(X.dir, 'config.json');
+    const c = JSON.parse(fs.readFileSync(f, 'utf8'));
+    fs.writeFileSync(f, JSON.stringify({ ...c, mc: { ...c.mc, withoutApprove: list } }));
+    await sleep(5500);
+  };
+
+  test('a close under way is judged again at every try: the owner takes the word back, or marks the session, and it ends', async () => {
+    const under = async (name) => { // finished, and asked whether anything is left open: the close waits for its answer
+      const id = await X.open(name);
+      await X.turn(id, DONE);
+      await until(async () => (await X.node(id))?.wait?.on === 'done', 'done in the scan');
+      const j = await ask('bridge', 'close', { session: id });
+      const s = await until(async () => { const x = await (await X.c.bridge.get(`/api/mc/close-request/${j.id}`)).json(); return (await X.node(id))?.closeout?.askedAt ? x : null; }, 'asked');
+      expect(s).toMatchObject({ status: 'pending', closing: true, withoutApprove: true });
+      return { id, card: j.id };
+    };
+    const a = await under('w763-back');
+    await allow(['message', 'start']);
+    expect(await settled('close', a.card)).toMatchObject({ status: 'withdrawn', reason: 'not-allowed-now', withoutApprove: true });
+    await allow(ALL.withoutApprove);
+    const b = await under('w763-mark');
+    const mark = async (favorite) => expect((await X.c.owner.patch(`/api/sessions/${b.id}/favorite`, { data: { favorite } })).status()).toBe(200);
+    await mark(true);
+    expect(await settled('close', b.card)).toMatchObject({ status: 'withdrawn', reason: 'favorite' });
+    await mark(false);
+    for (const x of [a, b]) expect(await X.row(x.id)).toBeTruthy();
+    expect(await waiting()).toEqual([]);
+  });
+
+  test('a message that waits for its session ends when the owner takes the word back', async () => {
+    const to = await X.open('w763-taken');
+    await X.turn(to, DONE);
+    const conv = '11111111-2222-4333-8444-777777777777';
+    await X.hook(to, { hook_event_name: 'UserPromptSubmit', session_id: conv, prompt: 'work' });
+    await until(async () => (await X.node(to))?.status === 'working', 'working in the scan');
+    const j = await (await send('bridge', to, 'never typed')).json();
+    expect(j).toMatchObject({ status: 'pending', withoutApprove: true });
+    await allow(['close', 'start']);
+    await X.hook(to, { hook_event_name: 'Stop', session_id: conv });
+    expect(await settled('message', j.id)).toMatchObject({ status: 'withdrawn', reason: 'not-allowed-now' });
+    expect(await screen(to)).not.toContain('never typed');
+    await allow(ALL.withoutApprove);
+  });
+
+  test('a peer too old to know that nobody pressed for a close refuses it, and it ends: never read there as the owner\'s press', async () => {
+    await X.inScan(FAR);
+    const j = await ask('bridge', 'close', { session: FAR });
+    expect(await settled('close', j.id)).toMatchObject({ status: 'withdrawn', reason: 'old-server' });
+    expect(farBody).toEqual({ closeoutAt: farAt, owner: { alone: { waive: [], turnAt: null } } });
+    // This server's own route takes that shape, and holds it to the stricter rule.
+    const own = await X.open('w763-own');
+    await X.turn(own, DONE);
+    const r = await X.c.owner.post(`/api/sessions/${own}/close`, { data: { closeoutAt: 5, owner: { alone: { waive: [], turnAt: null } } } });
+    expect([r.status(), (await r.json()).refused]).toEqual([409, 'not-clean']);
+    expect((await X.c.owner.post(`/api/sessions/${own}/close`, { data: { closeoutAt: 5, owner: { alone: true } } })).status()).toBe(400);
+  });
+
+  test('none of what went with no Approve, done or ended, was pushed to the owner; what waits for them was', async () => {
+    await sleep(1500);
+    const pushed = new Set((await (await X.c.owner.get('/api/push/test-sink')).json()).items.filter((m) => m.data.kind !== 'clear') // a `clear` makes no sound: it takes an alert back
+      .map((m) => m.data.requestId).filter(Boolean));
+    const cards = await X.cards();
+    const alone = cards.filter((k) => k.withoutApprove);
+    expect(new Set(alone.map((k) => `${k.cls} ${k.decision}`))).toEqual(new Set(['message approve', 'message retire', 'start approve', 'start retire', 'close-request approve', 'close-request retire']));
+    expect(alone.filter((k) => pushed.has(k.id)).map((k) => k.text)).toEqual([]);
+    expect(cards.filter((k) => k.request && !k.withoutApprove && pushed.has(k.id)).length).toBeGreaterThan(3);
   });
 
   test('a hot restart of a peer: asked once at once with this server\'s token; a refusal says so and leaves nothing waiting', async () => {
@@ -256,8 +565,13 @@ test.describe.serial('#763 without Approve, end to end', () => {
     expect(j).toMatchObject({ server: 'alpha', status: 'asked' });
     await until(async () => X.S.log().includes('Restart requested via API (mc-restart-request)'), 'the restart in the log');
     await until(async () => { try { await X.c.owner.get('/api/version', { timeout: 1000 }); return false; } catch { return true; } }, 'the server gone');
-    await X.restart();
+    // A message with no Approve that this server died in the middle of: uncertain to its asker, and nothing for the owner's phone.
+    const cut = { id: 'aaaa0009', cls: 'message', sessionId: FAR, server: 'beta', name: 'far', text: 'go on', at: Date.now(), decision: null, askedBy: 'k', asker: { name: 'x', duet: true } };
+    await X.restart(() => fs.appendFileSync(path.join(X.dir, 'handoffs', 'supervisor-cases.jsonl'),
+      [{ event: 'card', card: cut }, { event: 'applying', cardId: cut.id, by: A.BY }].map((e) => `${JSON.stringify({ at: Date.now(), ...e })}\n`).join('')));
     expect((await (await X.c.bridge.get(`/api/mc/restart-request/${j.id}`)).json()).status).toBe('asked');
+    expect(await status(cut.id)).toMatchObject({ status: 'uncertain', withoutApprove: true });
+    expect((await (await X.c.owner.get('/api/push/test-sink')).json()).items.filter((m) => m.data.sessionId === FAR)).toEqual([]);
     X.made.length = 0;
   });
 });

@@ -178,11 +178,14 @@ async function wtSessions(args, signal) {
 
 async function wtSession(args, signal) {
   const ctx = context();
+  const question = args.question === undefined ? null : T.intArg(args.question, 1, 1, 99);
   const { out, note } = await reading(ctx, signal, async (door) => {
     const rows = (await cluster(door, signal)).sessions || [];
     const row = T.resolveId(rows, args.id, SELF);
-    const recap = await get(door, `${T.routeBase(row)}/api/sessions/${row.id}/recap`, signal).catch(() => null);
-    return T.formatSession(row, rows, recap);
+    const base = `${T.routeBase(row)}/api/sessions/${row.id}`;
+    const [recap, open] = await Promise.all([question === null ? get(door, `${base}/recap`, signal).catch(() => null) : null,
+      row.waitingFor === 'question' ? get(door, `${base}/pending-question`, signal).catch(() => null) : null]);
+    return T.formatSession(row, rows, recap, Date.now(), { question, screen: T.screenQuestions(open) });
   });
   return T.withNote(out, note);
 }
@@ -190,13 +193,15 @@ async function wtSession(args, signal) {
 async function wtRead(args, signal) {
   const ctx = context();
   const what = T.enumArg(args.what, ['transcript', 'terminal'], 'transcript');
+  const one = T.turnArgs(args);
   const { out, note } = await reading(ctx, signal, async (door) => {
     const row = T.resolveId((await cluster(door, signal)).sessions || [], args.id, SELF);
     const base = `${T.routeBase(row)}/api/sessions/${row.id}`;
     if (what === 'transcript') {
-      const limit = T.intArg(args.limit, T.TURNS_DEFAULT, 1, T.TURNS_MAX);
+      const limit = one ? (one.at ? T.TURNS_ANCHORED : one.turn) : T.intArg(args.limit, T.TURNS_DEFAULT, 1, T.TURNS_MAX);
       const before = args.before ? `&before=${encodeURIComponent(String(args.before))}` : '';
-      return T.formatTranscript(await get(door, `${base}/transcript?limit=${limit}${before}`, signal), limit);
+      const page = await get(door, `${base}/transcript?limit=${limit}${before}`, signal);
+      return one ? T.formatTurn(page, one) : T.formatTranscript(page, limit);
     }
     const n = T.intArg(args.limit, T.TERMINAL_DEFAULT, 1, T.TERMINAL_MAX);
     const { total } = await get(door, `${base}/scrollback?offset=999999999&limit=1`, signal);
@@ -234,11 +239,11 @@ async function wtWait(args, signal) {
       continue;
     }
     const r = T.resolveId(rows, a, SELF);
-    if (!watched.some((w) => w.id === r.id)) watched.push({ id: r.id, name: T.line(r.name, 40), key: T.stateKey(r), misses: 0, row: r });
+    if (!watched.some((w) => w.id === r.id)) watched.push({ id: r.id, name: T.line(r.name, 40), key: T.stateKey(r), asked: T.questionsOf(r).map((q) => q.text), misses: 0, row: r });
   }
   if (goneAlready.length) return done(T.waitResult(goneAlready, 'met at the start'));
   // Already true at the start: answer now (idle / needs-you are states, not changes).
-  const already = watched.map((w) => ({ w, hit: until === 'idle' && w.row.status === 'idle' ? 'already idle' : until === 'needs-you' && T.needsYou(w.row) ? 'already needs you' : null }))
+  const already = watched.map((w) => ({ w, hit: until === 'idle' && w.row.status === 'idle' ? 'already idle' : until === 'needs-you' && T.blockedOnYou(w.row) ? 'already needs you' : null }))
     .filter((x) => x.hit);
   if (already.length) return done(T.waitResult(already.map((x) => T.waitHitLine(x.w, x.hit, x.w.row)), 'met at the start'));
 
@@ -300,7 +305,7 @@ async function wtWait(args, signal) {
   }
   // The row of the LAST poll that answered (kept in the loop above), not the key captured at the start: `judge` only
   // refreshes the key on a change, so for until idle / needs-you the start key said "working" about a session now waiting.
-  const now = watched.map((w) => `${w.id.slice(0, 8)} "${w.name}" ${T.statusOf(w.row)}`);
+  const now = watched.map((w) => `${w.id.slice(0, 8)} "${w.name}" ${T.statusOf(w.row)}${T.questionsOf(w.row).length ? `, holds ${T.questionsOf(w.row).length} open question(s): wt_session shows them` : ''}`);
   const down = [...downSince.values()].map((d) => `${d.label} unreachable since ${new Date(d.at).toISOString()}`);
   return done(T.waitResult(now, `timeout after ${timeoutSec} s: nothing met "${until}"` + (down.length ? `; ${down.join('; ')}` : '') + '. Now:'));
 }
@@ -443,7 +448,7 @@ async function wtSend(args, signal) {
   if (!a.request) {
     const read = await reading(ctx, signal, async (door) => T.resolveId((await cluster(door, signal)).sessions || [], a.id, SELF, 8).id);
     note = read.note;
-    body = { session: read.out, text: a.text, ...(a.from ? { from: a.from } : {}) };
+    body = { session: read.out, text: a.text, ...(a.answer ? { answer: true } : {}), ...(a.from ? { from: a.from } : {}) };
   }
   const st = await askOwner(ctx, { kind: 'message', tool: 'wt_send', id: a.request, body, waitSec: a.waitSec,
     refusal: (r) => `the message request was NOT filed (HTTP ${r.status}): ${startError(r)}` }, signal);

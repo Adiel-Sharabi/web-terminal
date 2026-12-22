@@ -653,8 +653,10 @@ Start work that waits for the owner: an agent that may not start a session itsel
 bridge, which reads untrusted text) asks, and only the owner's Approve starts it. Authority only,
 and only while the supervisor is enabled there (the request is one of its cards).
 
-- `POST /api/mc/start-request` `{project, server, task, from}` -> **202**
-  `{id, status: 'pending', expiresAt, server, project}`. No other field is taken (no work items: a
+- `POST /api/mc/start-request` `{project, server, task, model, from}` -> **202**
+  `{id, status: 'pending', expiresAt, server, project}`. `model` may be left out; given, it is a model name (`fable`, `opus`, a full id;
+  `lib/model-flag.js`) placed in `mc.startCommand` as `--model`, shown on the card, and refused (400) when that command starts no claude or names
+  another model itself. No other field is taken (no work items: a
   tracker title would ride into the new session's prompt and the card could not show it). `task`
   is the full instructions, at most 5000 characters, line breaks included; control, hidden and direction-changing
   characters are refused, so what the owner reads is what runs. It becomes the start's `brief` with `typed: true` (no one is there to
@@ -696,12 +698,13 @@ and only while the supervisor is enabled there (the request is one of its cards)
 A message to a running session that waits for the owner: the start request's shape, for an agent that may
 not type into a session itself. Authority only, and only while the supervisor is enabled there.
 
-- `POST /api/mc/message-request` `{session, text, from}` -> **202** `{id, status: 'pending', expiresAt,
+- `POST /api/mc/message-request` `{session, text, answer, from}` -> **202** `{id, status: 'pending', expiresAt,
   server, session: {sessionId, name}}`. Full ids, no other field. `text` is checked as the gated prompt
   checks it (one line, at most 511 bytes with its tag), and whatever Unicode draws as nothing, format characters
   and direction changes are refused, so what the owner reads is what is typed (a single LRM/RLM and whole emoji
   stay). Both sessions must be in the supervisor's last scan
-  (`from` 409, `session` 404); the supervisor's own session takes none (400). It becomes the supervisor's
+  (`from` 409, `session` 404, naming the successor when the session was replaced); the supervisor's own session takes none (400), and one that
+  handed off takes none ever again (409 `handed-off`, with `successor`: write to that one), so no card is made for it. It becomes the supervisor's
   card of class `message` ("Send a message", `does` holds the WHOLE text) on the session it is FOR, so it
   retires when that session is gone, and an `owner-wait` push. **Nothing is typed.** At most 5 wait at once
   and 30 are filed an hour (429), apart from the start requests' own allowance.
@@ -717,9 +720,13 @@ not type into a session itself. Authority only, and only while the supervisor is
     "Approved, waiting to send" and why (journal event `sending`, so a restart keeps it), the answer is 200 `{delivered: false,
     waiting: true, reason}`, and every scan tries again (`mcSendings`; it asks the session's server only when the scan shows it free).
     Dismiss takes it back. `GET` adds `approved: true, waitsFor: <code>` to `pending`.
-  - **It comes back once** (`send-stopped`, the card's `request.state` is `unsent`, `GET` adds `unsent: <code>`) when waiting cannot help (its
-    agent has exited, it handed off, an answer this server does not know) or an hour after the press: 409 when it shows at the press, the owner
+  - **It comes back once** (`send-stopped`, the card's `request.state` is `unsent`, `GET` adds `unsent: <code>`) when waiting cannot help (an
+    answer this server does not know) or an hour after the press: 409 when it shows at the press, the owner
     ladder's push when it shows later. Approve then sends the words the card shows (the owner's own, once they put them there), for another hour.
+  - **A refusal nothing can clear ends the card** (`LASTING`: it handed off, its agent has exited, its machine is not in the cluster list or
+    holds no token here): the press answers 409 with why and `retired: true`, `GET` reads `withdrawn` with the code, and it never comes back.
+    **Found 2026-12-22:** a message to a session that had handed off went to the owner as a card whose Approve could never work, and it came
+    back after every press; now it is refused when it is filed.
   - **Typed at most once.** `applying` is on disk before the request goes out, so a server that dies in the middle reads the card as
     `uncertain` at the next start (`settleApplying`, the Azure DevOps rule), and an answer that does not rule out that it was typed is
     `uncertain` too: neither is tried again. An approved message that ends this way with nobody at the screen, or whose session is gone or
@@ -746,7 +753,7 @@ A session closed on the owner's word: the start request's shape, for an agent th
   itself (400), the supervisor's own session (400), a service session (#770, the node's `service` field: 400 `service`), and an ANCESTOR of `from` through `parentId`/`leadId` (409
   `family`: closing the session that supervises you escapes that supervision; its own children are fine). Filing also
   refuses, in the close gate's own words, what cannot mend inside the hour without the session acting: not reporting
-  done (`not-done`), open questions (`open-asks`). Whose session it is bars nothing (#763): the owner's Approve is what closes it, and the
+  done (`not-done`), open questions (`open-asks`); for a hand-off's leftover, below. Whose session it is bars nothing (#763): the owner's Approve is what closes it, and the
   card says when it counts as their own. (`by: human` means that someone looked at it within two minutes of its start, which is what an
   owner who approved that start does, so the first session started from a request could not be asked to close.) It files whether or not the
   session has closed out yet: Approve checks again. It becomes the supervisor's card of class `close-request` ("Close it
@@ -773,6 +780,17 @@ A session closed on the owner's word: the start request's shape, for an agent th
     was read on: a session given new work since is `changed`, and a second reason (unsent text behind an open PR) comes back with its
     own words. A service, a restart hold and a hand-off are never waived, and the same request gate runs
     first, so the asker never says it. A peer from before 1.197.0 does not know the owner's word: the card says to update it.
+  - **A hand-off's leftover (#763).** A session whose hand-off ended `kept` (`lib/handed-off.js`: its successor came up, but its verdict said
+    something would be lost) can never report done or answer a close-out, because nothing types into it again, so it could not be closed from
+    a request at all, however long ago its work was taken over. It is judged by what is true NOW, not by what it said then (`handedOffRefusal`): its
+    successor, or the one that replaced it, is a live session (`successor-gone`), no live session names it as its lead (`live-child`), it
+    asks the owner nothing (`open-asks`: a decision, a `you` wait or an unreported question). A machine that did not answer the scan may hold a
+    child, so an approved close waits for it (`work-unknown`). The card shows whom it handed to, what kept it open, and whether it ran another
+    turn after it wrote its brief (the successor may not know of that one); Approve closes it at once, with no close-out asked, and its own
+    server looks again at the successor, the questions, running work, unsent text, a turn under way and a turn begun since (`changed`). One
+    whose agent was started again is no leftover. The supervisor itself never closes one.
+  - **A refusal nothing can clear ends the card (#763, `LASTING`).** Its machine runs an older version, is not in the cluster list, or this
+    server holds no token for it: Approve says so and retires the card. Before, such a card came back at every Approve with the same words.
   - Never "closed" unless it was. Its own server has no such session: decided `ended`. A timeout or cut connection: decided
     `uncertain` ("it may have closed, look before asking again"), never tried again. `service` retires the card. `send` and
     `tell` are refused (400): both would type words the asker influenced. One decision runs at a time (`busy`, key `closed`).
@@ -856,25 +874,43 @@ keep running in the worker). A cold restart ends sessions and is never one of th
 ## Without Approve (#763) - `lib/mc-no-approve.js`
 
 Config `mc.withoutApprove` on the authority: what the owner lets the **Duet bridge** do with no Approve per request. A list, empty by
-default, of `"message"` (a message to a running session) and `"hot-restart"`; no other value does anything. A start, a close and an Azure
-DevOps change always wait for Approve, and so does every request of any caller but the bridge's own scoped token (`scoped` and a label
-that ends in `duet-bridge`; never the caller's own word).
+default, of four names, each its own switch: `"message"` (a message to a running session), `"hot-restart"`, `"start"` (a new session) and
+`"close"` (closing a finished one). No other value does anything: a cold restart cannot be asked for at all, an Azure DevOps change always waits
+for Approve, and so does every request of any caller but the bridge's own scoped token (`scoped` and a label that ends in `duet-bridge`;
+never the caller's own word). The list is read at each request, and again at each try of one under way: a word taken out stops both.
+
+**One that cannot be done ENDS.** Its card retires with the reason, `GET` answers `withdrawn` with `reason` (a code) and `said` (the server's
+sentence, which may quote the session), and the bridge reads it. It never becomes a question for the owner, and nothing about it is pushed
+to a phone: they said these need no Approve. (Until 1.204.0 a message that could not go came back as a card.)
 
 - **A message** is typed at once, or by the scan as soon as its session can take it, for an hour (`sending`, as after an Approve). It goes
   through the gated prompt with every refusal intact (the full typing quiet period too: nobody pressed anything): never into a permission
   prompt, a question, a menu or a person's unsent text.
-- **It never passes for the owner's word.** It is typed under `DUET_PROMPT_TAG` ("[web-terminal Duet, not the owner's approval]"), and a
-  session that waits on the OWNER (`wait.on: you`, a decision it holds in `asks`, or a question its last reply put without reporting it:
-  `waitsForOwner` in `lib/session-brief.js`) gets it only by Approve: at filing
-  it is an ordinary request; when the wait appears later, the message comes back unsent (`owner-wait`), in the last scan and again in the
-  session's own server right before typing. A text too long for the longer tag is an ordinary request too.
-- **What this does not prevent:** the message is an instruction to an agent, and the agent acts with the powers it already has. A session
-  that runs without a permission prompt per command can be told to do what this list would not let the bridge ask for. The bridge
-  reads text that other people wrote. That is the risk the owner takes with `"message"`; the list is the switch: a message
-  still waiting for its session when the word leaves the list comes back to the owner.
+- **A lead with helpers still running** takes it as soon as its OWN turn has ended (`turnOver` in `lib/safe-prompt.js`), as it takes a message the owner
+  approved: its status stays `working` while a subagent runs, for hours, and it took no message at all.
+- **It never passes for the owner's word.** It is typed under `DUET_PROMPT_TAG` ("[web-terminal Duet, not the owner's approval]"). A session that
+  is idle but waits on the OWNER (`wait.on: you`, a decision it holds in `asks`, or a question its last reply put without reporting it:
+  `waitsForOwner` in `lib/session-brief.js`) gets it under `DUET_ASK_PROMPT_TAG` ("[web-terminal Duet, NOT the owner's answer: your question to them
+  stays open]"), chosen by the session's own server right before typing (`promptFor` in `lib/safe-prompt.js`). A tagged prompt is a system turn, so it
+  clears no wait and marks no ask as answered (what the owner DID answer is sent with `answer: true`: an ordinary request, typed as their word once they
+  approve); a question that only the last reply put stays noted through that turn too. A text too long
+  for the tag it needs is an ordinary request at filing, and ends (`owner-wait`) when the wait appears later. (Until 1.204.0 such a session took
+  nothing from the bridge without Approve, so one idle behind a question could not be told anything.)
+- **A start** runs at once, through the same check and the same start as Approve. Its agent is told that Claude in the Duet app wrote the task,
+  that the owner has not read it, and to ask them before anything that cannot be undone. `applying` is on disk first, so a server that dies in
+  the middle reads it as `uncertain`, never starts it twice.
+- **A close** is the approved close of "Close requests", with every check: finished, closed out clean (merged, nothing left; the session is asked
+  first when it has not said so), idle, no unsent text, nothing running, no child. What Approve adds beyond the checks is the owner's word, and
+  nobody gave it here: a **favorite**, a session whose close they **dismissed** before, one whose last reply may have **asked** them something it did not
+  report, and a hand-off's leftover that may hold **unsaved** work (something but its last turn kept it open, or it ran a turn since) are ordinary requests that wait (`ownersCall` in `lib/mc-close-request.js`), and recent typing in it
+  is waited out. A finished session the owner opened themselves is closed like any other: that is what `"close"` allows. On another machine the
+  close goes as `owner: {alone: {waive, turnAt}}`, which a server from before 1.204.0 refuses (`old-server`) rather than read as their press. A terminal that is only open somewhere does not keep it: the app keeps terminals open in the background.
+- **What this does not prevent:** the message, or the task, is an instruction to an agent, and the agent acts with the powers it already has. A
+  session that runs without a permission prompt per command can be told to do what this list would not let the bridge ask for. The bridge
+  reads text that other people wrote. That is the risk the owner takes with `"message"` and `"start"`; the list is the switch.
 - **Record.** The card stays, decided, with `withoutApprove: true`; the supervisor's feed says "Without your Approve: ..."; the log has
-  `card-without-approve`; `GET` answers `withoutApprove: true`. The allowances are the requests' own (30 messages, 20 restarts an hour), and with no
-  Approve one server restarts at most once in three minutes.
+  `card-without-approve`; `GET` answers `withoutApprove: true`. The allowances are counted apart from what waits for the owner, both ways (90 messages, 40 closes, 20 starts, 20 restarts an
+  hour, 3 starts at a time): the messages held for one busy lead stopped every message to every session (2026-12-23). One server restarts at most once in three minutes.
 
 ## A request as the owner sees it (#763) - `requestView` in `lib/mc-start-request.js`
 

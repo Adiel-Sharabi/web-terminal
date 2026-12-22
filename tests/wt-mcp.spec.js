@@ -990,8 +990,8 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
     expect(posted).toEqual([{ session: ID_B, text: 'hello', from: SELF }]);
   });
 
-  test('wt_sessions overview lists NEEDS YOU, WORKING and OTHER in one block', async () => {
-    sa.cluster = () => [row(ID_A, 'working', 'working'), row(ID_B, 'idle'), row(SELF, 'waiting', 'you')];
+  test('wt_sessions overview lists its groups in one block', async () => {
+    sa.cluster = () => [row(ID_A, 'working', 'working'), row(ID_B, 'idle', 'self'), row(SELF, 'waiting', 'you')];
     spawnRemote();
     const t = (await mcp.call('wt_sessions', { overview: true })).content[0].text;
     expect(t).toContain('3 session(s): 1 need you, 1 working, 1 other');
@@ -999,6 +999,26 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
     expect(t.indexOf('WORKING (1)')).toBeLessThan(t.indexOf('OTHER (1)'));
     const bad = await mcp.call('wt_sessions', { overview: true, status: 'idle' });
     expect(bad.isError).toBe(true);
+  });
+
+  test('#763 wt_read turn asks the server for that many turns and returns the one, whole', async () => {
+    const long = 'w'.repeat(3000) + ' the end';
+    sa.hook = (req, body, json) => (req.url.endsWith('/transcript?limit=2') ? json(200, { messages: [{ role: 'assistant', text: long, toolUses: [] }, { role: 'user', userKind: 'human', text: 'ok' }] }) || true : false);
+    spawnRemote();
+    const r = await mcp.call('wt_read', { id: ID_A.slice(0, 8), turn: 2 });
+    expect(r.isError, JSON.stringify(r)).toBeFalsy();
+    expect(r.content[0].text).toContain(long);
+    expect((await mcp.call('wt_read', { id: ID_A.slice(0, 8), part: 2 })).isError).toBe(true);
+    // A question on the screen is read only for a session that has one open, and one that cannot be read is no error.
+    const open = { pending: true, question: { questions: [{ question: 'Which colour?', options: [{ label: 'Red' }] }] } };
+    sa.cluster = () => [{ ...row(ID_A, 'waiting', 'you'), waitingFor: 'question' }, row(ID_B, 'idle')];
+    sa.hook = (req, body, json) => (req.url.endsWith('/pending-question') ? json(200, open) || true : false);
+    expect((await mcp.call('wt_session', { id: ID_A.slice(0, 8) })).content[0].text).toContain('? [open on its screen] Which colour?');
+    A.reqs.length = 0;
+    await mcp.call('wt_session', { id: ID_B.slice(0, 8) });
+    expect(A.reqs.some((q) => q.url.endsWith('/pending-question'))).toBe(false);
+    sa.hook = (req, body, json) => (req.url.endsWith('/pending-question') ? json(403, { error: 'no' }) || true : false);
+    expect((await mcp.call('wt_session', { id: ID_A.slice(0, 8) })).isError).toBeFalsy();
   });
 
   test('an unknown machine and an unknown argument are refused, naming what is known; the argument is refused before any request', async () => {

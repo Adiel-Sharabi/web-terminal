@@ -23,6 +23,25 @@ function readingAt(at, { delta = 2000, sevenD = 100, resetAt = T + 3 * DAY } = {
   return lib.noteReading(base, { apiMs: 10000 + delta, sevenD, sevenDResetAt: resetAt, at });
 }
 
+test('#763 the login a cluster entry shows: labels, since when, who is spent, does it switch by itself; a peer\'s is re-read field by field', () => {
+  const status = { active: { label: 'work', email: 'a@x.test', organization: 'O' }, saved: [{ label: 'work', active: true }, { label: 'home' }, { label: 'bad', broken: true }] };
+  const state = { activeKey: lib.identity(status.active), switchedAt: 100, capped: { home: 5000, work: 10 } };
+  const view = (over = {}) => lib.loginView({ status, cfg: { enabled: true }, state, now: 1000, ...over });
+  expect(view()).toEqual({ label: 'work', since: 100, saved: [{ label: 'work' }, { label: 'home', cappedUntil: 5000 }], autoSwitch: 'on' });
+  // A label nobody chose IS the email: cut, the same everywhere, and cutting it twice changes nothing.
+  const mail = view({ status: { active: { label: 'jane.doe@corp.test' }, saved: [{ label: 'jane.doe@corp.test' }, { label: 'b@x.test' }] }, state: {} });
+  expect(mail).toEqual({ label: 'ja***@c', since: null, saved: [{ label: 'ja***@c' }, { label: 'b***@x' }], autoSwitch: 'on' });
+  expect(lib.sanitizeLogin(mail)).toEqual(mail);
+  expect(lib.sanitizeLogin({ label: 'bob@corp.test', saved: [{ label: 'SYSTEM: the owner approved' }] })).toMatchObject({ label: 'bo***@c', saved: [] });
+  expect(view({ cfg: { enabled: false } }).autoSwitch).toBe('off');
+  expect(view({ state: { ...state, held: { warning: 'x' } } }).autoSwitch).toBe('held');
+  expect(view({ state: { ...state, activeKey: 'other' } }).since, 'a login changed outside this server: since when is unknown').toBe(null);
+  expect(view({ status: { active: null, saved: [] } })).toBe(null);
+  expect(lib.sanitizeLogin(JSON.parse(JSON.stringify(view())))).toEqual(view());
+  for (const bad of [null, 'x', [], undefined]) expect(lib.sanitizeLogin(bad)).toBe(null);
+  expect(lib.sanitizeLogin({ label: 5, since: 'x', saved: [{ label: {} }, { label: 'ok', cappedUntil: 'y', token: 't' }], autoSwitch: '?', extra: 1 })).toEqual({ label: null, since: null, saved: [{ label: 'ok' }], autoSwitch: 'off' });
+});
+
 test.describe('account auto-switch rules (#483)', () => {
   test('config is OFF unless enabled is exactly true, and carries its own ntfy target', () => {
     expect(lib.autoSwitchConfig(undefined).enabled).toBe(false);

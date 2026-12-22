@@ -80,11 +80,13 @@ A long-lived session a keeper recreates and nobody attends (the Duet bridge) can
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
 that filters out the parts nobody wants spoken.
 
-**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session eight tools to
+**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session nine tools to
 list, read and wait on the sessions of every cluster machine, and to *ask* the owner to start a
 session, post one message to a session, close one or change an Azure DevOps work item (nothing runs until the owner approves on the phone),
 built to cost almost no tokens: deferred static tools, results capped at 6000 characters, and a
-wait that blocks in the MCP process instead of re-checking in context. A box outside the cluster
+wait that blocks in the MCP process instead of re-checking in context. One `wt_sessions overview` says what waits for you
+with the question itself, what is stuck, what finished and what was handed off to another session; `wt_read turn` reads one long
+reply whole. A box outside the cluster
 uses it in **remote mode**: `WT_MCP_CONFIG` names a file with one or two servers, each with its own
 bridge-grant token ([docs/MCP.md](docs/MCP.md)). `scripts/wt-gateway.js` offers the four read-only tools
 (and, with `WT_GATEWAY_REQUESTS=1`, the five that file a request for your Approve) over HTTP, to the owner's own
@@ -93,14 +95,16 @@ Microsoft sign-in only, for a small always-on server outside the cluster.
 **Close requests (#771)** — `POST /api/mc/close-request {session, from}` (a scoped credential may leave `from` out) lets an agent that may not close a session
 itself ask the owner to: a Mission Control card on that session, and only the owner's Approve closes it, through the
 same gated close every close uses (done, closed out clean, idle, no draft, no live work), checked again at Approve.
+A session that handed its work to a new one and stayed open can be asked for too, once the new one runs and nothing is under the old one.
 One request gate (`requestRefusal`) now covers start, message and close requests: the credential that asked never
 approves, and a request expires after an hour ([docs/mission-control.md](docs/mission-control.md)).
 
 **Restart requests, and what needs no Approve (#763)** — `POST /api/mc/restart-request {server, from}` (the MCP tool `wt_restart`) asks the owner for a
-hot restart of one server; its sessions keep running. Config `mc.withoutApprove: ["message", "hot-restart"]` (default: none) lets the Duet bridge
-send a message to a session and hot-restart a server with no Approve each time. Starting and closing sessions, cold restarts and Azure DevOps changes
-always need one, a message never answers a question or stands for the owner's word, and everything that went this way stays on
-record ([docs/mission-control.md](docs/mission-control.md)).
+hot restart of one server; its sessions keep running. Config `mc.withoutApprove: ["message", "hot-restart", "start", "close"]` (default: none; each name its own switch) lets the Duet bridge
+message a session, hot-restart a server, start a session and close a finished one with no Approve each time. Azure DevOps changes
+always need one and a cold restart cannot be asked for. A message never stands for the owner's word: into a session that waits for their answer it says that it is not that
+answer, and the question stays open. A favorite, or a session whose close you dismissed, still asks you first. Everything that went this way stays on
+record, and one that cannot be done ends with its reason instead of asking you ([docs/mission-control.md](docs/mission-control.md)).
 
 **Azure DevOps requests (#777)** — `POST /api/mc/ado-request {op: create|update|comment, id, fields, state, comment, from}` (the MCP tool `wt_ado`) lets an agent
 that may not write to the tracker ask the owner to: the server reads the work item and files a Mission Control card with the

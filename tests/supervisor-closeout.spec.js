@@ -234,6 +234,29 @@ test.describe('#469 the gated close, re-checked by the session\'s own server (cl
     expect(why({ brief: { ...ok().brief, reported: { ...ok().brief.reported, asks: [] } } })).toBeNull();
   });
 
+  test('#763 the leftover of a hand-off: the owner may close it with no close-out; nobody else, and never over work', () => {
+    const kept = { state: 'kept', reason: 'unsaved-work', at: T0 + MIN, successorId: 's', verdict: { canClose: false, why: 'a child is mine' } };
+    const left = { handoff: 'handed-off', closeoutAt: undefined, brief: { turnAt: T0, reported: { wait: { on: 'self', what: 'x', at: T0 } }, handoff: kept } };
+    const owner = { waive: ['not-done', 'not-clean'], turnAt: T0 };
+    const why = (patch) => co.closeRefusal({ ...ok(), ...left, owner, ...patch });
+    expect(why({})).toBeNull();
+    expect(why({ owner: null }), 'the supervisor itself never').toBe('handoff');
+    expect(why({ owner: { waive: [], turnAt: null } })).toBe('not-done');
+    for (const [w, patch] of Object.entries({ 'live-child': { children: 1 }, 'live-work': { work: [{ kind: 'command' }] }, draft: { draft: true },
+      'not-idle': { row: { status: 'working', clients: 0 } }, 'restart-hold': { hold: true }, service: { service: true } })) expect(why(patch), w).toBe(w);
+    expect(why({ brief: { ...left.brief, reported: { ...left.brief.reported, asks: [{ question: 'q' }] } } })).toBe('open-asks');
+    // What nobody else tells the owner, looked at again at the kill: any question for them, and the session that took over.
+    for (const [w, patch] of Object.entries({ 'open-asks': { waitsOnOwner: true }, 'successor-gone': { successorLive: false } })) {
+      expect(why(patch), w).toBe(w);
+      expect(why({ ...patch, owner: { ...owner, waive: [...owner.waive, w] } }), w).toBeNull();
+      expect(co.closeRefusal({ ...ok(), owner: { waive: [], turnAt: null }, ...patch }), `${w}: an ordinary close does not read it`).toBeNull();
+    }
+    // Used again since, under way, failed, or its agent started again: not a leftover.
+    for (const h of [{ ...kept, at: T0 - 1 }, { ...kept, state: 'closing' }, { ...kept, state: 'failed' }, { ...kept, successorId: null }, { ...kept, reason: 'agent-back' }]) {
+      expect(why({ brief: { ...left.brief, handoff: h } }), JSON.stringify(h)).toBe('handoff');
+    }
+  });
+
   test('#763 the owner\'s word: Approve waives who looks at it, never unfinished work; "anyway" waives only what they read, on the turn they read it', () => {
     const why = (owner, patch) => co.closeRefusal({ ...ok(), ...patch, owner });
     const approved = { waive: [], turnAt: null };

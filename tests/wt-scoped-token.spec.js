@@ -294,6 +294,7 @@ const EXAMPLES = new Map([
   [/^\/api\/usage-freeze$/, ['/api/usage-freeze']],
   [/^\/api\/sessions$/, ['/api/sessions']],
   [/^\/api\/sessions\/[0-9a-f-]{36}\/recap$/, [`/api/sessions/${UUID}/recap`]],
+  [/^\/api\/sessions\/[0-9a-f-]{36}\/pending-question$/, [`/api/sessions/${UUID}/pending-question`]],
   [/^\/api\/sessions\/[0-9a-f-]{36}\/transcript$/, [`/api/sessions/${UUID}/transcript`, `/api/sessions/${UUID}/transcript?limit=12`, `/api/sessions/${UUID}/transcript?limit=6&before=MTIzNA%3D%3D`]],
   [/^\/api\/sessions\/[0-9a-f-]{36}\/scrollback$/, [`/api/sessions/${UUID}/scrollback?offset=0&limit=4000`]],
   [/^\/api\/mc\/start-request$/, ['/api/mc/start-request']],
@@ -524,7 +525,7 @@ const QUERIES = ['', '?limit=1', '?offset=0&limit=1'];
 const passes = (g, method, pattern, prefix = '') => concretes(pattern).some((c) => QUERIES.some((q) => grants.isAllowed([g], method, `${prefix}${c}${q}`)));
 
 /** What each grant may reach, by route pattern: the whole list, local and through a peer. */
-const PEER_READABLE = ['GET /api/sessions', 'GET /api/sessions/:id/recap', 'GET /api/sessions/:id/transcript', 'GET /api/sessions/:id/scrollback'];
+const PEER_READABLE = ['GET /api/sessions', 'GET /api/sessions/:id/recap', 'GET /api/sessions/:id/pending-question', 'GET /api/sessions/:id/transcript', 'GET /api/sessions/:id/scrollback'];
 const READ_LOCAL = ['GET /api/cluster/sessions', 'GET /api/usage-freeze', 'GET /api/scoped-token/self', ...PEER_READABLE];
 const REQUEST_ROUTES = ['POST /api/mc/start-request', 'POST /api/mc/message-request', 'POST /api/mc/close-request', 'GET /api/mc/start-request/:id', 'GET /api/mc/message-request/:id', 'GET /api/mc/close-request/:id', 'POST /api/mc/ado-request', 'GET /api/mc/ado-request/:id', 'POST /api/mc/restart-request', 'GET /api/mc/restart-request/:id'];
 const EXPECTED = {
