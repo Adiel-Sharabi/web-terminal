@@ -27,6 +27,16 @@ test.describe('lib/agent-ready.createReadyDetector', () => {
     }
   });
 
+  test('#844 markerSeen says the composer was SEEN: never by force(), never without a marker', () => {
+    const forced = createReadyDetector(CARET);
+    forced.force();
+    expect([forced.ready, forced.markerSeen]).toEqual([true, false]);
+    expect(createReadyDetector(null).markerSeen).toBe(false);
+    const seen = createReadyDetector(CARET);
+    seen.push('│ ❯   │');
+    expect([seen.ready, seen.markerSeen]).toEqual([true, true]);
+  });
+
   test('starts NOT ready and flips on the marker, reporting the edge once', () => {
     const d = createReadyDetector(CARET);
     expect(d.ready).toBe(false);
