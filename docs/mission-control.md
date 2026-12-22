@@ -841,6 +841,37 @@ The server holds ONE Azure DevOps account (the supervisor's token, `mc.ado.org` 
 - **What confines an asker.** The boundary is the owner's Approve, the allow-lists, and the account's own rights; `from` is the
   caller's word. A read-only grant of the MCP server (`wt_ado` is not read-only) must leave the tool out (docs/MCP.md).
 
+## Restart requests (#763) - `lib/mc-restart-request.js`
+
+A HOT restart of one server (`POST /api/restart` there: it takes the newest version and its monitor starts it again; the sessions
+keep running in the worker). A cold restart ends sessions and is never one of these: it goes through the restart hold.
+
+- `POST /api/mc/restart-request` `{server, from?}` -> **202** `{id, server, status: 'pending', expiresAt}`; the supervisor's card of class
+  `restart-request` ("Restart a server"), which hangs on no session. `server` is this authority or one of its peers, no other field. One
+  waits per server (409 with its `id`), 6 at once, 20 an hour.
+- `GET /api/mc/restart-request/:id` -> `pending`, `asked` (the server accepted it; that it is up again is read in the session list),
+  `uncertain`, `dismissed`, `expired`, `withdrawn`. The MCP tool is `wt_restart`.
+- `applying` is on disk before the request goes out, and the decision before the authority's own restart, so none is run twice.
+
+## Without Approve (#763) - `lib/mc-no-approve.js`
+
+Config `mc.withoutApprove` on the authority: what the owner lets the **Duet bridge** do with no Approve per request. A list, empty by
+default, of `"message"` (a message to a running session) and `"hot-restart"`; no other value does anything. A start, a close and an Azure
+DevOps change always wait for Approve, and so does every request of any caller but the bridge's own scoped token (`scoped` and a label
+that ends in `duet-bridge`; never the caller's own word).
+
+- **A message** is typed at once, or by the scan as soon as its session can take it, for an hour (`sending`, as after an Approve). It goes
+  through the gated prompt with every refusal intact: never into a permission prompt, a question, a menu or a person's unsent text.
+- **It never passes for the owner's word.** It is typed under `DUET_PROMPT_TAG` ("[web-terminal Duet, not the owner's approval]"), and a
+  session that waits on the OWNER (`wait.on: you`: it asked for a decision, an approval, a cold restart) gets it only by Approve: at filing
+  it is an ordinary request; when the wait appears later, the message comes back unsent (`owner-wait`), in the last scan and again in the
+  session's own server right before typing. A text too long for the longer tag is an ordinary request too.
+- **What this does not prevent:** the message is an instruction to an agent, and the agent acts with the powers it already has. A session
+  that runs without a permission prompt per command can be told to do what this list would not let the bridge ask for. The bridge
+  reads text that other people wrote. That is the risk the owner takes with `"message"`; the list is the switch.
+- **Record.** The card stays, decided, with `withoutApprove: true`; the supervisor's feed says "Without your Approve: ..."; the log has
+  `card-without-approve`; `GET` answers `withoutApprove: true`. The allowances are the requests' own (30 messages, 20 restarts an hour).
+
 ## A request as the owner sees it (#763) - `requestView` in `lib/mc-start-request.js`
 
 Every card of a request class carries `request` in `GET /api/supervisor/state` (null on every other card): `{ask, title, facts: [{label,

@@ -194,11 +194,12 @@ const EXAMPLES = new Map([
   [/^\/api\/mc\/message-request$/, ['/api/mc/message-request']],
   [/^\/api\/mc\/close-request$/, ['/api/mc/close-request']],
   [/^\/api\/mc\/ado-request$/, ['/api/mc/ado-request']],
-  [/^\/api\/mc\/(start|message|close|ado)-request\/[0-9a-f]{8}$/, [`/api/mc/start-request/${CARD}`, `/api/mc/message-request/${CARD}`, `/api/mc/close-request/${CARD}`, `/api/mc/ado-request/${CARD}`]],
+  [/^\/api\/mc\/restart-request$/, ['/api/mc/restart-request']],
+  [/^\/api\/mc\/(start|message|close|ado|restart)-request\/[0-9a-f]{8}$/, [`/api/mc/restart-request/${CARD}`, `/api/mc/start-request/${CARD}`, `/api/mc/message-request/${CARD}`, `/api/mc/close-request/${CARD}`, `/api/mc/ado-request/${CARD}`]],
 ].map(([re, ex]) => [re.source, ex]));
 const ruleKey = (r) => `${r.method} ${r.path.source}`;
-const METHOD_OF = new Map([[/^\/api\/mc\/start-request$/.source, 'POST'], [/^\/api\/mc\/message-request$/.source, 'POST'], [/^\/api\/mc\/close-request$/.source, 'POST'], [/^\/api\/mc\/ado-request$/.source, 'POST']]);
-/** The example's method is the rule's: POST for the four filing rules, GET for every other. */
+const METHOD_OF = new Map([[/^\/api\/mc\/start-request$/.source, 'POST'], [/^\/api\/mc\/message-request$/.source, 'POST'], [/^\/api\/mc\/close-request$/.source, 'POST'], [/^\/api\/mc\/ado-request$/.source, 'POST'], [/^\/api\/mc\/restart-request$/.source, 'POST']]);
+/** The example's method is the rule's: POST for the five filing rules, GET for every other. */
 const methodOfSource = (src) => METHOD_OF.get(src) || 'GET';
 const allRules = () => grants.GRANT_NAMES.flatMap((g) => grants.GRANTS[g].map((r) => ({ g, r })));
 const SEGMENT_MUTATIONS = ['%2e', '%2F', '.', '..', '', '\\'];
@@ -324,8 +325,8 @@ test.describe('#769 lib/wt-grants: every rule has an example, and the door holds
 });
 
 test.describe('#769 the request rules (a start, a message, a close, an Azure DevOps change, and the status of any)', () => {
-  const asks = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request'];
-  const KINDS = ['start', 'message', 'close', 'ado'];
+  const asks = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request', '/api/mc/restart-request'];
+  const KINDS = ['start', 'message', 'close', 'ado', 'restart'];
 
   test('bridge files a request with a POST and reads its status with a GET; nothing else is added', () => {
     for (const p of asks) expect(allowed('bridge', 'POST', p), p).toBe(true);
@@ -333,7 +334,8 @@ test.describe('#769 the request rules (a start, a message, a close, an Azure Dev
     // the request rules are the ONLY rules bridge has beyond read
     const extra = grants.GRANTS.bridge.map(ruleKey).filter((k) => !grants.GRANTS.read.map(ruleKey).includes(k));
     expect(extra.sort()).toEqual([
-      `GET ${/^\/api\/mc\/(start|message|close|ado)-request\/[0-9a-f]{8}$/.source}`,
+      `GET ${/^\/api\/mc\/(start|message|close|ado|restart)-request\/[0-9a-f]{8}$/.source}`,
+      `POST ${/^\/api\/mc\/restart-request$/.source}`,
       `POST ${/^\/api\/mc\/ado-request$/.source}`,
       `POST ${/^\/api\/mc\/close-request$/.source}`,
       `POST ${/^\/api\/mc\/message-request$/.source}`,
@@ -418,7 +420,7 @@ const passes = (g, method, pattern, prefix = '') => concretes(pattern).some((c) 
 /** What each grant may reach, by route pattern: the whole list, local and through a peer. */
 const PEER_READABLE = ['GET /api/sessions', 'GET /api/sessions/:id/recap', 'GET /api/sessions/:id/transcript', 'GET /api/sessions/:id/scrollback'];
 const READ_LOCAL = ['GET /api/cluster/sessions', 'GET /api/usage-freeze', 'GET /api/scoped-token/self', ...PEER_READABLE];
-const REQUEST_ROUTES = ['POST /api/mc/start-request', 'POST /api/mc/message-request', 'POST /api/mc/close-request', 'GET /api/mc/start-request/:id', 'GET /api/mc/message-request/:id', 'GET /api/mc/close-request/:id', 'POST /api/mc/ado-request', 'GET /api/mc/ado-request/:id'];
+const REQUEST_ROUTES = ['POST /api/mc/start-request', 'POST /api/mc/message-request', 'POST /api/mc/close-request', 'GET /api/mc/start-request/:id', 'GET /api/mc/message-request/:id', 'GET /api/mc/close-request/:id', 'POST /api/mc/ado-request', 'GET /api/mc/ado-request/:id', 'POST /api/mc/restart-request', 'GET /api/mc/restart-request/:id'];
 const EXPECTED = {
   read: { local: READ_LOCAL, peer: PEER_READABLE },
   bridge: { local: [...READ_LOCAL, ...REQUEST_ROUTES], peer: PEER_READABLE },
@@ -464,7 +466,7 @@ test.describe('#769 no grant reaches further than its list', () => {
   test('the walk sees the server (a broken parser would pass everything vacuously)', () => {
     expect(routes.length).toBeGreaterThan(150);
     for (const [, p] of NEVER) expect(routes.map((r) => r.pattern), p).toContain(p);
-    for (const p of ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/start-request/:id', '/api/mc/message-request/:id', '/api/mc/close-request/:id', '/api/mc/ado-request', '/api/mc/ado-request/:id', '/api/scoped-token/self']) {
+    for (const p of ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/start-request/:id', '/api/mc/message-request/:id', '/api/mc/close-request/:id', '/api/mc/ado-request', '/api/mc/ado-request/:id', '/api/mc/restart-request', '/api/mc/restart-request/:id', '/api/scoped-token/self']) {
       expect(routes.map((r) => r.pattern), p).toContain(p);
     }
     expect(Object.keys(EXPECTED).sort()).toEqual([...grants.GRANT_NAMES].sort());
@@ -719,7 +721,7 @@ test.describe('#769 the server door, on the real test server', () => {
 
   test('a bridge token passes the door on the request routes (the route answers, not the door); a read token and a peer path do not', async () => {
     const json = { 'Content-Type': 'application/json' };
-    for (const p of ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request']) {
+    for (const p of ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request', '/api/mc/restart-request']) {
       // an empty body is refused by the route itself (4xx), so no card is filed on the suite server
       const r = await rawRequest('POST', p, { ...bearer(bridgeTok), ...json });
       expect([401, 403], p).not.toContain(r.status);
@@ -885,7 +887,7 @@ test.describe('#769 through the cluster: a peer, as a scoped token sees it', () 
   test('a request is not relayed: a bridge token through the proxy is refused before the peer sees it', async () => {
     const base = `/cluster/${encodeURIComponent(PEER_URL)}/api/mc`;
     seen.length = 0;
-    for (const p of ['/start-request', '/message-request', '/close-request', '/ado-request']) {
+    for (const p of ['/start-request', '/message-request', '/close-request', '/ado-request', '/restart-request']) {
       const r = await rawRequest('POST', `${base}${p}`, { Authorization: `Bearer ${bridgeTok}`, 'Content-Type': 'application/json' });
       expect(r.status, p).toBe(403);
     }

@@ -130,6 +130,8 @@ const mcBinding = require('./lib/mc-binding'); // #512 - a session bound to a pr
 const mcStart = require('./lib/mc-start'); // #512 - Start work: the request, the name and brief, the machine
 const mcStartReq = require('./lib/mc-start-request'); // #739 - a start that waits for the owner's Approve
 const mcMessageReq = require('./lib/mc-message-request'); // #756 - a message that waits for the owner's Approve
+const mcNoApprove = require('./lib/mc-no-approve'); // #763 - what the owner lets the Duet bridge do with no Approve per request
+const mcRestartReq = require('./lib/mc-restart-request'); // #763 - a hot restart that waits for the owner's Approve
 const mcCloseReq = require('./lib/mc-close-request'); // #771 - a close that waits for the owner's Approve
 const mcAdoReq = require('./lib/mc-ado-request'); // #777 - an Azure DevOps change that waits for the owner's Approve
 const mcAdoIo = require('./lib/mc-ado-io'); // #777 - the ONE module that talks to Azure DevOps work items
@@ -8929,9 +8931,11 @@ app.get('/api/mc/start-request/:id', (req, res) => {
 // POST /api/mc/message-request {session, text, from} -> 202 {id, status: 'pending', expiresAt, server, session}
 //   Filed as the supervisor's `message` card on the session it is for, and pushed to the owner. NOTHING is typed
 //   here: only the owner's Approve (or "Edit, then send") on that card types it, through the gated prompt.
+//   #763: unless the owner put `message` in `mc.withoutApprove` and the Duet bridge asks (lib/mc-no-approve.js): then it is typed
+//   now, or as soon as its session can take it, under a tag that says it is not the owner's word, and the card is its record.
 // GET /api/mc/message-request/:id -> {id, server, session, status: pending|sent|uncertain|dismissed|expired|withdrawn}
 // lib/mc-message-request.js holds the rules; docs/mission-control.md "Message requests" the contract.
-app.post('/api/mc/message-request', express.json({ limit: '4kb' }), (req, res) => {
+app.post('/api/mc/message-request', express.json({ limit: '4kb' }), async (req, res) => {
   if (mcStartRequestRefusal(res)) return;
   const p = mcMessageReq.parseRequest(req.body, { scoped: isScopedReq(req) });
   if (p.error) return res.status(400).json({ error: p.error });
@@ -8945,9 +8949,16 @@ app.post('/api/mc/message-request', express.json({ limit: '4kb' }), (req, res) =
   const n = nodes.find((x) => x && x.id === p.value.session);
   if (!n) return res.status(404).json({ error: 'no such session in the supervisor\'s last scan (it is closed, its machine is down, or it started less than a minute ago)' });
   if (isDispatcherRow(n)) return res.status(400).json({ error: 'the supervisor\'s own session takes no message requests' });
-  const card = supCard({ cls: 'message', n, text: p.value.text, why: mcStartReq.askedWhy('message', asker, req._wtAuth && req._wtAuth.label),
-    asker: mcStartReq.askerOf(asker, req._wtAuth && req._wtAuth.label),
-    askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity) });
+  const by = mcStartReq.askerOf(asker, req._wtAuth && req._wtAuth.label);
+  // A text too long for the longer tag, or a session that waits for the owner's answer, is an ordinary request.
+  const alone = mcGoesAlone('message', by, req) && !mcNoApprove.waitsOnOwner(n) && !safePrompt.promptOf({ text: p.value.text, tag: 'duet' }).error;
+  const card = supCard({ cls: 'message', n, text: p.value.text, why: mcStartReq.askedWhy('message', asker, req._wtAuth && req._wtAuth.label, alone),
+    asker: by, askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity) });
+  if (alone) {
+    const k = await mcSendAlone(card.id);
+    if (k.decision || k.sending) return res.status(202).json(mcMessageReq.statusOf(k, Date.now()));
+    // It came back (send-stopped): the owner's to decide, so it is pushed as any request is.
+  }
   // The card shows all of it; the push is cut, and says so.
   const note = Array.from(`Send to "${n.name || n.id.slice(0, 8)}" on ${n.server}? ${p.value.text}`);
   ownerPush(n.id, n.server, 'Message request', note.length > 200 ? `${note.slice(0, 197).join('')}...` : note.join(''), { request: mcStartReq.pushData(card) });
@@ -9015,6 +9026,84 @@ app.get('/api/mc/close-request/:id', (req, res) => {
   if (!k || k.cls !== 'close-request') return res.status(404).json({ error: 'no such close request' });
   res.json(mcCloseReq.statusOf(k, Date.now(), _cardActing.has(k.id)));
 });
+
+// --- API: #763 restart requests: a HOT restart of one server, which waits for the owner's Approve ---
+// POST /api/mc/restart-request {server, from?} -> 202 {id, server, status: 'pending'|'asked'|'uncertain', expiresAt?}
+//   Filed as the supervisor's `restart-request` card and pushed to the owner; only the owner's Approve restarts it, once. With
+//   `hot-restart` in `mc.withoutApprove` the Duet bridge's own request runs now, and the card is its record.
+// GET /api/mc/restart-request/:id -> {id, server, status: pending|asked|uncertain|dismissed|expired|withdrawn}
+// lib/mc-restart-request.js holds the rules; docs/mission-control.md "Restart requests" the contract.
+const mcServerNames = () => [getServerName(), ...getClusterConfig().filter((x) => x && x.name && x.url && x.name !== getServerName()).map((x) => x.name)];
+app.post('/api/mc/restart-request', express.json({ limit: '1kb' }), async (req, res) => {
+  if (mcStartRequestRefusal(res)) return;
+  const p = mcRestartReq.parseRequest(req.body, { scoped: isScopedReq(req), servers: mcServerNames() });
+  if (p.error) return res.status(400).json({ error: p.error });
+  casesLoad();
+  const now = Date.now();
+  const dup = mcRestartReq.pendingFor(_disp.state.cards, p.value.server, now);
+  if (dup) return res.status(409).json({ error: 'a restart request for that server already waits for the owner', id: dup.id });
+  const busy = mcStartReq.rateRefusal(_disp.state.cards, now, 'restart-request');
+  if (busy) return res.status(429).json({ error: busy });
+  const asker = p.value.from ? ((_sup.graph && _sup.graph.nodes) || []).find((x) => x && x.id === p.value.from) || null : null;
+  if (p.value.from && !asker) return res.status(409).json({ error: 'the asking session is not in the supervisor\'s last scan: try again in a minute' });
+  const by = mcStartReq.askerOf(asker, req._wtAuth && req._wtAuth.label);
+  const alone = mcGoesAlone('restart-request', by, req);
+  const card = supCard({ cls: 'restart-request', n: null, server: p.value.server, text: mcRestartReq.cardText(p.value.server),
+    why: mcStartReq.askedWhy('restart-request', asker, req._wtAuth && req._wtAuth.label, alone), asker: by, askedBy: mcStartReq.askerKey(req._wtAuth && req._wtAuth.identity) });
+  if (alone) {
+    const k = supCardById(card.id);
+    _cardActing.add(k.id);
+    let r;
+    try { r = await mcRestartRun(k, mcNoApprove.BY); } finally { _cardActing.delete(k.id); }
+    if (r.why) { supRetireCard(k, 'not restarted'); return res.status(409).json({ error: r.reason }); }
+    return res.status(202).json(mcRestartReq.statusOf(k, Date.now()));
+  }
+  ownerPush(null, card.server, 'Restart request', `Hot restart of ${card.server}? Its sessions keep running.`, { request: mcStartReq.pushData(card) });
+  res.status(202).json(mcRestartReq.statusOf(card, card.at));
+});
+
+app.get('/api/mc/restart-request/:id', (req, res) => {
+  if (mcStartRequestRefusal(res)) return;
+  casesLoad();
+  const k = supCardById(req.params.id);
+  if (!k || k.cls !== 'restart-request') return res.status(404).json({ error: 'no such restart request' });
+  res.json(mcRestartReq.statusOf(k, Date.now(), _cardActing.has(k.id)));
+});
+
+/** One hot restart of card [k]'s server (held in _cardActing by the caller), decided by [by]: `{asked}` | `{uncertain}` | `{why, reason}`
+ *  (nothing was restarted, the card as it was). `applying` is on disk before the request goes out, and the decision before this
+ *  server's own restart, so neither is ever run twice. */
+async function mcRestartRun(k, by) {
+  if (!casesEvent({ event: 'applying', cardId: k.id })) {
+    supCases.foldCases([{ event: 'unapplied', cardId: k.id, at: Date.now() }], _disp.state);
+    return { why: 'journal', reason: 'This server could not record the restart, so nothing was restarted. Try again later.' };
+  }
+  const self = k.server === getServerName();
+  const d = self ? { asked: true } : await askPeerRestart(k.server);
+  if (d.why) {
+    casesEvent({ event: 'unapplied', cardId: k.id });
+    return { why: d.why, reason: d.why === 'unreachable' ? `${k.server} did not answer, so it was not restarted.` : `${k.server} was not restarted: ${supCases.oneLine(d.why, 80)}.` };
+  }
+  const outcome = d.asked ? 'restart asked' : 'uncertain';
+  casesEvent({ event: 'decided', cardId: k.id, decision: 'approve', by, outcome });
+  supervisorLog({ event: by === mcNoApprove.BY ? 'card-without-approve' : 'card-approved', cardId: k.id, id: null, server: k.server, outcome });
+  supervisorNote({ at: Date.now(), id: null, server: k.server, rule: 'restart-request', text: mcNoteText(k.text, by), outcome, caseId: null });
+  if (self) restartSelf('mc-restart-request');
+  return d;
+}
+/** Ask peer [server] to restart itself (POST /api/restart there): `{asked}`, `{uncertain}` (it may have been told) or `{why}`. */
+async function askPeerRestart(server) {
+  const peer = getClusterConfig().find((x) => x && x.name === server && x.url);
+  const tok = peer && (loadClusterTokens()[peer.url] || {}).token;
+  if (!tok) return { why: peer ? 'this server holds no token for it' : 'it is not in this server\'s cluster list' };
+  try {
+    const r = await clusterFetch(`${peer.url}/api/restart`, { method: 'POST', headers: { 'Authorization': `Bearer ${tok}` }, timeout: 20000 });
+    if (r.ok) return { asked: true };
+    return mcStartReq.peerMayHaveActed({ status: r.status }) ? { uncertain: true } : { why: `it answered HTTP ${r.status}` };
+  } catch (e) {
+    return mcStartReq.peerMayHaveActed({ err: e }) ? { uncertain: true } : { why: 'unreachable' };
+  }
+}
 
 // --- API: #777 Azure DevOps requests: a change to a work item, which waits for the owner's Approve ---
 // POST /api/mc/ado-request {op: create|update|comment, project?, id?, type?, title?, fields?, state?, comment?, from?}
@@ -9220,6 +9309,22 @@ async function mcSendApprove(k, { by, words = null, ui, uiSrc }, res) {
   return res.status(409).json({ delivered: false, refused: r.why, reason: r.reason, ...(r.retired ? { retired: true } : {}) });
 }
 
+/** #763 - whether the caller of [req], shown as [by] (askerOf), may have this class of request carried out with no Approve. */
+const mcGoesAlone = (cls, by, req) => mcNoApprove.goesAlone(cls, { mc: liveConfig('mc', null), asker: by, scoped: isScopedReq(req) });
+/** What the supervisor's feed says of a request decided by [by]: one with no Approve pressed on it says so first. */
+const mcNoteText = (text, by) => (by === mcNoApprove.BY ? `Without your Approve: ${text}` : text);
+/** #763 - message card [id], just filed, sent with no Approve: tried now, and by every scan after (mcSendings) while its session
+ *  cannot take it. Returns the card: decided, under way, or back with the owner. */
+async function mcSendAlone(id) {
+  const k = supCardById(id);
+  _cardActing.add(id);
+  try {
+    casesEvent({ event: 'sending', cardId: id, by: mcNoApprove.BY, why: 'busy' });
+    await mcSendStep(k, { by: mcNoApprove.BY });
+  } finally { _cardActing.delete(id); }
+  return k;
+}
+
 /** One try at approved message [k] (held in _cardActing by the caller), through the gated prompt of the session's own server, as the
  *  owner's press. It is typed at most once: `applying` is on disk before the request goes out, so a server that dies in the middle
  *  reads it as `uncertain` (settleApplying), and an answer that does not rule out that it was typed is `uncertain` too.
@@ -9230,25 +9335,28 @@ async function mcSendStep(k, { by, words = null, ui = null, uiSrc = null, retry 
   const text = words || mcStartReq.messageWords(k);
   const own = Boolean(words || k.words);
   const keep = words ? { words } : {};
+  // #763 - no Approve was pressed on it: typed under its own tag, and never into a session that waits for the owner's answer.
+  const alone = by === mcNoApprove.BY;
   // Not in the last scan (its machine sleeps or is off): waited for, never asked - a machine that does not answer reads as "may have been typed".
   let why = retry || !n ? mcMessageReq.scanBlock(n) : null;
   // The hour is over: not typed now, however free the session is (this server may have been off since the press).
   const over = Boolean(k.sending) && !mcMessageReq.waitsOut(k.sending.why, k.sending.at, now);
   if (over) why = k.sending.why;
+  else if (alone && mcNoApprove.waitsOnOwner(n)) why = 'owner-wait';
   if (!why) {
     if (!casesEvent({ event: 'applying', cardId: k.id })) {
       supCases.foldCases([{ event: 'unapplied', cardId: k.id, at: Date.now() }], _disp.state);
       return { why: 'journal', reason: 'This server could not record the approval, so nothing was sent. Approve again later.' };
     }
     // A throw is a request that may have gone out.
-    const d = await supervisorDeliver({ id: k.sessionId, server: k.server, text, owner: true, ui, uiSrc })
+    const d = await supervisorDeliver({ id: k.sessionId, server: k.server, text, owner: true, ui, uiSrc, ...(alone ? { tag: 'duet' } : {}) })
       .catch((e) => { console.error(`[mc] message: ${e && e.message}`); return { uncertain: true }; });
     if (d.delivered || d.uncertain || d.mayHaveLanded) {
       const outcome = d.delivered ? 'delivered' : 'uncertain';
       if (retry && !d.delivered) mcSendLost(k, 'may not have arrived: its machine did not answer. Look at the session before sending it again.');
       casesEvent({ event: 'decided', cardId: k.id, decision: own ? 'send' : 'approve', by, outcome });
-      supervisorLog({ event: own ? 'card-sent' : 'card-approved', cardId: k.id, id: k.sessionId, outcome, ...(own ? { bytes: Buffer.byteLength(text, 'utf8') } : {}) });
-      supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: own ? 'owner' : 'message', text, outcome, caseId: k.caseId });
+      supervisorLog({ event: own ? 'card-sent' : alone ? 'card-without-approve' : 'card-approved', cardId: k.id, id: k.sessionId, outcome, ...(own ? { bytes: Buffer.byteLength(text, 'utf8') } : {}) });
+      supervisorNote({ at: Date.now(), id: k.sessionId, server: k.server, rule: own ? 'owner' : 'message', text: mcNoteText(text, by), outcome, caseId: k.caseId });
       return d.delivered ? { delivered: true } : { uncertain: true };
     }
     if (d.gone) {
@@ -9265,14 +9373,14 @@ async function mcSendStep(k, { by, words = null, ui = null, uiSrc = null, retry 
     return { waiting: true };
   }
   const reason = mcMessageReq.unsentText(why, supCases.refusalText(why, k.server));
-  casesEvent({ event: 'send-stopped', cardId: k.id, why, said: reason, seen: !retry, ...keep });
+  casesEvent({ event: 'send-stopped', cardId: k.id, why, said: reason, seen: !retry && !alone, ...keep });
   supervisorLog({ event: 'card-send-stopped', cardId: k.id, id: k.sessionId, server: k.server, why });
   return { why, reason };
 }
 
 /** The owner approved message [k] and it ended with nobody at the screen, not sent or not known to be: said once, by a push. */
 function mcSendLost(k, what) {
-  ownerPush(k.sessionId, k.server, k.name, `The message you approved for "${supCases.oneLine(k.name || String(k.sessionId || '').slice(0, 8), 60)}" ${what}`);
+  ownerPush(k.sessionId, k.server, k.name, `${k.sendingBy === mcNoApprove.BY ? 'Claude\'s message' : 'The message you approved'} for "${supCases.oneLine(k.name || String(k.sessionId || '').slice(0, 8), 60)}" ${what}`);
 }
 
 /** Each scan: every approved message still waiting for its session is tried again. One that comes back is the owner's again, and the
@@ -10274,7 +10382,7 @@ async function gatedPrompt(id, body, by, ui = null) {
     if (!sessions.some((s) => s.id === id)) return { status: 404, json: { error: 'session not found' } };
     const ctx = () => ({ brief: getBriefEntry(id) || {}, hold: Boolean(_maint.hold), freeze: Boolean(usageFrozen()), busy: _checkInBusy || _autoScanBusy,
       inputAt: _lastInputAt.get(id), serverPromptAt: _lastServerPromptAt.get(id), startedAt: CHECKIN_STARTED_AT, now: Date.now(), cfg: checkInCfg(),
-      expectWaitAt: p.expectWaitAt === undefined ? null : p.expectWaitAt, draft: composerHasDraft(id), owner: p.owner === true });
+      expectWaitAt: p.expectWaitAt === undefined ? null : p.expectWaitAt, draft: composerHasDraft(id), owner: p.owner === true, notOwner: p.notOwner === true });
     const row = await handoffRowFor(id, sessions);
     // #469 - the close-out is asked once per done, and only of a session still done.
     const own = () => (p.template === 'closeout' ? closeoutLib.askRefusal(getBriefEntry(id)) : null);
@@ -10684,7 +10792,7 @@ const supervisorDeliver = (a) => deliverGatedPrompt(a, 'supervisor');
  *  in this server's log (the supervisor, #506 Mission Control's park message). */
 async function deliverGatedPrompt(a, by) {
   // #469: a.template names a text the session's own server builds (the close-out).
-  const body = { ...(a.template ? { template: a.template } : { text: a.text }), tag: 'supervisor', ...(a.expectWaitAt ? { expectWaitAt: a.expectWaitAt } : {}),
+  const body = { ...(a.template ? { template: a.template } : { text: a.text }), tag: a.tag || 'supervisor', ...(a.expectWaitAt ? { expectWaitAt: a.expectWaitAt } : {}),
     ...(a.clearWait && a.expectWaitAt ? { clearWait: true } : {}), ...(a.owner ? { owner: true } : {}) }; // #763 - an older peer ignores `owner` and keeps its full quiet period
   if (a.server === getServerName()) {
     const out = await gatedPrompt(a.id, body, by, a.ui ? { ctx: a.ui, src: a.uiSrc || null } : null);
@@ -11430,6 +11538,12 @@ async function supCardDecide(k, req, res) {
   if (k.cls === 'close-request') return mcCloseApprove(k, b, by, res);
   // #756 - a message request: typed once, as soon as its session can take it.
   if (k.cls === 'message') return mcSendApprove(k, { by, ui: uiOfReq(req, 'card'), uiSrc: deviceOps.clientSource(req) }, res);
+  // #763 - a hot restart of one server, once.
+  if (k.cls === 'restart-request') {
+    const r = await mcRestartRun(k, by);
+    if (r.why) return res.status(409).json({ restarted: false, refused: r.why, reason: r.reason });
+    return res.json({ restarted: Boolean(r.asked), uncertain: Boolean(r.uncertain) });
+  }
   // #777 - an Azure DevOps change: the one write, once, as this server's own account.
   if (k.cls === 'ado-change') return mcAdoApprove(k, req, res);
   // #470 - a spawn card replaces (through the session's own server, which re-checks everything).
@@ -14162,7 +14276,11 @@ app.post('/api/claude-sessions/import', express.json({ limit: '50mb' }), async (
 // --- API: restart server ---
 app.post('/api/restart', (req, res) => {
   res.json({ ok: true, message: 'Restarting...' });
-  console.log(`[${new Date().toISOString()}] Restart requested via API`);
+  restartSelf('api-restart');
+});
+/** The hot restart: pull, then exit for the monitor to start the new version. [why] names it in the log. The half second lets the answer out. */
+function restartSelf(why) {
+  console.log(`[${new Date().toISOString()}] Restart requested via API (${why})`);
   setTimeout(async () => {
     const { execSync } = require('child_process');
     // Pull latest code before restarting. Hardened so a broken HTTPS remote
@@ -14177,9 +14295,9 @@ app.post('/api/restart', (req, res) => {
     // next hot reload killed the orphan and took the whole fleet down (2026-11-26).
     // gracefulShutdown flushes the worker and every debounced write, kills the model runs
     // it recorded, then exits 0 - the one shutdown path, so a restart loses nothing.
-    gracefulShutdown('api-restart');
+    gracefulShutdown(why);
   }, 500);
-});
+}
 
 // --- Landing page ---
 // Serve app.html with cache-busting headers AND a server-version stamp so the

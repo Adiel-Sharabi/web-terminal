@@ -7,8 +7,8 @@
 // with its own scoped token, read failover), over whatever network the container has.
 //
 // READ-ONLY by what it lists, unless WT_GATEWAY_REQUESTS=1: only tools marked readOnlyHint are offered or callable, whatever the
-// scoped tokens may do. With it the four REQUEST tools join (wt_start, wt_send, wt_close, wt_ado): each files a card that waits for the
-// owner's Approve in the app, and does nothing itself. Mint the tokens to match (scripts/wt-scoped-token.js): `read`, or `bridge`.
+// scoped tokens may do. With it the five REQUEST tools join (REQUEST_TOOLS): each files a card that waits for the
+// owner's Approve in the app, and does nothing itself (lib/mc-no-approve.js: the two the owner may let through without one). Mint the tokens to match (scripts/wt-scoped-token.js): `read`, or `bridge`.
 //
 //   node scripts/wt-gateway.js
 //
@@ -38,7 +38,7 @@ const CONFIRMED_MS = 5 * 60 * 1000;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The tools that file a request for the owner's Approve. By NAME: a new tool that writes is never offered here by being added there. */
-const REQUEST_TOOLS = Object.freeze(['wt_start', 'wt_send', 'wt_close', 'wt_ado']);
+const REQUEST_TOOLS = Object.freeze(['wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart']);
 /** The argument of tool [t] that says how long to wait, or null. */
 const waitArg = (t) => ['timeoutSec', 'waitSec'].find((k) => t.inputSchema.properties[k]) || null;
 /** The tools offered: the read-only ones, and the request ones with [requests]; each wait with this transport's own ceiling. */

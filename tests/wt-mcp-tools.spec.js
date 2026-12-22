@@ -17,14 +17,14 @@ test.describe('token budget', () => {
     expect(T.descriptionChars()).toBeLessThanOrEqual(T.DESCRIPTION_BUDGET);
   });
 
-  test('the budget is pinned: raising it needs a reason beside the number (7th tool wt_close #772 and wt_ado #777, 8th: both)', () => {
-    expect(T.DESCRIPTION_BUDGET).toBe(4300);
+  test('the budget is pinned: raising it needs a reason beside the number (7th tool wt_close #772 and wt_ado #777, 8th: both, 9th wt_restart #763)', () => {
+    expect(T.DESCRIPTION_BUDGET).toBe(4700);
   });
 
-  test('exactly eight tools: four read-only, and wt_start (#739), wt_send (#756), wt_close (#772) and wt_ado (#777), which only ask the owner; destructive in none', () => {
-    expect(T.TOOLS.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close', 'wt_ado']);
+  test('exactly nine tools: four read-only, and wt_start (#739), wt_send (#756), wt_close (#772), wt_ado (#777) and wt_restart (#763), which only ask the owner; destructive in none', () => {
+    expect(T.TOOLS.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart']);
     for (const t of T.TOOLS) {
-      expect(t.annotations.readOnlyHint, t.name).toBe(!['wt_start', 'wt_send', 'wt_close', 'wt_ado'].includes(t.name));
+      expect(t.annotations.readOnlyHint, t.name).toBe(!['wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart'].includes(t.name));
       expect(t.annotations.destructiveHint, t.name).toBe(false);
       expect(t.inputSchema.type).toBe('object');
     }
@@ -156,13 +156,40 @@ test.describe('the route allowlist', () => {
     }
     expect(T.isAllowedPost(undefined)).toBe(false);
     // The GET list never gains the POST route's write powers: nothing in it is a mutation path.
-    expect(T.ALLOWED_POSTS).toHaveLength(4);
+    expect(T.ALLOWED_POSTS).toHaveLength(5);
   });
   test('never a route that spends, writes or escapes', () => {
     for (const bad of [`/api/sessions/${ID_A}/digest`, `/api/sessions/${ID_A}/prompt`, '/api/exec', `/api/sessions/${ID_A}/../../exec`,
       `/cluster/a/b/api/sessions`, `/api/sessions/${ID_A}/transcript?limit=6&before=a/../b`]) {
       expect(T.isAllowedGet(bad), bad).toBe(false);
     }
+  });
+});
+
+test.describe('wt_restart, and a message that needed no Approve (#763)', () => {
+  test('restartArgs: one machine and the asking session, or an earlier request; nothing that could ask for a cold restart', () => {
+    expect(T.restartArgs({ machine: ' Beta ' }, ID_A)).toEqual({ body: { server: 'Beta', from: ID_A }, waitSec: T.START_WAIT_DEFAULT_SEC });
+    expect(T.restartArgs({ machine: 'Beta' }, null, true).body).toEqual({ server: 'Beta' });
+    expect(T.restartArgs({ request: ' 0A1B2C3D ' })).toEqual({ request: '0a1b2c3d', waitSec: T.START_WAIT_DEFAULT_SEC });
+    expect(() => T.restartArgs({ machine: 'Beta', request: '0a1b2c3d' }, ID_A)).toThrow(/not both/);
+    expect(() => T.restartArgs({}, ID_A)).toThrow(/machine is required/);
+    expect(() => T.restartArgs({ machine: 'Beta' }, null)).toThrow(/WT_SESSION_ID/);
+    expect(() => T.restartArgs({ request: '../x' })).toThrow(/not a restart request id/);
+    expect(() => T.unknownArgs('wt_restart', { machine: 'Beta', cold: true })).toThrow(/unknown argument cold/);
+  });
+
+  test('formatRestart: every status is a plain line, and `asked` never claims the server is up again', () => {
+    const say = (st) => T.formatRestart({ id: '0a1b2c3d', server: 'Beta', ...st }, 1000);
+    expect(say({ status: 'pending', expiresAt: 1000 + 30 * 60000 })).toMatch(/of Beta: WAITING for the owner.*Nothing was restarted.*about 30 min.*wt_restart request=0a1b2c3d/);
+    expect(say({ status: 'asked' })).toMatch(/TOLD to restart.*Look with wt_sessions/);
+    for (const [status, re] of [['dismissed', /DISMISSED/], ['expired', /EXPIRED/], ['withdrawn', /WITHDRAWN/], ['uncertain', /UNCERTAIN/], ['bogus', /unreadable status/]]) expect(say({ status }), String(status)).toMatch(/** @type {RegExp} */ (re));
+  });
+
+  test('formatSend says when no Approve was needed, and never otherwise', () => {
+    const say = (st) => T.formatSend({ id: '0a1b2c3d', server: 'Beta', session: { sessionId: ID_A }, ...st }, 1000);
+    expect(say({ status: 'sent', withoutApprove: true })).toMatch(/SENT, with no Approve needed/);
+    expect(say({ status: 'pending', approved: true, withoutApprove: true, waitsFor: 'not-idle' })).toMatch(/NO APPROVE NEEDED, and NOT SENT YET \(not-idle\)/);
+    expect(say({ status: 'sent' })).toMatch(/APPROVED and SENT/);
   });
 });
 
@@ -659,9 +686,9 @@ test.describe('remote mode reaches only what a bridge token may (#772)', () => {
     `/api/sessions/${UUID}/transcript`, `/api/sessions/${UUID}/transcript?limit=6`, `/api/sessions/${UUID}/transcript?limit=6&before=abc123`,
     `/api/sessions/${UUID}/scrollback?offset=0&limit=3000`,
     '/api/mc/start-request/abcdef12', '/api/mc/message-request/abcdef12', '/api/mc/close-request/abcdef12',
-    '/api/mc/ado-request/abcdef12',
+    '/api/mc/ado-request/abcdef12', '/api/mc/restart-request/abcdef12',
   ];
-  const POST_EXAMPLES = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request'];
+  const POST_EXAMPLES = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request', '/api/mc/restart-request'];
   test('every example direct route is allowed by the tool tables AND by the bridge grant', () => {
     for (const p of GET_EXAMPLES) {
       expect(T.isAllowedGet(p), 'tool table ' + p).toBe(true);
