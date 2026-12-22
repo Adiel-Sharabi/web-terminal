@@ -1001,8 +1001,8 @@ test.describe('Session attention', () => {
       const deploy = { tool_name: 'Bash', tool_input: { command: 'npm run deploy' } };
       await hook('UserPromptSubmit', { prompt: 'do it' });
       await hook('PreToolUse', deploy);
+      await hook('PreToolUse', { tool_name: 'Grep', tool_input: { pattern: 'zzz' }, agent_id: 'sub1' }); // the last tool seen
       await hook('PermissionRequest', deploy);
-      await hook('PreToolUse', { tool_name: 'Grep', tool_input: { pattern: 'zzz' }, agent_id: 'sub1' });
       await expect.poll(async () => (await att()).kind).toBe('approval');
       expect(await att()).toMatchObject({ asked: expect.stringContaining('npm run deploy'), summary: 'All green.', cleared: false });
       await hook('PostToolUse', deploy);
