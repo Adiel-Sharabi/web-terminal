@@ -62,5 +62,5 @@ async function request(base, token, method, route, body) {
     if (out.unreachable.length) console.log(`\nno view of: ${out.unreachable.join(', ')} (offline, or no working path from here)`);
     if (out.broken && !APPLY) console.log(`\n${out.broken} broken link(s); run again with --apply to re-link them.`);
   }
-  process.exit(out.broken ? 1 : 0);
-})().catch((e) => { console.error(`cluster-relink: ${e.message}`); process.exit(2); });
+  process.exitCode = out.broken ? 1 : 0; // #826: never process.exit() right after fetch (libuv abort, Windows node 24)
+})().catch((e) => { console.error(`cluster-relink: ${e.message}`); process.exitCode = 2; });
