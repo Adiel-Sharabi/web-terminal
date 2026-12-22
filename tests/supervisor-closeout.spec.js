@@ -132,7 +132,7 @@ test.describe('#469 R5: the close-out plan (lib/closeout.js closeoutPlan)', () =
   });
 
   test('config: defaults, bounds, and the minute seam', () => {
-    expect(CFG).toEqual({ enabled: true, close: true, askAfterMs: 5 * MIN, answerMs: 60 * MIN, closeAfterMs: 15 * MIN, maxAsks: 3 });
+    expect(CFG).toEqual({ enabled: true, close: true, askAfterMs: 5 * MIN, answerMs: 60 * MIN, closeAfterMs: 15 * MIN, maxAsks: 3, closingMs: 15 * MIN });
     expect(co.closeoutConfig({ askAfterMin: -4, answerMin: 1, closeAfterMin: 0, maxAsks: 99 })).toMatchObject({ askAfterMs: 0, answerMs: 5 * MIN, closeAfterMs: MIN, maxAsks: 10 });
     expect(co.closeoutConfig({ closeAfterMin: 2 }, 300).closeAfterMs).toBe(600);
     expect(co.closeoutConfig('junk')).toEqual(CFG);
@@ -232,6 +232,23 @@ test.describe('#469 the gated close, re-checked by the session\'s own server (cl
     // #526 - decisions it still holds for the owner: the session's own server refuses too.
     expect(why({ brief: { ...ok().brief, reported: { ...ok().brief.reported, asks: [{ question: 'q' }] } } })).toBe('open-asks');
     expect(why({ brief: { ...ok().brief, reported: { ...ok().brief.reported, asks: [] } } })).toBeNull();
+  });
+
+  test('#763 the owner\'s word: `approved` waives who looks at it, never unfinished work; `anyway` waives all but what is not theirs', () => {
+    const why = (owner, patch) => co.closeRefusal({ ...ok(), ...patch, owner });
+    for (const looks of [{ viewers: 1 }, { viewers: undefined }, { row: { status: 'idle', clients: 1 } }, { favorite: true }, { typing: true }]) expect(why('approved', looks), JSON.stringify(looks)).toBeNull();
+    const work = { draft: { draft: true }, 'live-child': { children: 1 }, 'live-work': { work: [{ kind: 'command' }] }, 'work-unknown': { work: null },
+      'not-idle': { row: { status: 'working', clients: 0 } }, 'not-clean': { brief: { ...ok().brief, closeout: null } }, stale: { closeoutAt: T0 },
+      'not-done': { brief: { ...ok().brief, reported: { wait: { on: 'self', what: 'x', at: T0 } } } },
+      'open-asks': { brief: { ...ok().brief, reported: { ...ok().brief.reported, asks: [{ question: 'q' }] } } } };
+    for (const [w, patch] of Object.entries(work)) {
+      expect(why('approved', patch), w).toBe(w);
+      expect(why('anyway', patch), w).toBeNull();
+    }
+    for (const [w, patch] of Object.entries({ service: { service: true }, 'restart-hold': { hold: true }, handoff: { handoff: 'handoff' }, owner: { by: 'human' } })) {
+      expect(why('approved', patch), w).toBe(w);
+      expect(why('anyway', patch), w).toBe(w);
+    }
   });
 
   test('the ask\'s own gate: still done, and not already asked', () => {

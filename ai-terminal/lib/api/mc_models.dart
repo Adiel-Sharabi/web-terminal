@@ -403,6 +403,9 @@ class McCard {
   /// #763 - an agent's request that waits for the person's Approve: shown first, and never as the supervisor's.
   bool get isRequest => proposal?.request != null;
 
+  /// A request that waits for the person: not one they approved that now closes by itself.
+  bool get isOpenRequest => isRequest && !proposal!.request!.closing;
+
   /// Null when it has no id: a card that cannot be addressed cannot be parked or answered.
   static McCard? fromJson(dynamic json) {
     final m = _map(json);

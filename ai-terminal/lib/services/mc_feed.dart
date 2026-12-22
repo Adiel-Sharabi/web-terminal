@@ -780,10 +780,10 @@ class McFeed extends ChangeNotifier {
   /// `dismiss`, `send` ([text]), `tell` ([note], [dontAsk]) or `later` ([hours]). The server can refuse;
   /// its reason is thrown ([ApiClient.decideSupervisorCard]).
   Future<void> decideSupervisorCard(McCard card,
-      {required String decision, String? text, String? note, bool? dontAsk, int? hours}) async {
+      {required String decision, String? text, String? note, bool? dontAsk, int? hours, int? anyway}) async {
     supervisorUnconfirmed.remove(card.id);
     try {
-      final r = await _authority().decideSupervisorCard(card.proposal!.id, decision: decision, text: text, note: note, dontAsk: dontAsk, hours: hours);
+      final r = await _authority().decideSupervisorCard(card.proposal!.id, decision: decision, text: text, note: note, dontAsk: dontAsk, hours: hours, anyway: anyway);
       if (r['uncertain'] == true) supervisorUnconfirmed.add(card.id);
       if (decision != 'later') answered(card);
     } finally {

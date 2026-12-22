@@ -47,6 +47,9 @@ List<McCard> supervisorCardsOf(SupervisorState? state, {Iterable<McCard> home = 
       expiresAt: at(c.request?.expiresAt),
       what: c.does ?? c.text,
       askedAt: at(c.at),
+      // #763 - the authority's own stamp: a request that came back (an approved close that something stops) is
+      // served with a newer one, so the card answered here opens again.
+      saidAt: c.request == null || c.at == null ? null : DateTime.fromMillisecondsSinceEpoch(c.at!),
       proposal: c,
     ));
   }

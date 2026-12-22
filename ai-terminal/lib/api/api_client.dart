@@ -432,8 +432,9 @@ class ApiClient {
   /// 409 (the card already decided, the session cannot take it now, the supervisor paused),
   /// thrown with its plain-words `reason` (an older server: its bare `refused` code). A 400
   /// (a text the gated prompt refuses) is thrown with the server's error. Returns the answer.
+  /// [anyway] (#763, a close that came back) closes all the same: [OwnerRequest.anyway] as served.
   Future<Map<String, dynamic>> decideSupervisorCard(String id,
-      {required String decision, String? text, String? note, bool? dontAsk, num? hours}) async {
+      {required String decision, String? text, String? note, bool? dontAsk, num? hours, int? anyway}) async {
     final res = await _send('POST', '/api/supervisor/cards/${Uri.encodeComponent(id)}',
         body: {
           'decision': decision,
@@ -441,6 +442,7 @@ class ApiClient {
           'note': ?note,
           'dontAsk': ?dontAsk,
           'hours': ?hours,
+          'anyway': ?anyway,
         },
         alsoAccept: const {400, 409},
         uiCard: 'supervisor-card',
