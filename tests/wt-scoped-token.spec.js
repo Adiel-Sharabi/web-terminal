@@ -449,6 +449,8 @@ const DOOR_ONLY = [
   ['*', '/api/claude-account'], ['*', '/api/claude-account/switch'], ['*', '/api/claude-account/relogin'], ['*', '/api/claude-account/relogin/start'],
   ['*', '/api/claude-account/relogin/deliver'], ['*', '/api/claude-account/relogin/cancel'], ['*', '/api/claude-account/relogin/overview'],
   ['*', '/api/claude-account/relogin/renew'], ['*', '/api/claude-account/relogin/alert-check'], ['*', '/claude-logins'],
+  // #797: the signed link's routes
+  ['*', '/api/claude-account/relogin/link'], ['*', '/api/claude-account/relogin/link/verify'], ['*', '/api/claude-account/relogin/link-restart'],
   // any scoped-token route but GET self: a token never mints, lists or revokes over HTTP
   ['*', '/api/scoped-token'], ['*', '/api/scoped-token/'], ['*', '/api/scoped-token/mint'], ['*', '/api/scoped-token/revoke'],
   ['*', '/api/scoped-token/list'], ['*', '/api/scoped-token/self/x'], ['*', '/api/scoped-token/self/'],

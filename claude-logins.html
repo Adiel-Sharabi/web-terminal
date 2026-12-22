@@ -55,6 +55,17 @@
   var lost = false;
   var busy = false;
   var polling = false;
+  // #797: opened from the notice's signed link (?t=...): the token lives only in this page's memory, goes in a header (never a
+  // cookie), and leaves the address bar at once. It may read the overview and restart a listed renewal, nothing else.
+  var linkToken = null;
+  try {
+    var q = new URLSearchParams(location.search);
+    if (q.has('t')) {
+      linkToken = q.get('t');
+      q.delete('t');
+      history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q.toString() : ''));
+    }
+  } catch (e) { linkToken = null; }
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -110,9 +121,11 @@
   }
 
   async function post(path, body) {
+    var headers = { 'Content-Type': 'application/json' };
+    if (linkToken) headers['X-Relogin-Link'] = linkToken;
     var res = await fetch(API + path, {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      method: 'POST', credentials: linkToken ? 'omit' : 'same-origin',
+      headers: headers, body: JSON.stringify(body)
     });
     var json = null;
     try { json = await res.json(); } catch (e) { json = null; }
@@ -158,9 +171,13 @@
       }
       if (r.error) row.appendChild(el('span', 'err', r.error));
       if (r.phase === 'wrong-account' || r.code === 'wrong-account' || r.code === 'wrong-org') {
-        row.appendChild(actionButton('Restart', 'renew', { only: [who({ machine: machine.name, email: r.email })], force: true }));
+        row.appendChild(el('span', 'note', 'Approved as the wrong account. Switch claude.ai to ' + r.email + ' and click Authorize again (a fresh link is waiting if the server restarted it).'));
+        row.appendChild(linkToken ? actionButton('Restart', 'link-restart', who({ machine: machine.name, email: r.email }))
+          : actionButton('Restart', 'renew', { only: [who({ machine: machine.name, email: r.email })], force: true }));
+      } else if (linkToken && ['expired', 'refused', 'failed', 'cancelled'].indexOf(r.phase) >= 0) {
+        row.appendChild(actionButton('Restart', 'link-restart', who({ machine: machine.name, email: r.email })));
       }
-      if (['starting', 'waiting', 'delivered'].indexOf(r.phase) >= 0) {
+      if (!linkToken && ['starting', 'waiting', 'delivered'].indexOf(r.phase) >= 0) {
         row.appendChild(actionButton('Cancel', 'cancel', who({ machine: machine.name, email: r.email })));
       }
       var notes = [r.result && r.result.warning, r.movesProblem, r.cleanupNote, r.verify && r.verify.note];
@@ -224,7 +241,7 @@
       box.appendChild(el('h2', '', 'Sign in to claude.ai as ' + g.email + ' first'));
       var sub = [g.label, g.org].filter(Boolean).join(' / ');
       if (sub) box.appendChild(el('p', 'muted', sub));
-      box.appendChild(el('p', 'muted', 'click Authorize only if the page says Signed in as ' + g.email));
+      box.appendChild(el('p', 'muted', 'Sign in to claude.ai as ' + g.email + ' in this browser, then click each Authorize below.'));
       g.rows.forEach(function (x) { addRow(box, x.m, x.login, x.r, relayFailed); });
       groups.appendChild(box);
     });
@@ -248,7 +265,9 @@
     if (polling) return;
     polling = true;
     try {
-      var res = await fetch(API + 'overview', { credentials: 'same-origin', cache: 'no-store' });
+      var res = await fetch(API + 'overview', linkToken
+        ? { credentials: 'omit', cache: 'no-store', headers: { 'X-Relogin-Link': linkToken } }
+        : { credentials: 'same-origin', cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       data = await res.json();
       lost = false;
@@ -259,6 +278,7 @@
     render();
   }
 
+  if (linkToken) { $('renew').parentNode.style.display = 'none'; }
   $('renew').addEventListener('click', async function () {
     if (busy) return;
     busy = true;

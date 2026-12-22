@@ -411,6 +411,23 @@ only ever stopped when those match the record). The first live renewal settles t
 machine (`relogin.alert`), through the one ntfy path (`postNtfy`); the day of the last notice survives a restart
 (`relogin-alert.json`, gitignored). A cancel that names a machine outside the cluster is a 404.
 
+**Starting by itself (#797, PR #813).** Rules in `lib/claude-relogin-cluster.js` (`pickActor`, `autoPlan`,
+`noticeDecision`, `autoTick`); gates `tests/claude-relogin-auto.spec.js` and `-link-routes.spec.js`. Traps the
+final review found, each now gated:
+- **The tick never binds a relay.** The actor is a machine nobody sits at; a port IT cannot bind would
+  restart (and so destroy) an attempt being approved on another PC. The page's `overview` binds, where the
+  browser is.
+- **Every automatic or link start sends `restart: false`.** `restart: true` wipes a `failed` + `retryable`
+  login, which is already approved.
+- **A login is (machine, target, email)** on every automatic path too: the bridge usually holds the host's
+  email, and an email-only match renews the host for a bridge row. Automatic renewal covers the bridge.
+- **Nothing starts before 08:00** whatever the quiet-hours config says (with them off, an expired attempt
+  would be started again just after midnight every night).
+- **Silence is the failure to avoid:** due logins with nothing waiting and nothing under way send a
+  "could not start" notice, on a mark of its own so it never uses up the notice that carries the link.
+- **FCM is content-free and names no session**, so a companion that predates #814 drops it while the server
+  records it as sent: the companion ships before the server.
+
 
 ## Moved from CLAUDE.md (usage retro 2026-12-21, #811)
 Detail that CLAUDE.md no longer carries; the operative rule stays there.
