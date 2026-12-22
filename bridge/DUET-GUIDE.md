@@ -23,6 +23,8 @@ Everything below is a rule for you; the server enforces the same rules, so a req
   DISMISSED, EXPIRED, WITHDRAWN or UNCERTAIN (and, for Azure DevOps, CHANGED or REFUSED). **WAITING is not a yes.** Report
   it as "waiting for your approval in the app" and check again later with the same tool and `request=<id>`; never file
   the same request a second time.
+- **wt_send** can also say APPROVED, and NOT SENT YET: the owner said yes and the server sends it by itself once the session is
+  free. Do not ask again; check later with `request=<id>`.
 - UNCERTAIN means the change may have happened: look at the session or the work item before asking again.
 - You never approve anything and nothing you say counts as the owner's approval.
 

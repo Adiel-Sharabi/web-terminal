@@ -335,6 +335,51 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    // #763 - the same for a message: an approved one waits for its session by itself, and comes back only with a reason.
+    testWidgets('an approved message says it waits to be sent and why; one that came back says so and offers a new try', (tester) async {
+      Map<String, dynamic> message(Map<String, dynamic> extra, {int? at}) {
+        final card = request(id: 'r1', cls: 'message', sessionId: 's-1');
+        return {...card, 'at': ?at, 'request': {...card['request'] as Map<String, dynamic>, 'title': 'Claude from Duet asks to send a message to "Build"', ...extra}};
+      }
+
+      const waits = 'Approved. It is sent by itself as soon as the session can take it. Now it is working.';
+      final first = message(const {});
+      final server = _Server()
+        ..keepDecided = true
+        ..cards = [first];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      await tester.tap(_k('sup-approve'));
+      server.cards = [
+        message(const {'state': 'sending', 'said': waits, 'decisions': ['dismiss'], 'expiresAt': null}, at: first['at'] as int),
+      ];
+      await _afterUndo(tester);
+      await feed.refresh(show: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Approved, waiting to send'), findsOneWidget);
+      expect(find.text(waits), findsOneWidget);
+      expect(_k('sup-approve'), findsNothing);
+      expect(find.text('Do not send it'), findsOneWidget);
+      expect(feed.home!.requests.single.isOpenRequest, isFalse);
+
+      final backAt = (first['at'] as int) + 5000;
+      server.cards = [
+        message({'state': 'unsent', 'said': 'Not sent: for an hour the session could not take it (it is working).'}, at: backAt),
+      ];
+      await feed.refresh(show: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Not sent yet'), findsOneWidget);
+      expect(find.text('Dismiss'), findsOneWidget);
+      await tester.tap(find.text('Try again'));
+      await _afterUndo(tester);
+      expect(server.posts.map((p) => p.$2), [
+        {'decision': 'approve'},
+        {'decision': 'approve'},
+      ]);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     test('a tap about no session finds the request that hangs on none', () async {
       final server = _Server()..cards = [_proposal(), request(id: 'r3', sessionId: 's-1'), request()];
       final feed = server.feed();

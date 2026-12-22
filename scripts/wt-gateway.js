@@ -6,14 +6,16 @@
 // owner only. It then reads the cluster exactly as wt-mcp's remote mode does (WT_MCP_CONFIG: one or two entry servers, each
 // with its own scoped token, read failover), over whatever network the container has.
 //
-// READ-ONLY by what it lists: only tools marked readOnlyHint are offered or callable, whatever the scoped tokens may do.
-// Mint them with the `read` grant anyway (scripts/wt-scoped-token.js), so the servers refuse the rest as well.
+// READ-ONLY by what it lists, unless WT_GATEWAY_REQUESTS=1: only tools marked readOnlyHint are offered or callable, whatever the
+// scoped tokens may do. With it the four REQUEST tools join (wt_start, wt_send, wt_close, wt_ado): each files a card that waits for the
+// owner's Approve in the app, and does nothing itself. Mint the tokens to match (scripts/wt-scoped-token.js): `read`, or `bridge`.
 //
 //   node scripts/wt-gateway.js
 //
 //   WT_MCP_CONFIG         the remote-mode config file (required)
 //   WT_GATEWAY_OWNER_ID   the owner's Microsoft Entra object id (required)
 //   WT_GATEWAY_APP_ID     the application id the sign-in must have been made for (required)
+//   WT_GATEWAY_REQUESTS   1 to offer the request tools too (its tokens then need the `bridge` grant); anything else: read only
 //   WT_GATEWAY_PORT       7690
 //   WT_GATEWAY_HOST       127.0.0.1, or 0.0.0.0 where only the connector can reach it (a container with internal ingress).
 //                         Never an address the internet reaches: the public side is the connector's job
@@ -35,20 +37,32 @@ const GRAPH_TIMEOUT_MS = 15000;
 const CONFIRMED_MS = 5 * 60 * 1000;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The tools offered: the read-only ones, wt_wait with this transport's own ceiling. */
-const TOOLS = Object.freeze(T.TOOLS.filter((t) => t.annotations.readOnlyHint === true).map((t) => (t.name !== 'wt_wait' ? t : {
-  ...t,
-  inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties,
-    timeoutSec: { ...t.inputSchema.properties.timeoutSec, maximum: WAIT_CAP_SEC, description: `Default and most ${WAIT_CAP_SEC}.` } } },
-})));
+/** The tools that file a request for the owner's Approve. By NAME: a new tool that writes is never offered here by being added there. */
+const REQUEST_TOOLS = Object.freeze(['wt_start', 'wt_send', 'wt_close', 'wt_ado']);
+/** The argument of tool [t] that says how long to wait, or null. */
+const waitArg = (t) => ['timeoutSec', 'waitSec'].find((k) => t.inputSchema.properties[k]) || null;
+/** The tools offered: the read-only ones, and the request ones with [requests]; each wait with this transport's own ceiling. */
+function toolsOf(requests) {
+  return Object.freeze(T.TOOLS.filter((t) => t.annotations.readOnlyHint === true || (requests && REQUEST_TOOLS.includes(t.name))).map((t) => {
+    const k = waitArg(t);
+    if (!k) return t;
+    const cap = { maximum: WAIT_CAP_SEC, ...(k === 'timeoutSec' ? { description: `Default and most ${WAIT_CAP_SEC}.` } : {}) };
+    return { ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, [k]: { ...t.inputSchema.properties[k], ...cap } } } };
+  }));
+}
+const TOOLS = toolsOf(false);
 
-/** [m] with a wt_wait held to [cap] seconds (a longer one is shortened, as wt-mcp shortens one over its own maximum). */
+/** [m] with its wait held to [cap] seconds (a longer one is shortened, as wt-mcp shortens one over its own maximum). A wt_wait that
+ *  names none gets the cap (its own default is longer); a request tool keeps its own, which is far under it. */
 function capWait(m, cap) {
   const p = m.params;
-  if (m.method !== 'tools/call' || !p || p.name !== 'wt_wait') return m;
+  const t = m.method === 'tools/call' && p && T.TOOLS.find((x) => x.name === p.name);
+  const k = t && waitArg(t);
+  if (!k) return m;
   const args = p.arguments && typeof p.arguments === 'object' ? p.arguments : {};
-  const asked = args.timeoutSec === undefined || args.timeoutSec === null ? cap : args.timeoutSec;
-  return { ...m, params: { ...p, arguments: { ...args, timeoutSec: Number(asked) > cap ? cap : asked } } };
+  if (k === 'waitSec' && (args.waitSec === undefined || args.waitSec === null)) return m;
+  const asked = args[k] === undefined || args[k] === null ? cap : args[k];
+  return { ...m, params: { ...p, arguments: { ...args, [k]: Number(asked) > cap ? cap : asked } } };
 }
 
 /** The application a Microsoft token was made for; null when it does not say. Read only AFTER Microsoft accepted the
@@ -101,8 +115,9 @@ function end(res, status, headers = {}, body) {
 }
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
-/** The HTTP server. [isOwner]: an [ownerCheck]. [log]: one line per tool call or refusal. */
-function createGateway({ isOwner, log = () => {}, waitCapSec = WAIT_CAP_SEC, now = Date.now }) {
+/** The HTTP server. [isOwner]: an [ownerCheck]. [log]: one line per tool call or refusal. [requests]: the request tools too. */
+function createGateway({ isOwner, requests = false, log = () => {}, waitCapSec = WAIT_CAP_SEC, now = Date.now }) {
+  const tools = toolsOf(requests === true);
   const audit = (...fields) => log([new Date(now()).toISOString(), ...fields].join('\t'));
 
   // Everything that can be refused is refused before the body is read; the connection goes with the unread body.
@@ -129,9 +144,9 @@ function createGateway({ isOwner, log = () => {}, waitCapSec = WAIT_CAP_SEC, now
     const ctl = new AbortController();
     res.on('close', () => { if (!res.writableEnded) ctl.abort(); });
     const t0 = now();
-    const answer = await respond(capWait(m, waitCapSec), ctl, TOOLS);
+    const answer = await respond(capWait(m, waitCapSec), ctl, tools);
     if (m.method === 'tools/call') {
-      const name = m.params && TOOLS.some((t) => t.name === m.params.name) ? m.params.name : 'unknown';
+      const name = m.params && tools.some((t) => t.name === m.params.name) ? m.params.name : 'unknown';
       audit(name, !answer ? 'cancelled' : answer.error ? 'refused' : answer.result.isError ? 'error' : 'ok', `${now() - t0}ms`);
     }
     return answer ? end(res, 200, {}, answer) : end(res, 499);
@@ -151,11 +166,12 @@ function main() {
   const port = Number(process.env.WT_GATEWAY_PORT) || 7690;
   const host = process.env.WT_GATEWAY_HOST || '127.0.0.1';
   if (host !== '127.0.0.1' && host !== '0.0.0.0') throw new Error('WT_GATEWAY_HOST: 127.0.0.1 or 0.0.0.0');
-  createGateway({ isOwner, log }).listen(port, host, () => log(`${new Date().toISOString()}\tlistening on ${host}:${port}`));
+  const requests = process.env.WT_GATEWAY_REQUESTS === '1';
+  createGateway({ isOwner, requests, log }).listen(port, host, () => log(`${new Date().toISOString()}\tlistening on ${host}:${port}${requests ? ', requests on' : ''}`));
 }
 
 if (require.main === module) {
   try { main(); } catch (e) { process.stderr.write(`wt-gateway: ${e.message}\n`); process.exitCode = 1; }
 }
 
-module.exports = { createGateway, ownerCheck, capWait, TOOLS, MCP_PATH, WAIT_CAP_SEC, BODY_MAX };
+module.exports = { createGateway, ownerCheck, capWait, toolsOf, TOOLS, REQUEST_TOOLS, MCP_PATH, WAIT_CAP_SEC, BODY_MAX };
