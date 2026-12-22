@@ -819,7 +819,7 @@ or either identity unknown -> 403 `refused: 'asker'`. No class keeps a copy; a c
 (`tests/mc-request-gate.spec.js` walks every class through the route and reads `server.js` for a second copy).
 `from` may be left out only by a scoped credential (#769; a full bearer or the cookie still sends it): a close or message
 card then hangs on its target, a start card on no session (`sessionId: null`, `server` where it would start; only Approve,
-Dismiss, expiry or "no longer valid" retire it; **known gap: no phone notification yet** - the companion drops a push that names no session, and the ntfy tap opens the old web app, so the owner finds the card on Now or Mission Control), and "asked by" names the credential's
+Dismiss, expiry or "no longer valid" retire it; the phone shows its push as "A request waits for your Approve" and a tap opens Now, companion 1.153.0; an older companion drops a push that names no session, and an ntfy tap opens the old web app, which has no such card), and "asked by" names the credential's
 label instead of a session.
 
 ## Lines of work (#523) - `lib/mc-lines.js`

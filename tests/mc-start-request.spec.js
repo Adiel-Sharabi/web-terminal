@@ -232,7 +232,7 @@ test.describe.serial('#739 a start request end to end: nothing starts until the 
     await anon.dispose();
     const bad = await ask(body({ project: 'nope' }));
     expect(bad.status()).toBe(400);
-    expect((await bad.json()).error).toContain('no project "nope"');
+    expect((await bad.json()).error).toMatch(/no project "nope".*\. The ids are: /);   // #763: the asker may not read the list
     const machine = await ask(body({ server: 'ghost' }));
     expect(machine.status()).toBe(400);
     expect((await machine.json()).error).toContain('no machine named "ghost"');

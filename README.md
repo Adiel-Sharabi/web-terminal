@@ -86,7 +86,8 @@ session, post one message to a session, close one or change an Azure DevOps work
 built to cost almost no tokens: deferred static tools, results capped at 6000 characters, and a
 wait that blocks in the MCP process instead of re-checking in context. A box outside the cluster
 uses it in **remote mode**: `WT_MCP_CONFIG` names a file with one or two servers, each with its own
-bridge-grant token ([docs/MCP.md](docs/MCP.md)).
+bridge-grant token ([docs/MCP.md](docs/MCP.md)). `scripts/wt-gateway.js` offers the four read-only tools over
+HTTP, to the owner's own Microsoft sign-in only, for a small always-on server outside the cluster.
 
 **Close requests (#771)** — `POST /api/mc/close-request {session, from}` (a scoped credential may leave `from` out) lets an agent that may not close a session
 itself ask the owner to: a Mission Control card on that session, and only the owner's Approve closes it, through the

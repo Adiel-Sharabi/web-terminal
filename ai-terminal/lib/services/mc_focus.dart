@@ -10,13 +10,14 @@
 // the tap has come back, the session's card is shown if Now lists one; with no card, or
 // with no fresh read (a server that does not answer), the session itself opens. A tap
 // is never answered from an old list: the card it shows may be gone, and one that
-// arrived with the push may be missing.
+// arrived with the push may be missing. A tap about no session (#763: a request that waits for the
+// owner's Approve and hangs on none) has nothing to open but Now itself.
 
 import 'package:flutter/foundation.dart';
 
 import '../api/mc_models.dart';
 
-/// One tap's ask: show [sessionId]'s card.
+/// One tap's ask: show [sessionId]'s card (empty: the tap is about no session, show Now).
 @immutable
 class McFocusRequest {
   const McFocusRequest(this.sessionId, {this.kind});
@@ -82,7 +83,12 @@ class McFocusSession extends McFocusOutcome {
   final String sessionId;
 }
 
+/// Now itself, just read: the tap is about no session, so there is none to open.
+class McFocusNow extends McFocusOutcome {
+  const McFocusNow();
+}
+
 /// #702 - the rule: a [fresh] read that lists a [card] for the session shows that card;
-/// anything else opens the session.
+/// anything else opens the session. No session (#763) is Now itself, whatever was read.
 McFocusOutcome planMcFocus(String sessionId, {required bool fresh, required McCard? card}) =>
-    fresh && card != null ? McFocusCard(card) : McFocusSession(sessionId);
+    sessionId.isEmpty ? const McFocusNow() : fresh && card != null ? McFocusCard(card) : McFocusSession(sessionId);

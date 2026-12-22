@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.153.0', [
+    'When Claude Duet asks to start a session, or to change an Azure DevOps item, the phone now says so ("A request waits for your Approve"). Before, that notice was dropped without showing. Tapping it opens Now, where the card waits under Needs you.',
+  ]),
   WhatsNewEntry('1.152.0', [
     'When your Claude logins need you, the phone now says so ("Claude logins need your attention"). Before, that notice was dropped without showing.',
     'Tapping it says to open Claude logins on your PC, and until when a waiting renewal can be approved.',

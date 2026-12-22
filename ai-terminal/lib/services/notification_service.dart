@@ -37,7 +37,7 @@ const String kNotifyLevelActionId = 'notify-level';
 
 /// #814 - the push kind that says the Claude logins need the owner (server #797): a
 /// renewal waits for their Authorize, or a due one could not be started (nothing to
-/// click yet), so the words promise neither. The one kind that is about no session.
+/// click yet), so the words promise neither. Always about no session.
 const String kClaudeReloginKind = 'claude-relogin';
 
 /// #814 - its title. Content-free: no account and no machine name.
@@ -48,7 +48,8 @@ const String kClaudeReloginTitle = 'Claude logins need your attention';
 class NotificationTap {
   const NotificationTap(this.sessionId, this.kind, {this.pickLevel = false, this.serverName});
 
-  /// Empty for a [kClaudeReloginKind] tap, which is about no session.
+  /// Empty for a tap about no session: [kClaudeReloginKind], and a request that waits for the
+  /// owner's Approve and hangs on none (an `owner-wait` push without a session, #763).
   final String sessionId;
 
   /// #814 - the server that pushed. Set only for a [kClaudeReloginKind] tap.
@@ -184,8 +185,9 @@ class NotificationService {
   /// the kind it retracts (`clears`), and both are ordered by the server's `ts`.
   /// Pushes are handled one at a time ([_pushQueue]), so a clear never races an alert.
   /// The body is derived from the local name cache; a cache miss yields
-  /// `A session …`. A [kClaudeReloginKind] push names no session and is shown all the
-  /// same (#814); any other kind without one is dropped. Never throws.
+  /// `A session …`. Two pushes name no session and are shown all the same: a
+  /// [kClaudeReloginKind] (#814) and an `owner-wait` (#763, a request that waits for the
+  /// owner's Approve); any other kind without one is dropped. Never throws.
   static Future<void> showFromPush(Map<String, String> data) {
     final next = _pushQueue.then((_) => _showFromPush(data));
     _pushQueue = next.catchError((_) {});
@@ -204,7 +206,10 @@ class NotificationService {
         await _showClaudeRelogin(serverName);
         return;
       }
-      if (sessionId.isEmpty) return;
+      if (sessionId.isEmpty) {
+        if (kind == 'owner-wait') await _showRequest(serverName);
+        return;
+      }
 
       final key = notifKey(sessionId);
       final tag = key.tag;
@@ -274,6 +279,31 @@ class NotificationService {
         ),
       ),
       payload: payloadFor(kClaudeReloginKind, '', serverName),
+    );
+  }
+
+  /// #763 - a request that hangs on no session (the Duet bridge asks for a new session, or
+  /// for an Azure DevOps change): its card waits on Now, and nothing else says so. One id,
+  /// so a second request replaces the first: Now lists them all. It has no "Notify level"
+  /// button (there is no session to set one on).
+  static Future<void> _showRequest(String serverName) async {
+    final spec = _specFor('owner-wait')!;
+    final key = notifKey('owner-request');
+    await _plugin.show(
+      id: key.id,
+      title: serverName.isEmpty ? 'Web Terminal' : serverName,
+      body: 'A request waits for your Approve',
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          spec.channelId,
+          spec.channelName,
+          importance: spec.importance,
+          priority: spec.priority,
+          tag: key.tag,
+          autoCancel: true,
+        ),
+      ),
+      payload: payloadFor('owner-wait', '', serverName),
     );
   }
 

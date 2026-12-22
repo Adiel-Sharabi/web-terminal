@@ -82,6 +82,10 @@ void main() {
     test('no fresh read opens the session even with a card in hand', () {
       expect(planMcFocus(_s1, fresh: false, card: card), isA<McFocusSession>());
     });
+    test('#763 a tap about no session is Now itself, read or not: there is no session to open', () {
+      expect(planMcFocus('', fresh: true, card: null), isA<McFocusNow>());
+      expect(planMcFocus('', fresh: false, card: null), isA<McFocusNow>());
+    });
   });
 
   group('McFocus', () {
@@ -193,6 +197,17 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(nav.pushed, isNotEmpty);
+      expect(outlined(tester), 0);
+    });
+
+    testWidgets('#763 a tap about no session shows Now, read again, and opens nothing', (tester) async {
+      await pump(tester);
+      final before = server.nowCalls;
+      focus.request('', kind: 'owner-wait');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(server.nowCalls, greaterThan(before));
+      expect(nav.pushed, isEmpty);
       expect(outlined(tester), 0);
     });
 

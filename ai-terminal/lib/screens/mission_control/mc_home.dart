@@ -397,6 +397,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         // The read can take 8 s: do not pull the person out of a session they opened meanwhile.
         if (ModalRoute.of(context)?.isCurrent == false) return;
         _openSession(sessionId);
+      case McFocusNow():
+        break; // #763 - no session to open: Now is on screen, and that read showed its latest cards.
     }
   }
 
