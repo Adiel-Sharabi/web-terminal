@@ -260,8 +260,12 @@ class SupervisorCard {
   /// #498 - put off with Later until this time (authority clock); null when not.
   final int? laterUntil;
 
+  /// #829 - set only on a REQUEST card (someone asks, the owner approves, it expires); null on every other
+  /// card and from an older server, which therefore gets no pop-up. Never guessed from [cls].
+  final SupervisorRequest? request;
+
   const SupervisorCard({required this.id, this.cls, this.sessionId, this.server, this.name, this.text = '', this.why, this.at, this.decision,
-      this.title, this.does, this.targetStatus, this.targetHeadline, this.targetItems = const [], this.laterUntil});
+      this.title, this.does, this.targetStatus, this.targetHeadline, this.targetItems = const [], this.laterUntil, this.request});
 
   bool get pending => decision == null;
 
@@ -293,6 +297,34 @@ class SupervisorCard {
           for (final i in t['items'] as List) ?SupervisorItem.fromJson(i),
       ],
       laterUntil: _ms(j['laterUntil']),
+      request: SupervisorRequest.fromJson(j['request']),
+    );
+  }
+}
+
+/// #829 - `request` of a request card (lib/mc-start-request.js requestView).
+class SupervisorRequest {
+  const SupervisorRequest({this.asker, this.on, this.expiresAt, this.canSend = false});
+
+  /// Who asks, in the asker's own word.
+  final String? asker;
+
+  /// The machine Approve acts on.
+  final String? on;
+
+  /// When the request dies (authority clock).
+  final int? expiresAt;
+
+  /// Whether the owner's own words may replace the asker's ("Edit, then send").
+  final bool canSend;
+
+  static SupervisorRequest? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    return SupervisorRequest(
+      asker: _str(j['asker']),
+      on: _str(j['on']),
+      expiresAt: _ms(j['expiresAt']),
+      canSend: j['canSend'] == true,
     );
   }
 }

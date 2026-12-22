@@ -16,6 +16,7 @@ import '../../api/supervisor_models.dart';
 import '../../services/mc_card_life.dart';
 import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
+import '../../services/supervisor_answer.dart';
 import '../../theme/app_theme.dart';
 import '../../util/supervisor_cards.dart';
 import '../../widgets/brief_item_row.dart';
@@ -94,18 +95,10 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
 
   /// One answer to the server; false (with the server's plain words said, after [failed]) when refused.
   Future<bool> _send(String failed, Future<void> Function() ask) async {
-    try {
-      await ask();
-      if (widget.feed.supervisorUnconfirmed.contains(widget.card.id)) {
-        _say('Not confirmed: no answer came back, so it may not have arrived. Check the session.');
-      }
-      return true;
-    } on ApiException catch (e) {
-      _say('$failed: ${e.message}');
-    } catch (e) {
-      _say('$failed: $e');
-    }
-    return false;
+    final r = await sendSupervisorAnswer(widget.feed, widget.card.id, failed, ask);
+    final words = r.say;
+    if (words != null) _say(words);
+    return r.ok;
   }
 
   /// A one-tap answer: folds into "Answering: [shown]" and can be taken back for a moment.

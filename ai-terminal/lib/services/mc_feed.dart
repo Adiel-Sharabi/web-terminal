@@ -175,6 +175,10 @@ class McFeed extends ChangeNotifier {
 
   /// #729 - the cards whose answer went out but got no confirmation (the server's `uncertain`).
   final Set<String> supervisorUnconfirmed = {};
+
+  /// #829 - what the server said of an unconfirmed one ("look on that machine before asking again"),
+  /// by card id; absent when it said nothing.
+  final Map<String, String> supervisorUncertainWhy = {};
   ServerConfig? _servedBy;
   String? _message;
   DateTime? _at;
@@ -207,6 +211,29 @@ class McFeed extends ChangeNotifier {
 
   /// #729 - why the supervisor's cards are old or missing (their last read failed), or null.
   String? get supervisorMessage => _supervisorMessage;
+
+  /// #829 - whether [requests] rests on an answer: false before the supervisor was read, or once it was
+  /// forgotten. A request missing from an unknown list is not "no longer waiting".
+  bool get requestsKnown => _supervisor != null;
+
+  /// #829 - the requests waiting for the owner right now, the soonest to expire first: what the pop-up
+  /// shows. From the last supervisor answer (kept through a failed read); expired ones are left out.
+  List<McCard> get requests {
+    final now = clock();
+    final out = [
+      for (final c in supervisorCardsOf(_supervisor, now: now))
+        if (c.isRequest && (c.expiresAt == null || c.expiresAt!.isAfter(now))) c
+    ];
+    return McHome(supervisor: out).requestsFirst;
+  }
+
+  /// #829 - reads the supervisor's cards again now (a push said a request waits or ended). Not
+  /// [refresh] with show: that would also move the cards Now holds still under the person's finger.
+  Future<void> checkRequests() {
+    _supervisorGen++;
+    _supervisorAt = null;
+    return refresh();
+  }
 
   /// Why [home] is old, or why there is none (its last read failed, or the server has none), or null.
   String? get homeMessage => _homeMessage;
@@ -768,9 +795,14 @@ class McFeed extends ChangeNotifier {
   Future<void> decideSupervisorCard(McCard card,
       {required String decision, String? text, String? note, bool? dontAsk, int? hours}) async {
     supervisorUnconfirmed.remove(card.id);
+    supervisorUncertainWhy.remove(card.id);
     try {
       final r = await _authority().decideSupervisorCard(card.proposal!.id, decision: decision, text: text, note: note, dontAsk: dontAsk, hours: hours);
-      if (r['uncertain'] == true) supervisorUnconfirmed.add(card.id);
+      if (r['uncertain'] == true) {
+        supervisorUnconfirmed.add(card.id);
+        final why = r['reason'];
+        if (why is String && why.isNotEmpty) supervisorUncertainWhy[card.id] = why;
+      }
       if (decision != 'later') answered(card);
     } finally {
       _supervisorActed();

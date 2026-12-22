@@ -431,7 +431,9 @@ class ApiClient {
   /// [dontAsk]) or `later` ([hours]). The server decides what each does and refuses with a
   /// 409 (the card already decided, the session cannot take it now, the supervisor paused),
   /// thrown with its plain-words `reason` (an older server: its bare `refused` code). A 400
-  /// (a text the gated prompt refuses) is thrown with the server's error. Returns the answer.
+  /// (a text the gated prompt refuses) is thrown with the server's error; a 403 (#829: the
+  /// credential that asked cannot approve its own request) with its reason. A 409 that says
+  /// `uncertain` is no refusal - it may have happened - so it is returned. Returns the answer.
   Future<Map<String, dynamic>> decideSupervisorCard(String id,
       {required String decision, String? text, String? note, bool? dontAsk, num? hours}) async {
     final res = await _send('POST', '/api/supervisor/cards/${Uri.encodeComponent(id)}',
@@ -442,11 +444,12 @@ class ApiClient {
           'dontAsk': ?dontAsk,
           'hours': ?hours,
         },
-        alsoAccept: const {400, 409},
+        alsoAccept: const {400, 403, 409},
         uiCard: 'supervisor-card',
         timeout: _supervisorActTimeout);
     final m = _asMap(_decode(res));
-    if (res.statusCode == 409 || res.statusCode == 400) {
+    if (res.statusCode == 409 && m['uncertain'] == true) return m;
+    if (res.statusCode == 409 || res.statusCode == 403 || res.statusCode == 400) {
       final why = m['reason'] ?? m['refused'] ?? m['error'];
       throw ApiException(res.statusCode, why is String && why.isNotEmpty ? why : 'refused');
     }
