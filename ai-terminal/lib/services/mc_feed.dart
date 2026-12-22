@@ -203,13 +203,16 @@ class McFeed extends ChangeNotifier {
   String? get effortsMessage => _effortsMessage;
 
   /// #589 - the last home the authority sent, kept through a failed read; null when it has none (an
-  /// older server, or not read yet): the Running view (or the Now screen) shows then.
+  /// older server, a failed first read, or not read yet): Now says which ([homeMessage]).
   McHome? get home => _shownHome;
+
+  /// The server that answered Now said it has no home (404), and none is kept from it.
+  bool get homeUnsupported => _home == null && _noHome.containsKey(_servedBy?.baseUrl);
 
   /// #729 - why the supervisor's cards are old or missing (their last read failed), or null.
   String? get supervisorMessage => _supervisorMessage;
 
-  /// Why [home] is old (its last read failed), or null.
+  /// Why [home] is old, or why there is none (its last read failed, or the server has none), or null.
   String? get homeMessage => _homeMessage;
 
   /// #708 - the machines that did not answer, by [mcFreshness]'s one rule (#793: an old read of the
@@ -375,12 +378,9 @@ class McFeed extends ChangeNotifier {
     return !_disposed && _status == McStatus.ok && _message == null;
   }
 
-  /// #702 - the first card Now shows for [sessionId], in screen order; null: none. The home's cards
-  /// when the authority sends the home, else Now's (Answer now, then My to-do).
+  /// #702 - the first card Now shows for [sessionId], in screen order; null: none.
   McCard? cardForSession(String sessionId) {
-    final home = this.home;
-    final cards = home != null ? home.cardsInOrder : [...?_now?.answerNow, ...?_now?.actions];
-    for (final c in cards) {
+    for (final c in home?.cardsInOrder ?? const <McCard>[]) {
       if (c.sessionId == sessionId) return c;
     }
     return null;
@@ -672,9 +672,9 @@ class McFeed extends ChangeNotifier {
       _noteHeard(home, clock());
     } else if (unsupported) {
       _forgetHomeRead();
-      _homeMessage = null;
+      _homeMessage = 'This server has no Now view yet: it arrives with a server update';
     } else {
-      _homeMessage = _home == null ? null : 'The home could not be read: ${why ?? 'no answer'}';
+      _homeMessage = 'The home could not be read: ${why ?? 'unreadable answer'}';
     }
   }
 

@@ -1,7 +1,6 @@
 // #589 / #662 - Mission Control's one home, "Now": the counts, every waiting card flat in the server's
 // `order`, one row per live work item (`now.rows`) with its doing line, session, pill and menu, the rest
-// folded into one line, the search - and the fallback (an authority without `/api/mc/home` keeps the
-// Running view). The server owns the order, the rows and the pills, so the tests feed its answer and read
+// folded into one line, the search - and what shows with no home (why there is none). The server owns the order, the rows and the pills, so the tests feed its answer and read
 // what is on screen.
 import 'dart:async';
 import 'dart:convert';
@@ -1004,7 +1003,7 @@ void main() {
     });
   });
 
-  group('Mission Control picks the home, else the Running view', () {
+  group('Mission Control shows the home, else says why there is none', () {
     late _Server server;
     late McFeed feed;
 
@@ -1032,23 +1031,44 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('an older authority (404): the Running view, not asked again every poll', (tester) async {
+    testWidgets('an older authority (404): Now says why, and it is not asked again every poll', (tester) async {
       server.homeStatus = 404;
       await pump(tester);
       expect(feed.home, isNull);
-      expect(_k('mc-running-list'), findsOneWidget);
+      expect(_k('mc-state-noHome'), findsOneWidget);
+      expect(find.textContaining('arrives with a server update'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing, reason: 'no endless spinner');
+      expect(_k('mc-retry'), findsNothing, reason: 'a 404 is not asked again yet: nothing to retry');
       expect(_k('mc-home-list'), findsNothing);
+      // A card only Now lists is on no screen, so a notification tap must not be sent looking for it.
+      final listed = _card(0)['sessionId'] as String;
+      expect(feed.now!.answerNow.map((c) => c.sessionId), contains(listed));
+      expect(feed.cardForSession(listed), isNull);
       final before = server.homeCalls;
       await feed.refresh();
       expect(server.homeCalls, before, reason: 'a 404 is left alone for a while');
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('an answer without an order list is no home (Now has projects too): the Running view', (tester) async {
+    testWidgets('a first home read that fails: Now says why and offers to try again', (tester) async {
+      server.homeStatus = 500;
+      await pump(tester);
+      expect(feed.home, isNull);
+      expect(_k('mc-state-noHome'), findsOneWidget);
+      expect(find.textContaining('The home could not be read'), findsOneWidget);
+      server.homeStatus = 200;
+      await tester.tap(_k('mc-retry'));
+      await tester.pumpAndSettle();
+      expect(_k('mc-home-list'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an answer without an order list is no home (Now has projects too): Now says so', (tester) async {
       server.homeBody = _now(); // Now has a projects list too: without an order it is no home
       await pump(tester);
       expect(feed.home, isNull);
-      expect(_k('mc-running-list'), findsOneWidget);
+      expect(_k('mc-state-noHome'), findsOneWidget);
+      expect(find.textContaining('the answer has no home'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 
