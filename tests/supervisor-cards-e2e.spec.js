@@ -87,7 +87,7 @@ test.describe.serial('#498 supervisor cards explain themselves, offer more, and 
     const cid = await cardFor(W);
     const k = await cardOf(cid);
     expect(k).toMatchObject({ cls: 'lead', decision: null, title: 'Stand in for its lead' });
-    expect(k.does).toBe(`Approve types the supervisor's message into "w498" on alpha, once it is idle with nothing typed in its box.`);
+    expect(k.does).toBe(`Approve types the supervisor's message into "w498 #7" on alpha, once it is idle with nothing typed in its box.`);
     expect(k.target).toMatchObject({ status: 'idle', headline: 'fixing the parser', items: [{ ref: '#7', title: 'the parser', state: 'in-progress' }] });
     expect(k.why).toBe('it mentions merge or push a PR ("merge"), which only the owner decides');
     // A negated mention is no request: typed at once, no card.
@@ -142,7 +142,7 @@ test.describe.serial('#498 supervisor cards explain themselves, offer more, and 
     await sleep(1500);
     const r = await decide(cid, { decision: 'tell', note: 'that merge is mine', dontAsk: true });
     expect(r.status(), await r.text()).toBe(200);
-    await until(async () => (await screen(disp)).includes(`${TAG} The owner, on card ${cid} (lead for "w498"): do not ask me about cards like this again`), 'the note typed into the dispatcher');
+    await until(async () => (await screen(disp)).includes(`${TAG} The owner, on card ${cid} (lead for "w498 #7"): do not ask me about cards like this again`), 'the note typed into the dispatcher');
     expect(await screen(disp)).toContain('that merge is mine');
     expect(await cardOf(cid)).toMatchObject({ decision: 'tell', outcome: 'told' });
   });
@@ -257,7 +257,7 @@ test.describe.serial('#498 supervisor cards explain themselves, offer more, and 
     const t = await decide(cid, { decision: 'tell', note: 'any free port is fine' });
     expect(t.status(), await t.text()).toBe(200);
     const disp = (await state()).dispatcher.id;
-    await until(async () => (await screen(disp)).includes(`The owner, on card ${cid} (owner for "w498ask", case ${c.id}): any free port is fine`), 'the note names the case');
+    await until(async () => (await screen(disp)).includes(`The owner, on card ${cid} (owner for "w498ask #7", case ${c.id}): any free port is fine`), 'the note names the case');
     const back = await caseOf(c.id);
     expect(back.escalated).toBeNull();
     expect(back.owner).toBeNull();

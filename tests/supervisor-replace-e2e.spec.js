@@ -111,7 +111,7 @@ test.describe.serial('#470 replacement sessions', () => {
     expect(vj.card).toMatch(/^[0-9a-f]{8}$/);
     // A note asking for an owner-only action makes a card whatever the class (here: "PR").
     expect(vj.why).toMatch(/only the owner decides/);
-    expect((await rows()).filter((s) => s.name === 'r7-dead (2)')).toHaveLength(0);
+    expect((await rows()).filter((s) => s.name === 'r7-dead #1 (2)')).toHaveLength(0);
     const taken = ((await (await a.get(`/api/supervisor/cases/${c.id}`)).json()));
     expect(taken.takenAt || taken.case?.takenAt).toBeTruthy();
     const ap = await a.post(`/api/supervisor/cards/${vj.card}`, { data: { decision: 'approve' } });
@@ -123,7 +123,7 @@ test.describe.serial('#470 replacement sessions', () => {
       'the build was green; open the PR next', 'starts FRESH']) expect(briefText).toContain(s);
     // The successor: same folder, the fresh launch, typed the replacement prompt once ready.
     let succ;
-    await until(async () => { succ = (await rows()).find((s) => s.name === 'r7-dead (2)'); return succ; }, 'the successor');
+    await until(async () => { succ = (await rows()).find((s) => s.name === 'r7-dead #1 (2)'); return succ; }, 'the successor');
     expect(succ.cwd).toBe((await row(A)).cwd);
     expect(succ.autoCommand).toBe(LAUNCH);
     await until(async () => (await screen(succ.id)).includes('The supervisor wrote a brief at'), 'the replacement prompt typed');

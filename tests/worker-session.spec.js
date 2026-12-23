@@ -12,6 +12,7 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const ipc = require('../lib/ipc');
+const { claudeProjectDirName } = require('../lib/transcript');
 const { connectClient, rpc, stopWorker } = require('./worker-ipc');   // #262 - one owner for the budget
 
 function workerPipePath() {
@@ -157,6 +158,33 @@ test.describe('pty-worker session RPCs', () => {
     } finally {
       await worker.stop();
       rmRf(dataDir);
+    }
+  });
+
+  test('a rename keeps the conversation id the session\'s own hook gave, not the newest one in a folder it shares', async () => {
+    const pipe = workerPipePath();
+    const dataDir = makeTempDataDir();
+    const home = makeTempDataDir();
+    const cwd = makeTempDataDir();
+    const mine = crypto.randomUUID();
+    const other = crypto.randomUUID();
+    const projects = path.join(home, '.claude', 'projects', claudeProjectDirName(cwd));
+    fs.mkdirSync(projects, { recursive: true });
+    fs.writeFileSync(path.join(projects, `${mine}.jsonl`), '{}\n');
+    fs.writeFileSync(path.join(projects, `${other}.jsonl`), '{}\n');
+    fs.utimesSync(path.join(projects, `${mine}.jsonl`), new Date(Date.now() - 60000), new Date(Date.now() - 60000));
+    const worker = spawnWorker(pipe, dataDir, { USERPROFILE: home, HOME: home });
+    try {
+      const client = await connectClient(pipe);
+      const { id } = await rpc(client, 'createSession', { cwd, name: 'worker', autoCommand: 'echo claude', agent: 'claude' });
+      await rpc(client, 'hookEvent', { sessionId: id, id, event: 'UserPromptSubmit', claudeSessionId: mine, body: { prompt: 'work' } });
+      await rpc(client, 'renameSession', { id, name: 'worker #24815' });
+      expect(await rpc(client, 'getSession', { id })).toMatchObject({ name: 'worker #24815', claudeSessionId: mine });
+      await rpc(client, 'killSession', { id });
+      await client.close();
+    } finally {
+      await worker.stop();
+      for (const d of [dataDir, home, cwd]) rmRf(d);
     }
   });
 
