@@ -465,6 +465,10 @@ takes no action on any session yet.
   agent must say what each choice is.
 - `POST /api/sessions` takes an optional `goal` (one line, up to 300 characters). A hand-off
   successor inherits it.
+- **A new session's name carries its work item's number.** The server adds `#<number>` when the name has none: from the one item the
+  `goal` names, from the session a hand-off replaces, from the item Mission Control starts, else from the first item the session's agent
+  reports in its first two hours. Several items, or none, leave the name as written (a lead's list is not what it is for), and so does a
+  name that holds an item already. The answer of the create says the name it got; running sessions are never renamed (`lib/session-name.js`).
 - `POST /api/sessions` also takes an optional `favorite: true` (#595): the new session is pinned to the
   favorites, with the same rank a star gets: every new pin, started or starred, goes to the TOP of the favorites (#714; the rank is the negated wall clock, so no cluster coordination), and a drag-reorder keeps its explicit rank. It is for a session a PERSON starts (the companion's
   New session, Fork and Resume send it); an agent's call sends nothing, so children, hand-off successors and

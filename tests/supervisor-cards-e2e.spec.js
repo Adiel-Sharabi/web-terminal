@@ -87,7 +87,7 @@ test.describe.serial('#498 supervisor cards explain themselves, offer more, and 
     const cid = await cardFor(W);
     const k = await cardOf(cid);
     expect(k).toMatchObject({ cls: 'lead', decision: null, title: 'Stand in for its lead' });
-    expect(k.does).toBe(`Approve types the supervisor's message into "w498" on alpha, once it is idle with nothing typed in its box.`);
+    expect(k.does).toBe(`Approve types the supervisor's message into "w498 #7" on alpha, once it is idle with nothing typed in its box.`);
     expect(k.target).toMatchObject({ status: 'idle', headline: 'fixing the parser', items: [{ ref: '#7', title: 'the parser', state: 'in-progress' }] });
     expect(k.why).toBe('it mentions merge or push a PR ("merge"), which only the owner decides');
     // A negated mention is no request: typed at once, no card.

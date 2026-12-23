@@ -236,7 +236,7 @@ test.describe.serial('#467 the supervisor wakes and reaches the owner across two
     // #830 - the words of a peer's session are read from the server that pushed, never sent in the push.
     expect(push.data.origin).toBe(urlA);
     expect(JSON.stringify(push.data)).not.toContain('pick a name');
-    expect(await (await a.get(`/api/sessions/${id}/attention`)).json()).toMatchObject({ kind: 'owner-wait', reason: 'Waiting on you: pick a name', name: 'sup-owner-b', cleared: false });
+    expect(await (await a.get(`/api/sessions/${id}/attention`)).json()).toMatchObject({ kind: 'owner-wait', reason: 'Waiting on you: pick a name', name: 'sup-owner-b #1', cleared: false });
     await sleep(3000);
     await drain();
     expect(ownerPushes(id)).toHaveLength(1); // no repeat by day before remindEveryMin

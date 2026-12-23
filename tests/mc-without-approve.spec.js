@@ -444,7 +444,7 @@ test.describe.serial('#763 without Approve, end to end', () => {
     expect(st.said).toContain('PR 5 is not merged');
     expect(await X.row(open)).toBeTruthy();
     expect(await waiting()).toEqual([]);
-    expect((await X.state()).actions.some((a) => a.text.startsWith('Without your Approve: Close "w763-open"') && a.outcome === 'not closed')).toBe(true);
+    expect((await X.state()).actions.some((a) => a.text.startsWith('Without your Approve: Close "w763-open #1"') && a.outcome === 'not closed')).toBe(true);
   });
 
   test('a close that is the owner\'s call waits for their Approve: a favorite, and one they turned down before', async () => {

@@ -747,7 +747,7 @@ test.describe('#763 a hand-off\'s leftover, end to end', () => {
     const verdict = await ctx.post(`/api/session/${id}/handoff-report`, { data: { canClose: false, why: 'the kid is still mine' }, headers: { 'X-WT-Hook-Token': X.hookToken() } });
     expect(verdict.status(), await verdict.text()).toBe(200);
     await ctx.dispose();
-    const succ = await until(async () => (await X.rows()).find((s) => s.name === 'w771-old (2)'), 'the successor');
+    const succ = await until(async () => (await X.rows()).find((s) => s.name === 'w771-old #1 (2)'), 'the successor');
     X.made.push(succ.id);
     await until(async () => (await X.row(id))?.handoff?.run?.state === 'verifying', 'the successor prompt');
     await X.hook(succ.id, { hook_event_name: 'UserPromptSubmit', session_id: uuid(), prompt: 'go' });
