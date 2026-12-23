@@ -67,6 +67,21 @@ test.describe.serial('the fleet usage ledger on the server', () => {
     expect((await ctx.post('/api/usage/classify', { data: { as: 'work' } })).status()).toBe(400);
   });
 
+  test('a cloud chat\'s totals: a repeat replaces, the same again writes nothing, and a bad one is refused', async () => {
+    const anon = await noAuthCtx();
+    const data = { source: 'cloud-chat', id: 'chat-example-1', model: 'opus-5-6', input: 1, output: 2, cacheWrite: 3, cacheRead: 4 };
+    expect((await anon.post('/api/usage/external', { data })).status()).toBe(401);
+    await anon.dispose();
+    const say = async (d) => (await ctx.post('/api/usage/external', { data: d })).json();
+    expect(await say(data)).toEqual({ ok: true, changed: true });
+    expect(await say({ ...data, output: 9 })).toEqual({ ok: true, changed: true });
+    expect(await say({ ...data, output: 9 })).toEqual({ ok: true, changed: false });
+    const mine = (await feed()).filter((x) => x.sid === 'cloud-chat:chat-example-1');
+    expect(mine.map((x) => x.tok.out)).toEqual([2, 9]);
+    expect(new Set(mine.map((x) => x.key)).size, 'one key, so one session').toBe(1);
+    expect((await ctx.post('/api/usage/external', { data: { ...data, output: undefined } })).status()).toBe(400);
+  });
+
   test('a pass over a fixture tree writes sessions with their web-terminal session, a bug-hunter item, the inventory and the settings; a second pass writes nothing', async () => {
     // two real sessions: the orchestrator, and a worker it started
     const lead = (await (await ctx.post('/api/sessions', { data: { name: 'bh-lead-529', cwd: emptyCwd('fleet-lead') } })).json()).id;

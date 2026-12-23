@@ -293,11 +293,12 @@ const EXAMPLES = new Map([
   [/^\/api\/cluster\/sessions$/, ['/api/cluster/sessions']],
   [/^\/api\/usage-freeze$/, ['/api/usage-freeze']],
   [/^\/api\/sessions$/, ['/api/sessions']],
-  [/^\/api\/sessions\/[0-9a-f-]{36}\/recap$/, [`/api/sessions/${UUID}/recap`]],
+  [/^\/api\/sessions\/[0-9a-f-]{36}\/recap$/, [`/api/sessions/${UUID}/recap`, `/api/sessions/${UUID}/recap?full=1`]],
   [/^\/api\/sessions\/[0-9a-f-]{36}\/pending-question$/, [`/api/sessions/${UUID}/pending-question`]],
   [/^\/api\/sessions\/[0-9a-f-]{36}\/transcript$/, [`/api/sessions/${UUID}/transcript`, `/api/sessions/${UUID}/transcript?limit=12`, `/api/sessions/${UUID}/transcript?limit=6&before=MTIzNA%3D%3D`]],
   [/^\/api\/sessions\/[0-9a-f-]{36}\/scrollback$/, [`/api/sessions/${UUID}/scrollback?offset=0&limit=4000`]],
   [/^\/api\/mc\/start-request$/, ['/api/mc/start-request']],
+  [/^\/api\/usage\/external$/, ['/api/usage/external']],
   [/^\/api\/mc\/message-request$/, ['/api/mc/message-request']],
   [/^\/api\/mc\/close-request$/, ['/api/mc/close-request']],
   [/^\/api\/mc\/ado-request$/, ['/api/mc/ado-request']],
@@ -305,7 +306,7 @@ const EXAMPLES = new Map([
   [/^\/api\/mc\/(start|message|close|ado|restart)-request\/[0-9a-f]{8}$/, [`/api/mc/restart-request/${CARD}`, `/api/mc/start-request/${CARD}`, `/api/mc/message-request/${CARD}`, `/api/mc/close-request/${CARD}`, `/api/mc/ado-request/${CARD}`]],
 ].map(([re, ex]) => [re.source, ex]));
 const ruleKey = (r) => `${r.method} ${r.path.source}`;
-const METHOD_OF = new Map([[/^\/api\/mc\/start-request$/.source, 'POST'], [/^\/api\/mc\/message-request$/.source, 'POST'], [/^\/api\/mc\/close-request$/.source, 'POST'], [/^\/api\/mc\/ado-request$/.source, 'POST'], [/^\/api\/mc\/restart-request$/.source, 'POST']]);
+const METHOD_OF = new Map([[/^\/api\/usage\/external$/.source, 'POST'], [/^\/api\/mc\/start-request$/.source, 'POST'], [/^\/api\/mc\/message-request$/.source, 'POST'], [/^\/api\/mc\/close-request$/.source, 'POST'], [/^\/api\/mc\/ado-request$/.source, 'POST'], [/^\/api\/mc\/restart-request$/.source, 'POST']]);
 /** The example's method is the rule's: POST for the five filing rules, GET for every other. */
 const methodOfSource = (src) => METHOD_OF.get(src) || 'GET';
 const allRules = () => grants.GRANT_NAMES.flatMap((g) => grants.GRANTS[g].map((r) => ({ g, r })));
@@ -432,13 +433,13 @@ test.describe('#769 lib/wt-grants: every rule has an example, and the door holds
 });
 
 test.describe('#769 the request rules (a start, a message, a close, an Azure DevOps change, and the status of any)', () => {
-  const asks = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request', '/api/mc/restart-request'];
+  const asks = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request', '/api/mc/restart-request', '/api/usage/external'];
   const KINDS = ['start', 'message', 'close', 'ado', 'restart'];
 
   test('bridge files a request with a POST and reads its status with a GET; nothing else is added', () => {
     for (const p of asks) expect(allowed('bridge', 'POST', p), p).toBe(true);
     for (const kind of KINDS) expect(allowed('bridge', 'GET', `/api/mc/${kind}-request/${CARD}`), kind).toBe(true);
-    // the request rules are the ONLY rules bridge has beyond read
+    // the request rules, and the token totals a cloud chat reports (numbers into the usage ledger), are the ONLY rules bridge has beyond read
     const extra = grants.GRANTS.bridge.map(ruleKey).filter((k) => !grants.GRANTS.read.map(ruleKey).includes(k));
     expect(extra.sort()).toEqual([
       `GET ${/^\/api\/mc\/(start|message|close|ado|restart)-request\/[0-9a-f]{8}$/.source}`,
@@ -447,6 +448,7 @@ test.describe('#769 the request rules (a start, a message, a close, an Azure Dev
       `POST ${/^\/api\/mc\/close-request$/.source}`,
       `POST ${/^\/api\/mc\/message-request$/.source}`,
       `POST ${/^\/api\/mc\/start-request$/.source}`,
+      `POST ${/^\/api\/usage\/external$/.source}`,
     ].sort());
   });
 
@@ -527,7 +529,7 @@ const passes = (g, method, pattern, prefix = '') => concretes(pattern).some((c) 
 /** What each grant may reach, by route pattern: the whole list, local and through a peer. */
 const PEER_READABLE = ['GET /api/sessions', 'GET /api/sessions/:id/recap', 'GET /api/sessions/:id/pending-question', 'GET /api/sessions/:id/transcript', 'GET /api/sessions/:id/scrollback'];
 const READ_LOCAL = ['GET /api/cluster/sessions', 'GET /api/usage-freeze', 'GET /api/scoped-token/self', ...PEER_READABLE];
-const REQUEST_ROUTES = ['POST /api/mc/start-request', 'POST /api/mc/message-request', 'POST /api/mc/close-request', 'GET /api/mc/start-request/:id', 'GET /api/mc/message-request/:id', 'GET /api/mc/close-request/:id', 'POST /api/mc/ado-request', 'GET /api/mc/ado-request/:id', 'POST /api/mc/restart-request', 'GET /api/mc/restart-request/:id'];
+const REQUEST_ROUTES = ['POST /api/usage/external', 'POST /api/mc/start-request', 'POST /api/mc/message-request', 'POST /api/mc/close-request', 'GET /api/mc/start-request/:id', 'GET /api/mc/message-request/:id', 'GET /api/mc/close-request/:id', 'POST /api/mc/ado-request', 'GET /api/mc/ado-request/:id', 'POST /api/mc/restart-request', 'GET /api/mc/restart-request/:id'];
 const EXPECTED = {
   read: { local: READ_LOCAL, peer: PEER_READABLE },
   bridge: { local: [...READ_LOCAL, ...REQUEST_ROUTES], peer: PEER_READABLE },

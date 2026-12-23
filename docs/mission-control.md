@@ -653,7 +653,7 @@ Start work that waits for the owner: an agent that may not start a session itsel
 bridge, which reads untrusted text) asks, and only the owner's Approve starts it. Authority only,
 and only while the supervisor is enabled there (the request is one of its cards).
 
-- `POST /api/mc/start-request` `{project, server, task, model, from}` -> **202**
+- `POST /api/mc/start-request` `{project, server, task, model, name, favorite, noItem, from}` (`name`, `favorite` (pinned) and `noItem` (no "find or open a work item" in its first prompt) may be left out) -> **202**
   `{id, status: 'pending', expiresAt, server, project}`. `model` may be left out; given, it is a model name (`fable`, `opus`, a full id;
   `lib/model-flag.js`) placed in `mc.startCommand` as `--model`, shown on the card, and refused (400) when that command starts no claude or names
   another model itself. No other field is taken (no work items: a

@@ -13,6 +13,7 @@ under the Claude home, read by a worker thread so the server never waits on it:
 | Field | Meaning |
 |---|---|
 | `tok`, `units`, `byDay` | Tokens by kind and **weighted units** `in + cacheWrite*1.25 (2 for 1-hour) + cacheRead*0.1 + out*5` (`lib/usage-weights.js`, the same weights as the account's usage meter), per local day |
+| `cls: external`, `usd` | A chat in the cloud that reports its own use (`POST /api/usage/external`, the `wt_usage` tool; `lib/usage-tokens.js`): its key is source + id and its record holds the totals so far, so a repeat replaces. What was added since the last report counts on the day it was reported (all of it, when another server takes the report before it has copied the last one); it holds one model, the last one reported; at most 60 changing reports an hour; its cache writes count as 1-hour ones. `usd` is the cost it gave, used only for a model the price table lacks |
 | `models`, `sub` | Calls and units per model; subagents' count, units and units by agent type |
 | `time` | Active time (gaps up to `activeGapMin`), time waiting on a person (a longer gap ending in a human prompt after the agent finished), idle time, and each individual wait (minutes, capped at 200) |
 | `wakes` | A **wake-up** is the first main-agent call after more than an hour idle; its cost is the cache re-write it caused. `auto` counts those an automation caused; `by` (#680) breaks them down by cause, whether the woken turn changed anything and the idle time before it: see "Wake-ups by cause" below |
