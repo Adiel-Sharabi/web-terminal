@@ -3295,6 +3295,7 @@ app.post('/api/session/:id/report', express.json({ limit: '32kb' }), async (req,
   // #413 - the work-item log names the session; a session no list has shaped yet has no name.
   if (!entry.name && s && s.name) entry.name = s.name;
   if (named) entry.name = named;
+  if ((v.report.items || []).length) entry.itemsSeen = true; // only its first item may name a session
   setBriefEntry(id, entry);
   const origin = originForCwd(entry.cwd);
   if (!v.report.partial) workItemsReported(id, prev && prev.reported && prev.reported.items, entry);
@@ -3307,16 +3308,30 @@ app.post('/api/session/:id/report', express.json({ limit: '32kb' }), async (req,
   res.json({ ok: true, brief, ...(held.length ? { held } : {}), ...(inProgress.length ? { inProgress } : {}) });
 });
 
+/** Whether local session [id] opened any of [sessions]: under its own id, or under that of a session it replaced (a child keeps the id
+ *  it was opened with). Children on other machines are not seen. */
+function hasChildren(id, sessions) {
+  const ids = new Set([id, ...((spawnStore.field(id) || {}).replaces || [])]);
+  return sessions.some((s) => s.id !== id && ids.has((spawnStore.field(s.id) || {}).parentId));
+}
+
 /** The number of the first item a NEW session reports, put in its name (lib/session-name.js nameFromReport): a session whose opener
- *  named no item. The new name, or null. Only inside a turn: the worker's rename also types `/rename` into an agent that is idle. */
+ *  named no item, and that leads no other (a successor's name was made at the hand-off). The new name, or null. Only inside a turn: the
+ *  worker's rename also types `/rename` into an agent that is idle. */
 async function nameNewSession(id, s, items) {
-  if (s.status !== 'working' || isService(serviceFields(id))) return null;
+  if (s.status !== 'working' || isService(serviceFields(id)) || ((spawnStore.field(id) || {}).replaces || []).length) return null;
   const e = getBriefEntry(id);
-  const name = sessionName.nameFromReport({ name: s.name, prev: e && e.reported && e.reported.items, items,
+  const name = sessionName.nameFromReport({ name: s.name, seen: Boolean(e && (e.itemsSeen || (e.reported && e.reported.items || []).length)), items,
     openedAt: (spawnStore.metaOf(id) || {}).createdAt, now: Date.now() });
   if (!name) return null;
-  try { await workerClient.rpc('renameSession', { id, name }); } catch (e) {
-    console.error(`[session-name] ${id}: ${e.message}`);
+  try {
+    const { sessions } = await workerClient.rpc('listSessions');
+    // A worker from before 0.12.0 gives a renamed session the newest conversation of its FOLDER, which may be another session's.
+    const shared = !duetBridge.versionAtLeast(workerClient.workerVersion(), '0.12.0') && sessions.some((o) => o.id !== id && normalizeCwd(o.cwd) === normalizeCwd(s.cwd));
+    if (shared || hasChildren(id, sessions)) return null;
+    await workerClient.rpc('renameSession', { id, name });
+  } catch (err) {
+    console.error(`[session-name] ${id}: ${err.message}`);
     return null;
   }
   invalidateClusterSessionsCache();
@@ -3527,7 +3542,7 @@ async function _advanceHandoff(id) {
  *  it reports. A session with children ([sessions]: this server's) leads work on several, whatever it reports now: none. */
 function itemOfOldSession(old, sessions) {
   const named = sessionName.itemInText(old.name);
-  if (named || sessions.some((s) => s.id !== old.id && (spawnStore.field(s.id) || {}).parentId === old.id)) return named;
+  if (named || hasChildren(old.id, sessions)) return named;
   const e = getBriefEntry(old.id);
   return sessionName.itemOfReport(e && e.reported && e.reported.items);
 }

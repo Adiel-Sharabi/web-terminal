@@ -16,14 +16,16 @@ const { until } = require('./supervisor-rig');
 test.describe('a session name\'s work item: the rules (pure)', () => {
   test('the one item a text names, whatever way it is written', () => {
     for (const [text, n] of [['Fix ado:24815 in project X.', '24815'], ['Fix acme/widgets#12 (a title) in project Widgets.', '12'], ['AB#24815: crash', '24815'], ['WI 24815', '24815'],
-      ['bug 24815: crash', '24815'], ['close out #612.', '612'], ['(#612)', '612'], ['ado:5, again AB#5', '5'], ['fix PR #867 for #763', '763'], ['merge PRs 12, 13 and 14 for ado:5', '5']]) {
+      ['bug 24815: crash', '24815'], ['close out #612.', '612'], ['(#612)', '612'], ['ado:5, again AB#5', '5'], ['fix PR #867 for #763', '763'], ['merge PRs 12, 13 and 14 for ado:5', '5'],
+      ['after PRs #12, #13, and #14: #763', '763'], ['PR acme/w#867 for ado:5', '5'], ['ADO 24815 crash', '24815'], ['Bug: 24815', '24815']]) {
       expect(N.itemInText(text), text).toBe(n);
     }
   });
 
   test('no number is guessed: none, several, a pull request, an unfiled item, a place in a list, a link', () => {
     for (const text of [null, undefined, 7, '', 'tidy the docs', 'ado:1 and ado:2', '#1 #2', 'review PR #867', 'pull request 1327', 'fix #0', 'step 3 of item 2', 'in 2026',
-      'https://github.com/a/b/issues/12', 'color #12ab34', 'v1.204.0']) expect(N.itemInText(text), String(text)).toBeNull();
+      'https://github.com/a/b/issues/12', 'color #12ab34', 'v1.204.0',
+      'ado:24815, 24816', 'bug 24815 and 24816', '#612/#613', '#612 and 613', 'PR: #867', 'PRs #12, #13, and #14', 'PR acme/w#867', 'task 1.204.0']) expect(N.itemInText(text), String(text)).toBeNull();
   });
 
   test('the number goes in once, before a hand-off\'s counter, and the words are cut to fit, never the number', () => {
@@ -36,6 +38,7 @@ test.describe('a session name\'s work item: the rules (pure)', () => {
     for (const name of ['BH worker #24815', '24815 crash', 'ado:24815', 'worker #7', '25407 + 19335 batch']) expect(N.withItem(name, '24815'), name).toBe(name);
     expect(N.withItem('Hila M1-T9 (119)', '118')).toBe('Hila M1-T9 #118 (119)'); // a counter is no item
     expect(N.withItem('x', null)).toBe('x');
+    for (const [name, n] of [['worker (2)', '2'], ['Phase 5 docs', '5'], ['review PR #867', '763']]) expect(N.withItem(name, n), name).toContain(` #${n}`);
   });
 
   test('a session is still found by the name it was opened with', () => {
@@ -43,14 +46,14 @@ test.describe('a session name\'s work item: the rules (pure)', () => {
     for (const [name, said] of [['worker #24815', 'work'], ['worker #24815', 'worker #2481'], ['worker #24815', ''], [null, 'worker'], ['worker (2)', 'worker']]) expect(N.isNamed(name, said), String(said)).toBe(false);
     const nodes = [{ id: 'a', name: 'worker #24815', role: null }, { id: 'b', name: 'other' }];
     expect(CO.ownerNode(nodes, 'worker')).toMatchObject({ id: 'a' });
+    expect(CO.ownerNode([...nodes, { id: 'c', name: 'worker' }], 'worker')).toMatchObject({ id: 'c' }); // its exact name first
   });
 
   test('a report names the session only when it is new, holds one item, and is its first that holds any', () => {
     const now = 1e12;
-    const ok = { name: 'worker', prev: null, items: [{ ref: 'ado:24815' }], openedAt: now - 60_000, now };
+    const ok = { name: 'worker', seen: false, items: [{ ref: 'ado:24815' }], openedAt: now - 60_000, now };
     expect(N.nameFromReport(ok)).toBe('worker #24815');
-    expect(N.nameFromReport({ ...ok, prev: [] })).toBe('worker #24815');
-    for (const no of [{ prev: [{ ref: 'ado:1' }] }, { items: [] }, { items: undefined }, { items: [{ ref: 'ado:1' }, { ref: 'ado:2' }] }, { items: [{ ref: '#0' }] },
+    for (const no of [{ seen: true }, { items: [] }, { items: undefined }, { items: [{ ref: 'ado:1' }, { ref: 'ado:2' }] }, { items: [{ ref: '#0' }] }, { items: [{ ref: 'PR 867' }] }, { items: [{ ref: 'release-1.204.0' }] }, { items: [{ ref: 'JIRA-123' }] },
       { openedAt: null }, { openedAt: now - N.NEW_MS - 1 }, { name: 'worker #24815' }, { name: null }]) expect(N.nameFromReport({ ...ok, ...no }), JSON.stringify(no)).toBeNull();
   });
 
@@ -95,10 +98,20 @@ test.describe.serial('a session name\'s work item, end to end', () => {
     expect(await nameOf(id)).toBe('late');
     await X.report(id, { items: [item('ado:24815')] });
     expect(await nameOf(id)).toBe('late #24815');
-    // The owner's own name for it afterwards stands.
+    // The owner's own name for it afterwards stands, also once the list was empty again.
     expect((await X.c.owner.patch(`/api/sessions/${id}`, { data: { name: 'my own' } })).status()).toBe(200);
+    await X.report(id, { headline: 'between two', items: [] });
     await X.report(id, { items: [item('ado:24816')] });
     expect(await nameOf(id)).toBe('my own');
+  });
+
+  test('a session that leads others is not named by the one item it reports', async () => {
+    const lead = await X.open('team');
+    await X.open('team-child', { parentId: lead });
+    const c = conv();
+    await X.hook(lead, { hook_event_name: 'UserPromptSubmit', session_id: c, prompt: 'work' });
+    await X.report(lead, { items: [item('ado:24815')] });
+    expect(await nameOf(lead)).toBe('team');
   });
 
   test('a report outside a turn never renames: the worker would type the rename into the idle agent', async () => {
