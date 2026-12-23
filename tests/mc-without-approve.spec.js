@@ -5,6 +5,7 @@
 // always under a tag that says it is not the owner's word (nor their answer, where the session waits for one); a close never of what only
 // the owner may decide. One that cannot be done ends and says why: it never becomes a card. What went this way stays on record.
 const { test, expect } = require('@playwright/test');
+const crypto = require('crypto');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -244,6 +245,7 @@ test.describe.serial('#763 without Approve, end to end', () => {
   test.setTimeout(150000);
   /** @type {any} */ let X;
   /** @type {any} */ let beta;
+  let bootedAt = 0;
   const asked = []; // what the stub peer `beta` was asked to do
   let answer = 200;
   const FAR = '77777777-2222-4333-8444-777777777777'; // a finished session of beta's, closed out clean
@@ -267,6 +269,7 @@ test.describe.serial('#763 without Approve, end to end', () => {
       s.writeHead(q.url === '/api/restart' ? answer : 404, { 'Content-Type': 'application/json' }); s.end('{"ok":true}');
     });
     await new Promise((r) => beta.listen(0, '127.0.0.1', () => r(null)));
+    bootedAt = Date.now();
     X = await bootRig('c763n', 19300, { config: { mc: { startCommand: 'echo', ...ALL } }, peerUrl: `http://127.0.0.1:${beta.address().port}`,
       env: { WT_FCM_TEST: '1', WT_PUSH_PROVIDER: 'fcm' } });
     expect((await X.c.owner.post('/api/push/devices', { data: { fcmToken: 'spec-device' } })).status()).toBe(200);
@@ -495,6 +498,50 @@ test.describe.serial('#763 without Approve, end to end', () => {
     await mark(false);
     for (const x of [a, b]) expect(await X.row(x.id)).toBeTruthy();
     expect(await waiting()).toEqual([]);
+  });
+
+  test('a close it had to ask about closes on the clean answer, not a quiet period after its own question; a person typing still holds it', async () => {
+    // A quiet period this server has already been up for (its start counts as a keystroke), and longer than the whole close takes.
+    const quietMs = 30_000;
+    const f = path.join(X.dir, 'config.json');
+    const before = JSON.parse(fs.readFileSync(f, 'utf8'));
+    fs.writeFileSync(f, JSON.stringify({ ...before, checkIn: { ...before.checkIn, typingQuietMin: quietMs / 60_000 } }));
+    await sleep(Math.max(5500, quietMs + 1000 - (Date.now() - bootedAt)));
+    const under = async (name) => {
+      const id = await X.open(name);
+      await X.turn(id, DONE);
+      await until(async () => (await X.node(id))?.wait?.on === 'done', 'done in the scan');
+      const j = await ask('bridge', 'close', { session: id });
+      const at = await until(async () => (await X.node(id))?.closeout?.askedAt, 'asked');
+      return { id, card: j.id, at };
+    };
+    /** The question starts a turn, and the agent answers inside it. */
+    const answer = async (id) => {
+      const conv = crypto.randomUUID();
+      await X.hook(id, { hook_event_name: 'UserPromptSubmit', session_id: conv, prompt: 'close-out' });
+      await X.report(id, { wait: DONE });
+      const r = X.closeout(id, 'clean');
+      expect(r.status, r.stderr + r.stdout).toBe(0);
+      await X.hook(id, { hook_event_name: 'Stop', session_id: conv });
+    };
+    const a = await under('w763-asked');
+    await answer(a.id);
+    expect(await settled('close', a.card)).toMatchObject({ status: 'closed', withoutApprove: true });
+    expect(Date.now() - a.at, 'closed inside the quiet period of its own question').toBeLessThan(quietMs);
+
+    const b = await under('w763-typed');
+    const ws = await X.attach(b.id, false);
+    ws.send('\r');
+    await sleep(300);
+    ws.close();
+    await answer(b.id);
+    await X.cleanAt(b.id);
+    await sleep(4000);
+    expect(await X.row(b.id), 'someone typed there a moment ago').toBeTruthy();
+    expect((await (await X.c.bridge.get(`/api/mc/close-request/${b.card}`)).json())).toMatchObject({ status: 'pending', closing: true });
+    fs.writeFileSync(f, JSON.stringify(before));
+    await sleep(5500);
+    expect(await settled('close', b.card)).toMatchObject({ status: 'closed' });
   });
 
   test('a message that waits for its session ends when the owner takes the word back', async () => {
