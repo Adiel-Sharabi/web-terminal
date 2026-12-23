@@ -45,7 +45,7 @@ function setEnv(env) {
 /** A bridge folder made by the script's own `install` (real ACLs on Windows). */
 function bridgeHome(name) {
   const home = path.join(TMP, name);
-  const r = spawnSync(process.execPath, [SCRIPT, 'install', '--server', 'Seed=http://127.0.0.1:9'], { env: { ...process.env, WT_BRIDGE_HOME: home }, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [SCRIPT, 'install', '--server', 'Seed=http://127.0.0.1:9'], { env: { ...process.env, WT_SESSION_PORT: '9', WT_BRIDGE_HOME: home }, encoding: 'utf8' });
   expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
   return home;
 }

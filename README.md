@@ -118,7 +118,7 @@ only if the item has not changed since (otherwise a fresh card shows the new sta
 installs and drives it; the kit it starts from is `bridge/` (a system prompt, a guide, `bridge.example.json` and its schema):
 
 ```
-node scripts/duet-bridge.js install --server Name=https://host.example   # once per machine: folder, ACLs, bridge.json, token commands
+node scripts/duet-bridge.js install --server Name=https://host.example   # once per machine: folder, ACLs, bridge.json, a token from each entry server
 node scripts/duet-bridge.js install --from Name                           # or: take the settings of a machine that has a bridge
 node scripts/duet-bridge.js login                                         # the owner signs the bridge in (its own login, never copied)
 node scripts/duet-bridge.js start | stop | restart | status [--host Name]
@@ -130,8 +130,16 @@ when it does not come back and how to switch `ado.mode` (Azure DevOps: `read`, `
 **[docs/DUET-BRIDGE-MOVE.md](docs/DUET-BRIDGE-MOVE.md)**.
 
 Per machine everything lives in `~/.wt-bridge/` (owner-only; `WT_BRIDGE_HOME` redirects it): `bridge.json`, the bridge's own
-`claude-home/` login, one scoped `bridge` token per entry server and the stop marker. **Tokens are minted by the owner**
-(`install` prints the command to run on each entry server) and are never printed, logged or copied by the script: `install --from` copies settings only; an `ado` command line goes along only when every part of it is recognised (so a credential written into it stays behind). Without `ado.command` the bridge cannot READ Azure DevOps, and `install`, `check`, `start` and `status` say so. `start` checks
+`claude-home/` login, one scoped `bridge` token per entry server and the stop marker. **`install` sets each missing token up
+itself (#846)**: it makes the token on this machine and sends only its SHA-256 to the entry server, which registers it
+(`wt-scoped-token.js enroll`, over that server's `/api/exec`, found by the address in `bridge.json`; on this machine when the
+entry is this one), then asks that server whether it accepts it (for this machine's own entry on loopback, never at the
+address in `bridge.json`). A server that says no, or answers for another token, gets no token file; one that registered it but
+cannot be asked just then (down, or a redirect) gets the file with a warning to check `status`. So that needs a cluster link to the entry server, remote exec on
+there and an up-to-date checkout; where one is missing, `install` prints the command to run by hand, as before. A set-up that
+stopped half way is finished by running `install` again, and an existing token file is never overwritten (to replace one,
+delete it first). `--remote-repo <path>` names the entry server's checkout when it is elsewhere there. No token is ever printed,
+logged or copied between machines: `install --from` copies settings only; an `ado` command line goes along only when every part of it is recognised (so a credential written into it stays behind). Without `ado.command` the bridge cannot READ Azure DevOps, and `install`, `check`, `start` and `status` say so. `start` checks
 everything first (usage freeze, ACLs, login, server versions, and that no other bridge runs anywhere: a server that does
 not answer blocks unless `--ignore-down <Name>` overrides it), takes a per-host lock, creates the session as a service
 session and then removes itself if another host won the race. `stop` writes the stop marker before it deletes, so
@@ -879,7 +887,8 @@ unknown, expired or revoked token answers `401`, and is never retried as another
 never accepted as a WebSocket login or as the key of a direct-terminal token. Mint, list and revoke with the
 CLI on the machine that holds the store, no restart needed: `node scripts/wt-scoped-token.js create --label
 duet-bridge --grant bridge [--days N] --out token.txt` (90 days by default, 180 at most; the token goes to
-the file, only its id is printed), `list`, and `revoke --id <12 hex>`. **A `bridge` token renews by itself:**
+the file, only its id is printed), `list`, and `revoke --id <12 hex>`; `enroll --hash <sha256> --label <l> --grant <g>`
+registers a token made on another machine without the token ever coming here (what the Duet bridge's `install` runs). **A `bridge` token renews by itself:**
 used with under 30 days left, it gets the life it was made with again (same token, same grants, nothing for
 its holder to do). `create --no-renew`, or `renew --id <12 hex> off`, stops that; any other token renews only
 with `--renew`. An expired or revoked token never comes back. If a renewing token nears its end anyway (nobody

@@ -1143,8 +1143,85 @@ test.describe('#769 scripts/wt-scoped-token.js', () => {
       expect(ls.stderr).toMatch(/unreadable/i);
       expect(`${ls.stdout}${ls.stderr}`).not.toMatch(/no scoped tokens/);
       expect(bytesOf(file)).toBe(before);
+      const en = cli(['enroll', '--hash', 'a'.repeat(64), '--label', 'cli-spec', '--grant', 'read'], file);
+      expect(en.status, `enroll\n${en.stdout}\n${en.stderr}`).toBe(1);
+      expect(JSON.parse(en.stdout)).toMatchObject({ verb: 'enroll', ok: false, reason: expect.stringMatching(/unreadable/) });
+      expect(bytesOf(file)).toBe(before);
     });
   }
+
+  // #846: a token made elsewhere is registered by its hash.
+  const enroll = (hash, extra = ['--label', 'cli-spec', '--grant', 'bridge'], f = file) => {
+    const r = cli(['enroll', ...(hash === undefined ? [] : ['--hash', hash]), ...extra], f);
+    return { ...r, json: JSON.parse(r.stdout.trim()) };
+  };
+  const newHash = () => crypto.randomBytes(32).toString('hex');
+
+  test('#846 enroll: registers the hash, answers one JSON line, and the token made from it verifies', () => {
+    const token = `wts_${crypto.randomBytes(32).toString('base64url')}`;
+    const r = enroll(rt.hashOf(token));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim().split('\n')).toHaveLength(1);
+    expect(r.json).toEqual({ verb: 'enroll', ok: true, id: rt.idOf(rt.hashOf(token)), expires: expect.any(Number), created: true });
+    expect(rt.verify(JSON.parse(fs.readFileSync(file, 'utf8')), token)).toMatchObject({ grants: ['bridge'], label: 'cli-spec' });
+    expect(r.stdout).not.toContain(rt.hashOf(token));
+  });
+
+  test('#846 enroll: bad input exits 2 with a JSON line (never the usage text) and the store stays byte-identical', () => {
+    expect(create().status).toBe(0);
+    const before = fs.readFileSync(file);
+    const token = `wts_${crypto.randomBytes(32).toString('base64url')}`;
+    const good = newHash();
+    const cases = [
+      [good.toUpperCase()], [good.slice(1)], [token], [undefined],
+      [good, ['--label', 'bad\nlabel', '--grant', 'bridge']], [good, ['--grant', 'bridge']],
+      [good, ['--label', 'x', '--grant', 'admin']], [good, ['--label', 'x']],
+      [good, ['--label', 'x', '--grant', 'bridge', '--days', '181']], [good, ['--label', 'x', '--grant', 'bridge', '--days', '1.5']],
+    ];
+    for (const [hash, extra] of cases) {
+      const r = enroll(hash, extra);
+      expect(r.status, `${hash} ${extra}`).toBe(2);
+      expect(r.json).toMatchObject({ verb: 'enroll', ok: false });
+      expect(`${r.stdout}${r.stderr}`).not.toMatch(/usage: wt-scoped-token|wts_[A-Za-z0-9]{8}/);
+      expect(fs.readFileSync(file).equals(before)).toBe(true);
+    }
+  });
+
+  test('#846 enroll: the same hash again is ok, created:false, and its expiry is NOT extended', () => {
+    const hash = newHash();
+    expect(enroll(hash, ['--label', 'cli-spec', '--grant', 'bridge', '--days', '5']).status).toBe(0);
+    const before = fs.readFileSync(file);
+    const again = enroll(hash);
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.json).toMatchObject({ ok: true, created: false, id: rt.idOf(hash), expires: JSON.parse(before.toString())[hash].expires });
+    expect(fs.readFileSync(file).equals(before)).toBe(true);
+  });
+
+  test('#846 enroll: that hash with another label or grant, or expired, and another entry with the same id, are refused', () => {
+    const hash = newHash();
+    expect(enroll(hash).status).toBe(0);
+    const refusedAndUntouched = (h, extra) => {
+      const before = fs.readFileSync(file);
+      const r = enroll(h, extra);
+      expect(r.status, JSON.stringify(r.json)).toBe(1);
+      expect(r.json.ok).toBe(false);
+      expect(fs.readFileSync(file).equals(before)).toBe(true);
+    };
+    refusedAndUntouched(hash, ['--label', 'another', '--grant', 'bridge']);
+    refusedAndUntouched(hash, ['--label', 'cli-spec', '--grant', 'read']);
+    refusedAndUntouched(hash, ['--label', 'cli-spec', '--grant', 'bridge', '--grant', 'read']);
+    refusedAndUntouched(`${hash.slice(0, 12)}${'0'.repeat(52)}`);
+    const store = JSON.parse(fs.readFileSync(file, 'utf8'));
+    store[hash].expires = Date.now() - 1000;
+    fs.writeFileSync(file, JSON.stringify(store));
+    refusedAndUntouched(hash);
+  });
+
+  test('#846 enroll: a store that cannot be written says so (ok:false, exit 1)', () => {
+    const r = enroll(newHash(), undefined, path.join(dir, 'missing-folder', 'scoped-tokens.json'));
+    expect(r.status).toBe(1);
+    expect(r.json).toMatchObject({ ok: false, reason: expect.stringMatching(/could not be written/) });
+  });
 
   test('a store that is ABSENT is fine: list says none, create makes it, and one that holds {} is fine too', () => {
     expect(fs.existsSync(file)).toBe(false);
@@ -1202,7 +1279,8 @@ test.describe('#769 one reader: nothing but the auth gate opens the scoped-token
     expect(server.split('scopedTokenStore.load(').length - 1).toBe(1);
     expect(server.split('scopedTokensLib.verify(').length - 1).toBe(1);
     const allow = new Set(['server.js', 'lib/scoped-tokens.js', 'scripts/wt-scoped-token.js', 'scripts/reset-test-run-files.js', 'playwright.config.js',
-      'tests/supervisor-rig.js', 'tests/mc-request-rig.js', 'tests/wt-scoped-token.spec.js', 'tests/wt-scoped-token-renew.spec.js', 'tests/wt-scoped-token-requests.spec.js', 'tests/api-tokens-isolation.spec.js']);
+      'tests/supervisor-rig.js', 'tests/mc-request-rig.js', 'tests/wt-scoped-token.spec.js', 'tests/wt-scoped-token-renew.spec.js', 'tests/wt-scoped-token-requests.spec.js', 'tests/api-tokens-isolation.spec.js',
+      'tests/duet-bridge-cli.spec.js']);
     const hits = walk(ROOT).map((f) => path.relative(ROOT, f).replace(/\\/g, '/')).filter((rel) => {
       if (allow.has(rel)) return false;
       // code only: a comment may NAME lib/scoped-tokens.js; nothing else may require it or read the store
@@ -1212,8 +1290,15 @@ test.describe('#769 one reader: nothing but the auth gate opens the scoped-token
     // positive control: the allow list is real (the walk does find the files it allows)
     expect(walk(ROOT).map((f) => path.relative(ROOT, f).replace(/\\/g, '/'))).toEqual(expect.arrayContaining(['lib/scoped-tokens.js', 'scripts/wt-scoped-token.js']));
   });
-  test('no server code mints or revokes: only the CLI does', () => {
-    expect(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8')).not.toMatch(/scopedTokensLib\.(mint|revoke)|scopedTokenStore\.save/);
+  test('no server code mints, registers or revokes: only the CLI does', () => {
+    expect(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8')).not.toMatch(/scopedTokensLib\.(mint|register|revoke)|scopedTokenStore\.save/);
+  });
+  test('#846: only the store (to mint) and the bridge kit (to enrol) ever make a token', () => {
+    const makers = walk(ROOT).map((f) => path.relative(ROOT, f).replace(/\\/g, '/'))
+      // lib/peer-tokens.js has a maker of the same name for a full API token, which is no scoped token
+      .filter((rel) => !rel.startsWith('tests/') && rel !== 'lib/peer-tokens.js' && /\bnewTokenString\b/.test(fs.readFileSync(path.join(ROOT, rel), 'utf8')));
+    expect(fs.readFileSync(path.join(ROOT, 'lib', 'peer-tokens.js'), 'utf8')).not.toContain('wt-grants');
+    expect(makers.sort()).toEqual(['lib/scoped-tokens.js', 'lib/wt-grants.js', 'scripts/duet-bridge.js']); // lib/wt-grants.js defines it
   });
   test('the worker, the supervisor and every other process never load the store or the grants', () => {
     for (const f of ['pty-worker.js', 'monitor.js', 'lib/worker-client.js', 'lib/ipc.js']) {

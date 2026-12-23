@@ -649,3 +649,66 @@ test('adoCarriable: an ado command line is copied only when every part of it is 
     expect(out.left).toHaveLength(1);
   }
 });
+
+// ---------------------------------------------------------------- #846: the rules of the automatic token set-up
+
+test.describe('#846 enrolment rules', () => {
+  const ID = '0123456789ab';
+  const ran = (stdout, exitCode = 0, stderr = '') => ({ status: 200, stdout, stderr, exitCode });
+  const line = (o) => `noise from the shell\n${JSON.stringify({ verb: 'enroll', ...o })}\n`;
+  const kind = (run) => D.enrolAnswer(run, ID).kind;
+
+  test('the answer: registered only on ok with OUR id; "no" only where nothing provably ran; all else unknown', () => {
+    expect(kind(ran(line({ ok: true, id: ID })))).toBe('ok');
+    expect(kind(ran(line({ ok: false, reason: 'x' }), 1))).toBe('no');
+    for (const status of [400, 401, 403, 404, 413, 429, 302, 307]) expect(kind({ status }), String(status)).toBe('no');
+    for (const error of ['ECONNREFUSED', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT']) expect(kind({ status: 0, error }), error).toBe('no');
+    expect(kind({ status: 0, notSent: true, error: 'ENOENT' })).toBe('no');
+    for (const run of [{ status: 0, error: 'timed out' }, { status: 0, error: 'ECONNRESET' }, { status: 500 }, { status: 502 },
+      ran('', 1), ran('not json', 0), ran(line({ ok: true, id: 'ffffffffffff' })), ran(`${line({ ok: true, id: ID })}trailing noise\n`)]) {
+      expect(kind(run), JSON.stringify(run)).toBe('unknown');
+    }
+  });
+
+  test('a script with no "enroll" (usage, exit 2, nothing on stdout) is a "no"; a refusal with the same exit code is read from its JSON', () => {
+    const old = D.enrolAnswer(ran('', 2, 'usage: wt-scoped-token.js create ... | list | revoke'), ID);
+    expect(old).toMatchObject({ kind: 'no', old: true });
+    expect(D.enrolAnswer(ran(line({ ok: false, reason: 'hash' }), 2), ID).old).toBeUndefined();
+  });
+
+  test('a script that did not run (no such file, no node) is a "no" that says so; only the script\'s own refusal is marked as one', () => {
+    const missing = "node:internal/modules/cjs/loader:1\nError: Cannot find module 'C:\\x\\scripts\\wt-scoped-token.js'\n";
+    expect(D.enrolAnswer(ran('', 1, missing), ID)).toMatchObject({ kind: 'no', noScript: true });
+    expect(D.enrolAnswer(ran('', 127, 'bash: line 1: node: command not found'), ID)).toMatchObject({ kind: 'no', noScript: true });
+    // another module missing, or the same words with another exit code, proves nothing
+    expect(kind(ran('', 1, "Error: Cannot find module 'left-pad'"))).toBe('unknown');
+    expect(kind(ran('', -1, missing))).toBe('unknown');
+    expect(D.enrolAnswer(ran(line({ ok: false, reason: 'x' }), 1), ID).refused).toBe(true);
+    for (const run of [{ status: 429 }, { status: 0, error: 'ECONNREFUSED' }, ran('', 127)]) expect(D.enrolAnswer(run, ID).refused).toBeUndefined();
+  });
+
+  test('what to do next', () => {
+    const ok = { state: 'ok', id: ID, grants: ['bridge'] };
+    const next = (k, self) => D.enrolNext(k, self, ID);
+    expect(next('ok', ok)).toBe('publish');
+    expect(next('unknown', ok)).toBe('publish');
+    for (const self of [{ ...ok, id: 'ffffffffffff' }, { ...ok, grants: ['read'] }]) for (const k of ['ok', 'unknown']) expect(next(k, self)).toBe('keep');
+    expect(next('ok', { state: 'refused' })).toBe('revoke');
+    for (const state of ['down', 'redirect']) expect(next('ok', { state })).toBe('publish-unproven');
+    for (const state of ['refused', 'down', 'redirect']) expect(next('unknown', { state })).toBe('keep');
+  });
+
+  test('revoke is done only when the script says so for that id', () => {
+    expect(D.revokeDone(`revoked token ${ID}\n`, ID)).toBe(true);
+    expect(D.revokeDone(`no token with id ${ID}\n`, ID)).toBe(true);
+    for (const out of ['', 'revoked token ffffffffffff', undefined]) expect(D.revokeDone(out, ID)).toBe(false);
+  });
+
+  test('a pending token is reused only for the origin it was made for, and only when it is a token', () => {
+    const token = `wts_${'a'.repeat(43)}`;
+    const text = JSON.stringify({ token, origin: 'https://a.example' });
+    expect(D.pendingToken(text, 'https://a.example')).toBe(token);
+    expect(D.pendingToken(text, 'https://b.example')).toBeNull();
+    for (const bad of [null, '', 'not json', '[]', 'null', JSON.stringify({ token: 'nope', origin: 'https://a.example' })]) expect(D.pendingToken(bad, 'https://a.example')).toBeNull();
+  });
+});

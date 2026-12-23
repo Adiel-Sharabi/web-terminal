@@ -42,10 +42,13 @@ Do all of this before the move; only the move itself is quick.
    program `ado.command` names, and the credential that program reads, must be on this machine. For the first bridge of a
    cluster use `install --server Name=https://host.example` instead (one `--server` per entry server, up to two, in the
    SAME command: once `bridge.json` exists, `--server` and `--from` are ignored).
-3. **A token from each entry server.** `install` prints the command and where to run it. For another machine it writes
-   the token to a temporary file there: copy that file over a private channel to `~/.wt-bridge/tokens/<Name>.token` on
-   the new host and delete the temporary one. Copy it into the folder rather than moving it there, so that it takes the
-   folder's permissions. Carrying it is by hand on purpose: no token moves between machines by itself.
+3. **A token from each entry server.** The `install` of step 2 sets each missing one up by itself: it makes the token on the
+   new host and sends the entry server only its SHA-256, so nothing secret travels. The entry server needs a cluster link from
+   the new host, remote exec on, and a current web-terminal checkout (pull it first; `--remote-repo <path>` if it is elsewhere
+   there). If it says a token is not confirmed, run `install` again. Where it cannot do it, it prints the command to run by hand:
+   for another machine that writes the token to a temporary file there; copy that file over a private channel to
+   `~/.wt-bridge/tokens/<Name>.token` on the new host and delete the temporary one. Copy it into the folder rather than moving
+   it there, so that it takes the folder's permissions.
 4. `node scripts/duet-bridge.js login`, in a terminal on the new host: the owner signs in, answers yes to the
    folder-trust question and leaves with `/exit`.
 5. `node scripts/duet-bridge.js check` on the new host lists what is still missing, a restart hold on it included. The
@@ -73,7 +76,7 @@ the keeper and any stop marker.
 | `usage freeze on this machine` | No bridge is started while the freeze holds. Lifting it is the owner's decision. |
 | The login is missing | Run `login` on that machine. |
 | The login has expired | Renew it on the Claude logins page, or run `login` on that machine. |
-| `token for <Name> refused` | Mint a new one with the command `install` prints (step 3). Delete the old token file first, or `install` prints nothing. |
+| `token for <Name> refused` | Delete `~/.wt-bridge/tokens/<Name>.token`, then run `install` again (step 3). `install` leaves an existing file as it is. |
 | The bridge dies again and again | `logs/keeper.log` in the bridge folder. The keeper stops trying after three failed starts in a row. |
 
 **The old machine does not answer at all:** `move` needs to reach it. Use

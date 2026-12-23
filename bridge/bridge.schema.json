@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Duet bridge configuration (bridge.json)",
-  "description": "The one hand-edited file of the bridge, kept per machine outside the repository. A token never goes here: install prints the command that mints one into tokens/.",
+  "description": "The one hand-edited file of the bridge, kept per machine outside the repository. A token never goes here: install sets one up (or prints the command that mints one) into tokens/.",
   "type": "object",
   "additionalProperties": false,
   "required": ["servers"],
