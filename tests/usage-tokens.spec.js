@@ -33,7 +33,7 @@ test.describe('a cloud chat reports its totals', () => {
       tok: { in: 100, out: 2000, cw: 30000, cr: 400000, cw1h: 30000 } });
     expect(U.parseExternal(body({ cost: undefined })).value.usd).toBeNull();
     for (const [over, word] of [[{ output: undefined }, 'output'], [{ input: -1 }, 'input'], [{ cacheRead: 1.5 }, 'cacheRead'], [{ cacheWrite: '5' }, 'cacheWrite'],
-      [{ source: 'A|b' }, 'source'], [{ id: '../x' }, 'id'], [{ id: 'a:bcdefg' }, 'id'], [{ model: '<b>' }, 'model'], [{ model: 'constructor' }, 'model'], [{ cacheRead: U.COUNT_MAX + 1 }, 'cacheRead'], [{ cost: -1 }, 'cost'], [{ cost: NaN }, 'cost'], [{ note: 'x' }, 'unknown field "note"']]) {
+      [{ source: 'A|b' }, 'source'], [{ id: '../x' }, 'id'], [{ id: 'a:bcdefg' }, 'id'], [{ model: '<b>' }, 'model'], [{ model: 'constructor' }, 'model'], [{ model: 'opus' }, 'model'], [{ model: 'opus-5-6; x' }, 'model'], [{ model: 'opus-' + '5'.repeat(80) }, 'model'], [{ cacheRead: U.COUNT_MAX + 1 }, 'cacheRead'], [{ cost: -1 }, 'cost'], [{ cost: NaN }, 'cost'], [{ note: 'x' }, 'unknown field "note"']]) {
       expect(U.parseExternal(body(over)).error, JSON.stringify(over)).toContain(word);
     }
     expect(U.parseExternal(null).error).toBeTruthy();
