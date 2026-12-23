@@ -894,7 +894,8 @@ to a phone: they said these need no Approve. (Until 1.204.0 a message that could
   stays open]"), chosen by the session's own server right before typing (`promptFor` in `lib/safe-prompt.js`). A tagged prompt is a system turn, so it
   clears no wait and marks no ask as answered (what the owner DID answer is sent with `answer: true`: an ordinary request, typed as their word once they
   approve); a question that only the last reply put stays noted through that turn too. A text too long
-  for the tag it needs is an ordinary request at filing, and ends (`owner-wait`) when the wait appears later. (Until 1.204.0 such a session took
+  for the tag it needs is refused at filing (400, with the length it may have: 1.204.0 made it a card for the owner), and ends (`owner-wait`)
+  when the wait appears later. (Until 1.204.0 such a session took
   nothing from the bridge without Approve, so one idle behind a question could not be told anything.)
 - **A start** runs at once, through the same check and the same start as Approve. Its agent is told that Claude in the Duet app wrote the task,
   that the owner has not read it, and to ask them before anything that cannot be undone. `applying` is on disk first, so a server that dies in

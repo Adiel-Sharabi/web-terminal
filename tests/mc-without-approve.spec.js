@@ -344,11 +344,22 @@ test.describe.serial('#763 without Approve, end to end', () => {
     expect((await X.decide('owner', said.id, { decision: 'approve' })).status()).toBe(200);
     await until(async () => (await screen(to)).replace(/\s+/g, ' ').includes('[web-terminal supervisor] yes, go ahead'), 'typed after the Approve, as their word');
     expect(await status(said.id)).not.toHaveProperty('withoutApprove');
-    // One with no room to say so is an ordinary request: only the owner's Approve types it.
-    const long = await (await send('bridge', to, `long ${'y'.repeat(440)}`)).json();
-    expect(long.status).toBe('pending');
-    expect(long).not.toHaveProperty('withoutApprove');
-    expect((await X.decide('owner', long.id, { decision: 'dismiss' })).status()).toBe(200);
+    // One with no room to say so is refused, with the length it may have: never a card, and never typed unmarked.
+    const long = await send('bridge', to, `long ${'y'.repeat(440)}`);
+    expect(long.status()).toBe(400);
+    const room = Number(/at most (\d+) bytes/.exec((await long.json()).error)[1]);
+    expect((await X.cards()).filter((k) => !k.decision && k.sessionId === to)).toEqual([]);
+    expect(await screen(to)).not.toContain('yyyyyyyy');
+    expect(SP.promptOf({ text: 'y'.repeat(room), tag: 'duet' }).askPrompt).toBeTruthy();
+    expect(SP.promptOf({ text: 'y'.repeat(room + 1), tag: 'duet' }).askPrompt).toBeNull();
+    expect((await (await send('bridge', to, 'z'.repeat(room))).json())).toMatchObject({ withoutApprove: true });
+    // The shorter mark has its own limit: 470 characters are a message, and still have no room beside it.
+    const free = await X.open('w763-free');
+    await X.turn(free, DONE);
+    const tight = await send('bridge', free, 'x'.repeat(470));
+    expect(tight.status()).toBe(400);
+    expect((await tight.json()).error).toMatch(/with no Approve: at most \d+ bytes of text \(yours: 470;/);
+    expect((await X.cards()).filter((k) => !k.decision && k.sessionId === free)).toEqual([]);
   });
 
   test('one that starts to wait on the owner while the message waits: typed under that tag too; one too long for it ends, and no card is left', async () => {

@@ -23,7 +23,8 @@ Approve card; `NO APPROVE NEEDED` means the owner lets these go, and it was done
   You do not know the project id? Ask with the name the owner used: a refusal lists the ids that exist and files nothing.
   Its line breaks are typed as spaces, so number the steps. `model` picks the model (`fable`, `opus`...), only when the owner wants one.
   With no Approve, nobody but you has read the task: write it as you would for the owner to read.
-- **wt_send** asks to send one line of text (at most 480 characters) to a running session. **wt_close** asks to close a
+- **wt_send** asks to send one line of text (at most 480 characters; about 430 to a session that
+  holds a question for the owner, and half of that in Hebrew: a longer one is refused) to a running session. **wt_close** asks to close a
   finished one, or one that handed off. **wt_ado** asks to create, update or comment on an Azure DevOps work item.
 - Each of these files a request and waits a short time for the owner's answer. The answer is one of: WAITING, APPROVED,
   DISMISSED, EXPIRED, WITHDRAWN or UNCERTAIN (and, for Azure DevOps, CHANGED or REFUSED). **WAITING is not a yes.** Report
