@@ -22,10 +22,10 @@ test.describe('token budget', () => {
     expect(T.DESCRIPTION_BUDGET).toBe(5200);
   });
 
-  test('exactly nine tools: four read-only, and wt_start (#739), wt_send (#756), wt_close (#772), wt_ado (#777) and wt_restart (#763), which only ask the owner; destructive in none', () => {
-    expect(T.TOOLS.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart']);
+  test('exactly ten tools: four read-only, wt_usage (token totals into the ledger), and wt_start (#739), wt_send (#756), wt_close (#772), wt_ado (#777) and wt_restart (#763), which only ask the owner; destructive in none', () => {
+    expect(T.TOOLS.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart', 'wt_usage']);
     for (const t of T.TOOLS) {
-      expect(t.annotations.readOnlyHint, t.name).toBe(!['wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart'].includes(t.name));
+      expect(t.annotations.readOnlyHint, t.name).toBe(!['wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart', 'wt_usage'].includes(t.name));
       expect(t.annotations.destructiveHint, t.name).toBe(false);
       expect(t.inputSchema.type).toBe('object');
     }
@@ -135,7 +135,7 @@ test.describe('resolveId', () => {
 
 test.describe('the route allowlist', () => {
   test('reads only the listed GETs', () => {
-    for (const ok of ['/api/cluster/sessions', '/api/usage-freeze', '/api/sessions', `/api/sessions/${ID_A}/recap`,
+    for (const ok of ['/api/cluster/sessions', '/api/usage-freeze', '/api/sessions', `/api/sessions/${ID_A}/recap`, `/api/sessions/${ID_A}/recap?full=1`,
       `/api/sessions/${ID_A}/transcript?limit=6`, `/api/sessions/${ID_A}/transcript?limit=6&before=MTk5%3D%3D`,
       `/api/sessions/${ID_A}/scrollback?offset=0&limit=100`, `/cluster/https%3A%2F%2Fpeer.example%3A8443/api/sessions/${ID_A}/recap`]) {
       expect(T.isAllowedGet(ok), ok).toBe(true);
@@ -151,7 +151,7 @@ test.describe('the route allowlist', () => {
       expect(T.isAllowedGet(bad), bad).toBe(false);
     }
   });
-  test('#739, #756: the only POSTs are the two requests to the owner; never Start work itself, a card decision or a prompt', () => {
+  test('#739, #756: the only POSTs are the requests to the owner and the wt_usage totals (on the server itself, never through a peer); never Start work itself, a card decision or a prompt', () => {
     for (const ok of ['/api/mc/start-request', '/cluster/https%3A%2F%2Foffice.example/api/mc/start-request']) expect(T.isAllowedPost(ok), ok).toBe(true);
     for (const bad of ['/api/mc/start', '/api/supervisor/cards/0a1b2c3d', '/api/sessions', `/api/sessions/${ID_A}/prompt`, '/api/exec',
       '/api/mc/start-request/0a1b2c3d', '/api/mc/start-request?x=1', '/cluster/a/b/api/mc/start-request', '/api/mc/start-request/../start', '']) {
@@ -159,7 +159,9 @@ test.describe('the route allowlist', () => {
     }
     expect(T.isAllowedPost(undefined)).toBe(false);
     // The GET list never gains the POST route's write powers: nothing in it is a mutation path.
-    expect(T.ALLOWED_POSTS).toHaveLength(5);
+    expect(T.ALLOWED_POSTS).toHaveLength(6);
+    expect(T.isAllowedPost('/api/usage/external')).toBe(true);
+    for (const bad of ['/cluster/a/api/usage/external', '/api/usage/external?x=1', '/api/usage/classify', '/api/usage/collect']) expect(T.isAllowedPost(bad), bad).toBe(false);
   });
   test('never a route that spends, writes or escapes', () => {
     for (const bad of [`/api/sessions/${ID_A}/digest`, `/api/sessions/${ID_A}/prompt`, '/api/exec', `/api/sessions/${ID_A}/../../exec`,
@@ -922,7 +924,7 @@ test.describe('wt_sessions overview and machine (#772)', () => {
 test.describe('arguments and notes shared by every tool (#772)', () => {
   test('an argument the tool does not take is refused, naming what it takes', () => {
     expect(() => T.unknownArgs('wt_sessions', { host: 'Home' })).toThrow('unknown argument host: wt_sessions takes machine, status, mine, limit, overview');
-    expect(() => T.unknownArgs('wt_read', { id: 'aaaaaaaa', turns: 3 })).toThrow(/unknown argument turns: wt_read takes id, what, limit, before, turn, part, at/);
+    expect(() => T.unknownArgs('wt_read', { id: 'aaaaaaaa', turns: 3 })).toThrow(/unknown argument turns: wt_read takes id, final, what, limit, before, turn, part, at/);
   });
   test('every argument of every tool passes, and a made-up one fails, for every tool', () => {
     for (const t of T.TOOLS) {
@@ -948,13 +950,13 @@ test.describe('remote mode reaches only what a bridge token may (#772)', () => {
   // Direct (no /cluster/ hop) routes: remote mode never uses the proxy. /api/mc/projects is the one table entry the bridge
   // grant does NOT carry: local mode reads it, remote mode must not (a 403 there would read as "token refused").
   const GET_EXAMPLES = [
-    '/api/scoped-token/self', '/api/cluster/sessions', '/api/usage-freeze', '/api/sessions', `/api/sessions/${UUID}/recap`, `/api/sessions/${UUID}/pending-question`,
+    '/api/scoped-token/self', '/api/cluster/sessions', '/api/usage-freeze', '/api/sessions', `/api/sessions/${UUID}/recap`, `/api/sessions/${UUID}/recap?full=1`, `/api/sessions/${UUID}/pending-question`,
     `/api/sessions/${UUID}/transcript`, `/api/sessions/${UUID}/transcript?limit=6`, `/api/sessions/${UUID}/transcript?limit=6&before=abc123`,
     `/api/sessions/${UUID}/scrollback?offset=0&limit=3000`,
     '/api/mc/start-request/abcdef12', '/api/mc/message-request/abcdef12', '/api/mc/close-request/abcdef12',
     '/api/mc/ado-request/abcdef12', '/api/mc/restart-request/abcdef12',
   ];
-  const POST_EXAMPLES = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request', '/api/mc/restart-request'];
+  const POST_EXAMPLES = ['/api/mc/start-request', '/api/mc/message-request', '/api/mc/close-request', '/api/mc/ado-request', '/api/mc/restart-request', '/api/usage/external'];
   test('every example direct route is allowed by the tool tables AND by the bridge grant', () => {
     for (const p of GET_EXAMPLES) {
       expect(T.isAllowedGet(p), 'tool table ' + p).toBe(true);

@@ -18,11 +18,11 @@ const FROM = '0b0e1d2c-3a4b-4c5d-8e6f-7a8b9c0d1e2f';
 const NOW = 1_800_000_000_000;
 
 test.describe('#739 start request rules (lib/mc-start-request.js)', () => {
-  test('the request takes project, server, task and from, nothing else; task is the brief, never pasted', () => {
+  test('the request takes project, server, task, a name, two flags and from, nothing else; task is the brief, never pasted', () => {
     const ok = R.parseRequest({ project: 'p', server: 'Home', task: '  fix the build  ', from: FROM.toUpperCase() });
     expect(ok).toEqual({ value: { start: { project: 'p', server: 'Home', brief: 'fix the build', paste: false, typed: true }, from: FROM } });
-    // Anything Start work would take beyond these (a mission, a line, a hunt, a name, paste) is refused, named.
-    for (const k of ['subjects', 'mission', 'line', 'hunt', 'name', 'paste', 'brief', 'cwd', 'autoCommand']) {
+    // Anything Start work would take beyond these (a mission, a line, a hunt, paste) is refused, named.
+    for (const k of ['subjects', 'mission', 'line', 'hunt', 'paste', 'brief', 'cwd', 'autoCommand']) {
       expect(R.parseRequest({ project: 'p', server: 'h', task: 't', from: FROM, [k]: 'x' }).error).toContain(`unknown field "${k}"`);
     }
     expect(R.parseRequest({ project: 'p', server: 'h', task: 't' }).error).toContain('from is required');

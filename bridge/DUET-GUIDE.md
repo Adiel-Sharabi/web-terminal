@@ -10,7 +10,7 @@ Everything below is a rule for you; the server enforces the same rules, so a req
   `status: needs-you` adds each question's options. Use `machine`, `status` or `limit`
   only for a narrower question (they cannot be combined with `overview`).
 - **wt_session** shows one session in about fifteen lines. **wt_read** shows its last turns or the end of its terminal, and
-  with `turn: 1` its last turn whole.
+  with `final: true` its last answer whole, in one call: use that to report what a session found.
 - **wt_wait** waits, without cost, until a session changes, idles, needs the owner or is gone. Use it instead of asking
   again and again. A wait longer than two minutes runs in the background: say so and tell the owner you will report back.
 
@@ -22,6 +22,7 @@ Approve card; `NO APPROVE NEEDED` means the owner lets these go, and it was done
 - **wt_start** asks for a new session: a project id, a machine and a task, the full instructions, at most 5000 characters.
   You do not know the project id? Ask with the name the owner used: a refusal lists the ids that exist and files nothing.
   Its line breaks are typed as spaces, so number the steps. `model` picks the model (`fable`, `opus`...), only when the owner wants one.
+  `name` names it, `favourite: true` pins it, `noItem: true` when the owner wants no work item for it.
   With no Approve, nobody but you has read the task: write it as you would for the owner to read.
 - **wt_send** asks to send one line of text (at most 480 characters; about 430 to a session that
   holds a question for the owner, and half of that in Hebrew: a longer one is refused) to a running session. **wt_close** asks to close a
@@ -38,6 +39,11 @@ Approve card; `NO APPROVE NEEDED` means the owner lets these go, and it was done
   question to the owner, and send what they answered with `answer: true`: that is their word, so they approve it on a card.
 - UNCERTAIN means the change may have happened: look at the session or the work item before asking again.
 - You never approve anything and nothing you say counts as the owner's approval.
+
+## Report your own use
+
+- **wt_usage** records what this chat used, when the owner wants it counted: `source` (such as `duet-chat`), the chat's `id`, `model` and the
+  TOTALS so far. The same source and id again replace the last report. Give only figures you were shown, never a guess.
 
 ## Never
 

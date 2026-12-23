@@ -37,8 +37,8 @@ const GRAPH_TIMEOUT_MS = 15000;
 const CONFIRMED_MS = 5 * 60 * 1000;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The tools that file a request for the owner's Approve. By NAME: a new tool that writes is never offered here by being added there. */
-const REQUEST_TOOLS = Object.freeze(['wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart']);
+/** The tools that file a request for the owner's Approve, and wt_usage, which writes token totals to the ledger. By NAME: a new tool that writes is never offered here by being added there. */
+const REQUEST_TOOLS = Object.freeze(['wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart', 'wt_usage']);
 /** The argument of tool [t] that says how long to wait, or null. */
 const waitArg = (t) => ['timeoutSec', 'waitSec'].find((k) => t.inputSchema.properties[k]) || null;
 /** The tools offered: the read-only ones, and the request ones with [requests]; each wait with this transport's own ceiling. */

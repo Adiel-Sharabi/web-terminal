@@ -99,6 +99,10 @@ A session that handed its work to a new one and stayed open can be asked for too
 One request gate (`requestRefusal`) now covers start, message and close requests: the credential that asked never
 approves, and a request expires after an hour ([docs/mission-control.md](docs/mission-control.md)).
 
+**Token use in the bridge** — `wt_session` shows what a session used so far (output, cache write, cache read, list-price cost), read from the
+usage ledger; `wt_usage` lets a chat in the cloud, which has no transcript here, record its own totals (a repeat replaces); `wt_read final` returns
+a session's last answer whole in one call; `wt_start` can name and pin the new session, and leave out the work-item step (`docs/MCP.md`).
+
 **Restart requests, and what needs no Approve (#763)** — `POST /api/mc/restart-request {server, from}` (the MCP tool `wt_restart`) asks the owner for a
 hot restart of one server; its sessions keep running. Config `mc.withoutApprove: ["message", "hot-restart", "start", "close"]` (default: none; each name its own switch) lets the Duet bridge
 message a session, hot-restart a server, start a session and close a finished one with no Approve each time. Azure DevOps changes

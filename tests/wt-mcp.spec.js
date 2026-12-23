@@ -91,7 +91,7 @@ test.describe('wt-mcp over stdio (stub server)', () => {
     const b = (await mcp.ask('initialize', { protocolVersion: '1999-01-01' }).p).result;
     expect(b.protocolVersion).toBe(require('../lib/wt-mcp-tools').PROTOCOL_VERSIONS[0]);
     const list = (await mcp.ask('tools/list', {}).p).result;
-    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart']);
+    expect(list.tools.map((t) => t.name)).toEqual(['wt_sessions', 'wt_session', 'wt_read', 'wt_wait', 'wt_start', 'wt_send', 'wt_close', 'wt_ado', 'wt_restart', 'wt_usage']);
   });
 
   test('one version: serverInfo.version and the first line of wt_sessions both read WT_MCP_VERSION', async () => {
@@ -165,6 +165,29 @@ test.describe('wt-mcp over stdio (stub server)', () => {
     const ok = await mcp.call('wt_read', { id: ID_B, what: 'terminal' });
     expect(ok.isError).toBeFalsy();
     expect(ok.content[0].text).toContain('NEWEST terminal line');
+  });
+
+  const USE = { source: 'cloud-chat', id: 'chat-example-1', model: 'opus-5-6', input: 1, output: 2, cacheWrite: 3, cacheRead: 4 };
+  test('wt_usage posts the totals as given and answers in a word; the server\'s refusal is said', async () => {
+    let code = 200;
+    state.http = (req, body, json) => (req.url === '/api/usage/external' ? json(code, code === 200 ? { ok: true, changed: body.output !== 3 } : { error: 'output must be a whole number' }) || true : false);
+    expect((await mcp.call('wt_usage', USE)).content[0].text).toBe('recorded');
+    expect((await mcp.call('wt_usage', { ...USE, output: 3 })).content[0].text).toBe('unchanged');
+    expect(stub.reqs[0]).toMatchObject({ method: 'POST', url: '/api/usage/external', body: USE });
+    code = 400;
+    const bad = await mcp.call('wt_usage', USE);
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain('NOT recorded (HTTP 400): output must be');
+  });
+
+  test('wt_read final: the whole last answer, over the usual cap, in one recap read; wt_session shows the ledger\'s tokens', async () => {
+    const full = `Line one\n\n${'word '.repeat(2000)}END`;
+    state.http = (req, body, json) => (req.url.includes('/recap') ? json(200, { reply: { text: 'cut', full: req.url.endsWith('?full=1') ? full : undefined, at: '2026-01-14T11:00:00Z' },
+      tokens: { in: 1, out: 12000, cw: 345000, cr: 6700000, usd: 1.5, at: new Date().toISOString() } }) || true : false);
+    const r = await mcp.call('wt_read', { id: ID_B, final: true });
+    expect(r.content[0].text).toContain(full);
+    expect(stub.reqs.filter((q) => q.url.includes(ID_B)).map((q) => q.url)).toEqual([`/api/sessions/${ID_B}/recap?full=1`]);
+    expect((await mcp.call('wt_session', { id: ID_B })).content[0].text).toContain('tokens: out 12k, cache write 345k, cache read 6.7M, $1.50');
   });
 
   test('an ambiguous or unknown id is a tool error naming the problem', async () => {
@@ -584,6 +607,19 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
     const s = (await mcp.call('wt_sessions', {})).content[0].text.split('\n');
     expect(s[1]).toBe('note: Alpha unreachable, read from Beta');
     expect(B.reqs.length).toBeGreaterThan(0);
+  });
+
+  test('wt_usage goes on to the other server when one fails (a repeat replaces, so sending it again is safe), and stops at a refusal', async () => {
+    const use = { source: 'cloud-chat', id: 'chat-example-1', model: 'opus-5-6', input: 1, output: 2, cacheWrite: 3, cacheRead: 4 };
+    let code = 503;
+    sa.hook = (req, body, json) => json(code, { error: 'why not' }) || true;
+    sb.hook = (req, body, json) => (req.url === '/api/usage/external' ? json(200, { ok: true, changed: true }) || true : false);
+    spawnRemote();
+    expect((await mcp.call('wt_usage', use)).content[0].text).toMatch(/^recorded\nnote: Alpha unreachable/);
+    expect(B.reqs.map((q) => [q.method, q.url, q.auth])).toEqual([['POST', '/api/usage/external', `Bearer ${TOK_B}`]]);
+    code = 400;
+    expect((await mcp.call('wt_usage', use)).content[0].text).toContain('NOT recorded (HTTP 400): why not');
+    expect(B.reqs).toHaveLength(1);
   });
 
   test('both servers down: ONE plain line, no stack', async () => {

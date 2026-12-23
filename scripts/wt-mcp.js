@@ -87,7 +87,7 @@ async function request(door, method, route, body, signal) {
     // Re-read every call: tokens rotate. A request to the owner is filed ONLY with this server's own token: the
     // owner's Approve is refused for the credential that asked, so a request filed with the newest token
     // (maybe the owner's companion) could never be approved.
-    const t = api.target(undefined, method === 'POST' ? { onlyLabel: TOKEN_LABEL } : { preferLabel: TOKEN_LABEL });
+    const t = api.target(undefined, method === 'POST' && route !== T.USAGE_ROUTE ? { onlyLabel: TOKEN_LABEL } : { preferLabel: TOKEN_LABEL });
     const r = await fetch(t.url + route, {
       method,
       headers: { Authorization: `Bearer ${t.token}`, ...json },
@@ -193,10 +193,12 @@ async function wtSession(args, signal) {
 async function wtRead(args, signal) {
   const ctx = context();
   const what = T.enumArg(args.what, ['transcript', 'terminal'], 'transcript');
-  const one = T.turnArgs(args);
+  const final = T.finalArg(args);
+  const one = final ? null : T.turnArgs(args);
   const { out, note } = await reading(ctx, signal, async (door) => {
     const row = T.resolveId((await cluster(door, signal)).sessions || [], args.id, SELF);
     const base = `${T.routeBase(row)}/api/sessions/${row.id}`;
+    if (final) return T.formatFinal(row, await get(door, `${base}/recap?full=1`, signal));
     if (what === 'transcript') {
       const limit = one ? (one.at ? T.TURNS_ANCHORED : one.turn) : T.intArg(args.limit, T.TURNS_DEFAULT, 1, T.TURNS_MAX);
       const before = args.before ? `&before=${encodeURIComponent(String(args.before))}` : '';
@@ -485,7 +487,19 @@ async function wtRestart(args, signal) {
     refusal: (r) => `the restart request was NOT filed (HTTP ${r.status}): ${startError(r)}` }, signal));
 }
 
-const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRead, wt_wait: wtWait, wt_start: wtStart, wt_send: wtSend, wt_close: wtClose, wt_ado: wtAdo, wt_restart: wtRestart };
+/** A cloud chat's token totals, into the ledger. The server keeps one total per source + id, so unlike a request it may be sent again:
+ *  a server that does not answer is passed over for the other one. */
+async function wtUsage(args, signal) {
+  const { out, note } = await reading(context(), signal, async (door) => {
+    const r = await request(door, 'POST', T.USAGE_ROUTE, args, signal);
+    if (door.remote && r.status >= 500) throw new R.DoorDown(door.name, Object.assign(new Error(`HTTP ${r.status}`), { httpStatus: r.status }), false);
+    if (r.status !== 200) throw new Error(`NOT recorded (HTTP ${r.status}): ${startError(r)}`);
+    return r.json && r.json.changed === false ? 'unchanged' : 'recorded';
+  });
+  return T.withNote(out, note);
+}
+
+const HANDLERS = { wt_sessions: wtSessions, wt_session: wtSession, wt_read: wtRead, wt_wait: wtWait, wt_start: wtStart, wt_send: wtSend, wt_close: wtClose, wt_ado: wtAdo, wt_restart: wtRestart, wt_usage: wtUsage };
 
 // ---------------------------------------------------------------- protocol
 
@@ -515,7 +529,7 @@ async function respond(m, ctl, tools = T.TOOLS) {
       try {
         T.unknownArgs(name, args);
         const text = await fn(args, ctl.signal);
-        return ctl.signal.aborted ? null : reply({ content: [{ type: 'text', text: T.capText(text) }] });
+        return ctl.signal.aborted ? null : reply({ content: [{ type: 'text', text: T.capText(text, undefined, T.capOf(name, args)) }] });
       } catch (e) {
         if (e instanceof Cancelled || ctl.signal.aborted) return null;
         return reply({ content: [{ type: 'text', text: T.capText(`${name}: ${T.line(e && e.message, 600)}`) }], isError: true });
