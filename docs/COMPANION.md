@@ -4,11 +4,11 @@ The optional native client. Build instructions live in [`ai-terminal/WINDOWS-BUI
 the client's own overview is [`ai-terminal/README.md`](../ai-terminal/README.md).
 
 
-The browser app is the primary client and needs nothing installed. **AiTerminal** ([`ai-terminal/`](../ai-terminal/)) is an optional native [Flutter](https://flutter.dev) client for **Android and Windows** that speaks the same REST/WebSocket API — so it is a second client, never a second server. Anything the server derives (status, metrics, transcripts, recaps) reaches both clients from the same endpoint; adding an agent or a field needs no app release.
+The browser app is the primary client and needs nothing installed. **AiTerminal** ([`ai-terminal/`](../ai-terminal/)) is an optional native [Flutter](https://flutter.dev) client for **Android, Windows and macOS** that speaks the same REST/WebSocket API — so it is a second client, never a second server. Anything the server derives (status, metrics, transcripts, recaps) reaches both clients from the same endpoint; adding an agent or a field needs no app release.
 
 **What it adds over the browser:**
 
-| | Browser (`app.html`) | AiTerminal (Android + Windows) |
+| | Browser (`app.html`) | AiTerminal (Android + Windows + macOS) |
 |---|:---:|:---:|
 | Terminal lens | ✅ | ✅ |
 | **Chat lens** — transcript as conversation, tool cards, subagent drill-in, task list, waiting banner | — | ✅ |
@@ -19,7 +19,7 @@ The browser app is the primary client and needs nothing installed. **AiTerminal*
 | Install required | no | yes |
 
 - **Chat lens** — the reason the app exists. It renders the agent's transcript as a conversation rather than a screen scrape: prose separated from tool calls, rich cards for shells / file edits / web searches, a live drill-in to running subagents, the agent's task list pinned above the thread, and a banner naming what a blocked session is waiting for. Runs of purely mechanical tool turns fold into one marker so the prompts and replies stay readable. Because both transcript parsers emit one typed turn shape, Claude and Codex render identically with no per-agent code in the app.
-- **Push that survives the app being closed** — the browser can only notify while a tab is alive. The app registers an FCM device token with the server (`push-devices.json`, gitignored) and receives **data-only, content-free** wake-ups; the message text is then fetched from your server over your private network. Google sees a device token and a timestamp, never the conversation. Android only — push is guarded off on the Windows build.
+- **Push that survives the app being closed** — the browser can only notify while a tab is alive. The app registers an FCM device token with the server (`push-devices.json`, gitignored) and receives **data-only, content-free** wake-ups; the message text is then fetched from your server over your private network. Google sees a device token and a timestamp, never the conversation. Android only — push is guarded off on the Windows and macOS builds.
 - **Both lenses drive the session.** The compose bar is shared, and the Enter contract is chosen by **platform, not by lens**: hardware keyboard → Enter submits, Ctrl+Enter newlines; soft keyboard → Enter newlines, **Send** submits (Android's IME commits Enter as literal text, so binding submit to it is unreliable by construction).
 - **The question card does what the terminal's selector does (#423).** Options, free text (a multi-select question too, combined with the ticks), and *Chat about this* in the header, which rejects the question so you can talk it over in the chat bar. On a several-question prompt the header names the open question and the tab chips show which are still unanswered (an empty circle) and which are done (a tick). Chat is greyed, with the reason in its tooltip, while an earlier question is unanswered.
 - **Version parity is a rule, not a preference** — the Android and Windows builds ship together at the same version. Current app version is in [`ai-terminal/pubspec.yaml`](../ai-terminal/pubspec.yaml).
@@ -38,8 +38,14 @@ bash ai-terminal/scripts/build-apk.sh
 # Firebase bits stripped (firebase_core has no working Windows build),
 # leaving the canonical tree untouched
 bash ai-terminal/scripts/build-windows.sh
+
+# macOS — needs full Xcode (license accepted, first launch run); no CocoaPods:
+# every macOS plugin resolves through Swift Package Manager
+flutter config --enable-swift-package-manager
+(cd ai-terminal && flutter build macos --release)
+ditto ai-terminal/build/macos/Build/Products/Release/AiTerminal.app /Applications/AiTerminal.app
 ```
 
-Windows builds additionally need **Developer Mode ON** (Flutter's plugin symlinks require it) and Visual Studio 2022 with "Desktop development with C++". The Dart tests run via `flutter test`, separately from the Playwright suite.
+Windows builds additionally need **Developer Mode ON** (Flutter's plugin symlinks require it) and Visual Studio 2022 with "Desktop development with C++". macOS builds need full Xcode; the app is sandboxed, with outgoing network and user-selected file access granted in `macos/Runner/*.entitlements`. The Dart tests run via `flutter test`, separately from the Playwright suite.
 
 > **The companion vendors a patched `xterm`** under `ai-terminal/third_party/xterm` via `dependency_overrides` — stock 4.0.0 plus one fix for a buffer-aliasing bug that detached lines on scroll (which broke selection and could blank the terminal in release builds). Every hunk is marked `WEB-TERMINAL PATCH (#81)`; see [`ai-terminal/third_party/xterm/README-PATCH.md`](../ai-terminal/third_party/xterm/README-PATCH.md) before re-vendoring or upgrading — 4.0.0 is the latest release, so a bare re-vendor silently restores the bug.
