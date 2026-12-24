@@ -636,3 +636,21 @@ Known limits, accepted: a permission REJECTED by the person fires no hook, so be
 reads `waiting` until the next prompt or idle event; an APPROVED long command reads `waiting` until its
 `PostToolUse` (as it already did with no subagent); two parallel tool calls of ONE agent are not told apart. How often
 the bug happened in real use was not measured.
+
+### A session that skips permissions still asks: the removal check (#863)
+
+Measured 2026-12-24 on claude 2.1.358, Windows, with `scripts/rig/probe-rm-check.js` (real CLI, fake model endpoint, no
+tokens; about 200 command shapes).
+
+- **What triggers it:** more than some number of command substitutions (60 pass, 110 ask: "too many command substitutions
+  to analyze"), with or without a delete; and an `rm` whose target is only known at run time (`rm -rf $A/$B/none`,
+  `S=$(mktemp -d); rm -rf $S/run`). Length and heredocs alone do not: a 20 KB heredoc ran unasked. The exact sentence of the
+  issue ("can't be sure it read this command", seen on 2.1.355) was NOT reproduced on 2.1.358; it is the same check's third text.
+- **Avoiding it:** the same 110 substitutions run from a script file are not asked about.
+- **What fires:** `PermissionRequest` at once (`permission_mode: bypassPermissions`, `permission_suggestions: []`, no
+  reason), `Notification` `permission_prompt` after 6 s (so it alerts), and after 120 s with nobody answering Claude blocks the
+  command itself ("to avoid holding up an unattended session") and the turn goes on. The 97 min wait in the issue predates that
+  or did not get it; not explained.
+- **A hook's answer counts:** `allow` runs the command, `deny` refuses it, both with no dialog.
+- **An `ask` rule raises the same event** in such a session. The one difference seen: it has no `permission_suggestions` key at all.
+  The rule requires the empty list AND reads the settings files, because one version's field is thin evidence.
