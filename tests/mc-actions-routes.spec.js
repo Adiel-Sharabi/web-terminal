@@ -14,7 +14,6 @@ const CFG_FILE = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'confi
 const TAG = '[web-terminal supervisor]';
 // A launch that draws Claude's composer and its settle answer (#147/#404), so the session is ready.
 const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
-const BACKSPACE = String.fromCharCode(0x7f);
 const ACTION = { on: 'you', kind: 'action', what: 'try on-duty on the new build', steps: ['Install the build', 'Start a shift'], where: 'phone' };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
