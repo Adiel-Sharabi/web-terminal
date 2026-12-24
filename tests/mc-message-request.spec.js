@@ -165,7 +165,8 @@ test.describe('#763 an approved message that waits (pure)', () => {
   });
 });
 
-const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
+// #626: a typed prompt is a bracketed paste, and bash redraws a pasted line: one send would count as two.
+const LAUNCH = "bind 'set enable-active-region off'; printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
 const TAG = '[web-terminal supervisor]';
 
 /** One isolated authority with an asking session and a target "agent" that ran one turn and is idle. */
