@@ -8,6 +8,7 @@ const { execFile, spawn } = require('child_process');
 const { performance } = require('perf_hooks');
 const workerClientLib = require('./lib/worker-client');
 const { mintDirectToken, verifyDirectToken } = require('./lib/cluster-token');
+const { buildSafeEnv } = require('./lib/safe-env');
 const scopedTokensLib = require('./lib/scoped-tokens');
 const wtGrants = require('./lib/wt-grants');
 const { clusterFetch } = require('./lib/cluster-fetch');
@@ -404,26 +405,6 @@ function getDefaultCommand() {
 }
 function getScrollbackReplayLimit() { return parseInt(liveConfig('scrollbackReplayLimit', 32768)) || 32768; }
 
-function buildSafeEnv() {
-  return config.passAllEnv ? Object.assign({}, process.env, { TERM: 'xterm-256color' }) : {
-    TERM: 'xterm-256color',
-    HOME: process.env.USERPROFILE || os.homedir(),
-    USERPROFILE: process.env.USERPROFILE,
-    PATH: process.env.PATH,
-    SystemRoot: process.env.SystemRoot,
-    SystemDrive: process.env.SystemDrive,
-    COMSPEC: process.env.COMSPEC,
-    TEMP: process.env.TEMP,
-    TMP: process.env.TMP,
-    LANG: process.env.LANG || 'en_US.UTF-8',
-    APPDATA: process.env.APPDATA,
-    LOCALAPPDATA: process.env.LOCALAPPDATA,
-    ProgramFiles: process.env.ProgramFiles,
-    'ProgramFiles(x86)': process.env['ProgramFiles(x86)'],
-    HOMEDRIVE: process.env.HOMEDRIVE,
-    HOMEPATH: process.env.HOMEPATH,
-  };
-}
 // Kept for backward compat in startup code
 const DEFAULT_CWD = getDefaultCwd();
 // Session + scrollback persistence paths are now owned by pty-worker.js.
@@ -10362,7 +10343,7 @@ function _registerExecRoute() {
       cwd: cwd || DEFAULT_CWD,
       timeout,
       maxBuffer: 1024 * 1024,
-      env: buildSafeEnv(),
+      env: buildSafeEnv({ passAll: config.passAllEnv }),
       windowsHide: true
     }, (err, stdout, stderr) => {
       const exitCode = err ? (err.code === 'ETIMEDOUT' ? -1 : (err.code || 1)) : 0;

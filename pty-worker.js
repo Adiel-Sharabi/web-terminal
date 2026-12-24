@@ -253,6 +253,7 @@ function stripAnsiForScan(s) {
 
 // Retryable or not: the rule and the real lines it was measured on live in lib/api-error.js (#461).
 const { isTransientApiError } = require('./lib/api-error');
+const { buildSafeEnv } = require('./lib/safe-env');
 
 // Write a minimal readline config that enables bracketed paste mode.
 // Bash 4.4 ships with the setting available but OFF by default; this opts it
@@ -274,27 +275,8 @@ const _WT_INPUTRC_PATH = path.join(__dirname, '.wt_inputrc');
   }
 })();
 
-function buildSafeEnv() {
-  if (liveConfig('passAllEnv', false)) return Object.assign({}, process.env, { TERM: 'xterm-256color', INPUTRC: _WT_INPUTRC_PATH });
-  return {
-    TERM: 'xterm-256color',
-    INPUTRC: _WT_INPUTRC_PATH,
-    HOME: process.env.USERPROFILE || os.homedir(),
-    USERPROFILE: process.env.USERPROFILE,
-    PATH: process.env.PATH,
-    SystemRoot: process.env.SystemRoot,
-    SystemDrive: process.env.SystemDrive,
-    COMSPEC: process.env.COMSPEC,
-    TEMP: process.env.TEMP,
-    TMP: process.env.TMP,
-    LANG: process.env.LANG || 'en_US.UTF-8',
-    APPDATA: process.env.APPDATA,
-    LOCALAPPDATA: process.env.LOCALAPPDATA,
-    ProgramFiles: process.env.ProgramFiles,
-    'ProgramFiles(x86)': process.env['ProgramFiles(x86)'],
-    HOMEDRIVE: process.env.HOMEDRIVE,
-    HOMEPATH: process.env.HOMEPATH,
-  };
+function sessionSafeEnv() {
+  return buildSafeEnv({ passAll: liveConfig('passAllEnv', false), extra: { INPUTRC: _WT_INPUTRC_PATH } });
 }
 
 const log = (...args) => {
@@ -2343,7 +2325,7 @@ function sendAutoCommand(session, id, cmdToRun, how) {
 // while keeping the user-facing autoCommand (e.g. "claude --continue") intact
 // in sessions.json — so the UI doesn't suddenly show a derived --resume form.
 function createSession(id, cwd, name, autoCommand, savedScrollback, claudeSessionId, runCommand, agent) {
-  const sessionEnv = buildSafeEnv();
+  const sessionEnv = sessionSafeEnv();
   sessionEnv.WT_SESSION_ID = id;
   sessionEnv.WT_SESSION_PORT = String(PORT_HINT);
   // H1: expose the per-process hook token to spawned shells so Claude's
