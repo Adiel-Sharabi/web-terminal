@@ -113,6 +113,7 @@ const safePrompt = require('./lib/safe-prompt');
 const composerDraft = require('./lib/composer-draft'); // #479
 // #467 - phase 2: quiet hours (nights, Shabbat, Yom Tov). Hot-reload only.
 const quietLib = require('./lib/quiet-hours');
+const quietNotices = require('./lib/quiet-notices'); // #868 - owner notices held for quiet hours
 const leasesLib = require('./lib/leases');
 const trackerMeta = require('./lib/tracker-meta'); // #502 - a work item's details, from its tracker
 const projectsLib = require('./lib/projects'); // #503 - projects and areas
@@ -1623,29 +1624,101 @@ async function deliverPush(kind, { id, name, reason, serverName = null, click = 
 // Every server holds its own pushes (lib/quiet-hours.js is the clock rule, config
 // `supervisor.quietHours`). Under WT_TEST only, WT_QUIET_FORCE=1|0 pins the answer so a spec
 // can hold a push and then release it without waiting for the night.
-function quietNow(now = Date.now()) {
+// [mute] false: the clock alone, for work (not an alert) that waits for quiet hours and not for a one-off mute (#868).
+function quietNow(now = Date.now(), { mute = true } = {}) {
+  const sup = liveConfig('supervisor', null);
+  const cfg = quietLib.quietConfig(sup && typeof sup === 'object' ? sup.quietHours : undefined);
+  const muteUntil = mute ? cfg.muteUntil : null;
   if (process.env.WT_TEST === '1' && (process.env.WT_QUIET_FORCE === '1' || process.env.WT_QUIET_FORCE === '0')) {
     const forced = _quietForced === null ? process.env.WT_QUIET_FORCE === '1' : _quietForced;
-    return forced ? { quiet: true, since: now, until: now + 60000, why: ['test'] } : { quiet: false, since: null, until: null, why: [] };
+    return quietLib.withMute(forced ? { quiet: true, since: now, until: now + 60000, why: ['test'] } : { quiet: false, since: null, until: null, why: [] }, now, muteUntil);
   }
-  const sup = liveConfig('supervisor', null);
-  return quietLib.quietAt(now, quietLib.quietConfig(sup && typeof sup === 'object' ? sup.quietHours : undefined));
+  return quietLib.quietAt(now, { ...cfg, muteUntil });
 }
 let _quietForced = null; // WT_TEST only: POST /api/test/quiet flips it
 const _quietHeld = new Map(); // id -> { id, kind, name, reason, att, at }
 // Quiet hours over: one push for what is still unresolved (its attention record is the one
 // the held push raised, and it is not cleared). Nothing left -> nothing sent.
 function quietFlush() {
-  if (!_quietHeld.size || quietNow().quiet) return;
-  const items = [..._quietHeld.values()].filter((h) => {
+  flushSessionPushes();
+  flushQuietNotices(); // after them: sending one writes its session's attention record
+}
+function flushSessionPushes() {
+  if (!_quietHeld.size) return;
+  const q = quietNow();
+  const due = [..._quietHeld.values()].filter((h) => !notifyPush.heldByQuiet(h.kind, { ...q, ignore: getIgnoreQuiet(h.id) }));
+  if (!due.length) return;
+  for (const h of due) _quietHeld.delete(h.id);
+  const sum = notifyPush.heldSummary(due.filter((h) => {
     const a = _nstate(h.id).lastAttention;
     return a && a === h.att && !a.cleared;
-  });
-  _quietHeld.clear();
-  const sum = notifyPush.heldSummary(items);
+  }));
   if (!sum) return;
   deliverPush(sum.kind, { id: sum.id, name: sum.name, reason: sum.reason, count: sum.count })
     .catch((e) => console.error('notify(quiet summary) failed:', e.message));
+}
+// #868 - every other notice to the owner (ownerPush, an account switch, the retrospective) is held as plain data in a
+// file, so a hot reload during the night loses none (lib/quiet-notices.js).
+const QUIET_NOTICES_FILE = process.env.WT_QUIET_NOTICES_FILE || path.join(__dirname, 'quiet-notices.json');
+let _quietNotices = null;
+function heldNotices() {
+  if (_quietNotices === null) {
+    try { _quietNotices = quietNotices.parse(fs.readFileSync(QUIET_NOTICES_FILE, 'utf8')); } catch { _quietNotices = []; }
+  }
+  return _quietNotices;
+}
+function saveHeldNotices(list) {
+  _quietNotices = list;
+  try { fs.writeFileSync(QUIET_NOTICES_FILE, JSON.stringify(list)); } catch (e) { console.error('quiet-notices write failed:', e.message); }
+}
+/** Whether session [id] on [server] ignores quiet hours (#699): this server's own file, else the last scan. */
+function ignoresQuiet(id, server) {
+  if (id == null) return false;
+  if (!server || server === getServerName()) return getIgnoreQuiet(id);
+  return !!(_sup.graph && _sup.graph.nodes.some((n) => n.id === id && n.server === server && n.ignoreQuietHours === true));
+}
+const noticeHeld = (e) => notifyPush.alertHeld(quietNow(), e.kind === 'owner' && ignoresQuiet(e.id, e.server));
+/** The request card behind a held notice, or null when it is no request. */
+function noticeCard(e) {
+  const id = e.kind === 'owner' && e.request && e.request.requestId;
+  if (!id) return null;
+  casesLoad();
+  return _disp.state.cards[id] || { decision: 'gone' };
+}
+/** A request answered, put off, under way or expired while it was held is no longer news. */
+function noticeStillDue(e) {
+  const k = noticeCard(e);
+  return !k || (!k.decision && !k.closing && !k.sending && !_cardActing.has(k.id) && !mcStartReq.expired(k, Date.now()) && !(k.laterUntil > Date.now()));
+}
+function holdNotice(entry) {
+  saveHeldNotices(quietNotices.hold(heldNotices(), { ...entry, at: Date.now() }));
+}
+/** A ready-made ntfy message to the owner: sent now, or held. */
+function ownerNtfy(key, target, msg, sink) {
+  const e = { kind: 'ntfy', key, target, msg, sink };
+  if (!noticeHeld(e)) return postNtfy(target, msg, sink);
+  holdNotice(e);
+  return Promise.resolve(false);
+}
+function flushQuietNotices() {
+  const list = heldNotices();
+  if (!list.length) return;
+  const { send, keep } = quietNotices.release(list, { isHeld: noticeHeld, stillDue: noticeStillDue });
+  if (keep.length === list.length) return;
+  saveHeldNotices(keep);
+  send.forEach((e, i) => {
+    const silent = i > 0; // one sound for the night's lot
+    if (e.kind === 'ntfy') {
+      postNtfy(e.target, silent ? { ...e.msg, priority: 2 } : e.msg, e.sink).catch((err) => console.error('notify(held) failed:', err.message));
+      return;
+    }
+    if (e.kind !== 'owner') return;
+    const k = noticeCard(e);
+    // It goes out now, so the supervisor's ladder must not say it again in the same minute.
+    const step = k && _sup.ladder && _sup.ladder[`card|${k.id}`];
+    if (step) { step.lastAt = Date.now(); step.n += 1; }
+    ownerSend(e.id, e.server, e.name, e.text, { count: e.count, silent, request: k ? mcStartReq.pushData(k) : e.request });
+  });
 }
 const _quietTicker = setInterval(quietFlush, process.env.WT_TEST === '1' ? 1000 : 30000);
 if (_quietTicker.unref) _quietTicker.unref();
@@ -6442,6 +6515,7 @@ app.get('/api/scoped-token/self', (req, res) => {
 
 // The owner is told when a token that renews by itself has not: 14 days before its end, 3 days before, and once it ended.
 async function scopedTokenNotices() {
+  if (quietNow().quiet) return; // #868 - `told` is recorded only for one that went out: the next run says it
   for (const n of scopedTokenStore.notices()) {
     const day = new Date(n.expires).toISOString().slice(0, 10);
     const message = n.stage === 'ended'
@@ -6799,6 +6873,7 @@ const _peerFetchStates = new Map();
 const _peerReads = createPeerReads();
 
 async function _computeClusterSessions(reqUser) {
+  const quiet = quietNow(); // #868 - once per listing
   const result = [];
   // #56 — the local server's own account usage, rolled up from the sessions below. Kept
   // apart from `result` (which accumulates the peers' sessions too) so each server's block
@@ -6830,6 +6905,7 @@ async function _computeClusterSessions(reqUser) {
         server: getServerName(), serverUrl: null,
         notifyLevel: getNotifyLevel(s.id),
         ignoreQuietHours: getIgnoreQuiet(s.id),
+        alertsHeld: notifyPush.alertHeld(quiet, getIgnoreQuiet(s.id)),
         // #60 — the pin + its rank in the pinned group. Peers already carry both
         // on their own /api/sessions, so the spread above keeps them.
         ...favoriteFields(s.id),
@@ -10078,6 +10154,7 @@ async function sessionsListRows() {
     convIds: _tConv - _tMetrics,
     runningWork: _tWork - _tConv,
   }, _tWork - _t0);
+  const quiet = quietNow(); // #868 - once per listing
   const shaped = list.map((s, i) => ({
     id: s.id, name: s.name, cwd: s.cwd,
     clients: s.clients || 0, pid: s.pid, status: s.status,
@@ -10095,6 +10172,7 @@ async function sessionsListRows() {
     agentSessionId: listConvIds[i],
     notifyLevel: getNotifyLevel(s.id),
     ignoreQuietHours: getIgnoreQuiet(s.id),
+    alertsHeld: notifyPush.alertHeld(quiet, getIgnoreQuiet(s.id)),
     // #60 — favorite (pin) + its rank. Server-side so every device sees one
     // truth; a peer's favorites ride to the cluster list on THIS array.
     ...favoriteFields(s.id),
@@ -10622,7 +10700,7 @@ function retroNotify(data) {
     title: 'Weekly retrospective', message: `The week of ${data.week} is ready to read.`, priority: 3, tags: ['bar_chart'],
     click: pub ? `${String(pub).replace(/\/+$/, '')}/usage/retro` : undefined,
   };
-  postNtfy(notifyPush.ntfyTarget(retroConfig().ntfy), msg, { kind: 'retro', week: data.week, ...msg });
+  ownerNtfy('retro', notifyPush.ntfyTarget(retroConfig().ntfy), msg, { kind: 'retro', week: data.week, ...msg });
 }
 
 /** #629 - with config `retro.artifact.slug`, the owner's private artifact is refreshed after each build: the
@@ -11198,7 +11276,17 @@ async function deliverGatedPrompt(a, by) {
 
 /** R4's push for a session on [server] (any machine): through this server's own push
  *  transport, naming the session's server so the phone opens the right one. */
-function ownerPush(id, server, name, text, { count = undefined, silent = false, request = undefined } = {}) {
+// #868 - held in quiet hours unless the session ignores them. [decided]: the caller (lib/supervisor.js ownerPlan) has
+// applied that rule already.
+function ownerPush(id, server, name, text, { count = undefined, silent = false, request = undefined, decided = false } = {}) {
+  const e = { kind: 'owner', id, server, name, text, count, request };
+  if (!decided && noticeHeld(e)) {
+    holdNotice({ ...e, key: quietNotices.ownerKey(e) });
+    return Promise.resolve(false);
+  }
+  return ownerSend(id, server, name, text, { count, silent, request });
+}
+function ownerSend(id, server, name, text, { count = undefined, silent = false, request = undefined } = {}) {
   const local = server === getServerName();
   let click;
   if (id == null) {
@@ -11266,21 +11354,21 @@ async function supervisorAct(cfg, graph, verdicts, known) {
   const quiet = quietNow(now).quiet;
   if (quiet && !_sup.quietFrom) _sup.quietFrom = now;
   if (!cfg.ownerPush) { if (!quiet) _sup.quietFrom = null; return; }
-  const o = supervisorLib.ownerPlan({ graph, ladder: _sup.ladder, quiet, now, cfg, extra: supCases.ownerItems(_disp.state, now).concat(closeoutOwnerItems()), lastPushAt: _sup.lastPushAt });
+  const o = supervisorLib.ownerPlan({ graph, ladder: _sup.ladder, quiet, muted: quietNow(now).muted === true, now, cfg, extra: supCases.ownerItems(_disp.state, now).concat(closeoutOwnerItems()), lastPushAt: _sup.lastPushAt });
   _sup.ladder = o.ladder;
   if (o.pushes.length || o.summary) _sup.lastPushAt = now;
   // #748: a wait or case it pushed is over (answered, dropped, its session gone) - retract it.
   for (const x of o.ended) pushNotify('clear', { id: x.id, clears: 'owner-wait', serverName: x.server });
   for (const x of o.pushes) {
     const text = x.what ? `Waiting on you: ${x.what}` : 'Waiting on you';
-    await ownerPush(x.id, x.server, x.name, notifyPush.ownerWaitText(x), { silent: x.silent === true, request: x.request });
+    await ownerPush(x.id, x.server, x.name, notifyPush.ownerWaitText(x), { silent: x.silent === true, request: x.request, decided: true });
     supervisorLog({ event: 'owner-push', key: x.key, id: x.id, server: x.server, n: x.n });
     supervisorNote({ at: now, id: x.id, server: x.server, rule: 'R4', text, outcome: x.n > 1 ? `reminder ${x.n}` : 'pushed' });
   }
   if (o.summary) {
     // #468 - the morning push also says what the night shift did (section 6a).
     const text = supCases.nightSummary(_sup.actions, _sup.quietFrom || 0, o.summary.count);
-    await ownerPush(o.summary.id, o.summary.server, o.summary.name, notifyPush.ownerSummaryText(text, o.summary.items, o.summary.count), { count: o.summary.count });
+    await ownerPush(o.summary.id, o.summary.server, o.summary.name, notifyPush.ownerSummaryText(text, o.summary.items, o.summary.count), { count: o.summary.count, decided: true });
     supervisorLog({ event: 'owner-summary', keys: Object.keys(o.ladder), count: o.summary.count });
     supervisorNote({ at: now, id: o.summary.id, server: o.summary.server, rule: 'R4', text, outcome: 'summary' });
   }
@@ -11569,8 +11657,14 @@ function dispatchState() {
   // #498 - each card says what Approve does, and how its session stands in the last scan.
   const byId = new Map(((_sup.graph && _sup.graph.nodes) || []).map((n) => [n.id, n]));
   // #763 - one that runs with no Approve right now (a start: seconds) has nothing to press, and an app would show it as waiting for a press.
+  const quiet = quietNow();
   const cards = Object.values(_disp.state.cards).filter((k) => k.decision || !k.applying || !mcNoApprove.isAlone(k)).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 100)
-    .map((k) => supCases.cardView(k, byId.get(k.sessionId) || null));
+    .map((k) => {
+      const v = supCases.cardView(k, byId.get(k.sessionId) || null);
+      // #868 - a request's alert on a desktop app waits like its push.
+      if (v.request && notifyPush.alertHeld(quiet, ignoresQuiet(k.sessionId, k.server))) v.request = { ...v.request, quietHeld: true };
+      return v;
+    });
   const node = _sup.graph ? dispatcherNode(_sup.graph) : null;
   return {
     cases: [...open, ...closed].map(caseView),
@@ -12527,7 +12621,7 @@ const reloginOrchestrator = claudeReloginCluster.createOrchestrator({
   callPeer: reloginCallPeer,
   relay: reloginRelay,
   autoEnabled: () => reloginConfig().auto !== false,
-  quiet: () => quietNow().quiet === true,
+  quiet: () => quietNow(Date.now(), { mute: false }).quiet === true, // #868 - a one-off mute stops sounds, not renewals
   includeContent: () => ntfyIncludeContent(),
   autoState: { load: () => loadReloginAutoState(), save: (o) => saveReloginAutoState(o) },
   notify: (n) => reloginNotify(n),
@@ -12601,6 +12695,8 @@ const reloginLinkUrl = (token) => `http://127.0.0.1:${PORT}/claude-logins?t=${to
 // The notice (the actor's tick): the owner's own push. FCM is a content-free wake; ntfy (when the provider sends it)
 // carries the words and, unless ntfy.includeContent is false, the signed link as its tap target.
 async function reloginNotify(n) {
+  // #868 - a notice not sent is not recorded as sent: the next tick tries again.
+  if (quietNow().quiet) throw new Error('held: quiet hours');
   const provider = pushProvider();
   const includeContent = ntfyIncludeContent();
   let click;
@@ -12720,7 +12816,7 @@ if (process.env.WT_TEST !== '1') {
   setInterval(sweepRelogin, 10 * 1000).unref();
   // One machine sends the daily notice (config relogin.alert true); the rule keeps it to one a day.
   const reloginAlertTick = () => {
-    if (reloginConfig().alert !== true) return;
+    if (reloginConfig().alert !== true || quietNow().quiet) return; // #868
     reloginDailyCheck().catch((e) => console.error(`[claude-relogin] daily check: ${e.message}`));
   };
   setTimeout(reloginAlertTick, 5 * 60 * 1000).unref();
@@ -12888,7 +12984,7 @@ function armWithAutoSwitchResume(s, m) {
 function autoSwitchNotice(cfg, kind, fields) {
   const msg = autoSwitchLib.notice(kind, { server: getServerName(), ...fields });
   console.log(`[account-autoswitch] ${msg.title}: ${msg.message}`);
-  postNtfy(cfg.ntfy, msg, { kind: `account-${kind}`, topic: cfg.ntfy ? cfg.ntfy.topic : null, ...msg })
+  ownerNtfy('account', cfg.ntfy, msg, { kind: `account-${kind}`, topic: cfg.ntfy ? cfg.ntfy.topic : null, ...msg })
     .catch((e) => console.error(`[account-autoswitch] notice failed: ${e.message}`));
 }
 
@@ -13431,7 +13527,7 @@ app.put('/api/quiet-hours', express.json({ limit: '1kb' }), (req, res) => {
   }
   const cfg = base.config;
   const sup = cfg.supervisor && typeof cfg.supervisor === 'object' && !Array.isArray(cfg.supervisor) ? cfg.supervisor : {};
-  const merged = quietLib.mergeQuiet(sup.quietHours, req.body);
+  const merged = quietLib.mergeQuiet(sup.quietHours, req.body, Date.now());
   if (!merged.ok) return res.status(400).json({ error: merged.error });
   cfg.supervisor = { ...sup, quietHours: merged.value };
   writeConfig(cfg);

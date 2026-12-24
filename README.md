@@ -538,12 +538,18 @@ only on what can be undone, and only through the gated prompt of the session's o
   idle pushes are **held, never dropped**, each only when the session's level lets that kind through;
   when quiet hours end, ONE push replaces them (the supervisor's "N things wait on you", and each
   server's own held pushes that still wait). A summary of several carries `data.count` and the phone
-  says "N sessions while it was quiet".
+  says "N sessions while it was quiet". Every other alert waits too (#868): a request's push, the account-switch and
+  weekly-retrospective messages, the access-key and Claude-login notices, and the desktop app's own toasts. A request
+  still lapses an hour after it was filed, so one filed early in the night is not alerted in the morning.
+- **Mute everything until a time (#868).** In the companion's Quiet hours screen: every alert waits until then, also
+  for a session that ignores quiet hours (`PUT /api/quiet-hours {"muteUntil": <epoch ms>}`, at most 25 h ahead,
+  `null` to unmute). Two scripts post to ntfy themselves and are not covered: the Duet bridge keeper and the usage
+  monitor's freeze alert.
 - **Notification control (#699).** Each session's push level is Off / Questions (`important`: approvals,
   questions, API errors, auto-resume, and the supervisor's "Waiting on you" push) / Finished (`finished`:
   only the task-done push; one shared table, `LEVEL_KINDS` in `lib/notify-push.js`, mirrored in
   the companion and gated by `tests/notify-levels-parity.spec.js`) / Everything (`all`); Off and Finished
-  silence the owner-wait push. The wire values are unchanged, and desktop alerts keep firing in quiet hours. Quiet hours are edited in the companion (Settings > Quiet hours:
+  silence the owner-wait push. The wire values are unchanged; desktop alerts wait for quiet hours too. Quiet hours are edited in the companion (Settings > Quiet hours:
   on/off, night start-end, Shabbat and Yom Tov), saved on every server through `GET/PUT /api/quiet-hours`
   (`supervisor.quietHours`; behind auth, refused untouched if `config.json` will not parse). A session
   can **ignore quiet hours** (`PATCH /api/sessions/:id/ignore-quiet-hours`, `ignoreQuietHours` on the

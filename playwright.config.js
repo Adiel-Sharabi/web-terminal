@@ -130,6 +130,8 @@ process.env.WT_SPAWN_SWEEP_EVERY_MS = String(24 * 60 * 60 * 1000);
 // #359 - the restart hold. A hold left in production's maintenance.json by a spec would
 // refuse every new session on the real server; reset per run like the above.
 process.env.WT_MAINTENANCE_FILE = path.join(__dirname, 'maintenance.test.json');
+// #868 - the owner notices held for quiet hours: the suite's copy, reset per run.
+process.env.WT_QUIET_NOTICES_FILE = path.join(__dirname, 'quiet-notices.test.json');
 // Usage freeze - the suite must NEVER read or write the real ~/.claude/usage-freeze.json:
 // a freeze left there by a spec would freeze this machine (and every script that honours it).
 process.env.WT_USAGE_FREEZE_FILE = path.join(__dirname, 'usage-freeze.test.json');
