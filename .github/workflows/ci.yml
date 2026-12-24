@@ -153,6 +153,8 @@ jobs:
 
       - name: Upload spec durations
         # #810 - what `node scripts/test-shard.js --update` rebuilds the split from.
+        # Optional data: an upload error must not turn a passed shard red.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: spec-durations-${{ matrix.shard }}

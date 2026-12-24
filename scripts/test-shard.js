@@ -46,13 +46,25 @@ function parseShard(arg) {
 const playwright = (args, opts) => spawnSync(process.execPath, [require.resolve('@playwright/test/cli'), 'test', ...args],
   { cwd: ROOT, windowsHide: true, ...opts });
 
+/// The files of a `--list --reporter=json` answer, one per top suite. Throws for a test declared in ANOTHER file
+/// (a shared helper's): `--test-list` picks by the declaring file, so that test would run in no shard, silently.
+function filesOfListing(out) {
+  const walk = (suite, file) => {
+    for (const s of suite.specs || []) {
+      if (s.file !== file) throw new Error(`${file}: "${s.title}" is declared in ${s.file}, so no shard would run it. Declare the test in the spec file.`);
+    }
+    for (const inner of suite.suites || []) walk(inner, file);
+  };
+  return out.suites.map((s) => { walk(s, s.file); return s.file; });
+}
+
 /// The spec files Playwright would run, as `tests/x.spec.js`, and the folder a test list is relative to.
 function listSpecs() {
   const r = playwright(['--list', '--reporter=json'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (r.status !== 0) throw new Error(`playwright --list failed (${r.status}): ${String(r.stderr || r.stdout).slice(0, 2000)}`);
   const out = JSON.parse(r.stdout);
   const rootDir = out.config.rootDir;
-  const files = out.suites.map((s) => path.relative(ROOT, path.resolve(rootDir, s.file)).split(path.sep).join('/'));
+  const files = filesOfListing(out).map((f) => path.relative(ROOT, path.resolve(rootDir, f)).split(path.sep).join('/'));
   if (!files.length) throw new Error('playwright --list found no spec files');
   return { files, rootDir };
 }
@@ -103,13 +115,14 @@ function main(argv) {
     const list = path.join(dir, 'list.txt');
     fs.writeFileSync(list, `${mine.map((f) => path.relative(rootDir, path.join(ROOT, f)).split(path.sep).join('/')).join('\n')}\n`);
     const r = playwright(['--test-list', list, ...argv.slice(1)], { stdio: 'inherit' });
+    if (r.status === null) console.error(`playwright did not finish: ${r.error ? r.error.message : r.signal}`);
     return r.status === null ? 1 : r.status;
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
-module.exports = { planShards, parseShard, listSpecs, readTable };
+module.exports = { planShards, parseShard, filesOfListing, listSpecs, readTable };
 
 if (require.main === module) {
   try { process.exitCode = main(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exitCode = 1; }

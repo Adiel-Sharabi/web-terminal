@@ -7,7 +7,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { planShards, parseShard, readTable } = require('../scripts/test-shard');
+const { planShards, parseShard, filesOfListing, readTable } = require('../scripts/test-shard');
+const RunLogReporter = require('../scripts/playwright-run-log');
 
 const ROOT = path.join(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'test-shard.js');
@@ -81,6 +82,43 @@ test.describe('#810 the shard split', () => {
     const mine = new Set(planShards(files, readTable(), 2).shards[0].files);
     // `--list` after the shard argument reaches Playwright: it lists the shard instead of running it.
     expect(listed([SCRIPT, '1/2', '--list'])).toEqual(all.filter((l) => mine.has(fileOf(l))));
+  });
+
+  test('a failing shard fails the script: Playwright\'s exit code is the script\'s', () => {
+    test.setTimeout(240000); // two listings of the whole suite
+    const r = spawnSync(process.execPath, [SCRIPT, '1/2', '--list', '--no-such-flag'], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+    expect(r.stdout).toContain('shard 1/2:'); // it got as far as handing its shard to Playwright
+    expect(r.status).toBe(1);
+  });
+
+  test('a test declared outside its spec file is refused: no shard would run it', () => {
+    const listing = (file) => ({ suites: [{ file: 'a.spec.js', specs: [], suites: [{ specs: [{ file: 'a.spec.js', title: 'own' }], suites: [{ specs: [{ file, title: 'shared' }] }] }] }] });
+    expect(filesOfListing(listing('a.spec.js'))).toEqual(['a.spec.js']);
+    expect(() => filesOfListing(listing('helper.js'))).toThrow(/a\.spec\.js: "shared" is declared in helper\.js/);
+  });
+
+  test('the run log writes each spec file\'s time, and a path it cannot write still records the run', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt810-'));
+    const saved = { d: process.env.WT_SPEC_DURATIONS_FILE, r: process.env.WT_TEST_RUNS_FILE };
+    const one = (file, duration) => ({ location: { file: path.join(ROOT, file), line: 1 }, title: 't', outcome: () => 'expected', results: [{ duration }] });
+    const run = (durations, log) => {
+      process.env.WT_SPEC_DURATIONS_FILE = durations;
+      process.env.WT_TEST_RUNS_FILE = log;
+      const reporter = new RunLogReporter();
+      reporter.onBegin({ configFile: path.join(ROOT, 'playwright.config.js') }, { allTests: () => [one('tests/a.spec.js', 5), one('tests/a.spec.js', 7), one('tests/b.spec.js', 3)] });
+      reporter.onEnd({ status: 'passed', duration: 15, startTime: new Date() });
+    };
+    try {
+      run(path.join(dir, 'ms.json'), path.join(dir, 'runs.jsonl'));
+      expect(JSON.parse(fs.readFileSync(path.join(dir, 'ms.json'), 'utf8'))).toEqual({ 'tests/a.spec.js': 12, 'tests/b.spec.js': 3 });
+      run(path.join(dir, 'no', 'such', 'ms.json'), path.join(dir, 'runs2.jsonl'));
+      expect(fs.readFileSync(path.join(dir, 'runs2.jsonl'), 'utf8')).toContain('"status":"passed"');
+    } finally {
+      for (const [name, value] of [['WT_SPEC_DURATIONS_FILE', saved.d], ['WT_TEST_RUNS_FILE', saved.r]]) {
+        if (value === undefined) delete process.env[name]; else process.env[name] = value;
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('--update keeps the time of a spec the run did not cover and drops one that is gone', () => {

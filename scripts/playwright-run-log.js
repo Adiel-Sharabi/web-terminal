@@ -14,6 +14,19 @@ function git(args, cwd) {
   try { return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
 }
 
+// Its own `try`: a path that cannot be written must not cost the run its line in the log.
+function writeSpecDurations(tests) {
+  const file = process.env.WT_SPEC_DURATIONS_FILE;
+  if (!file) return;
+  try {
+    const ms = {};
+    for (const t of tests) ms[t.file] = (ms[t.file] || 0) + t.ms;
+    fs.writeFileSync(file, `${JSON.stringify(ms)}\n`);
+  } catch (e) {
+    console.error(`playwright-run-log: spec durations not written (${e.message})`);
+  }
+}
+
 class RunLogReporter {
   onBegin(config, suite) {
     this.rootDir = (config && config.configFile) ? path.dirname(config.configFile) : process.cwd();
@@ -36,11 +49,7 @@ class RunLogReporter {
       // `--list` also builds the reporters and calls onEnd ("passed", nothing run): not a run.
       if (!ran) return;
       // #810 - every spec file's time, for the shard table (scripts/test-shard.js --update). CI only sets it.
-      if (process.env.WT_SPEC_DURATIONS_FILE) {
-        const ms = {};
-        for (const t of tests) ms[t.file] = (ms[t.file] || 0) + t.ms;
-        fs.writeFileSync(process.env.WT_SPEC_DURATIONS_FILE, `${JSON.stringify(ms)}\n`);
-      }
+      writeSpecDurations(tests);
       const rec = ops.testRunRecord({
         machine: os.hostname(),
         branch: process.env.GITHUB_HEAD_REF || git(['rev-parse', '--abbrev-ref', 'HEAD'], root),
