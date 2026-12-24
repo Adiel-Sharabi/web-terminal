@@ -96,7 +96,7 @@ jobs:
           echo "server suite: $server"
 
   test:
-    name: Test (shard ${{ matrix.shard }}/4, Windows)
+    name: Test (shard ${{ matrix.shard }}/${{ strategy.job-total }}, Windows)
     needs: changes
     # Only build when the repo is PUBLIC (Actions is free for public repos).
     # On a private repo this skips with zero runner minutes, so CI never
@@ -105,14 +105,16 @@ jobs:
     runs-on: windows-latest
     continue-on-error: false
 
-    # #802 - four runners, each with its own server on 17681, so the suite stays serial per
-    # runner (every spec shares ONE server) while the wall time divides. --shard splits the
-    # test list, so each test lands in exactly one shard.
+    # #802 - several runners, each with its own server on 17681, so the suite stays serial per
+    # runner (every spec shares ONE server) while the wall time divides. #810 -
+    # scripts/test-shard.js splits the spec files by recorded time (tests/spec-durations.json),
+    # each file in exactly one shard. To add a runner, add its number here: the total is
+    # strategy.job-total, so keep one node-version.
     strategy:
       fail-fast: false
       matrix:
         node-version: ['20.x']
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
 
     steps:
       - name: Checkout
@@ -147,7 +149,7 @@ jobs:
         # No config.json or pre-existing server is required.
         env:
           WT_SPEC_DURATIONS_FILE: ${{ github.workspace }}/spec-durations-${{ matrix.shard }}.json
-        run: npx playwright test --shard=${{ matrix.shard }}/4
+        run: node scripts/test-shard.js ${{ matrix.shard }}/${{ strategy.job-total }}
 
       - name: Upload spec durations
         # #810 - what `node scripts/test-shard.js --update` rebuilds the split from.

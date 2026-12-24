@@ -16,7 +16,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const TABLE = path.join(ROOT, 'tests', 'spec-durations.json');
+const TABLE = process.env.WT_SPEC_TABLE_FILE || path.join(ROOT, 'tests', 'spec-durations.json');
 const STALE_SHARE = 0.15;
 
 /// [files] split into [total] lists, longest first onto the emptiest shard. Every file lands in
