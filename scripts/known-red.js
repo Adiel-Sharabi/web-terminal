@@ -5,10 +5,11 @@
 //   node scripts/known-red.js list
 //   node scripts/known-red.js add tests/x.spec.js:89 --ref '#N'    a failure this machine recorded; the item that tracks it
 //   node scripts/known-red.js remove tests/x.spec.js:89            by the line `list` shows, once it is fixed
+// Several tests on one line (parametrised): add --title '<a part of the one you mean>' to either.
 const fs = require('fs');
 const path = require('path');
 const { mainLogsDir } = require('../lib/usage-ops');
-const { knownRedFile, readKnownRed, keyOf, entryFromRuns } = require('../lib/known-red');
+const { knownRedFile, readKnownRed, keyOf, pickTitle, entryFromRuns } = require('../lib/known-red');
 
 const ROOT = path.join(__dirname, '..');
 const die = (msg) => { console.error(`known-red: ${msg}`); process.exit(2); };
@@ -33,8 +34,20 @@ function save(file, list) {
 
 const show = (e) => `${e.file}:${e.line} ${e.title} (since ${e.since || '?'}, ${e.ref})`;
 
+/// `--ref x --title y` as `{ref, title}`; null for anything else.
+function flags(rest) {
+  const out = {};
+  for (let i = 0; i < rest.length; i += 2) {
+    const m = /^--(ref|title)$/.exec(rest[i]);
+    if (!m || !rest[i + 1] || m[1] in out) return null;
+    out[m[1]] = rest[i + 1];
+  }
+  return out;
+}
+
 function main(argv) {
-  const [cmd, where] = argv;
+  const [cmd, where, ...rest] = argv;
+  const opt = flags(rest);
   const file = knownRedFile(ROOT);
   const known = readKnownRed(file);
   if (known.state === 'unreadable') die(`${path.basename(file)} cannot be read; fix or delete it, nothing was changed`);
@@ -43,22 +56,25 @@ function main(argv) {
     return;
   }
   const at = /^([\w./-]+\.spec\.js):(\d+)$/.exec(where || '');
-  if (cmd === 'add' && at && argv.length === 4 && argv[2] === '--ref' && /^([\w.-]+\/[\w.-]+)?#\d+$/.test(argv[3])) {
-    const e = entryFromRuns(readRuns(), at[1], Number(at[2]));
+  if (cmd === 'add' && at && opt && /^([\w.-]+\/[\w.-]+)?#\d+$/.test(opt.ref || '')) {
+    const e = entryFromRuns(readRuns(), at[1], Number(at[2]), opt.title);
     if (e.error) die(e.error);
-    const entry = { ...e, ref: argv[3] };
+    const entry = { ...e, ref: opt.ref };
     save(file, [...known.list.filter((k) => keyOf(k.file, k.title) !== keyOf(e.file, e.title)), entry]);
     console.log(`known red: ${show(entry)}`);
     return;
   }
-  if (cmd === 'remove' && at && argv.length === 2) {
-    const left = known.list.filter((k) => !(k.file === at[1] && k.line === Number(at[2])));
-    if (left.length === known.list.length) die(`${where} is not on the list`);
-    save(file, left);
-    console.log(`removed ${where}`);
+  if (cmd === 'remove' && at && opt && !opt.ref) {
+    const there = known.list.filter((k) => k.file === at[1] && k.line === Number(at[2]));
+    if (!there.length) die(`${where} is not on the list`);
+    const { title, error } = pickTitle(there.map((k) => k.title), opt.title);
+    if (error) die(error);
+    const gone = there.find((k) => k.title === title);
+    save(file, known.list.filter((k) => k !== gone));
+    console.log(`removed ${show(gone)}`);
     return;
   }
-  die("usage: known-red.js list | add <file>:<line> --ref '#N' | remove <file>:<line>");
+  die("usage: known-red.js list | add <file>:<line> --ref '#N' [--title <part>] | remove <file>:<line> [--title <part>]");
 }
 
 main(process.argv.slice(2));

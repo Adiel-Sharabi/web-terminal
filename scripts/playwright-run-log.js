@@ -11,6 +11,11 @@ const { execFileSync } = require('child_process');
 const ops = require('../lib/usage-ops');
 const { knownRedFile, readKnownRed, keyOf } = require('../lib/known-red');
 
+// The describe path is part of a test's name: two tests in a file can share the last title, and a known one must
+// not cover the other. titlePath() is ['', project, file, ...describes, title].
+const SEP = ` ${String.fromCodePoint(0x203a)} `;
+const fullTitle = (t) => (t.titlePath ? t.titlePath().slice(3).join(SEP) : t.title);
+
 function git(args, cwd) {
   try { return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
 }
@@ -31,14 +36,20 @@ function writeSpecDurations(tests) {
 /// The end of a run in one glance (#806): what is new, and which known-red spec passed and can leave the list.
 function sayKnown(rec, tests, state) {
   if (state === 'unreadable') { console.log('known-red: this machine\'s list cannot be read, failures are not marked'); return; }
-  if (rec.failed) {
-    console.log(`known-red: ${rec.failed - rec.failedKnown} NEW, ${rec.failedKnown} known on this machine${rec.newFailing.length ? `\n${rec.newFailing.map((f) => `  NEW ${f}`).join('\n')}` : ''}`);
+  if (rec.failed || rec.errors) {
+    const fresh = rec.failed - rec.failedKnown;
+    const lines = rec.newFailing.map((f) => `\n  NEW ${f}`);
+    if (fresh > lines.length) lines.push(`\n  and ${fresh - lines.length} more`);
+    const outside = rec.errors ? `, ${rec.errors} error(s) outside any test (NEW)` : '';
+    console.log(`known-red: ${fresh} NEW, ${rec.failedKnown} known on this machine${outside}${lines.join('')}`);
   }
   const fixed = tests.filter((t) => t.known && t.outcome === 'expected');
   for (const t of fixed) console.log(`known-red: ${t.file} "${t.title}" passed: if it is fixed, take it off (node scripts/known-red.js list, then remove)`);
 }
 
 class RunLogReporter {
+  onError() { this.errors = (this.errors || 0) + 1; }
+
   onBegin(config, suite) {
     this.rootDir = (config && config.configFile) ? path.dirname(config.configFile) : process.cwd();
     this.suite = suite;
@@ -54,7 +65,7 @@ class RunLogReporter {
         const ms = (t.results || []).reduce((a, r) => a + (r.duration || 0), 0);
         tests.push({
           file: path.relative(root, t.location.file).split(path.sep).join('/'),
-          line: t.location.line, title: t.title, outcome: t.outcome(), ms,
+          line: t.location.line, title: fullTitle(t), outcome: t.outcome(), ms,
         });
       }
       // `--list` also builds the reporters and calls onEnd ("passed", nothing run): not a run.
@@ -72,7 +83,7 @@ class RunLogReporter {
         status: result && result.status,
         startedAt: result && result.startTime ? result.startTime.getTime() : null,
         durationMs: result && result.duration,
-        tests, knownRed: known.state !== 'unreadable',
+        tests, knownRed: known.state !== 'unreadable', errors: this.errors,
       }, Date.now());
       sayKnown(rec, tests, known.state);
       // Synchronous: the runner exits right after onEnd, and an async append could be lost.

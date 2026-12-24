@@ -38,10 +38,11 @@ them, so a red run says whether something **new** broke:
     node scripts/known-red.js remove tests/x.spec.js:89           # fixed
 
 `add` takes only a failure in this machine's `test-runs.jsonl`, and reads the title and the first commit it failed on
-from there. Entries match by file and title, not by line. Every local run ends with `known-red: 1 NEW, 4 known`, and
+from there. Entries match by file and full title (describe path included), not by line; several tests on one line need
+`--title <part>`. A run logged before #806 cannot be added from. Every local run ends with `known-red: 1 NEW, 4 known`, and
 says when a listed spec passed. `lib/usage-ops.js` `isNewRed` owns the rule: a run is new red unless each failing test
-is known (a run that died with no failing test is new). `new_red_pct` is over the runs whose line carries the mark;
-`new_red_h` shows only for a week in which every run does. A list that cannot be read marks nothing.
+is known (a run that died with no failing test, or with an error outside any test, is new). `new_red_pct` is over the runs whose line carries the mark;
+`new_red_h` shows only for a week in which every run says (a passed run always does). A list that cannot be read marks nothing.
 
 ### Derived later, no recorder
 
