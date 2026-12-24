@@ -55,8 +55,8 @@ async function until(fn, what, ms = 30000) {
 /** A Claude-declared session that has finished a turn, reported waiting on a third
  *  party, and sits at 60% of a 1M window. Only the idle time is short - `force` skips
  *  that judgement gate. */
-async function bigIdleSession(ctx, name) {
-  const r = await ctx.post('/api/sessions', { data: { name, agent: 'claude', autoCommand: LAUNCH } });
+async function bigIdleSession(ctx, name, autoCommand = LAUNCH) {
+  const r = await ctx.post('/api/sessions', { data: { name, agent: 'claude', autoCommand } });
   expect(r.status()).toBe(200);
   const id = (await r.json()).id;
   await until(async () => (await rowOf(ctx, id))?.agentReady === true, 'the old session to be ready');
@@ -505,4 +505,122 @@ test.describe('#630 a big child hands itself off — server', () => {
     await setHandoff(FAST);
     expect(noteOf(await toolDone(off))).toContain('ask');
   });
+});
+
+test.describe('#886 the successor must be seen to start - server', () => {
+  test.setTimeout(150000);
+  const cfgFile = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'config.test.json');
+  // An "agent" that draws Claude's composer and records every byte typed into it, but starts no turn.
+  const recordDir = path.join(HANDOFF_DIR, 'recorded');
+  const posix = (f) => f.replace(/\\/g, '/');
+  const RECORDER = `node "${posix(path.join(__dirname, 'fixtures', 'stdin-recorder.js'))}" "${posix(recordDir)}"; echo claude`;
+  const typedInto = (id) => { try { return fs.readFileSync(path.join(recordDir, id), 'utf8'); } catch { return ''; } };
+  const count = (s, part) => s.split(part).length - 1;
+  /** @type {import('@playwright/test').APIRequestContext} */
+  let ctx;
+  let before = null;
+  /** @type {string[]} */
+  let made = [];
+
+  test.beforeAll(async () => {
+    before = fs.existsSync(cfgFile) ? fs.readFileSync(cfgFile, 'utf8') : null;
+    const base = before ? JSON.parse(before) : {};
+    fs.writeFileSync(cfgFile, JSON.stringify({ ...base, handoff: { resendMs: 1000, successorTimeoutMs: 12000 },
+      // the note goes through the gated prompt, which otherwise waits out its quiet period from the server's start
+      checkIn: { typingQuietMin: 0.001 } }, null, 2));
+    await new Promise((done) => setTimeout(done, 6000)); // LIVE_CONFIG_TTL
+  });
+  test.afterAll(async () => {
+    fs.writeFileSync(cfgFile, before === null ? '{}' : before);
+    await new Promise((done) => setTimeout(done, 6000));
+  });
+  test.beforeEach(async () => { ctx = await authCtx(); made = []; fs.mkdirSync(recordDir, { recursive: true }); });
+  test.afterEach(async () => {
+    for (const s of await rows(ctx)) if (made.some((n) => s.name === n || s.name === `${n} (2)`)) await ctx.delete(`/api/sessions/${s.id}`);
+    await ctx.dispose();
+  });
+
+  /** A hand-off up to the typed successor prompt; the old session's wrap-up turn has run and ended. */
+  async function toVerifying(name, verdict, autoCommand) {
+    made.push(name);
+    const id = await bigIdleSession(ctx, name, autoCommand);
+    expect((await ctx.post(`/api/sessions/${id}/handoff`, { data: { force: true } })).status()).toBe(200);
+    const conv = crypto.randomUUID();
+    expect(await hook(id, 'UserPromptSubmit', { session_id: conv, prompt: '[web-terminal hand-off] wrap up' })).toBe(200);
+    writeBrief(id);
+    expect((await agentPost(id, 'handoff-report', verdict)).status).toBe(200);
+    expect(await hook(id, 'Stop', { session_id: conv })).toBe(200);
+    const run = await until(async () => {
+      const x = (await rowOf(ctx, id))?.handoff?.run;
+      return x?.state === 'verifying' && x;
+    }, 'the successor prompt');
+    return { id, succ: run.successorId };
+  }
+
+  test('no turn: Enter is sent again (never the text), then the failure is said to the old session and the owner', async () => {
+    const { id, succ } = await toVerifying(`h886-lost-${Date.now()}`, { canClose: true }, RECORDER);
+    const opening = 'You continue the work of the session';
+    await until(async () => count(typedInto(succ), '\r') >= 3, 'Enter to be sent again', 15000);
+    expect(count(typedInto(succ), opening)).toBe(1);
+
+    await until(async () => (await rowOf(ctx, id))?.handoff?.run?.state === 'failed', 'the run to give up', 40000);
+    expect((await rowOf(ctx, id)).handoff.run.reason).toBe('successor-not-up');
+    await until(async () => typedInto(id).includes('The hand-off FAILED (successor-not-up)'), 'the note in the old session', 40000);
+    expect(typedInto(id)).toContain(succ);
+    const attention = await (await ctx.get(`/api/sessions/${id}/attention`)).json();
+    expect(attention).toMatchObject({ kind: 'owner-wait' });
+    expect(attention.reason).toMatch(/Hand-off failed/);
+  });
+
+  test('the successor gets its first prompt on its launch line: nothing typed, and the stored command is clean', async () => {
+    test.skip(!/sh(\.exe)?$/i.test(process.env.WT_SHELL || 'bash.exe'), 'a POSIX shell only');
+    // A stand-in program NAMED claude: it records its arguments and draws the composer. The record
+    // dir is a flag's value, or the hand-off would strip it as the old launch prompt (#360).
+    const name = `h886-line-${Date.now()}`; made.push(name);
+    const command = `${posix(path.join(__dirname, 'fixtures', 'claude'))} --settings "${posix(recordDir)}"`;
+    const id = await bigIdleSession(ctx, name, command);
+    expect((await ctx.post(`/api/sessions/${id}/handoff`, { data: { force: true } })).status()).toBe(200);
+    writeBrief(id);
+    expect((await agentPost(id, 'handoff-report', { canClose: true })).status).toBe(200);
+    const succ = await until(async () => {
+      const x = (await rowOf(ctx, id))?.handoff?.run;
+      return x?.state === 'verifying' && x.successorId;
+    }, 'the successor');
+    const args = await until(async () => { try { return fs.readFileSync(path.join(recordDir, `${succ}.args`), 'utf8'); } catch { return ''; } }, 'its arguments');
+    expect(args.split('\n')[0]).toContain('You continue the work of the session');
+    expect((await rowOf(ctx, succ)).autoCommand).toBe(command);
+    await new Promise((done) => setTimeout(done, 3000)); // two resend intervals
+    expect(typedInto(succ)).not.toContain('You continue the work');
+    expect(await hook(succ, 'UserPromptSubmit', { session_id: crypto.randomUUID(), prompt: args.split('\n')[0] })).toBe(200);
+    await until(async () => !(await rowOf(ctx, id)), 'the old session to close');
+  });
+
+  for (const [label, verdict] of [['closed', { canClose: true }], ['kept', { canClose: false, why: 'unpushed branch' }]]) {
+    test(`a live child moves under the successor once it has started (old session ${label})`, async () => {
+      const name = `h886-kid-${label}-${Date.now()}`;
+      made.push(name);
+      const oldId = await bigIdleSession(ctx, name);
+      const kidName = `${name}-kid`; made.push(kidName);
+      // Idle with its turn over: a child still at work holds the hand-off itself (#443, 'reason-self').
+      const kid = await ctx.post('/api/sessions', { data: { name: kidName, parentId: oldId, agent: 'claude', autoCommand: LAUNCH } });
+      const kidId = (await kid.json()).id;
+      await until(async () => (await rowOf(ctx, kidId))?.agentReady === true, 'the child to be ready');
+      const conv = crypto.randomUUID();
+      expect(await hook(kidId, 'UserPromptSubmit', { session_id: conv, prompt: 'work' })).toBe(200);
+      expect(await hook(kidId, 'Stop', { session_id: conv })).toBe(200);
+      await until(async () => (await rowOf(ctx, kidId))?.status === 'idle', 'the child to be idle');
+      expect((await rowOf(ctx, kidId)).spawn.parentId).toBe(oldId);
+
+      expect((await ctx.post(`/api/sessions/${oldId}/handoff`, { data: { force: true } })).status()).toBe(200);
+      writeBrief(oldId);
+      expect((await agentPost(oldId, 'handoff-report', verdict)).status).toBe(200);
+      const succ = await until(async () => {
+        const x = (await rowOf(ctx, oldId))?.handoff?.run;
+        return x?.state === 'verifying' && x.successorId;
+      }, 'the successor prompt');
+      expect((await rowOf(ctx, kidId)).spawn.parentId).toBe(oldId); // not before it has started
+      expect(await hook(succ, 'UserPromptSubmit', { session_id: crypto.randomUUID(), prompt: 'go' })).toBe(200);
+      await until(async () => (await rowOf(ctx, kidId))?.spawn?.parentId === succ, 'the child to move');
+    });
+  }
 });

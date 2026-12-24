@@ -314,8 +314,15 @@ has passed the session's hand-off point (below), the companion's board offers **
 the session update its tracker and write a brief for its successor (it posts no GitHub
 comment), says whether closing it would lose anything, then starts a fresh session in the same
 folder from that brief. The old session closes only once the new one has actually started a
-turn and nothing would be lost; otherwise it stays open and the row says why. Every failure
-leaves it as it was, and **Cancel** works at every step until the moment it closes. The brief is
+turn and nothing would be lost; otherwise it stays open and the row says why. The new session gets
+its first prompt on its launch command (on a bash-like shell), so there is no Enter to lose; the
+stored command does not carry it. Where the prompt has to be typed, Enter alone is pressed again
+every 30 seconds (`handoff.resendMs`) while no turn has started, never into a menu or over words
+you typed there. If it still has not started after 3 minutes, or
+could not be created, you get a push and the old session is told that the work is still its own.
+Once the new session starts, the old one's child sessions (on any server) are moved under it; one
+that could not be moved is pushed to you and named to the new session. A failure never closes the
+old session, and **Cancel** works at every step until the moment it closes. The brief is
 written outside the session's folder, so a session that asks before writing files will ask once.
 
 **It also happens on its own.** About once a minute the server hands off, one at a time, any

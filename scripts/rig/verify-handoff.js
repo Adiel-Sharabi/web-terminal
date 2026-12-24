@@ -47,7 +47,7 @@ async function until(fn, what, ms) {
   writeProjectHooks(CWD);
   const cookie = await login();
   const { id } = await api(cookie, 'POST', '/api/sessions', {
-    name: NAME, cwd: CWD, agent: 'claude', autoCommand: 'claude --dangerously-skip-permissions',
+    name: NAME, cwd: CWD, agent: 'claude', autoCommand: 'claude --dangerously-skip-permissions --model sonnet',
   });
   say(`old session ${id}`);
   await until(async () => (await rowOf(cookie, id))?.agentReady === true, 'the composer', 90000);
@@ -91,7 +91,14 @@ async function until(fn, what, ms) {
     .catch(() => null);
   say(`closed record handedOffTo: ${JSON.stringify(closed && closed.handedOffTo)}`);
 
-  const pass = outcome === 'closed' && succ && succ.cwd === CWD && closed && closed.handedOffTo
+  // #886 - the successor got its first prompt on its launch line (nothing typed) and took a turn on it.
+  const turns = succId ? await api(cookie, 'GET', `/api/sessions/${succId}/transcript`).catch(() => null) : null;
+  const first = ((turns && (turns.messages || turns.turns)) || []).find((m) => m.role === 'user');
+  const line = succ && String(succ.autoCommand || '');
+  say(`successor's first user turn: ${JSON.stringify(first && JSON.stringify(first).slice(0, 220))}`);
+  say(`successor's stored command: ${JSON.stringify(line)}`);
+  const launched = Boolean(first) && JSON.stringify(first).includes('You continue the work of the session') && !String(line).includes('You continue');
+  const pass = launched && outcome === 'closed' && succ && succ.cwd === CWD && closed && closed.handedOffTo
     && closed.handedOffTo.id === succId && fs.existsSync(brief);
   // Leave nothing running: the successor is a real claude.
   if (succId) await api(cookie, 'DELETE', `/api/sessions/${succId}`).catch(() => {});

@@ -399,12 +399,10 @@ test.describe('Claude Session Name Persistence', () => {
     const origPath = require('path').join(claudeProjectsDir, origId + '.jsonl');
     const newerPath = require('path').join(claudeProjectsDir, newerId + '.jsonl');
     try {
-      // Write both files so detectClaudeSessionIdFromDir picks newerId by mtime.
       require('fs').writeFileSync(origPath, '{}\n');
       // Ensure ordering: set origPath mtime to earlier.
       const past = new Date(Date.now() - 60000);
       require('fs').utimesSync(origPath, past, past);
-      require('fs').writeFileSync(newerPath, '{}\n');
 
       const newName = 'Fork Rename ' + Date.now();
       const createRes = await ctx.post('/api/sessions', {
@@ -416,6 +414,9 @@ test.describe('Claude Session Name Persistence', () => {
       });
       const { id } = await createRes.json();
       try {
+        // The fork is written by the resumed claude, so AFTER the session started (#886: a file
+        // from before it may be a neighbour's conversation).
+        require('fs').writeFileSync(newerPath, '{}\n');
         const patchRes = await ctx.patch(`/api/sessions/${id}`, { data: { name: newName } });
         expect(patchRes.status()).toBe(200);
         await new Promise(r => setTimeout(r, 500));

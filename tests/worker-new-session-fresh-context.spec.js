@@ -156,6 +156,61 @@ test.describe('pty-worker new-session fresh context (issue #23)', () => {
     }
   });
 
+  // #886 - a hand-off successor shares its folder with the session it takes over from, which is
+  // still writing ITS conversation after the successor started.
+  test('#886: a conversation that only went on being written is not adopted, unless asked for', async () => {
+    const pipe = workerPipePath();
+    const dataDir = makeTempDataDir();
+    const claudeHome = makeTempClaudeHome();
+    const worker = spawnWorker(pipe, dataDir, { WT_CLAUDE_HOME: claudeHome });
+    try {
+      const client = await connectClient(pipe);
+      const cwd = fakeCwd();
+
+      const theirs = writeJsonl(claudeHome, cwd);
+      const startedAt = fs.statSync(theirs.file).birthtimeMs + 2000;
+      const later = new Date(startedAt + 5000);
+      fs.utimesSync(theirs.file, later, later);
+
+      const fresh = await rpc(client, '__testOwnClaudeSessionId', { cwd, autoCommand: 'claude --model sonnet', startedAt });
+      expect(fresh.sessionId).toBeNull();
+      const resumed = await rpc(client, '__testOwnClaudeSessionId', { cwd, autoCommand: 'claude --continue', startedAt });
+      expect(resumed.sessionId).toBe(theirs.id);
+
+      await client.close();
+    } finally {
+      await worker.stop();
+      rmRf(dataDir);
+      rmRf(claudeHome);
+    }
+  });
+
+  test('#886: a conversation another session holds is never adopted', async () => {
+    const pipe = workerPipePath();
+    const dataDir = makeTempDataDir();
+    const claudeHome = makeTempClaudeHome();
+    const worker = spawnWorker(pipe, dataDir, { WT_CLAUDE_HOME: claudeHome });
+    try {
+      const client = await connectClient(pipe);
+      const cwd = fakeCwd();
+
+      // A neighbour whose own hook named its conversation - created after ours started.
+      const { id } = await rpc(client, 'createSession', { cwd: dataDir, name: 'neighbour', autoCommand: '' });
+      const startedAt = Date.now() - 5000;
+      const theirs = writeJsonl(claudeHome, cwd);
+      await rpc(client, 'hookEvent', { id, event: 'Stop', claudeSessionId: theirs.id });
+
+      const r = await rpc(client, '__testOwnClaudeSessionId', { cwd, autoCommand: 'claude', startedAt });
+      expect(r.sessionId).toBeNull();
+
+      await client.close();
+    } finally {
+      await worker.stop();
+      rmRf(dataDir);
+      rmRf(claudeHome);
+    }
+  });
+
   test('an explicit --resume <id> is always honored, gate notwithstanding', async () => {
     const pipe = workerPipePath();
     const dataDir = makeTempDataDir();

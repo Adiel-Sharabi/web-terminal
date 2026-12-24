@@ -1,0 +1,2 @@
+# run by sh: CRLF would break it
+tests/fixtures/claude text eol=lf

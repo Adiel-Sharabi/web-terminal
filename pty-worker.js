@@ -14,6 +14,7 @@ const { performance } = require('perf_hooks');
 const pty = require('node-pty');
 const ipc = require('./lib/ipc');
 const { resolveRestoreRunCommand } = require('./lib/restore-command');
+const { withLaunchPrompt } = require('./lib/launch-prompt');
 const { autoCommandOf } = require('./lib/auto-command'); // refused over the limit, never cut
 const { claudeProjectDirName } = require('./lib/transcript');
 const usageFreeze = require('./lib/usage-freeze');
@@ -395,25 +396,25 @@ function _detectClaudeSessionFromDirInner(cwd) {
   }
 
   const cached = _claudeSessionIdCache.get(cwd);
-  if (cached && cached.dirMtime === dirMtime) {
-    return cached.sessionId ? { sessionId: cached.sessionId, mtimeMs: cached.mtimeMs } : null;
-  }
+  if (cached && cached.dirMtime === dirMtime) return cached.files[0] || null;
 
   // mtime changed (or first lookup) — do the full readdir.
-  let sessionId = null, mtimeMs = 0;
+  let files = [];
   try {
     _claudeDetectReaddirCount++;
-    const newest = fs.readdirSync(projectDir)
+    files = fs.readdirSync(projectDir)
       .filter(f => f.endsWith('.jsonl'))
-      .map(f => ({ id: f.replace('.jsonl', ''), mtime: fs.statSync(path.join(projectDir, f)).mtimeMs }))
-      .sort((a, b) => b.mtime - a.mtime)[0];
-    if (newest) { sessionId = newest.id; mtimeMs = newest.mtime; }
+      .map(f => {
+        const st = fs.statSync(path.join(projectDir, f));
+        return { sessionId: f.replace('.jsonl', ''), mtimeMs: st.mtimeMs, birthMs: st.birthtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
   } catch {
-    // Race: dir vanished between stat and readdir. Fall through; null is
+    // Race: dir vanished between stat and readdir. Fall through; none is
     // a valid cacheable answer for this mtime snapshot.
   }
-  _claudeSessionIdCache.set(cwd, { sessionId, mtimeMs, dirMtime });
-  return sessionId ? { sessionId, mtimeMs } : null;
+  _claudeSessionIdCache.set(cwd, { files, dirMtime });
+  return files[0] || null;
 }
 
 // The Claude conversation id we can PROVE belongs to THIS session:
@@ -431,9 +432,32 @@ function _detectClaudeSessionFromDirInner(cwd) {
 function ownClaudeSessionId(session) {
   const fromCmd = extractClaudeSessionIdFromCmd(session.autoCommand);
   if (fromCmd) return fromCmd;
-  const found = detectClaudeSessionFromDir(session.cwd);
-  if (found && found.mtimeMs >= (session.startedAt || 0)) return found.sessionId;
-  return null;
+  return ownClaudeFileInDir(session);
+}
+
+// #886 — "written since the session started" is not enough: a neighbour in the same folder
+// (the session a hand-off successor takes over from) keeps writing ITS conversation. So also:
+// never an id another session holds, and, unless the command asks for an existing
+// conversation, only a file that was also CREATED since the session started.
+function ownClaudeFileInDir(session) {
+  if (!detectClaudeSessionFromDir(session.cwd)) return null;
+  const since = session.startedAt || 0;
+  const resumes = resumesConversation(session.autoCommand);
+  const held = new Set();
+  for (const other of sessions.values()) {
+    if (other !== session && other.id !== session.id && other.claudeSessionId) held.add(other.claudeSessionId);
+  }
+  const mine = _claudeSessionIdCache.get(session.cwd).files.find((f) => !held.has(f.sessionId)
+    // the cached mtime may be stale, the birth time never is
+    && (resumes ? f.mtimeMs >= since : (f.birthMs || f.mtimeMs) >= since));
+  return mine ? mine.sessionId : null;
+}
+
+// Does [cmd] put claude back on a conversation that already exists? The flags are the registry's.
+function resumesConversation(cmd) {
+  const flags = (agents.handoffPolicy('claude') || {}).resumeFlags || {};
+  const all = [...(flags.withValue || []), ...(flags.bare || [])];
+  return String(cmd || '').split(/\s+/).some((word) => all.includes(word.split('=')[0]));
 }
 
 function extractClaudeSessionIdFromCmd(cmd) {
@@ -2222,6 +2246,7 @@ function sessionSummary(id, s) {
     autoCommand: s.autoCommand || '',
     agent,
     claudeSessionId,
+    promptLaunched: s.promptLaunched === true,
     hookStatus: !!s.hookStatus,
     apiError: !!s.apiError,
     apiErrorText: s.apiError ? (s.apiErrorText || '') : '',
@@ -2289,6 +2314,14 @@ function sessionSummary(id, s) {
 const AUTO_CMD_SETTLE_MS = 250; // after the prompt is seen, before we type anything
 const AUTO_CMD_PRIME_MS = 120;  // between the prime and the real command
 const AUTO_CMD_PRIME = ' \x7f'; // space + DEL: types, erases, leaves no trace
+
+// The launch line with [prompt] on it, or null: the shell is not a POSIX one (the quoting is), the
+// agent takes no prompt at launch, or lib/launch-prompt.js cannot place it.
+function launchLineWithPrompt(autoCommand, agent, prompt) {
+  const who = agents.resolveAgent(agent, autoCommand);
+  if (!/(^|[\\/])(ba|z|da)?sh(\.exe)?$/i.test(SHELL) || !(agents.handoffPolicy(who) || {}).promptAtLaunch) return null;
+  return withLaunchPrompt(autoCommand, prompt, (word) => agents.commandLaunches(who, word));
+}
 
 function sendAutoCommand(session, id, cmdToRun, how) {
   termWrite(session, AUTO_CMD_PRIME);
@@ -2847,7 +2880,11 @@ const rpcHandlers = {
     if (tooLong) throw new Error(tooLong);
     // Explicit agent choice from the new-session picker; unknown/absent → inferred.
     const agent = agents.isKnownAgent(params.agent) ? params.agent : null;
-    createSession(id, cwd, name, autoCommand, null, null, undefined, agent);
+    // #886 - a first prompt is put on the line typed ONCE: the stored command never carries it, so a
+    // restore does not run it again. What could not be placed is reported, and the caller types it.
+    const runCommand = params.firstPrompt ? launchLineWithPrompt(autoCommand, agent, String(params.firstPrompt)) : null;
+    createSession(id, cwd, name, autoCommand, null, null, runCommand || undefined, agent);
+    if (runCommand) sessions.get(id).promptLaunched = true;
     broadcastEvent('sessionCreated', { id, name, cwd, autoCommand, agent });
     // #147 — readiness travels with the creation answer. The client BUILDS the
     // session it opens from this response, so a field missing here becomes that
@@ -2882,7 +2919,7 @@ const rpcHandlers = {
       // "old sessions" list reflects the rename on whichever entry is shown.
       const fromCmd = session.claudeSessionId || extractClaudeSessionIdFromCmd(session.autoCommand);
       // An id its own hook gave is the session's: the newest file in the folder may be another session's there.
-      const fromDir = session.claudeSessionIdFromHook ? null : detectClaudeSessionIdFromDir(session.cwd);
+      const fromDir = session.claudeSessionIdFromHook ? null : ownClaudeFileInDir(session);
       const claudeIds = new Set([fromCmd, fromDir].filter(Boolean));
       if (claudeIds.size > 0) {
         // Track the newest-on-disk id as the canonical one for subsequent saves/exits.

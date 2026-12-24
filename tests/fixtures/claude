@@ -1,0 +1,6 @@
+#!/bin/sh
+# #886 - a stand-in program named claude: records its arguments (one per line) to <dir>/<session>.args,
+# the dir being its last argument, then draws Claude's composer and records what is typed.
+for last; do :; done
+printf '%s\n' "$@" > "$last/$WT_SESSION_ID.args"
+exec node "$(dirname "$0")/stdin-recorder.js" "$last"

@@ -446,3 +446,41 @@ Detail that CLAUDE.md no longer carries; the operative rule stays there.
 - (under leases / restart hold / peer reads) Fan-out #715: "Node's `request.setTimeout` does not cover the connect; the short view caches count from arrival
 - (under tests) (every worker and listing re-requires `playwright.config.js`: a reset at module scope revoked a live run's tokens)
 - (under tests) the 10-session limit is soft since #421
+
+## A hand-off is done only when the successor's first turn began (#886, 2026-12-24)
+
+Seen in one automatic hand-off (server 1.209.0, a `--model sonnet` successor):
+
+- The first prompt was typed once. The run ended `failed: successor-not-up` 3 minutes later with no
+  second attempt, no push and nothing typed into the old session, whose own last words had already said
+  the hand-off was done. The prompt sat unsent for about 107 minutes, until a person added words to it
+  and pressed Enter. Why the first Enter is lost is #626; this is what happens for any reason.
+- A child session on another server stayed under the old session. The hand-off moved nothing:
+  `replaces` names the successor only once the old id is gone (a live id wins in `lib/mc-tree.js`), and
+  the wrap-up prompt told the old session that a running child means `canClose: false`.
+- The successor's chat showed the OLD conversation before its first turn: the worker took the newest
+  `.jsonl` in the folder written since the session started, and the old session was still writing its own.
+
+Also seen the same evening: successors with a typed prompt that ignored a CR sent over their socket and
+never repainted, while 13 of 13 sessions given the prompt as a launch argument started.
+
+Rules:
+
+- The successor's first prompt goes ON ITS LAUNCH LINE (`handoff.promptAtLaunch`, `lib/launch-prompt.js`
+  `withLaunchPrompt`): a positional argument right after the program word, single-quoted, in the typed
+  `runCommand` only - never in `autoCommand`, so a restore does not run it again. A POSIX shell only; a
+  command that cannot take it (unparsable, too long) has it typed as before. The worker REPORTS
+  `promptLaunched`; an older worker reports nothing and the server types.
+- A TYPED prompt, while `verifying`, a lone CR every `resendMs` (never the text: a second copy could become a second
+  turn), held while the successor is not ready, shows a selector or a menu, waits, works, or has a
+  person's draft. A frozen successor ignores Enter (#626 comments): that one ends in the report.
+- A failure after the wrap-up verdict pushes `owner-wait` and holds a note for the old session, typed
+  through the gated prompt (tag `hand-off`) once it can take it, dropped after 2 h.
+- Children move when the successor's turn is seen, through the same rule as `children/move`, once per
+  run, BEFORE the old session is closed. A server that cannot be reached is recorded and logged only:
+  once the old session closes, `replaces` draws its children under the successor anyway.
+- The worker guesses a Claude conversation id only from a file no other session holds and, unless the
+  command resumes one, CREATED since the session started. `pty-worker.js`: needs a cold restart.
+- Not covered: a child that addresses the old id after it closed gets a 404 (the successor is told to
+  give such a child its own id), and an agent-made hand-off (`replaces` on `POST /api/sessions`) moves
+  no child itself.

@@ -305,7 +305,8 @@ test.describe("before the idle compaction of Claude (#610)", () => {
 
   test('the wrap-up says a running command stops with the session and how to go on', () => {
     expect(H.wrapUpPrompt({ briefFile: 'b.md', scriptPath: 's.js' })).toMatch(/background command or monitor still running stops when this session closes: say in the brief how to start it again/);
-    expect(H.wrapUpPrompt({ briefFile: 'b.md', scriptPath: 's.js' })).toMatch(/subagent, child session, wake-up or cron job still running is lost or orphaned when this session closes: canClose false/);
+    expect(H.wrapUpPrompt({ briefFile: 'b.md', scriptPath: 's.js' })).toMatch(/subagent, wake-up or cron job still running is lost when this session closes: canClose false/);
+    expect(H.wrapUpPrompt({ briefFile: 'b.md', scriptPath: 's.js' })).toMatch(/child session is not lost: the server moves it under your successor/);
   });
 });
 
@@ -746,5 +747,88 @@ test.describe('a service session is never handed off (#770)', () => {
     const told = { selfHandoffNote: { at: T } };
     expect(H.askBlock(told, cfg, { ...none, service: false })).toBeNull();
     expect(H.askBlock(told, cfg, { ...none, service: true })).toBe('service');
+  });
+});
+
+test.describe('#886 a successor that has started no turn', () => {
+  const cfg = H.handoffConfig(null);
+  const T = 1_000_000;
+  const verifying = { state: 'verifying', sentAt: T, verdict: { canClose: true }, successorId: 'a'.repeat(36), successorName: 'x (2)' };
+
+  test('Enter is due every resendMs while verifying, and only then', () => {
+    expect(H.resendDue(verifying, T + cfg.resendMs - 1, cfg)).toBe(false);
+    expect(H.resendDue(verifying, T + cfg.resendMs, cfg)).toBe(true);
+    expect(H.resendDue({ ...verifying, resentAt: T + cfg.resendMs }, T + cfg.resendMs + 1, cfg)).toBe(false);
+    expect(H.resendDue({ ...verifying, state: 'spawning' }, T + cfg.resendMs, cfg)).toBe(false);
+    expect(cfg.resendMs).toBeLessThan(cfg.successorTimeoutMs);
+  });
+
+  test('never into a selector, a menu, a turn, a question or a person\'s draft', () => {
+    const ok = { status: 'active', agentReady: true };
+    expect(H.resendRefusal(ok)).toBeNull();
+    expect(H.resendRefusal({ ...ok, agentReady: false })).toBe('not-ready');
+    expect(H.resendRefusal({ ...ok, blockedPrompt: { id: 'trust' } })).toBe('blocked-prompt');
+    expect(H.resendRefusal({ ...ok, inMenu: true })).toBe('menu');
+    expect(H.resendRefusal({ ...ok, status: 'waiting' })).toBe('waiting');
+    expect(H.resendRefusal({ ...ok, status: 'working' })).toBe('working');
+    expect(H.resendRefusal(ok, { draft: true })).toBe('draft');
+  });
+
+  test('a failure after the wrap-up is the successor\'s; the notes fit one server prompt', () => {
+    const failed = H.fail(verifying, 'successor-not-up', T);
+    expect(H.successorFailed(failed)).toBe(true);
+    expect(H.successorFailed(H.fail({ state: 'wrapping' }, 'no-brief', T))).toBe(false);
+    const heb = String.fromCodePoint(0x5d0).repeat(100);
+    const note = H.failureNote({ ...failed, successorName: heb });
+    expect(note).toContain(verifying.successorId);
+    expect(note).toMatch(/You still hold this work/);
+    const kids = Array.from({ length: 9 }, (_, i) => ({ id: `${i}`.repeat(36), name: heb }));
+    const where = { oldId: 'b'.repeat(36), script: 'C:\\somewhere\\long\\enough\\web-terminal\\scripts\\wt-family.js' };
+    const kidsNote = H.childrenNote(kids, where);
+    expect(kidsNote).toContain(kids[0].id);
+    expect(kidsNote).toMatch(/and 7 more/);
+    const allNote = H.childrenNote(null, where);
+    expect(allNote).toContain(`move-children ${where.oldId} me`);
+    for (const text of [note, kidsNote, allNote]) {
+      expect(require('../lib/safe-prompt').promptOf({ text, tag: 'hand-off' }).error).toBeUndefined();
+    }
+  });
+});
+
+test.describe('#886 the failure note passes the block its own failed run raises', () => {
+  const S = require('../lib/safe-prompt');
+  const failed = { state: 'failed', reason: 'successor-not-up', at: 2000, verdict: { canClose: true } };
+  const row = { agent: 'claude', agentReady: true, status: 'idle' };
+  const why = (handoff, ownFailure) => S.promptRefusal(row, { brief: { handoff, turnAt: 1000 }, startedAt: 0, now: 10 * 60 * 60 * 1000, ownFailure });
+
+  test('only the hand-off itself, and only after a failure that had its verdict', () => {
+    expect(why(failed, false)).toBe('handed-off');
+    expect(why(failed, true)).toBeNull();
+    expect(why({ ...failed, state: 'kept' }, true)).toBe('handed-off');
+    expect(why({ ...failed, verdict: null }, true)).toBe('handed-off');
+  });
+});
+
+test.describe('#886 the first prompt on the launch line', () => {
+  const { withLaunchPrompt, withoutLaunchPrompt } = require('../lib/launch-prompt');
+  const A = require('../lib/agents');
+  const isClaude = (w) => A.commandLaunches('claude', w);
+
+  test('right after the program, quoted for the shell, and only where it can be placed', () => {
+    expect(withLaunchPrompt('claude --model sonnet --add-dir a b', 'read "C:\\x\\b.md" of \'x\' $HOME', isClaude))
+      .toBe(`claude 'read "C:\\x\\b.md" of '\\''x'\\'' $HOME' --model sonnet --add-dir a b`);
+    expect(withLaunchPrompt('cd /w && claude -c; echo done', 'go', isClaude)).toBe("cd /w && claude 'go' -c; echo done");
+    expect(withLaunchPrompt('echo claude', 'go', isClaude)).toBeNull();
+    expect(withLaunchPrompt('claude "$(cat f)"', 'go', isClaude)).toBeNull();
+    expect(withLaunchPrompt('claude', 'two\nlines', isClaude)).toBeNull();
+    expect(withLaunchPrompt('claude', 'x'.repeat(3000), isClaude)).toBeNull();
+    // What goes on the line comes off it again, so a later hand-off does not carry it.
+    const line = withLaunchPrompt('claude --model sonnet', 'go on', isClaude);
+    expect(withoutLaunchPrompt(line, A.launchGrammar('claude'), isClaude)).toBe('claude --model sonnet');
+  });
+
+  test('a launched prompt is never re-sent', () => {
+    const run = { state: 'verifying', sentAt: 1, launched: true };
+    expect(H.resendDue(run, 10 ** 9, H.handoffConfig(null))).toBe(false);
   });
 });
