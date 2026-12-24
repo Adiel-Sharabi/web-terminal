@@ -1,4 +1,3 @@
-#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Install Web Terminal on a Windows machine.
@@ -20,19 +19,50 @@ param(
     [string]$Shell = "C:\Program Files\Git\bin\bash.exe",
     [string]$DefaultCwd = "C:\dev",
     [switch]$SkipTailscale,
-    [switch]$Uninstall
+    [switch]$Uninstall,
+    [switch]$FilesOnly   # files and config.json only: no npm, no scheduled task, nothing started (tests/installer.spec.js)
 )
 
 $ErrorActionPreference = "Stop"
-$TaskName = "WebTerminal-$Port"
+$TaskName = "WebTerminal-$Port"  # the name register-task.ps1 gives it
+
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $FilesOnly -and -not $isAdmin) {
+    Write-Host "ERROR: run this as Administrator (it registers a scheduled task)." -ForegroundColor Red
+    exit 1
+}
+
+# Run a program and stop on a non-zero exit code. Under "Stop", Windows PowerShell turns any line a program
+# writes to stderr (git and npm report progress there) into a fatal error, so stderr is not redirected in it.
+function Invoke-Program([string]$What, [scriptblock]$Command) {
+    $ErrorActionPreference = "Continue"
+    & $Command 2>&1 | ForEach-Object { Write-Host "  $_" }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "ERROR: $What failed (exit code $LASTEXITCODE)." -ForegroundColor Red
+        exit 1
+    }
+}
 
 # --- Uninstall ---
 if ($Uninstall) {
     Write-Host "Uninstalling Web Terminal..." -ForegroundColor Yellow
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    # Kill any running instance on this port
-    $procs = Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue | ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue }
-    $procs | Stop-Process -Force -ErrorAction SilentlyContinue
+    # Stop this install's server on this port. The monitor first, or it would start the others again.
+    $listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($listener) {
+        $web = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
+        $script = Join-Path $InstallDir "server.js"
+        if ($web -and $web.CommandLine -and $web.CommandLine.IndexOf($script, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $monitor = Get-CimInstance Win32_Process -Filter "ProcessId=$($web.ParentProcessId)" | Where-Object { $_.CommandLine -like '*monitor.js*' }
+            $stop = @($web.ProcessId)
+            if ($monitor) {
+                $stop = @($monitor.ProcessId) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($monitor.ProcessId)" | ForEach-Object { $_.ProcessId })
+            }
+            Stop-Process -Id $stop -Force -ErrorAction SilentlyContinue
+        } else {
+            Write-Host "[WARN] Port $Port is used by something that is not $script; left running." -ForegroundColor Yellow
+        }
+    }
     if (-not $SkipTailscale) {
         tailscale serve --https=443 off 2>$null
     }
@@ -63,27 +93,33 @@ Write-Host "`nInstalling to $InstallDir ..." -ForegroundColor Cyan
 
 if (Test-Path "$InstallDir\.git") {
     Write-Host "Existing install found, pulling updates..."
-    Push-Location $InstallDir
-    git pull 2>&1
-    Pop-Location
-} elseif (Test-Path "$InstallDir\package.json") {
-    Write-Host "Existing install found (no git), updating files..."
+    Invoke-Program "git pull" { git -C $InstallDir pull --ff-only }
+} elseif ((Test-Path $InstallDir) -and (Get-ChildItem -Force $InstallDir | Select-Object -First 1)) {
+    Write-Host "ERROR: $InstallDir is not empty and is not a web-terminal checkout. Move it away or pass another -InstallDir." -ForegroundColor Red
+    exit 1
 } else {
-    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    # If running from a cloned repo, copy files
+    # A git checkout, so "git pull" updates it: from the one this script is in, else from GitHub.
+    $repoUrl = "https://github.com/Adiel-Sharabi/web-terminal.git"
     $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-    Copy-Item "$scriptDir\server.js" $InstallDir -Force
-    Copy-Item "$scriptDir\lobby.html" $InstallDir -Force
-    Copy-Item "$scriptDir\terminal.html" $InstallDir -Force
-    Copy-Item "$scriptDir\package.json" $InstallDir -Force
+    if (Test-Path "$scriptDir\.git") {
+        Invoke-Program "git clone" { git clone --quiet $scriptDir $InstallDir }
+        $origin = git -C $scriptDir config --get remote.origin.url
+        if (-not $origin) { $origin = $repoUrl }
+        Invoke-Program "git remote" { git -C $InstallDir remote set-url origin $origin }
+    } else {
+        Invoke-Program "git clone" { git clone --quiet $repoUrl $InstallDir }
+    }
 }
+Write-Host "[OK] Files in place" -ForegroundColor Green
 
 # npm install
-Write-Host "Installing dependencies..."
-Push-Location $InstallDir
-npm install --omit=dev 2>&1 | Out-Null
-Pop-Location
-Write-Host "[OK] Dependencies installed" -ForegroundColor Green
+if (-not $FilesOnly) {
+    Write-Host "Installing dependencies..."
+    Push-Location $InstallDir
+    Invoke-Program "npm install" { npm install --omit=dev --no-audit --no-fund }
+    Pop-Location
+    Write-Host "[OK] Dependencies installed" -ForegroundColor Green
+}
 
 # --- Create config.json (if not exists) ---
 $configPath = Join-Path $InstallDir "config.json"
@@ -96,62 +132,46 @@ if (-not (Test-Path $configPath)) {
         defaultCwd = $DefaultCwd
         scanFolders = @($DefaultCwd)
     }
-    $configObj | ConvertTo-Json | Set-Content -Path $configPath -Encoding UTF8
+    # Not Set-Content -Encoding UTF8: Windows PowerShell adds a byte-order mark, and the server cannot read that.
+    [IO.File]::WriteAllText($configPath, ($configObj | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
     Write-Host "[OK] Created config.json" -ForegroundColor Green
 } else {
     Write-Host "[OK] config.json already exists (not overwritten)" -ForegroundColor Green
 }
 
-# --- Create Scheduled Task (auto-start on logon, runs headless) ---
+if ($FilesOnly) { exit 0 }
+
+# --- Scheduled task (auto-start on boot, no window) ---
 Write-Host "`nConfiguring auto-start..." -ForegroundColor Cyan
-
-# Remove existing task
-Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-
-$action = New-ScheduledTaskAction `
-    -Execute "node.exe" `
-    -Argument "server.js" `
-    -WorkingDirectory $InstallDir
-
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-
-$settings = New-ScheduledTaskSettingsSet `
-    -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries `
-    -ExecutionTimeLimit ([TimeSpan]::Zero) `
-    -RestartCount 3 `
-    -RestartInterval (New-TimeSpan -Minutes 1)
-
-$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U -RunLevel Highest
-
-Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description "Web Terminal on port $Port" | Out-Null
-Write-Host "[OK] Scheduled task '$TaskName' created (runs headless, starts on logon)" -ForegroundColor Green
+& "$InstallDir\register-task.ps1" -Port $Port | Out-Null
+Write-Host "[OK] Scheduled task '$TaskName' created (starts on boot)" -ForegroundColor Green
 
 # --- Start now ---
 Write-Host "`nStarting Web Terminal..." -ForegroundColor Cyan
 Start-ScheduledTask -TaskName $TaskName
-Start-Sleep -Seconds 3
-
-$listening = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+$listening = $null
+for ($i = 0; $i -lt 30 -and -not $listening; $i++) {
+    Start-Sleep -Seconds 1
+    $listening = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+}
 if ($listening) {
     Write-Host "[OK] Running on port $Port" -ForegroundColor Green
 } else {
-    Write-Host "[WARN] May not have started yet. Check: Get-ScheduledTask -TaskName $TaskName" -ForegroundColor Yellow
+    Write-Host "[WARN] Not listening after 30 seconds. See $InstallDir\logs\monitor.log" -ForegroundColor Yellow
 }
 
 # --- Tailscale ---
 if (-not $SkipTailscale) {
     if (Get-Command tailscale -ErrorAction SilentlyContinue) {
         Write-Host "`nExposing via Tailscale..." -ForegroundColor Cyan
-        tailscale serve --bg $Port 2>&1
-        $tsStatus = tailscale status --json 2>$null | ConvertFrom-Json
-        $machineName = $tsStatus.Self.HostName
-        $ip = (tailscale ip -4 2>$null).Trim()
+        Invoke-Program "tailscale serve" { tailscale serve --bg $Port }
+        $tsStatus = tailscale status --json | ConvertFrom-Json
+        $dnsName = $tsStatus.Self.DNSName.TrimEnd('.')
         Write-Host "[OK] Tailscale configured" -ForegroundColor Green
         Write-Host ""
         Write-Host "=== Access URLs ===" -ForegroundColor Cyan
         Write-Host "  Local:     http://localhost:$Port" -ForegroundColor White
-        Write-Host "  Tailscale: http://${ip}:$Port" -ForegroundColor White
+        Write-Host "  Tailscale: https://$dnsName" -ForegroundColor White
     } else {
         Write-Host "`n[SKIP] Tailscale not found. Install from https://tailscale.com/download" -ForegroundColor Yellow
     }
