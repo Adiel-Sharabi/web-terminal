@@ -164,6 +164,15 @@ class AppTheme {
       colorScheme: colorScheme,
       scaffoldBackgroundColor: AppColors.background,
       textTheme: textTheme,
+      // #849 - no page takes Android's Back GESTURE. Flutter's predictive-back transition asks only whether its
+      // page is the newest of its OWN navigator, and every page that says yes is popped: with a session or a
+      // dialog over Mission Control, one swipe also closed the item page underneath (and a dialog stayed), and
+      // the request pop-up was passed over. Without it a swipe is a plain Back, which goes to what is on top.
+      // FadeForwards is what that transition draws for every other push and pop.
+      pageTransitionsTheme: PageTransitionsTheme(builders: {
+        ...const PageTransitionsTheme().builders,
+        TargetPlatform.android: const FadeForwardsPageTransitionsBuilder(),
+      }),
       dividerColor: AppColors.outlineVariant,
       appBarTheme: AppBarTheme(
         backgroundColor: AppColors.background,
