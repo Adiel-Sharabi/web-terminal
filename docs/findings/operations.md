@@ -101,7 +101,7 @@ Three supervised Node.js processes. See `docs/ARCHITECTURE.md` for the full walk
 - Claude Code hook integration (status dots, notifications, session browser, image paste)
 - Multi-agent sessions — Claude Code or Codex behind one provider registry (see "Multi-Agent Support")
 - Optional latency instrumentation: `WT_LATENCY_DEBUG=1` env (server + worker) and `?rtt=1` query (browser overlay)
-- Dev tooling under `scripts/` — typing probe, WS latency harnesses (do not edit without coordinating; sanitisation workstream owns these)
+- Dev tooling under `scripts/` — typing probe (do not edit without coordinating; sanitisation workstream owns these)
 
 ## Auth System
 
@@ -148,7 +148,6 @@ Three supervised Node.js processes. See `docs/ARCHITECTURE.md` for the full walk
 - Tests run on port 17681 with credentials: testuser / testpass:colon
 - Uses Playwright for both API and browser tests
 - Test config in `playwright.config.js`
-- Tests backup/restore config.json but overwrite the password hash — re-apply the correct password after running tests
 - **`WT_CONFIG_FILE` redirects the config path outright**, for all three supervised
   processes — `server.js`, `pty-worker.js` and `monitor.js` derive that path independently,
   so an override honoured by only some of them would not isolate a test, it would split one
@@ -159,7 +158,7 @@ Three supervised Node.js processes. See `docs/ARCHITECTURE.md` for the full walk
   `tests/issue264-config-write-paths.spec.js` needs it — `POST /api/setup` opens only on a
   server whose PASS is the default, which the suite's own server is not and must not become,
   so that half spawns an isolated `server.js` with its own config, port, pipe and data dir.
-- **`config.test.json` is DELETED at the start of every run** (`playwright.config.js`, #240).
+- **`config.test.json` is DELETED at the start of every run** (`scripts/reset-test-run-files.js`, the first half of the `webServer` command, #240).
   It is gitignored, so it is per-machine state no checkout restores and `global-teardown.js`
   does not cover it — whatever the last run left was what the next one started from, forever,
   on that machine alone. Deleting puts each run in the state a fresh CI checkout is already
@@ -180,16 +179,16 @@ Three supervised Node.js processes. See `docs/ARCHITECTURE.md` for the full walk
   - The kill filter must match `server.js` / `pty-worker.js` by their full path with `-like` (NOT `-match` — the `\p` in `pty-worker.js` is read as a malformed `\p{...}` regex Unicode class). `monitor.js` has no path in its CommandLine, so identify it by the ParentProcessId of the matched server/worker rather than by name.
   - Because the `/api/exec` request runs *inside* the server being killed, the request dies mid-response. Write the kill script to a temp file and launch it detached (`start /b powershell -WindowStyle Hidden -File ...`) so it survives the parent's death.
 - **To restart manually without a driver (last resort only):**
-  1. Identify the monitor and server PIDs:
+  1. Prefer `scripts/cold-restart.ps1`. By hand, every PTY dies. Identify the monitor, server and pty-worker PIDs:
      `powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Select-Object ProcessId,CommandLine | Format-Table -AutoSize -Wrap"`
-  2. Kill ONLY the monitor.js and server.js PIDs (do NOT use blanket `taskkill /F /IM node.exe` — it kills MCP servers, PM2, and other unrelated node processes, and may fail to kill the monitor before the new one starts):
-     `powershell -NoProfile -Command "Stop-Process -Id <monitor_pid>,<server_pid> -Force"`
+  2. Kill ONLY those three PIDs, the monitor first (a worker left alive keeps the pipe, so the new worker cannot listen, and it refuses the new monitor's token; to reload only server.js use `scripts/hot-reload.ps1`; do NOT use blanket `taskkill /F /IM node.exe` — it kills MCP servers, PM2, and other unrelated node processes, and may fail to kill the monitor before the new one starts):
+     `powershell -NoProfile -Command "Stop-Process -Id <monitor_pid>,<server_pid>,<worker_pid> -Force"`
   3. Wait 2-3 seconds for ports to release, then start fresh:
      `wscript start-server.vbs`
 - **NEVER use `taskkill /F /IM node.exe` to restart** — this is a blanket kill that races with the VBS launcher and can leave an old monitor alive while starting a new one, causing a dual-monitor crash loop (both monitors fight over port 7681, each restart spawns pty sessions that flash console windows)
-- **Bash shell flag escaping:** In Git Bash, Windows flags like `/F` are interpreted as Unix paths. Use double slashes: `taskkill //F //IM node.exe`. Or use PowerShell commands instead.
+- **Bash shell flag escaping:** In Git Bash, Windows flags like `/F` are interpreted as Unix paths. Use double slashes: `taskkill //F //PID <pid>`. Or use PowerShell commands instead.
 - **NEVER run `node server.js` or `node monitor.js` directly** — console-subsystem executables flash windows on Windows. Always use the VBS launcher
-- Session 0 (scheduled task with S4U) may have a stale PATH — if CLI tools aren't found in spawned terminals, kill node.exe and run `wscript start-server.vbs` from a user session instead
+- Session 0 (scheduled task with S4U) may have a stale PATH — if CLI tools aren't found in spawned terminals, cold-restart from a user session instead (`scripts/cold-restart.ps1`)
 - Server listens on port 7681, config in `config.json` (gitignored password hashes)
 - **Restart hold (#359 / #406 / #407)** — `lib/maintenance.js` owns every rule, `server.js` (`_maint`, the 3 s tick, `/api/maintenance/*`) the I/O, `scripts/wt-maintenance.js` the CLI.
   - **It ASKS, never orders (owner, 2026-10-30):** a cold restart without a reboot is fine only when every running session agrees; "no" and "later" are accepted. Evidence: holds set on XPS and Office for the 1.91.2 deploy made every prompted session stop its work, and both were cancelled by hand.
@@ -230,7 +229,7 @@ Three layers prevent console window flashing on Windows:
 ## Testing Notes
 
 - `diagnostic.spec.js` and `mobile-debug.spec.js` require special env vars/setup and are excluded from default `npx playwright test` runs
-- `diagnostic.spec.js` needs `DIAG_PASS` env var and its own config: `DIAG_PASS=yourpass npx playwright test tests/diagnostic.spec.js --config playwright.diag.config.js`
+- `diagnostic.spec.js` needs `DIAG_PASS` env var and its own config: `DIAG_PASS=yourpass npx playwright test tests/diagnostic.spec.js --config playwright.diag.config.js`. That config is gitignored, so a fresh clone does not have it: write one with no `webServer` and no `testIgnore` (the default config ignores this spec)
 - CI (#802): `.github/workflows/ci.yml` `changes` job reads the PR's file list from the API; only `ai-terminal/**` => `test` is skipped (not failed), a list it cannot read runs the suite, master/dispatch always run. `test` is a 4-shard matrix (`--shard=i/4`, fail-fast off, `playwright-report-<i>` artifact on failure); shard test counts sum to the `--list` total (5191 on 2026-12-21). Companion files a server spec reads (`ai-terminal/scripts|third_party`, `lib/util/{notify_levels,launch_command,scrollback_window,attach_overlap}.dart`) count as server changes; known residual: `control-bytes.spec.js` scans all of `ai-terminal/lib|test`, so a control-byte literal there is caught only by the master run. Renames count both names. Companion-only PRs merge on fast checks + companion build + local full `flutter test`.
 - Tests run serially (`workers: 1`): every spec shares one test server (before #421 a hard 10-session limit also failed parallel runs; it is now soft)
 - **The suite is NOT flaky — it was a real bug, now fixed.** The server binds `127.0.0.1` while the suite addressed `localhost`, which resolves to `::1` first; the first connection of a run surfaced `ECONNREFUSED ::1:17681` on whichever spec sorted first, so a *different* spec failed each run. Everything in `tests/` and `playwright.config.js` now uses `127.0.0.1` and an explicit `url:` readiness probe. If a spec fails intermittently, look for a real cause — do not write it off as flake

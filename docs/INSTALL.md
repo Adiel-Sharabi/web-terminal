@@ -22,10 +22,9 @@ Use the monitor for crash recovery and logging:
 
 ```bash
 node monitor.js          # recommended — auto-restart, logs, health checks
-node server.js           # direct — no crash recovery
 ```
 
-> **Important:** Do not run both `monitor.js` and `server.js` at the same time. `monitor.js` spawns `server.js` as a child process — running `server.js` separately will cause a port conflict and rapid console window flashing on Windows. If the port is already in use, the server exits with code 2 and the monitor stops gracefully.
+> **Important:** Never run `server.js` on its own. `monitor.js` starts it together with the session worker; alone it has no worker and exits, and beside a running monitor it causes a port conflict and rapid console window flashing on Windows. If the port is already in use, the server exits with code 2 and the monitor stops gracefully.
 
 For auto-start on Windows boot:
 
@@ -63,6 +62,8 @@ For a quicker lifecycle without restarting the worker, you can kill just `server
 
 ## Automated Install
 
+> **Do not use `install.ps1` for now** (#933): what it installs cannot start. Follow the steps above, then `register-task.ps1`.
+
 ```powershell
 # Run as Administrator
 powershell -ExecutionPolicy Bypass -File install.ps1
@@ -83,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 On each server (one-time):
 ```powershell
-tailscale serve --https=443 localhost:7681
+tailscale serve --bg --https=443 localhost:7681
 ```
 
 Then access from any device on your tailnet: `https://server-name.tailnet.ts.net`

@@ -102,9 +102,10 @@ this, or one that times out during the sidebar's cluster fetch, shows nothing fo
 server — never a fabricated `0%`, which would otherwise steer you toward a server that
 simply didn't answer in time.
 
-This is the per-server slice only. Per-session CPU/RAM attribution and web-terminal's
+This is the per-server slice. Per-session CPU/RAM attribution and web-terminal's
 own aggregate footprint (`monitor.js` + `pty-worker.js` + `server.js` and their PTY
-children) are tracked separately and not shown yet.
+children) need the per-process query, so they show only while the load view is on
+(`GET /api/resources`).
 
 ## Direct Terminal Mode (Optional)
 

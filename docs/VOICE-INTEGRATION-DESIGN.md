@@ -1,7 +1,8 @@
 # Voice Integration — Design & Architecture
 
-> **Status: RESEARCH / DESIGN ONLY. Nothing here is implemented.**
-> This document is the plan. It deliberately stops short of code.
+> **Status: HISTORICAL design (#70).** Read-aloud and dictation have since shipped in the companion
+> (`ai-terminal/lib/services/speech_service.dart`, `dictation_service.dart`). Below is the plan as
+> written before any of it existed: "not implemented" here is not current. See [COMPANION.md](COMPANION.md).
 > Tracking issue: **#70** — https://github.com/Adiel-Sharabi/web-terminal/issues/70
 
 ---

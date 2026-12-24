@@ -1,5 +1,8 @@
 # Companion App — Phase 1 UI Spec (Android)
 
+> **HISTORICAL.** A blueprint for a native Kotlin/Compose app that was never built: the companion is Flutter.
+> Current: `ai-terminal/DESIGN.md` and [COMPANION.md](COMPANION.md).
+
 **Status:** Accepted 2026-07-05. Implementation blueprint for the Phase 1 Kotlin/Compose app defined in COMPANION-APP-DESIGN.md. Scope: FCM notifications + read-aloud + minimal landing screen. Dark theme only, Material 3, dynamic color disabled. Target device: Samsung Galaxy S25.
 
 > **Orchestrator implementation notes (corrections to apply while building):**

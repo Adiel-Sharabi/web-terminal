@@ -80,7 +80,7 @@ A long-lived session a keeper recreates and nobody attends (the Duet bridge) can
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
 that filters out the parts nobody wants spoken.
 
-**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session nine tools to
+**MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session ten tools to
 list, read and wait on the sessions of every cluster machine, and to *ask* the owner to start a
 session, post one message to a session, close one or change an Azure DevOps work item (nothing runs until the owner approves on the phone),
 built to cost almost no tokens: deferred static tools, results capped at 6000 characters, and a
@@ -453,8 +453,8 @@ have emptied it: in those cases Ctrl-C does not release it (`release: "send"`), 
 A plain shell (no agent with a composer) is not followed.
 
 **The supervisor, phase 1: facts and the journal (#466)** — the first part of a cluster-wide
-supervisor ([docs/SUPERVISOR-DESIGN.md](docs/SUPERVISOR-DESIGN.md)). It is **read-only**: it
-takes no action on any session yet.
+supervisor ([docs/SUPERVISOR-DESIGN.md](docs/SUPERVISOR-DESIGN.md)). This phase only
+records; the phases below act on what it records.
 - A reported wait can name what it waits on, so it can later be looked up: `"target"` is one of
   `session` (`id`), `lead` (the session that opened this one), `pr` and `ci` (`provider`
   github or ado, `repo`, and `number`, `pr` or `runId`), `workitem` (`ref`), `time`
@@ -1279,8 +1279,8 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
 - **Start requests (#739):** an agent that must not start sessions itself (the Duet bridge) can ASK for a start: the request is checked as Start work checks it and becomes a "Start a session" card on Mission Control's Now, with a push. The task can be full instructions (up to 5,000 characters): the card shows how it begins and opens the rest, and what does not fit the launch command is typed as the session's first prompt once its agent is ready. Nothing starts until you approve it there; the caller that asked can never approve its own request, and an unanswered request expires after an hour. Contract: `docs/mission-control.md` "Start requests".
 - **Message requests (#756):** the same for a message to a running session: the agent asks, the "Send a message" card shows the session and the whole text, and nothing is typed until you approve it (or send your own words instead). A session that is working refuses it, and the card waits. Contract: `docs/mission-control.md` "Message requests".
 - **Lines of work (#523):** a project runs several lines of work side by side (a bug hunt, health
-  checks, a feature, a release cut), and Mission Control shows each line apart, at the top of Now
-  (tap one for its page; the Lines tab was dropped in 2026-11, #561), with its stage bar, what needs you, its sessions and machines; the project is
+  checks, a feature, a release cut), and Mission Control shows each line apart, on its project's page
+  (tap one for its own page; the Lines tab was dropped in 2026-11, #561), with its stage bar, what needs you, its sessions and machines; the project is
   a label on the line. A work item's line, first match wins: your **Move to line...** (stored on the
   authority), the line its session reported (optional report field `line`) or was started for
   (Start work asks), or that of the orchestrator that started it; then the project's rules in
@@ -1332,19 +1332,12 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   project > mission > item and places every card that waits on you exactly once: on the item it is about, else on its
   mission, else on its project; `order` lists them in screen order for a "Waiting on you" bar. A card about no work
   item now carries its session's project, so it is no longer project-less. The companion screen follows.
-- **The home is what runs (#561):** the companion's Mission Control home (Now) is the **Running** view when
-  the authority serves `GET /api/mc/efforts` (capability `mc-efforts`; an older authority keeps the Now
-  screen). One card per **effort** - a lead session and every session it started, on any machine - in
-  the server's order: needs you (oldest ask first), stuck, moving, waiting. A card says its state, its
-  machines, what it is doing now, the supervisor's verdict on its wait (`legit: ...`, `suspect: ...`, or
-  `unknown`, which the supervisor decides and Mission Control only shows; a suspect wait makes the effort
-  *stuck*), a strip of its work items (an Azure DevOps item shows its station) and, when a card waits for
-  you, Answer right there; tap it for its page (items, the session tree, what waits on you: the cards to answer and its to-dos, with Done). One chip per
-  machine in the header says how full it is (`Home 4/10`). **My to-do** stays above. Below, folded, **Not
-  running (N)** lists the work nobody runs grouped by line (waits for test, not started, stranded,
-  finished), each with Start work; tap a line for its page. A machine that did not answer is said, and an
-  effort whose lead may live there is marked, never called gone. A wait on you that no effort carries
-  (the dispatcher's own, a closed tree) is shown above the efforts, never dropped. Server: `lib/mc-efforts.js`.
+- **Efforts (#561):** one **effort** is a lead session and every session it started, on any machine
+  (`GET /api/mc/efforts`, capability `mc-efforts`; server: `lib/mc-efforts.js`). An effort's state is needs you, stuck,
+  moving or waiting, with the supervisor's verdict on its wait (`legit: ...`, `suspect: ...`, or `unknown`, which the
+  supervisor decides and Mission Control only shows; a suspect wait makes the effort *stuck*). Its page has its items, its
+  session tree and what waits on you: the cards to answer and its to-dos, with Done. The first home listed one card per
+  effort; the companion's Now is the home by project (#589, above) and opens an effort's page from its mission.
 - **An effort's problem comes with its remedies (#588):** a lead-is-gone (R2) verdict now names its session and the
   actions that fix it (`actions: [{verb, label, consequence}]`; the server decides which apply, the app only renders
   them). An orphan that waits on its own children or works is no longer *stuck* ("lead closed; runs on its own");
@@ -1353,7 +1346,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   the problem strip (tap the line for the **why** sheet: rule, since when, the session and its wait, each remedy's
   consequence) -> what waits on you -> **Live sessions** -> items -> **Closed (N)** folded; when the lead has closed
   the header says how long ago and on which machine. Item chips open the item's page, `+N` the whole items list, and a
-  stuck card on the Running list or the home shows its top remedy as one button.
+  stuck mission on the home shows its top remedy as one button.
 - **The session list as the home (#603, server side; built beside the current home):** `GET /api/mc/sessions` serves
   one row per session you started (a mission when it opened others), its live children and grandchildren inside, what
   it is doing, who in it waits for you, and its open work items counted by stage with the finished ones as one number.

@@ -60,11 +60,11 @@ Why three processes instead of one?
 3. `server.js` (via `lib/worker-client.js`) encodes a binary PTY_IN frame with the session UUID + payload and writes it to the IPC pipe.
 4. `pty-worker.js` receives the frame, looks up the session by id, and writes `"a"` to the underlying `node-pty` process.
 5. The shell echoes the byte; `node-pty` emits it on the `data` event.
-6. The worker writes a PTY_OUT frame down the IPC pipe (backpressure-aware — drops frames for a stalled peer rather than OOMing).
+6. The worker writes a PTY_OUT frame down the IPC pipe (backpressure-aware — a peer with more than 50 MB queued, `WT_IPC_MAX_INFLIGHT`, is disconnected rather than growing memory).
 7. `server.js` fans the bytes out to every connected WebSocket for that session.
 8. The browser receives the WS frame and feeds it into xterm.js, which renders it.
 
-Everything after step 3 is binary — there is no UTF-8 round-trip inside the server, so TUI apps that emit non-UTF-8 byte sequences render correctly.
+The IPC pipe carries raw bytes in both directions. The browser gets text frames: `server.js` decodes each session's output as streaming UTF-8, so a character split across two chunks arrives whole, but bytes that are not valid UTF-8 are not preserved.
 
 ## Frame Formats
 
@@ -93,9 +93,9 @@ The legacy proxy path is always available as fallback — direct mode is purely 
 
 | File | Role | Lines (approx.) |
 |------|------|-----------------|
-| `monitor.js` | Supervisor. Mints the IPC token, spawns worker + web, restarts them on crash, rotates logs. | ~500 |
-| `pty-worker.js` | Owns all `node-pty` sessions, scrollback buffers, session persistence, Claude hook state. | ~1200 |
-| `server.js` | HTTP, WebSocket, auth, cluster proxy, REST API. Stateless with respect to PTYs — everything goes through IPC. | ~2000 |
+| `monitor.js` | Supervisor. Mints the IPC token, spawns worker + web, restarts them on crash, rotates logs. | ~600 |
+| `pty-worker.js` | Owns all `node-pty` sessions, scrollback buffers, session persistence, Claude hook state. | ~3600 |
+| `server.js` | HTTP, WebSocket, auth, cluster proxy, REST API. Stateless with respect to PTYs — everything goes through IPC. | ~15,100 |
 
 ### Supporting backend libraries
 
@@ -140,14 +140,16 @@ The legacy proxy path is always available as fallback — direct mode is purely 
 | `lib/background-listing-worker.js` | #366 - the worker thread's entry: checks each request's deadline on receipt, owns `execFile`, the deadline and the tree-kill for the listing, and answers over messages |
 | `claude-hook.js` / `claude-hook.sh` | Claude Code hook scripts (Node for Windows, bash elsewhere) |
 | `scripts/install-codex-notify.js` | Writes the three `[tui]` keys that enable Codex's OSC 9 status channel. Applied by `scripts/cold-restart.ps1` on every deploy; `--check` reports without changing anything |
-| `scripts/install-hooks.js` | Owns the Claude Code hook set in `~/.claude/settings.json` — the nine events the server consumes. Adds/corrects only web-terminal's own http entry, so user hooks survive; idempotent, so the deploy path applies it every time. The set had no owner in the repo until 2026-08-12, which is how `SessionStart` came to be missing on every machine |
-| `scripts/bump-server-version.js` | Bumps `SERVER_VERSION`, which lives on a ~280KB single line that no reviewer or agent should have to read to change three digits |
+| `scripts/install-hooks.js` | Owns the Claude Code hook set in `~/.claude/settings.json` — the eleven events the server consumes (its `EVENTS` list). Adds/corrects only web-terminal's own http entry, so user hooks survive; idempotent, so the deploy path applies it every time. The set had no owner in the repo until 2026-08-12, which is how `SessionStart` came to be missing on every machine |
+| `scripts/bump-server-version.js` | Bumps `SERVER_VERSION`, which lives on a ~400 KB single line that no reviewer or agent should have to read to change three digits |
 
 ### Frontend
 
+The client in daily use is the Flutter companion app in `ai-terminal/` (Windows, Android, macOS; see [COMPANION.md](COMPANION.md)). The browser pages below still work, but `app.html` is deprecated: new UI goes to the companion only.
+
 | File | What |
 |------|------|
-| `app.html` | The entire unified frontend — terminal UI, sidebar, settings, all in one file |
+| `app.html` | The entire browser frontend — terminal UI, sidebar, settings, all in one file |
 | `terminal.html` | Legacy standalone terminal page. **No longer served** — `/s/:id` redirects to `/app/:id` (#218), because this page neither gated input at `WS_INPUT_MAX` nor rendered the server's `inputDropped` notice |
 | `lobby.html` | Legacy session list page (served at `/lobby`) |
 | `sw.js` | Service worker for PWA caching |
@@ -189,7 +191,7 @@ The legacy proxy path is always available as fallback — direct mode is purely 
 | `tests/ipc.spec.js` / `tests/ipc-*.spec.js` | IPC framing, auth handshake, backpressure, chunked decoder |
 | `tests/worker-*.spec.js` | Worker behaviour (sessions, binary PTY, dirty-flag saves, scrollback chunks, session-id lookup) |
 | `tests/hot-reload.spec.js` | End-to-end hot-reload — kill `server.js`, expect sessions to survive |
-| `tests/exclusive-viewer.spec.js` | Single-viewer enforcement across devices |
+| `tests/exclusive-viewer.spec.js` | `exclusiveViewer: true` (single-owner takeover), and the shared default |
 | `tests/keep-sessions-open.spec.js` | Instant-switch mode |
 
 ## Key Concepts
@@ -198,9 +200,9 @@ The legacy proxy path is always available as fallback — direct mode is purely 
 
 A session is a running shell process (PTY in the worker) plus its metadata (name, working directory, auto-command). Sessions persist across server and worker restarts — when the worker comes back up, it re-spawns the PTY and replays the scrollback buffer up to `scrollbackReplayLimit` bytes.
 
-### Exclusive Viewer
+### Shared and exclusive viewing
 
-Only one device can view a session at a time. Opening a session on your phone disconnects it from your desktop. This prevents display corruption when different screen sizes fight over PTY dimensions.
+Several devices can view one session at once. They share one PTY, sized to the smallest active viewer (`lib/terminal-size.js`). `exclusiveViewer: true` restores the old behaviour, where opening a session on your phone disconnects it from your desktop.
 
 ### Cluster
 
@@ -225,7 +227,7 @@ A handful of optimisations shipped along the worker split. In rough order of imp
 - **Cached `/api/version`** — no longer forks `git fetch` per request; p99 typing stalls dropped from ~12s to <400ms.
 - **Chunk-list `FrameDecoder`** — about 13x faster on multi-MB bursts by avoiding `Buffer.concat` on every read.
 - **Chunk-list scrollback** — store and replay as a list of `Buffer`s, concat once per read, skip unchanged sessions on the 30s periodic save (dirty flag), and yield the event loop between sessions inside the async saver.
-- **Binary PTY plane** — node-pty in binary mode; scrollback kept as `Buffer`, no UTF-8 hops in the hot path.
+- **Binary PTY plane** — node-pty in binary mode; scrollback and IPC frames kept as `Buffer` (on Windows node-pty still hands the worker strings; `server.js` decodes once for the browser).
 - **Cached UUID bytes + O(1) session id lookup** — per-session id cached on the session object and on the PTY frame encoder.
 - **Cached Claude session-id detection** — per-cwd mtime cache keeps hook events O(1).
 
@@ -235,9 +237,9 @@ Only 3 production dependencies:
 
 ```json
 {
-  "express": "^4.21.0",       // Web framework
+  "express": "^4.22.3",       // Web framework
   "express-ws": "^5.0.2",     // WebSocket support for Express
-  "node-pty": "^1.0.0"        // Pseudo-terminal (spawns real shells, binary mode)
+  "node-pty": "1.1.0"         // Pseudo-terminal; pinned EXACTLY (#418)
 }
 ```
 
@@ -261,7 +263,7 @@ four siblings of real repos (#80).
 **One place decides where they are: `scripts/scratch-dirs.js`.** JS callers import it; the
 bash and PowerShell callers shell out to it (`node scripts/scratch-dirs.js winbuild --posix`)
 rather than keeping their own copy of the path. Each entry is individually overridable
-(`WT_RIG_DIR`, `WT_WINBUILD_DIR`, `WT_PROBE_DIR`), and `WT_SCRATCH_DIR` moves all three.
+(`WT_RIG_DIR`, `WT_WINBUILD_DIR`, `WT_PROBE_DIR`), and `WT_SCRATCH_DIR` moves every directory listed there.
 
 **Why they are not simply moved into the repo.** Two deliberate reasons, both load-bearing:
 `rig.js` identifies its own stray processes by globbing command lines for the rig

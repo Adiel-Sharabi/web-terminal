@@ -714,8 +714,8 @@ and only while the supervisor is enabled there (the request is one of its cards)
   on any card. Unanswered for an hour, it expires (retired at the next scan, refused on Approve).
 - **What confines an asker.** The asker key is defence in depth: it refuses only the credential that
   filed the request, and any other credential of the owner's can approve, as on every card. What keeps
-  the Duet bridge from approving is that its MCP (`docs/MCP.md`) can POST to this one route and
-  has no way to call the supervisor's card route, and that the bridge has no shell or HTTP tool.
+  the Duet bridge from approving is that its MCP (`docs/MCP.md`) can POST only to the request routes and
+  `/api/usage/external`, and has no way to call the supervisor's card route, and that the bridge has no shell or HTTP tool.
 - `start` is never an autonomy class: `supervisor.autonomy` cannot make it act, and the
   dispatcher has no verb that makes one.
 
@@ -956,13 +956,13 @@ value}], note, decisions, expiresAt}`. `title` is one sentence, who asks for wha
 the machine, the project and the whole task or message; `decisions` is what the class takes, and the app offers nothing else. "Claude from
 Duet" is read off the CREDENTIAL (the bridge's own token label), never off `from`, which is the caller's own word. The companion (1.154.0) draws such
 a card first on Now, framed as "Waiting for your approval" (a close can also read "Approved, closing" or "Not closed yet", a message "Approved, waiting to send" or "Not sent yet", from `state` and `said`; companion 1.158.0 for a message), never as a proposal of the supervisor; while the list holds still (#649) the pill
-says that a request waits. A detail over 500 characters (a long task) shows its start with "Read all of it (N characters)" (companion 1.155.0; 1.154.0 shows it whole). Its phone push carries `ask` (`start`, `message`, `close`, `devops`), one word and no content.
+says that a request waits. A detail over 500 characters (a long task) shows its start with "Read all of it (N characters)" (companion 1.155.0; 1.154.0 shows it whole). Its phone push carries `ask` (`start`, `message`, `close`, `devops`, `restart`), one word and no content.
 Found 2026-12-22: the first real start request read "The supervisor proposes: Start a session" below the sessions' cards, and was missed.
 
 ## The request gate (#771) - `requestRefusal` in `lib/mc-start-request.js`
 
-Start, message, close and Azure DevOps requests share ONE table (`REQUEST_CLASSES`: allowance, the answer key a refusal reads
-`false` under - `started`, `delivered`, `closed`, `applied` -, its "nothing was ..." text, the decisions its card takes) and ONE check.
+Start, message, close, Azure DevOps and restart requests share ONE table (`REQUEST_CLASSES`: allowance, the answer key a refusal reads
+`false` under - `started`, `delivered`, `closed`, `applied`, `restarted` -, its "nothing was ..." text, the decisions its card takes) and ONE check.
 `supCardDecide` calls `requestRefusal({card, me, now, decision})` once, before any class's own work, for an `approve` or
 `send` on a request card: past the hour -> 409 `refused: 'expired'` and the card retires; the credential that asked,
 or either identity unknown -> 403 `refused: 'asker'`. No class keeps a copy; a class added to the table gets both checks

@@ -36,9 +36,9 @@ logs rolled up, see "How I work").
 
 ### The alert monitor's state (`monitor`, #596)
 
-claude-memory's `usage-monitor.js` (a 30-minute scheduled task) only **alerts**: it keeps its own reading history in
-`~/.claude/usage-ledger.jsonl`, one line per reading, each stamped with `at` and `v` (its version, currently 2; a
-copy older than that writes no `v`). It no longer writes a roll-up or copies peers' files: **this ledger is the one
+claude-memory's `usage-monitor.js` (run every minute) **alerts, and freezes the machine on a burst**. It keeps its own reading
+history in `~/.claude/usage-ledger.jsonl`: a line every 30 minutes, plus one at each alert or freeze change, each stamped with
+`at` and `v` (its version, 5 in 2026-12; a copy older than 2 writes no `v`). It no longer writes a roll-up or copies peers' files: **this ledger is the one
 source** for what the fleet used. The collector reads only the **tail** (the last 4 KB) of that file at each pass
 and writes one `monitor` record per machine (key `<origin>|monitor`) **only when it changed**:
 

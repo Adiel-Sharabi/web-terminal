@@ -1,7 +1,7 @@
 # Supervisor — design (#465)
 
-Status: **draft, revision 3** (2026-11-15). Folds in the owner's answers to two reviews.
-No code yet.
+Status: **built** (`lib/supervisor.js`, `lib/supervisor-cases.js`, `/api/supervisor/*`). This is the design
+record, revision 3 (2026-11-15); where it differs, the code and [mission-control.md](mission-control.md) are current.
 
 > **Since 2026-12 (#702, #722):** the companion's questions inbox this design names as the one
 > "Needs you" surface is retired. Waits are answered on Mission Control's Now; supervisor
@@ -406,6 +406,9 @@ Rules live in new pure modules (`lib/supervisor.js` for the graph and rules,
 
 ## 12. Rollout: recommend first, then act
 
+> **As built:** every class defaults to **act**; `supervisor.autonomy.<class>: "recommend"` turns a class back into cards
+> (`dispatcherConfig` in `lib/supervisor-cases.js`). The plan below is the original.
+
 Silent shadow mode is dropped, because the owner would have nothing to look at. Instead,
 every action starts in **recommend mode**. It appears in the "Needs you" inbox (§6) as a card
 ("Wake *X*: its PR's CI went green", "Stand in for the lead of *Y*: answer *Z*") with
@@ -486,10 +489,6 @@ There is no Approve, because a case proposes nothing. Tell on a card the dispatc
 its question hands that case back as well, and the note names it. A note that does not fit the
 gated prompt is refused in words ("shorten it by about N characters"), never cut: half a note is
 a different note. A new escalation clears an older Later.
-
-**One "need you".** The dashboard badge and the inbox header count one list (`needYouOf` in the
-companion): the sessions' blocking items, plus the supervisor's cards, escalations and
-`needsYou`. Before, the badge counted the sessions alone (1) while the header said 3.
 
 Phases (each a child issue of #465):
 

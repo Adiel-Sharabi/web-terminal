@@ -1,5 +1,8 @@
 # Companion App — Design Document
 
+> **HISTORICAL design (July 2026).** The app outgrew it: it now has a full terminal and runs on Windows, Android and
+> macOS. Current: [COMPANION.md](COMPANION.md), `ai-terminal/README.md` and `ai-terminal/DESIGN.md`.
+
 **Status:** Design accepted (pending owner decisions below). Produced 2026-07-05 by a four-agent design panel (architecture, UI/UX, cloud/push, adversarial reviewer); every repo file:line claim was independently spot-verified against the working tree.
 
 ## Vision

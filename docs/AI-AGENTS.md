@@ -5,7 +5,7 @@ Web Terminal runs any CLI in a session. Two AI coding agents get **first-class t
 **not equal between them**, and this page says exactly where the gaps are.
 
 > **Short version: Claude Code is fully supported. Codex is partial.** Codex sessions run
-> and are genuinely usable, but four features are missing and one status state is
+> and are genuinely usable, but three features are missing, one is partial, and one status state is
 > unreachable. If you are choosing an agent based on how well this app supports it, choose
 > Claude Code.
 
@@ -24,7 +24,7 @@ Web Terminal runs any CLI in a session. Two AI coding agents get **first-class t
 | Status: **idle** (turn finished) | ✅ | ✅ |
 | Status: **working** (turn in progress) | ✅ | ❌ **unreachable** |
 | Subagent drill-in / pinned subagent strip | ✅ | ❌ |
-| Background-work badge | ✅ | ❌ |
+| Background-work badge | ✅ | partial: a running shell command only |
 | "Compacting conversation…" indicator | ✅ | ❌ |
 | Stable transcript path | ✅ | ❌ rediscovered per read |
 
@@ -87,7 +87,7 @@ added yourself are preserved, and it is idempotent — run it after every deploy
 read per agent launch, so running sessions keep the old set until their next start or
 resume; no server restart is involved.
 
-All nine events are required as a set, not a menu. `PreToolUse`/`PostToolUse` are the
+All eleven events are required as a set, not a menu. `PreToolUse`/`PostToolUse` are the
 heartbeat that keeps a busy session from being flipped to Idle by the 5-minute stale
 guard. `SubagentStart` **without** `SubagentStop` is worse than installing neither: the
 in-flight count only ever grows, so the main agent's `Stop` is held forever and the
@@ -113,16 +113,18 @@ Add to `~/.claude/settings.json`:
     "PreToolUse": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7681/api/hook", "headers": {"X-WT-Session-ID": "$WT_SESSION_ID", "X-WT-Hook-Token": "$WT_HOOK_TOKEN"}, "allowedEnvVars": ["WT_SESSION_ID", "WT_HOOK_TOKEN"]}]}],
     "PostToolUse": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7681/api/hook", "headers": {"X-WT-Session-ID": "$WT_SESSION_ID", "X-WT-Hook-Token": "$WT_HOOK_TOKEN"}, "allowedEnvVars": ["WT_SESSION_ID", "WT_HOOK_TOKEN"]}]}],
     "Notification": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7681/api/hook", "headers": {"X-WT-Session-ID": "$WT_SESSION_ID", "X-WT-Hook-Token": "$WT_HOOK_TOKEN"}, "allowedEnvVars": ["WT_SESSION_ID", "WT_HOOK_TOKEN"]}]}],
+    "PermissionRequest": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7681/api/hook", "headers": {"X-WT-Session-ID": "$WT_SESSION_ID", "X-WT-Hook-Token": "$WT_HOOK_TOKEN"}, "allowedEnvVars": ["WT_SESSION_ID", "WT_HOOK_TOKEN"]}]}],
     "Stop": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7681/api/hook", "headers": {"X-WT-Session-ID": "$WT_SESSION_ID", "X-WT-Hook-Token": "$WT_HOOK_TOKEN"}, "allowedEnvVars": ["WT_SESSION_ID", "WT_HOOK_TOKEN"]}]}],
     "SubagentStop": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7681/api/hook", "headers": {"X-WT-Session-ID": "$WT_SESSION_ID", "X-WT-Hook-Token": "$WT_HOOK_TOKEN"}, "allowedEnvVars": ["WT_SESSION_ID", "WT_HOOK_TOKEN"]}]}],
-    "PreCompact": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7681/api/hook", "headers": {"X-WT-Session-ID": "$WT_SESSION_ID", "X-WT-Hook-Token": "$WT_HOOK_TOKEN"}, "allowedEnvVars": ["WT_SESSION_ID", "WT_HOOK_TOKEN"]}]}]
+    "PreCompact": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7681/api/hook", "headers": {"X-WT-Session-ID": "$WT_SESSION_ID", "X-WT-Hook-Token": "$WT_HOOK_TOKEN"}, "allowedEnvVars": ["WT_SESSION_ID", "WT_HOOK_TOKEN"]}]}],
+    "SessionEnd": [{"hooks": [{"type": "http", "url": "http://127.0.0.1:7681/api/hook", "headers": {"X-WT-Session-ID": "$WT_SESSION_ID", "X-WT-Hook-Token": "$WT_HOOK_TOKEN"}, "allowedEnvVars": ["WT_SESSION_ID", "WT_HOOK_TOKEN"]}]}]
   }
 }
 ```
 
 The HTTP hook type sends requests directly — no subprocess, so no console-window flash on
-Windows. Sessions started outside Web Terminal have no `WT_HOOK_TOKEN`, so their hook
-requests are rejected with 401; that is harmless, their status simply does not update. The
+Windows. Sessions started outside Web Terminal have no `WT_SESSION_ID`, so the server
+skips their hook requests; that is harmless, their status simply does not update. The
 token is generated per install into `.hook-token` (chmod 0600 on unix) and passed to
 spawned shells as `WT_HOOK_TOKEN`.
 

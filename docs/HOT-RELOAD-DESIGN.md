@@ -1,5 +1,8 @@
 # Hot Reload — Design Doc
 
+> **HISTORICAL design, since shipped.** `web.js` below is today's `server.js`. The current process model is in
+> [ARCHITECTURE.md](ARCHITECTURE.md); the restart rules are in [findings/operations.md](findings/operations.md).
+
 Goal: restart `web.js` (HTTP + WebSocket + auth + routes + cluster proxy) without killing PTY sessions.
 
 ## Architecture

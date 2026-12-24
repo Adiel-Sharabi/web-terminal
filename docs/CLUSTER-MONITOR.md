@@ -43,9 +43,12 @@ Events:    <http://localhost:7682/api/events?limit=200>
 Stop it:
 
 ```powershell
+# 1. list the candidates and read them: exactly one should be the cluster monitor
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
-  Where-Object CommandLine -match 'cluster-monitor' |
-  Stop-Process -Force
+  Where-Object CommandLine -like '*cluster-monitor.js*' |
+  Select-Object ProcessId, CreationDate, CommandLine | Format-List
+# 2. stop that one by PID (never pipe the filter into Stop-Process)
+Stop-Process -Id <pid>
 ```
 
 ## Deploy on the peer servers
@@ -141,7 +144,7 @@ From the data above, the highest-leverage changes would be:
    force-reconnect if no pong in the next 20 s. A single 1-2 s network
    stall won't hurt, but a 5-10 s stall under load will. Increase to
    45-60 s grace, or count two consecutive misses.
-   (`server.js:1312-1325`)
+   (`startProxyPing` in `server.js`)
 2. **Keep a warm proxy connection per peer, reuse across sessions.** The
    HTTP TTFB numbers show 300-2500 ms wasted per reconnect on handshake.
    A persistent outbound WebSocket multiplexer would amortize this.

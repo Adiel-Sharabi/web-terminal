@@ -1,6 +1,8 @@
 # Web Terminal — Future Feature Plans
 
-Prioritized backlog.
+The original backlog. Work is tracked in [GitHub Issues](https://github.com/Adiel-Sharabi/web-terminal/issues) now; this list is kept
+for its reasoning. Shipped since: P1 (approval alerts), P3 (collapsible server groups), and from P6 Codex as a second agent (see
+[AI-AGENTS.md](AI-AGENTS.md)). P6's orchestration was not built.
 
 ## P1 — Permission/approval notification
 Distinct urgent notification when Claude is mid-task and actively waiting for user approval (permission prompt, y/n question), not just idle after finishing. Different sound/color from the "Claude is done" notification.

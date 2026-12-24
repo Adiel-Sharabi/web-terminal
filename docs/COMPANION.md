@@ -1,10 +1,10 @@
 # Companion App — AiTerminal
 
-The optional native client. Build instructions live in [`ai-terminal/WINDOWS-BUILD.md`](../ai-terminal/WINDOWS-BUILD.md);
+The native client. Build instructions live in [`ai-terminal/WINDOWS-BUILD.md`](../ai-terminal/WINDOWS-BUILD.md);
 the client's own overview is [`ai-terminal/README.md`](../ai-terminal/README.md).
 
 
-The browser app is the primary client and needs nothing installed. **AiTerminal** ([`ai-terminal/`](../ai-terminal/)) is an optional native [Flutter](https://flutter.dev) client for **Android, Windows and macOS** that speaks the same REST/WebSocket API — so it is a second client, never a second server. Anything the server derives (status, metrics, transcripts, recaps) reaches both clients from the same endpoint; adding an agent or a field needs no app release.
+**AiTerminal** ([`ai-terminal/`](../ai-terminal/)) is the client in daily use; the browser app still works with nothing installed, but is deprecated and gets no new UI. It is a native [Flutter](https://flutter.dev) client for **Android, Windows and macOS** that speaks the same REST/WebSocket API — so it is a second client, never a second server. Anything the server derives (status, metrics, transcripts, recaps) reaches both clients from the same endpoint; adding an agent or a field needs no app release.
 
 **What it adds over the browser:**
 
