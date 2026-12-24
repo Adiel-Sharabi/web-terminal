@@ -13,7 +13,7 @@ const ROOT = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 })
   .split('\0').filter((f) => f && fs.existsSync(path.join(ROOT, f)));
-const DOCS = tracked.filter((f) => /^(README|CLAUDE)\.md$|^docs\/.*\.md$/.test(f));
+const DOCS = tracked.filter((f) => /^(README|CLAUDE|AGENTS|CONTRIBUTING|SECURITY)\.md$|^docs\/.*\.md$/.test(f));
 
 test('AI-AGENTS.md lists exactly the hook events install-hooks.js installs', () => {
   const block = /```json\s*([\s\S]*?)```/.exec(read('docs/AI-AGENTS.md'));
