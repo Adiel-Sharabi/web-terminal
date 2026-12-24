@@ -508,9 +508,12 @@ press again. All three carry `owner: true` (the short typing quiet period).
   question or menu on screen, unsent text in the box, someone typing, a usage cap or freeze, a restart
   hold, a hand-off, a machine that does not answer (`WAITS_FOR`, the approved message request's list).
   Never typed over a draft or a prompt. With the supervisor's scan off nothing is held: it is refused.
+  A machine that did not answer is not asked, at the press either (the request would read as maybe typed).
+  A server in `supervisor.exclude` is read as Mission Control reads it, for its held messages only.
 - **On disk** (`mc-state.json`: a Done in `actionsDone`, a park on its to-do, a Tell in `tells`), written
   `sending` BEFORE each request, so a restart never sends it twice. `sending` and `uncertain` are never
-  sent again.
+  sent again; a `sending` one the next scan finds with nothing sending it becomes `uncertain`, said once.
+  A Done maybe told answers only the report it was pressed on: the same words asked later get their own.
 - **Given up** after 1 hour, when its session closed or was handed off (a successor is not told), when the
   session reports something else (`superseded`, dropped quietly), or when its to-do was ticked or taken
   back. The owner gets one push, and a Done's card is listed again for 1 hour saying why (not after

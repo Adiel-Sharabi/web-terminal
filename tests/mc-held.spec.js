@@ -103,6 +103,33 @@ test.describe('#882 held messages (pure rules)', () => {
     expect(H.attempt('park', { ...base, state: 'held', why: 'draft' }, { node: idle(), retry: true, now: NOW }).send).toEqual({ ...base.body, owner: true });
   });
 
+  test('a machine that did not answer is waited for at the press too; a server that ignores `action` is named the pressed wait', () => {
+    const press = { retry: false, now: NOW + 1 };
+    for (const kind of ['done', 'park', 'tell']) expect(H.attempt(kind, rec(), { node: null, serverRead: false, ...press }), kind).toEqual({ hold: 'not-in-scan' });
+    const blocked = H.attempt('done', rec(), { node: { status: 'working' }, ...press }).send;
+    expect(blocked).toMatchObject({ expectWaitAt: WHAT.at, action: WHAT });
+    expect(blocked).not.toHaveProperty('clearWait');
+    // A scan's try with no wait to name names none: such a server would refuse it for ever.
+    expect(H.attempt('done', rec({ state: 'held', why: 'stale' }), { node: idle(), retry: true, now: NOW + 1 }).send).not.toHaveProperty('expectWaitAt');
+    // Its `stale` keeps a Done held, for a scan to judge; a Tell about a wait that is over is dropped.
+    expect(H.outcome('done', rec(), { why: 'stale' }, { now: NOW + 1 })).toMatchObject({ rec: { state: 'held', why: 'stale' } });
+  });
+
+  test('a Done maybe told answers only its own report: the same words asked later get their own Done', () => {
+    const later = { ...CARD, id: 'alpha|s1|action:9', askedAt: NOW + 60_000 };
+    for (const state of ['uncertain', 'sending']) {
+      expect(N.doneRecordOf({ [CARD.id]: rec({ state }) }, later), state).toBeUndefined();
+      expect(N.doneRecordOf({ [CARD.id]: rec({ state }) }, { ...CARD, id: 'other' }), state).toMatchObject({ state });
+    }
+    expect(N.doneRecordOf({ [CARD.id]: rec({ state: 'held', why: 'not-idle' }) }, later)).toMatchObject({ state: 'held' });
+  });
+
+  test('every reason a message is waited out has words for when it is given up', () => {
+    for (const why of Object.keys(R.WAITS_FOR)) expect(N.refusalWords(why), why).not.toBe(why);
+    // One a restart cut in the middle of its send: maybe told, never sent again.
+    expect(H.cut(rec(), NOW + 5)).toMatchObject({ rec: { state: 'uncertain', why: null, at: NOW + 5 } });
+  });
+
   test('the wire an app from before it reads: not told, why, and nothing more to press', () => {
     // A held Done reads done on every app; `held` tells a newer one it is told later.
     const waits = rec({ state: 'held', why: 'not-idle' });
@@ -257,7 +284,11 @@ async function draft(X, id, text) {
 test.describe.serial('#882 held and told by itself (real server)', () => {
   test.setTimeout(150000);
   let X;
-  test.beforeAll(async () => { X = await boot('h882', 19240); });
+  test.beforeAll(async () => {
+    X = await boot('h882', 19240, { env: { WT_FCM_TEST: '1', WT_PUSH_PROVIDER: 'fcm' } });
+    const reg = await X.owner.post('/api/push/devices', { data: { fcmToken: `fcm-882-${crypto.randomUUID()}`, deviceName: 'spec' } });
+    expect(reg.ok(), await reg.text()).toBe(true);
+  });
   test.afterEach(async () => { await clean(X); });
   test.afterAll(async () => { await stop(X); });
 
@@ -326,15 +357,31 @@ test.describe.serial('#882 held and told by itself (real server)', () => {
     } finally { box.close(); fs.rmSync(X.freezeFile, { force: true }); }
   });
 
+  test('the prompt that says an action was done ends the wait that still asks for it, however it was reported', async () => {
+    const { id, card } = await waiting(X, 'w882-ends', 'try theta');
+    const r = await X.owner.post(`/api/sessions/${id}/prompt`, { data: { text: 'done it', tag: 'supervisor', owner: true, action: { at: card.askedAt - 1000, what: 'try theta' } } });
+    expect(r.status(), await r.text()).toBe(200);
+    await until(async () => (await rowOf(X, id))?.brief.wait === null, 'the wait cleared');
+  });
+
   test('its session closed while held: given up and said so; nobody else is told (7)', async () => {
     const { id, card } = await waiting(X, 'w882-closed', 'try delta');
     const other = await agent(X, 'w882-other');
     await works(X, id);
     expect(await done(X, card.id)).toMatchObject({ held: true });
+    const sink = [];
+    const drain = async () => { sink.push(...(await (await X.owner.get('/api/push/test-sink')).json()).items); return sink; };
+    await drain();
+    sink.length = 0;
     await X.owner.delete(`/api/sessions/${id}`);
     const after = await until(async () => { const c = (await now(X)).actions.find((x) => x.id === card.id); return c && !c.done.held ? c : null; }, 'the card given up');
     expect(after.done).toMatchObject({ refused: 'session-closed', reason: 'its session was closed' });
     expect(await screen(X, other)).not.toContain(TAG);
+    const said = () => sink.filter((p) => p.data && p.data.kind === 'owner-wait' && p.data.sessionId === id); // a push carries no words
+    await until(async () => { await drain(); return said().length > 0; }, 'the push');
+    await sleep(2000);
+    await drain();
+    expect(said()).toHaveLength(1);
   });
 
   test('the PR it names is looked up before anything is held (9)', async () => {
@@ -374,6 +421,11 @@ test.describe.serial('#882 held and told by itself (real server)', () => {
       const todos = (await now(X)).todo;
       expect(todos.find((t) => t.id === park.todo).park.state).toBe('delivered');
       expect(todos.find((t) => t.id === ticked.todo).park).toMatchObject({ state: 'refused', refused: 'todo-closed' });
+      const cardId = todos.find((t) => t.id === ticked.todo).cardId;
+      expect((await X.owner.post(`/api/mc/todo/${ticked.todo}`, { data: { action: 'back' } })).status()).toBe(200);
+      const moved = await (await X.owner.post('/api/mc/todo', { data: { cardId } })).json();
+      expect(moved.parked).toMatchObject({ delivered: true });
+      await once(X, ticked.id, 'to their to-do list');
     } finally { park.box.close(); ticked.box.close(); }
   });
 
@@ -437,7 +489,8 @@ test.describe.serial('#882 across a restart, and the time limit (real server)', 
       await ends(X, id);
       await once(X, id, lineOf('try epsilon'));
       expect(await screen(X, id)).not.toContain('never sent again');
-      expect(JSON.parse(fs.readFileSync(X.stateFile, 'utf8')).actionsDone.mid.state).toBe('sending');
+      await until(async () => JSON.parse(fs.readFileSync(X.stateFile, 'utf8')).actionsDone.mid.state === 'uncertain', 'the cut send marked');
+      expect(JSON.parse(fs.readFileSync(X.stateFile, 'utf8')).actionsDone.mid.lost).toBe(true);
     } finally { await stop(X); }
   });
 

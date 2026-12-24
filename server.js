@@ -8427,15 +8427,16 @@ const _mcHeldNow = new Map(); // `<kind>|<key>` -> the record being sent right n
 function mcHeldCardStore(read, write) {
   return {
     get: (key) => { const all = read(); return Object.hasOwn(all, key) ? all[key] : null; },
-    put(key, rec) {
+    put(key, rec, { keep = false } = {}) {
       const before = read();
       const all = mcNeeds.pruneActionsDone(before, Date.now());
       if (rec) all[key] = rec; else delete all[key];
       const ok = write(all, { now: true });
-      if (!ok) write(before);
+      // [keep]: what already happened stays in memory and is written later; only what was never sent is undone.
+      if (!ok) write(keep ? all : before);
       return ok;
     },
-    held: () => Object.entries(read()).filter(([, r]) => r.state === 'held').map(([k]) => k),
+    inState: (state) => Object.entries(read()).filter(([, r]) => r.state === state).map(([k]) => k),
   };
 }
 const MC_HELD_STORES = {
@@ -8443,8 +8444,12 @@ const MC_HELD_STORES = {
   tell: mcHeldCardStore(() => mcState.tells(), (v, o) => mcState.setTells(v, o)),
   park: {
     get: (id) => { const t = mcState.todos().find((x) => x.id === id); return t ? t.park : null; },
-    put: (id, rec) => { const u = mcUpdateTodo(id, (t) => ({ ...t, park: rec }), true); return Boolean(u && u.ok); },
-    held: () => mcState.todos().filter((t) => t.park && t.park.state === 'held').map((t) => t.id),
+    put(id, rec, { keep = false } = {}) {
+      const u = mcUpdateTodo(id, (t) => ({ ...t, park: rec }), true);
+      if (u && !u.ok && keep) mcState.setTodos(mcState.todos().map((t) => (t.id === id ? { ...t, park: rec } : t)));
+      return Boolean(u && u.ok);
+    },
+    inState: (state) => mcState.todos().filter((t) => t.park && t.park.state === state).map((t) => t.id),
   },
 };
 /** The records as a screen reads them now (a week's). */
@@ -8463,8 +8468,8 @@ function mcHeldNode(nodes, servers, to) {
   };
 }
 
-/** One try at message [key] of [kind], whose record is [rec]; recorded here. [retry]: a scan's, not the person's
- *  press. `{rec, drop?}` (lib/mc-held.js outcome), or null when it could not be recorded and nothing was sent. */
+/** One try at message [key] of [kind], whose record is [rec]; recorded here (mcHeldKeep). [retry]: a scan's, not
+ *  the person's press. `{rec, drop?}` (lib/mc-held.js outcome), or null: not recorded, and nothing was sent. */
 async function mcHeldStep(kind, key, rec, { retry = false, node = null, serverRead = true, ui = null, uiSrc = null } = {}) {
   const store = MC_HELD_STORES[kind];
   const t = mcHeld.attempt(kind, rec, { node, serverRead, retry, now: Date.now() });
@@ -8484,14 +8489,22 @@ async function mcHeldStep(kind, key, rec, { retry = false, node = null, serverRe
     } finally { _mcHeldNow.delete(`${kind}|${key}`); }
     out = mcHeld.outcome(kind, rec, d, { node, now: Date.now() });
   }
+  return mcHeldKeep(kind, key, rec, out, { retry, sent: Boolean(t.send) });
+}
+
+/** Record what became of one try at [rec] (`out`), and say it if it ended with nobody at the screen. */
+function mcHeldKeep(kind, key, rec, out, { retry, sent }) {
+  const store = MC_HELD_STORES[kind];
   // With the scan off nothing would try it again: the person is told it was refused, as before.
   if (out.rec.state === 'held' && !supervisorCfg().enabled) out = { rec: { ...out.rec, state: 'refused', at: Date.now() } };
   const r = out.rec;
   const changed = r.state !== rec.state || r.why !== rec.why;
-  if (retry && !changed && !t.send) return out;
+  if (retry && !changed && !sent) return out;
   // Given up with nobody at the screen: a Done's card is listed again for a while, to say so (lib/mc-needs.js).
   const ended = retry && !out.drop && !out.quiet && (r.state === 'refused' || r.state === 'uncertain');
-  store.put(key, out.drop ? null : ended ? { ...r, lost: true } : r);
+  const saved = store.put(key, out.drop ? null : ended ? { ...r, lost: true } : r, { keep: sent });
+  // A press whose hold could not be written is not recorded, and nothing was sent.
+  if (!saved && !sent && !retry) return null;
   if (changed || !retry) supervisorLog({ event: 'mc-held', kind, key, id: rec.to.sessionId, server: rec.to.server, state: r.state, why: r.why });
   // It ended with nobody at the screen, not told or not known to be: said once.
   if (ended) {
@@ -8502,9 +8515,19 @@ async function mcHeldStep(kind, key, rec, { retry = false, node = null, serverRe
 
 /** Each scan: every held message is tried again. */
 async function mcHeldScan() {
+  const cfg = supervisorCfg();
   const g = _sup.graph || {};
+  // A server the supervisor leaves out is read as Mission Control reads it. Up front: nothing awaits between reading
+  // a record and acting on it.
+  const leftOut = (rec) => Boolean(rec && rec.to) && supervisorLib.isExcluded(rec.to.server, cfg);
+  const view = Object.values(MC_HELD_STORES).some((s) => s.inState('held').some((k) => leftOut(s.get(k)))) ? await cachedMcView(_USER) : null;
   for (const [kind, store] of Object.entries(MC_HELD_STORES)) {
-    for (const key of store.held()) {
+    // One a restart cut in the middle of its send: said once.
+    for (const key of store.inState('sending')) {
+      const rec = store.get(key);
+      if (rec && rec.to && !_mcHeldNow.has(`${kind}|${key}`)) mcHeldKeep(kind, key, rec, mcHeld.cut(rec, Date.now()), { retry: true, sent: true });
+    }
+    for (const key of store.inState('held')) {
       const rec = store.get(key); // read again: a press or an earlier step may have moved it
       if (!rec || rec.state !== 'held') continue;
       // A to-do ticked done, or taken back, is told nothing more.
@@ -8512,18 +8535,19 @@ async function mcHeldScan() {
         store.put(key, { ...rec, state: 'refused', why: 'todo-closed', at: Date.now() });
         continue;
       }
-      await mcHeldStep(kind, key, rec, { retry: true, ...mcHeldNode(g.nodes, g.servers, rec.to) });
+      const read = leftOut(rec) ? view || {} : g;
+      await mcHeldStep(kind, key, rec, { retry: true, ...mcHeldNode(read.nodes, read.servers, rec.to) });
     }
   }
 }
 
 /** Send to-do [todo]'s park message (its body was fixed when the to-do was made), or hold it (#882). Returns the
  *  to-do as it is now. An error is "it may have landed": never sent again. */
-async function mcPark(todo) {
+async function mcPark(todo, view) {
   const now = Date.now();
   const rec = { ...todo.park, state: 'sending', why: null, at: now, since: now,
     to: { server: todo.server || null, sessionId: todo.sessionId, name: todo.sessionName || null } };
-  const out = await mcHeldStep('park', todo.id, rec);
+  const out = await mcHeldStep('park', todo.id, rec, mcHeldNode(view.nodes, view.servers, rec.to));
   return mcState.todos().find((t) => t.id === todo.id) || { ...todo, park: out ? out.rec : { ...rec, state: 'refused', why: 'refused' } };
 }
 
@@ -8604,9 +8628,16 @@ app.post('/api/mc/todo', express.json({ limit: '8kb' }), async (req, res) => {
       // Its session was already told (or refused): moving the card again never tells it twice.
       let todo = existing;
       if (existing.state === 'back') {
-        const u = mcUpdateTodo(existing.id, (t) => ({ ...t, state: 'open', backAt: null, doneAt: null, text: inp.text || t.text }), true);
+        // #882: one taken back before its session could be told was never told: it is now.
+        const untold = Boolean(existing.park) && existing.park.why === 'todo-closed';
+        const u = mcUpdateTodo(existing.id, (t) => ({ ...t, state: 'open', backAt: null, doneAt: null, text: inp.text || t.text,
+          ...(untold ? { park: { ...t.park, state: 'sending', why: null } } : {}) }), true);
         if (!u || !u.ok) return res.status(500).json({ error: 'could not record the to-do' });
         todo = u.todo;
+        if (untold) {
+          const sent = await mcPark(todo, v);
+          return res.json({ todo: mcNeeds.publicTodo(sent), parked: mcNeeds.parkedAnswer(sent), generatedAt: Date.now() });
+        }
       }
       return res.json({ todo: mcNeeds.publicTodo(todo), parked: mcNeeds.parkedAnswer(todo, { already: true }), generatedAt: now });
     }
@@ -8620,7 +8651,7 @@ app.post('/api/mc/todo', express.json({ limit: '8kb' }), async (req, res) => {
       mcState.setTodos(todos);
       return res.status(500).json({ error: 'could not record the to-do' });
     }
-    const done = todo.park.state === 'sending' ? await mcPark(todo) : todo;
+    const done = todo.park.state === 'sending' ? await mcPark(todo, v) : todo;
     res.json({ todo: mcNeeds.publicTodo(done), parked: mcNeeds.parkedAnswer(done), generatedAt: Date.now() });
   } catch (e) {
     console.error(`[mc] todo: ${e.message}`);
@@ -8633,16 +8664,19 @@ app.post('/api/mc/todo/:id', express.json({ limit: '8kb' }), async (req, res) =>
   if (refused) return res.status(refused.status).json(refused.json);
   const id = String(req.params.id || '');
   const action = req.body && typeof req.body === 'object' ? req.body.action : undefined;
-  const t = MC_TODO_ID_RE.test(id) ? mcState.todos().find((x) => x.id === id) : null;
-  const r = mcNeeds.applyAction(t, action, Date.now());
-  if (r.error) return res.status(r.status).json({ error: r.error });
   try {
+    // A retried park needs the session as the view has it, read before anything is marked (mcHeldScan).
+    const view = action === 'park' ? await cachedMcView(clusterReqUser(req)) : null;
+    if (view && view.error) return res.status(500).json({ error: view.error });
+    const t = MC_TODO_ID_RE.test(id) ? mcState.todos().find((x) => x.id === id) : null;
+    const r = mcNeeds.applyAction(t, action, Date.now());
+    if (r.error) return res.status(r.status).json({ error: r.error });
     // A retried park is marked `sending` on disk before it goes out, like the first one.
     if (r.same) return res.json({ todo: mcNeeds.publicTodo(r.todo), generatedAt: Date.now() });
     const u = mcUpdateTodo(id, () => r.todo, Boolean(r.park));
     if (!u || !u.ok) return res.status(500).json({ error: 'could not change the to-do' });
     if (!r.park) return res.json({ todo: mcNeeds.publicTodo(u.todo), generatedAt: Date.now() });
-    const done = await mcPark(u.todo);
+    const done = await mcPark(u.todo, view);
     res.json({ todo: mcNeeds.publicTodo(done), parked: mcNeeds.parkedAnswer(done), generatedAt: Date.now() });
   } catch (e) {
     console.error(`[mc] todo action: ${e.message}`);
