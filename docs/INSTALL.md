@@ -62,7 +62,8 @@ For a quicker lifecycle without restarting the worker, you can kill just `server
 
 ## Automated Install
 
-> **Do not use `install.ps1` for now** (#933): what it installs cannot start. Follow the steps above, then `register-task.ps1`.
+From a clone of this repo. It makes its own git checkout in `-InstallDir` (an empty or new folder), installs the
+dependencies, writes `config.json`, and registers and starts the same scheduled task as `register-task.ps1`.
 
 ```powershell
 # Run as Administrator

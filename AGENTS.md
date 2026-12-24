@@ -53,8 +53,10 @@ Open `http://localhost:7681`. Default login is `admin` / `admin`; the app forces
 password change on first login. Config is written to `config.json` (gitignored);
 [`config.default.json`](config.default.json) is the template it starts from.
 
-There is also an automated installer, `install.ps1`. **Do not use it for now** (#933): what it
-installs cannot start. Use the steps above, then "Auto-start on boot" below.
+There is also an automated installer, `install.ps1` (run as Administrator, from a clone), which
+installs to `C:\tools\web-terminal`, registers auto-start, and optionally configures
+Tailscale. Its parameters: `-InstallDir -Port -User -Password -Shell -DefaultCwd
+-SkipTailscale -Uninstall`.
 
 ## Prove it works — do not skip this
 
