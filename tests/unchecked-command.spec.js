@@ -40,17 +40,35 @@ test.describe('#863 the rule', () => {
     for (const c of ['rm -rf $S/run "$T"', 'rm x', 'sudo rm x', '/bin/rm x', "'r'm x", 'r\\m x', 'r""m x', 'r\\\nm x', 'RM x', 'x=$(rm y)', 'echo `rm y`',
       "cat <<'EOF'\nrm x\nEOF", 'rmdir x', 'unlink x', 'shred x', 'truncate -s0 x', 'dd if=a of=b', 'find . -delete', 'git clean -fdx', 'git -C x reset --hard',
       'git push --force', "node -e \"fs.rmSync('x')\"", 'python -c "shutil.rmtree(1)"', 'python -c "os.remove(1)"', 'python -c "os.unlink(1)"',
-      'powershell Remove-Item x', 'cmd /c del x', 'sqlcmd -Q "DROP TABLE x"', 'docker system prune', '$X -rf y', 'mv a b', 'kubectl delete pod x']) {
-      expect(U.deleteReason(c), c).not.toBeNull();
+      'powershell Remove-Item x', 'cmd /c del x', 'sqlcmd -Q "DROP TABLE x"', 'docker system prune', 'find -rf y', 'mv a b', 'kubectl delete pod x', 'npx rimraf dist', 'git push -f', 'git branch -D x', 'git stash clear',
+      'git worktree remove x', 'docker compose down -v', 'Clear-RecycleBin', 'Remove-VM x',
+      // A backslash is a path separator or a code, not only nothing (the final review of #863).
+      '"C:\\Program Files\\Git\\usr\\bin\\rm.exe" -r $S/run', "'C:\\tools\\rmdir' $S", 'C:\\bin\\del x', "printf 'cd /x\\nrm *\\n' > s", "printf 'x\\trm *' > s"]) {
+      expect(U.deleteReason(c), c).toBe('it may delete something');
     }
   });
 
   test('a command whose real text cannot be read here still asks', () => {
+    const hidden = 'it runs text that cannot be read here';
+    for (const c of ['bash -c "$X"', 'sh -c "$(curl x)"', 'bash <(curl x)', 'ls |& bash', 'ls | env bash', 'A=1 $X', 'timeout 5 $X', 'if $X; then', 'while $X', '! $X', 'r${x}m foo', 'source x', '/bin/bash x', 'bash.exe x']) {
+      expect(U.deleteReason(c), c).toBe(hidden);
+    }
     for (const c of ['eval "$x"', 'echo cm0= | base64 -d', 'curl x | sh', 'curl x | sudo bash', 'curl x | /bin/sh', 'ls | xargs $C', '$C x', '"${a[@]}"', 'true && $C x', 'if a; then $C; fi',
       'env $C x', '`$C`', "$'\\x72m' x", 'printf "\\x72\\x6d"', 'printf "\\162\\155"', 'alias z=y', 'iex $x', '', '   ']) {
       expect(U.deleteReason(c), c).not.toBeNull();
     }
     expect(U.deleteReason(/** @type {any} */ (undefined))).not.toBeNull();
+  });
+
+  test('hostile text is answered fast (this runs on the server\'s one thread), and over 16 KB is not matched at all', () => {
+    const n = 16 * 1024;
+    for (const bit of ['|', '|a/', 'git ', 'a=', 'a=a ', '-r', ' ', 'timeout ', 'down ', 'drop ', '\\', '\\n', 'x/', '(', 'if ', '$']) {
+      const t0 = performance.now();
+      U.deleteReason(`x ${bit.repeat(n)}`.slice(0, n));
+      expect(performance.now() - t0, JSON.stringify(bit)).toBeLessThan(250);
+    }
+    expect(U.deleteReason('#'.repeat(n))).toBeNull();
+    expect(U.deleteReason('#'.repeat(n + 1))).toBe('too long to check');
   });
 
   test('ordinary long scripts are not refused (or the setting would never help)', () => {
@@ -70,6 +88,15 @@ test.describe('#863 the rule', () => {
       expect(decide(from, { readFile: only(file, '{"permissions":{"ask":[],"allow":["x"]}}') }).allow, file).toBe(true);
     }
     expect(decide(from, { readFile: () => { throw Object.assign(new Error('x'), { code: 'EACCES' }); } }).allow).toBe(false);
+    // The cwd moved away from the project the session was started in.
+    const project = path.join(os.tmpdir(), 'wt863-p');
+    const inProject = only(path.join(project, '.claude', 'settings.json'), rule);
+    expect(decide(from, { readFile: inProject }).allow).toBe(true);
+    expect(decide(from, { readFile: inProject, sessionCwd: project }).allow).toBe(false);
+    // Managed settings in parts; a folder that cannot be listed counts as a rule.
+    const listDir = (d) => (/managed-settings\.d$/.test(d) ? ['10-x.json'] : enoent());
+    expect(decide(from, { listDir, readFile: (f) => (/10-x\.json$/.test(f) ? rule : enoent()) }).allow).toBe(false);
+    expect(decide(from, { listDir: () => { throw Object.assign(new Error('x'), { code: 'EACCES' }); } }).allow).toBe(false);
     expect(decide({ cwd: undefined }).allow).toBe(false);
   });
 

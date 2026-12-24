@@ -78,7 +78,7 @@ test.describe('#774 sendNtfy: the one ntfy sender', () => {
     const res = await notifyPush.sendNtfy({ server: url, topic: TOPIC }, MSG);
     expect(res.ok).toBe(false);
     expect(res.status).toBeNull();
-    expect(typeof res.error).toBe('string');
+    expect(res.error).toBe('ECONNREFUSED'); // the code, never the relay's address
     expect(JSON.stringify(res)).not.toContain(TOPIC);
   });
 
@@ -167,7 +167,7 @@ test.describe('#774 sendNtfy: the one ntfy sender', () => {
     expect(i).toBeGreaterThan(0);
     const body = src.slice(i, src.indexOf('\n}\n', i));
     expect(body).toContain('_NTFY_SINK.push(sinkEntry)');
-    expect(body).toContain('notifyPush.sendNtfy(');
+    expect(body).toContain('notifyPush.sendNtfy(target, msg, { timeoutMs: NTFY_TIMEOUT_MS })');
     expect(body).not.toMatch(/\bfetch\(/);
   });
 });

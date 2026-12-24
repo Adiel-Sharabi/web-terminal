@@ -1400,10 +1400,11 @@ const _NTFY_SINK = process.env.WT_NTFY_TEST ? [] : null;
 // or null; under WT_NTFY_TEST [sinkEntry] is captured instead and nothing is sent.
 // Resolves true when the notice was delivered (or captured), false when there was no target or the
 // POST failed - the push callers ignore it, the #764 daily notice reads it (a day is "sent" only if it was).
+const NTFY_TIMEOUT_MS = 30000; // deliverPush awaits this before the FCM wake: a relay that never answers must not hold it
 async function postNtfy(target, msg, sinkEntry) {
   if (_NTFY_SINK) { _NTFY_SINK.push(sinkEntry); return true; }
   if (!target) return false;
-  const r = await notifyPush.sendNtfy(target, msg); // the ONE sender (#774); this function keeps the test sink and the logging
+  const r = await notifyPush.sendNtfy(target, msg, { timeoutMs: NTFY_TIMEOUT_MS }); // the ONE sender (#774); this function keeps the test sink and the logging
   if (!r.ok) console.error(r.error ? `ntfy push failed: ${r.error}` : `ntfy push failed: HTTP ${r.status}`);
   return r.ok;
 }
@@ -3245,8 +3246,9 @@ async function allowUncheckedCommand(id, body) {
   const env = process.env.WT_AUTO_ALLOW_UNCHECKED_COMMANDS;
   const enabled = env === '1' || (env !== '0' && liveConfig('autoAllowUncheckedCommands', uncheckedCommand.AUTO_ALLOW_UNCHECKED_COMMANDS_DEFAULT) === true);
   if (!enabled || !uncheckedCommand.isUncheckedCommandAsk(body)) return false;
-  try { await workerClient.rpc('getSession', { id }); } catch { return false; }
-  const { allow, why } = uncheckedCommand.decide(body, { enabled, claudeHome: path.join(transcriptHome(), '.claude') });
+  let session;
+  try { session = await workerClient.rpc('getSession', { id }); } catch { return false; }
+  const { allow, why } = uncheckedCommand.decide(body, { enabled, sessionCwd: session && session.cwd, claudeHome: path.join(transcriptHome(), '.claude') });
   console.log(`[unchecked-command] ${id}: ${allow ? 'allowed, no delete found' : `left to the owner: ${why}`}`);
   return allow;
 }

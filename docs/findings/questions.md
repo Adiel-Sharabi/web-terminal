@@ -652,5 +652,5 @@ tokens; about 200 command shapes).
   command itself ("to avoid holding up an unattended session") and the turn goes on. The 97 min wait in the issue predates that
   or did not get it; not explained.
 - **A hook's answer counts:** `allow` runs the command, `deny` refuses it, both with no dialog.
-- **An `ask` rule raises the same event** in such a session. The one difference seen: it has no `permission_suggestions` key at all.
+- **An `ask` rule, or a `PreToolUse` hook answering "ask", raises the same event** in such a session. The one difference seen: it has no `permission_suggestions` key at all.
   The rule requires the empty list AND reads the settings files, because one version's field is thin evidence.
