@@ -67,10 +67,15 @@ Session? mcSessionById(Iterable<Session> sessions, String? id, String? serverNam
 }
 
 class McPickSender {
-  McPickSender({required this.actions, required this.sessions, required this.currentAsk});
+  McPickSender({required this.actions, required this.sessions, required this.currentAsk, void Function(McCard card, String slug, String words)? onRefused})
+      : _onRefused = onRefused;
 
   /// The writers (one write per session at a time, the re-reads before each).
   final NeedsYouActions actions;
+
+  /// #780 - told of every answer refused with nothing sent: the card says [words] and the card log names the check
+  /// ([McCardLives.sendRefused]). Every way of answering a card passes here, the sheet's too.
+  final void Function(McCard card, String slug, String words)? _onRefused;
 
   /// The sessions the app knows now (the repository's current list).
   final List<Session> Function() sessions;
@@ -81,6 +86,16 @@ class McPickSender {
 
   /// The card's session, or null when it is not known or not one session ([mcSessionOfCard]).
   Session? sessionOf(McCard card) => mcSessionOfCard(sessions(), card);
+
+  /// Nothing went out for [card]: said, and told with the check that refused it. Always false.
+  bool _refuse(McCard card, String slug, String words) {
+    actions.say(words);
+    _onRefused?.call(card, slug, words);
+    return false;
+  }
+
+  /// The same for a refusal [actions] already said.
+  SendRefused _toldFor(McCard card) => (slug, words) => _onRefused?.call(card, slug, words);
 
   /// The AskUserQuestion on [card]'s session's screen, from the route the session screen's
   /// overlay reads; null when nothing is pending. Throws [ApiException] when the session is not
@@ -100,14 +115,12 @@ class McPickSender {
   Future<bool> answerQuestion(McCard card, PendingQuestion shown, List<AnswerFrame> frames) async {
     final s = sessionOf(card);
     if (s == null) {
-      actions.say("That session is not in this app's list - open it to answer, nothing was sent");
-      return false;
+      return _refuse(card, 'not-listed', "That session is not in this app's list - open it to answer, nothing was sent");
     }
     if (actions.quickAnswerBlocked(s, shown)) {
-      actions.say('An answer to "${s.name}" did not land - open it to finish, nothing was sent');
-      return false;
+      return _refuse(card, 'not-landed', 'An answer to "${s.name}" did not land - open it to finish, nothing was sent');
     }
-    return await actions.answer(s, shown, frames) == PreWriteVerdict.proceed;
+    return await actions.answer(s, shown, frames, onRefused: _toldFor(card)) == PreWriteVerdict.proceed;
   }
 
   /// Whether [text] would run as a command at the agent's prompt rather than be read as words.
@@ -120,34 +133,30 @@ class McPickSender {
     if (words.isEmpty) return false;
     final s = sessionOf(card);
     if (s == null) {
-      actions.say('That session is not in this app\'s list - open it to answer, nothing was sent');
-      return false;
+      return _refuse(card, 'not-listed', 'That session is not in this app\'s list - open it to answer, nothing was sent');
     }
     final McQuestionAsk? fresh;
     try {
       fresh = await currentAsk(card);
     } catch (e) {
-      actions.say('Could not read "${s.name}"\'s card (${e is ApiException ? e.message : e}), so nothing was sent');
-      return false;
+      return _refuse(card, 'card-unread', 'Could not read "${s.name}"\'s card (${e is ApiException ? e.message : e}), so nothing was sent');
     }
     if (fresh == null) {
-      actions.say('"${s.name}" no longer asks that - nothing was sent');
-      return false;
+      return _refuse(card, 'ask-gone', '"${s.name}" no longer asks that - nothing was sent');
     }
     final asked = shown?.questions ?? fresh.questions;
     if (!_same(fresh.questions, asked)) {
-      actions.say('"${s.name}" asks something else now - nothing was sent');
-      return false;
+      return _refuse(card, 'ask-changed', '"${s.name}" asks something else now - nothing was sent');
     }
     switch (card.kind) {
       case 'decision':
         final d = s.brief?.decision;
         if (d == null || (card.decision != null && !d.sameAsk(card.decision))) {
-          actions.say('"${s.name}" asks something else now - nothing was sent');
-          return false;
+          return _refuse(card, 'ask-changed', '"${s.name}" asks something else now - nothing was sent');
         }
         return actions.reply(s, 'Decision: $words',
             card: card.kind,
+            onRefused: _toldFor(card),
             still: (fresh) => replyStillWanted(fresh) && d.sameAsk(fresh.brief?.decision),
             movedOn: '"${s.name}" asks something else now - nothing was sent');
       case 'ask':
@@ -155,60 +164,54 @@ class McPickSender {
         final askId = card.askId;
         if (prefix == null || askId == null) {
           // An answer that does not name its decision would only mark every ask "maybe answered".
-          actions.say('This server does not name the decision to answer - open the session to reply, nothing was sent');
-          return false;
+          return _refuse(card, 'ask-unnamed', 'This server does not name the decision to answer - open the session to reply, nothing was sent');
         }
         return actions.reply(s, '$prefix$words',
             card: card.kind,
+            onRefused: _toldFor(card),
             still: (fresh) => fresh.brief?.asks.any((a) => a.id == askId) ?? false,
             movedOn: '"${s.name}" no longer asks that - nothing was sent');
       case 'possible-ask':
         if (runsAsCommand(words)) {
-          actions.say('That would run as a command in "${s.name}", not be read as an answer - nothing was sent');
-          return false;
+          return _refuse(card, 'command', 'That would run as a command in "${s.name}", not be read as an answer - nothing was sent');
         }
         final quoted = card.what;
         return actions.reply(s, words,
             card: card.kind,
+            onRefused: _toldFor(card),
             still: (fresh) => quoted != null && fresh.brief?.possibleAsk?.text == quoted,
             movedOn: '"${s.name}" no longer asks that - nothing was sent');
       case 'wait':
         if (runsAsCommand(words)) {
-          actions.say('That would run as a command in "${s.name}", not be read as an answer - nothing was sent');
-          return false;
+          return _refuse(card, 'command', 'That would run as a command in "${s.name}", not be read as an answer - nothing was sent');
         }
         return actions.reply(s, words,
             card: card.kind,
+            onRefused: _toldFor(card),
             still: replyStillWanted, movedOn: '"${s.name}" is no longer waiting on you - nothing was sent');
       case 'question':
         final PendingQuestion? q;
         try {
           q = await actions.client(s.server).pendingQuestion(s.id);
         } catch (_) {
-          actions.say('Could not read "${s.name}"\'s question, so nothing was sent');
-          return false;
+          return _refuse(card, 'question-unread', 'Could not read "${s.name}"\'s question, so nothing was sent');
         }
         if (q == null || q.questions.isEmpty) {
-          actions.say('"${s.name}" is no longer asking it - nothing was sent');
-          return false;
+          return _refuse(card, 'question-gone', '"${s.name}" is no longer asking it - nothing was sent');
         }
         if (q.questions.length != 1 || q.questions.single.hasPreview) {
-          actions.say('This question takes no typed answer here - open it to answer, nothing was sent');
-          return false;
+          return _refuse(card, 'no-typed-answer', 'This question takes no typed answer here - open it to answer, nothing was sent');
         }
         if (asked.length != 1 || q.questions.single.question.trim() != asked.single.trim()) {
-          actions.say('"${s.name}" asks something else now - nothing was sent');
-          return false;
+          return _refuse(card, 'ask-changed', '"${s.name}" asks something else now - nothing was sent');
         }
         if (actions.quickAnswerBlocked(s, q)) {
-          actions.say('An answer to "${s.name}" did not land - open it to finish, nothing was sent');
-          return false;
+          return _refuse(card, 'not-landed', 'An answer to "${s.name}" did not land - open it to finish, nothing was sent');
         }
         final frames = buildAnswerFrames(q.questions, [<int>{}], otherText: [words]);
-        return await actions.answer(s, q, frames) == PreWriteVerdict.proceed;
+        return await actions.answer(s, q, frames, onRefused: _toldFor(card)) == PreWriteVerdict.proceed;
       default:
-        actions.say('A permission is answered on its own screen - nothing was sent');
-        return false;
+        return _refuse(card, 'permission', 'A permission is answered on its own screen - nothing was sent');
     }
   }
 

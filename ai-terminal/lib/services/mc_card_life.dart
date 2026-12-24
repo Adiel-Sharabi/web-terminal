@@ -9,7 +9,8 @@
 // The rules (the table is [mcCardStep], pure, and tested row by row in test/mc_card_life_test.dart):
 // - A card comes back only on a REPORT, and says it (the Return Needs a Reason Rule): a read that lists an
 //   answered card with a newer `saidAt` (the session ended a turn still asking), the worker's
-//   `submitUnconfirmed`, a Later the server lists again, a to-do sent back, a Done the server refused.
+//   `submitUnconfirmed`, a Later the server lists again, a to-do sent back, a Done the server refused, an answer a
+//   check refused before anything was sent (#780: the check is named in the log, `send-failed-<check>`).
 // - A read is judged only if it STARTED after the server took the action ([McCardLife.mark], counted in
 //   reads started, [McCardLives.readStarted]): a read that raced the action says nothing of it. No clock
 //   ever returns a card.
@@ -165,9 +166,11 @@ class McSentOk extends McCardEvent {
   final DateTime at;
 }
 
-/// The answer was refused or failed (the sender said why).
+/// The answer was refused or failed. [why]: which check refused it and the words the person was told, shown on the
+/// card (#780); null: the sender said it, or keeps it on the card itself (a supervisor card).
 class McSendFailed extends McCardEvent {
-  const McSendFailed();
+  const McSendFailed([this.why]);
+  final ({String slug, String words})? why;
 }
 
 /// An answer to this card went out from elsewhere in the app (the answer sheet, the ask dialog).
@@ -297,8 +300,11 @@ McCardStep? mcCardStep(McCardLife? e, McCardEvent ev) {
       return open || state == McLife.answering ? _to(McCardLife(McLife.sending, shown: shown ?? e?.shown), 'send') : null;
     case McSentOk(:final mark, :final saidAt, :final at):
       return state == McLife.sending ? _to(McCardLife(McLife.answered, shown: e!.shown, saidAt: saidAt, mark: mark, at: at), 'sent') : null;
-    case McSendFailed():
-      return state == McLife.sending ? _to(null, 'send-failed') : null;
+    case McSendFailed(:final why):
+      if (why == null) return state == McLife.sending ? _to(null, 'send-failed') : null;
+      // Refused from the sheet or the dialog, the card is open: it says so too. Never over an answer that is in its
+      // Undo window or went out.
+      return open || state == McLife.sending ? _to(_back(why.words), 'send-failed-${why.slug}') : null;
     case McAnsweredElsewhere(:final shown, :final mark, :final saidAt, :final at):
       // An answer typed on the card is already on its way; one from the sheet folds an open card, and one
       // inside a pick's Undo window takes its place (the pick never goes: McCardLives cancels its timer).
@@ -443,8 +449,9 @@ class McCardLives extends ChangeNotifier {
     }
     final from = before?.state ?? McLife.open;
     final to = after?.state ?? McLife.open;
-    // A fold, a return, or a reason that changed: logged. A read that only marks a card dropped is not.
-    if (from != to || after?.reason != before?.reason) _log(card, from.slug, to.slug, step.reason);
+    // A fold, a return, or a reason that changed: logged. A read that only marks a card dropped is not. Every refused
+    // answer is, the same one again from the sheet too (#780).
+    if (from != to || after?.reason != before?.reason || ev is McSendFailed) _log(card, from.slug, to.slug, step.reason);
     notifyListeners();
   }
 
@@ -478,7 +485,7 @@ class McCardLives extends ChangeNotifier {
   }
 
   /// Sends [shown] to [card] now through [send]; true when the server took it. A refusal was said by the
-  /// sender; an exception is said through [say].
+  /// sender, which names it through [sendRefused] (#780); an exception is said through [say] and named here.
   Future<bool> deliver(McCard card, String? shown, Future<bool> Function() send, {void Function(String)? say}) async {
     _undo.remove(card.id)?.cancel();
     apply(card, McSending(shown));
@@ -487,10 +494,24 @@ class McCardLives extends ChangeNotifier {
     try {
       ok = await send();
     } catch (e) {
-      say?.call('Could not send: ${_message(e)}');
+      final words = 'Could not send: ${_message(e)}';
+      say?.call(words);
+      sendRefused(card, 'error', words);
     }
     apply(card, ok ? McSentOk(mark: _reads, saidAt: _saidAt(card), at: _clock()) : const McSendFailed());
     return ok;
+  }
+
+  /// #780 - an answer to [card] was refused by the check [slug], and [words] said so: the card is open and keeps
+  /// saying it, whether the answer was given on the card, the sheet or the ask dialog. A card that is folded for
+  /// something else (another answer that went out, a pick in its Undo window) stays so; the log still names the check.
+  void sendRefused(McCard card, String slug, String words) {
+    if (_disposed) return;
+    final ev = McSendFailed((slug: slug, words: words));
+    final life = _lives[card.id];
+    if (mcCardStep(life, ev) != null) return apply(card, ev);
+    final at = (life?.state ?? McLife.open).slug;
+    _log(card, at, at, 'send-failed-$slug');
   }
 
   /// An answer to [card] went out from elsewhere in the app (the answer sheet, the ask dialog).

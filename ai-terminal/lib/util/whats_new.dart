@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.162.1', [
+    'When an answer to a card cannot be sent, the card now keeps saying why, also when you answered on the full page. Before, it only came back, and the reason was gone after a few seconds.',
+    'Answering while another answer to the same session is still being sent now says so. Before, nothing happened.',
+  ]),
   WhatsNewEntry('1.162.0', [
     'You press Done once. If the session is busy (or has unsent text in its box, or its computer is away), the message is kept and sent by itself as soon as it can; the same for "Tell it" and for moving a wait to your to-do list. The card never asks you to press again. (It needs server 1.209.0.)',
     'The session list no longer writes the agent\'s name on every row while all sessions use the same agent.',

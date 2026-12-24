@@ -78,6 +78,10 @@ enum AnswerSettled {
   chatSent,
 }
 
+/// #780 - why a write was refused with nothing sent: [slug] names the check that refused it for the card log
+/// (letters, digits and dashes: the server drops any other reason), [words] is what the person was told.
+typedef SendRefused = void Function(String slug, String words);
+
 /// The board's writers and their state. [say] reports a refusal or a
 /// failure to the person; the owner gives it a snackbar.
 class NeedsYouActions extends ChangeNotifier {
@@ -240,11 +244,21 @@ class NeedsYouActions extends ChangeNotifier {
     }
   }
 
+  /// Says a refusal, and names it to the write's own caller ([SendRefused]).
+  void _refuse(SendRefused? onRefused, String slug, String words) {
+    say(words);
+    onRefused?.call(slug, words);
+  }
+
+  /// #780 - an answer pressed while another write to [s] is still going.
+  void _refuseBusy(Session s, SendRefused? onRefused) =>
+      _refuse(onRefused, 'busy', 'Another answer to "${s.name}" was still being sent - nothing was sent');
+
   /// Opens [s]'s socket and runs [body] once it is attached. False when it could not
   /// be reached, which is said out loud: nothing was sent.
-  Future<bool> _send(Session s, Future<void> Function(void Function(String keys) send) body) async {
+  Future<bool> _send(Session s, Future<void> Function(void Function(String keys) send) body, {SendRefused? onRefused}) async {
     final ok = await input(s, body);
-    if (!ok) say('Could not reach "${s.name}" - nothing was sent');
+    if (!ok) _refuse(onRefused, 'unreachable', 'Could not reach "${s.name}" - nothing was sent');
     return ok;
   }
 
@@ -255,16 +269,16 @@ class NeedsYouActions extends ChangeNotifier {
   /// A server that did not answer refuses, as a failed question poll refuses an answer
   /// ([preWriteVerdict]): its last-known row is the very row the card was drawn from,
   /// so it is no evidence of anything.
-  Future<Session?> _stillThere(Session s, bool Function(Session fresh) still, String movedOn) async {
+  Future<Session?> _stillThere(Session s, bool Function(Session fresh) still, String movedOn, {SendRefused? onRefused}) async {
     final answered = await repository.refreshServer(s.server.baseUrl);
     if (_disposed) return null;
     if (!answered) {
-      say('Could not check "${s.name}" - nothing was sent');
+      _refuse(onRefused, 'refresh-failed', 'Could not check "${s.name}" - nothing was sent');
       return null;
     }
     final fresh = repository.current.where((x) => keyOf(x) == keyOf(s)).firstOrNull;
     if (fresh == null || !still(fresh)) {
-      say(movedOn);
+      _refuse(onRefused, fresh == null ? 'session-gone' : 'moved-on', movedOn);
       return null;
     }
     return fresh;
@@ -284,8 +298,9 @@ class NeedsYouActions extends ChangeNotifier {
   /// only when a poll SAW the question go (or be replaced), [AnswerSettled.notLanded] when
   /// it is still up or no check answered, [AnswerSettled.chatSent] for a "Chat about this",
   /// which is never checked (#423). It is not called when nothing was written.
+  /// [onRefused] hears why nothing was written.
   Future<PreWriteVerdict> answer(Session s, PendingQuestion shown, List<AnswerFrame> frames,
-      {void Function(AnswerSettled outcome)? onSettled}) async {
+      {void Function(AnswerSettled outcome)? onSettled, SendRefused? onRefused}) async {
     final k = keyOf(s);
     final sig = questionSignature(shown);
     var verdict = PreWriteVerdict.refused;
@@ -334,9 +349,12 @@ class NeedsYouActions extends ChangeNotifier {
               deliverAnswer(const [AnswerFrame('\r', 0)], post: post, send: send)),
         );
         if (checked!.seen.shouldClearDrafts(drafts.key)) drafts.clear();
-      });
+      }, onRefused: onRefused);
     });
-    if (reached == null) return PreWriteVerdict.refused;
+    if (reached == null) {
+      _refuseBusy(s, onRefused);
+      return PreWriteVerdict.refused;
+    }
     if (_disposed) return verdict;
     if (rejected) {
       // Sent and not checked. `_answered[k]` stays down, so no card offers a second
@@ -358,11 +376,12 @@ class NeedsYouActions extends ChangeNotifier {
       if (polled) _questions[k] = fresh;
       _changed();
       if (reached) {
-        say(switch (verdict) {
-          PreWriteVerdict.gone => '"${s.name}" is no longer asking it - nothing was sent',
-          PreWriteVerdict.changed => '"${s.name}" is asking something else now - nothing was sent',
-          _ => 'Could not check "${s.name}" is still asking it, so nothing was sent',
-        });
+        final (slug, words) = switch (verdict) {
+          PreWriteVerdict.gone => ('question-gone', '"${s.name}" is no longer asking it - nothing was sent'),
+          PreWriteVerdict.changed => ('question-changed', '"${s.name}" is asking something else now - nothing was sent'),
+          _ => ('question-unread', 'Could not check "${s.name}" is still asking it, so nothing was sent'),
+        };
+        _refuse(onRefused, slug, words);
       }
       return reached ? verdict : PreWriteVerdict.refused;
     }
@@ -388,20 +407,20 @@ class NeedsYouActions extends ChangeNotifier {
   /// one frame (#44). Only while [still] holds for [s]'s row read again first
   /// ([_stillThere]); [movedOn] says why not. Refused while the agent is not at its
   /// composer (#147), as the compose bar refuses it.
-  /// [card]: the kind of card that was answered, for the answer log (#608).
+  /// [card]: the kind of card that was answered, for the answer log (#608). [onRefused] hears why nothing was sent.
   Future<bool> reply(Session s, String text,
-      {required bool Function(Session fresh) still, required String movedOn, String card = 'wait'}) async {
+      {required bool Function(Session fresh) still, required String movedOn, String card = 'wait', SendRefused? onRefused}) async {
     final val = text.replaceFirst(RegExp(r'[\r\n]+$'), '');
     if (val.trim().isEmpty) return false;
     final sent = await _exclusive(s, () async {
-      final fresh = await _stillThere(s, still, movedOn);
+      final fresh = await _stillThere(s, still, movedOn, onRefused: onRefused);
       if (fresh == null) return false;
       if (!fresh.agentReady) {
-        say('"${s.name}" is still starting - nothing was sent');
+        _refuse(onRefused, 'not-ready', '"${s.name}" is still starting - nothing was sent');
         return false;
       }
       final sentAt = DateTime.now().millisecondsSinceEpoch;
-      if (!await UiEvents.answering(card, () => _send(fresh, (send) async => send(buildComposeSubmission(val))))) {
+      if (!await UiEvents.answering(card, () => _send(fresh, (send) async => send(buildComposeSubmission(val)), onRefused: onRefused))) {
         return false;
       }
       // Delivered to an ATTACHED session (see services/session_input.dart). Whether
@@ -410,6 +429,7 @@ class NeedsYouActions extends ChangeNotifier {
       unawaited(repository.refresh());
       return true;
     });
+    if (sent == null) _refuseBusy(s, onRefused);
     return sent ?? false;
   }
 

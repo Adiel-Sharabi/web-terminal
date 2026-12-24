@@ -246,6 +246,8 @@ void main() {
     late List<String> typed;
     late List<String?> cards;
     late List<String> said;
+    late List<String> refused;
+    late bool reachable;
     // The brief the server's row for the session carries now.
     late List<Map<String, dynamic>> asksNow;
     Map<String, dynamic>? possibleNow;
@@ -283,6 +285,7 @@ void main() {
         repository: repo,
         client: client,
         input: (s, body) async {
+          if (!reachable) return false;
           cards.add(UiEvents.answeringCard); // #608: the socket this opens names the card
           await body((keys) => typed.add(keys));
           return true;
@@ -296,6 +299,7 @@ void main() {
         actions: a,
         sessions: () => repo.current,
         currentAsk: (c) async => McQuestionAsk(kind: c.kind, questions: [c.what ?? ''], canSuggest: true),
+        onRefused: (c, slug, words) => refused.add(slug),
       );
     }
 
@@ -303,6 +307,8 @@ void main() {
       typed = [];
       cards = [];
       said = [];
+      refused = [];
+      reachable = true;
       asksNow = [_briefAsk()];
       possibleNow = null;
     });
@@ -354,6 +360,21 @@ void main() {
       expect(said, hasLength(4));
       expect(said.first, contains('no longer asks that'));
       expect(said.skip(2), everyElement(contains('does not name the decision')));
+      expect(refused, ['moved-on', 'moved-on', 'ask-unnamed', 'ask-unnamed'], reason: '#780');
+    });
+
+    test('#780 a second answer while the first is still being sent, and a session that cannot be reached: each names its check', () async {
+      final s = await sender();
+      final card = McCard.fromJson(_askJson())!;
+      final first = s.send(card, 'use sqlite');
+      expect(await s.send(card, 'postgres'), isFalse);
+      expect(await first, isTrue);
+      expect(typed, ['${_prefix}use sqlite\r'], reason: 'the first answer goes on, the second types nothing');
+      expect(refused, ['busy']);
+      expect(said.single, contains('still being sent'));
+      reachable = false;
+      expect(await s.send(card, 'postgres'), isFalse);
+      expect(refused, ['busy', 'unreachable']);
     });
 
     test('a possible unreported question is answered in the person\'s own words, while the reply still ends on it', () async {

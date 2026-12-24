@@ -302,7 +302,8 @@ void main() {
     late McFeed feed;
     late _FakePicks picks;
 
-    Future<void> pumpHome(WidgetTester tester, {List<String> cards = const [], List<Map<String, dynamic>> extra = const []}) async {
+    Future<void> pumpHome(WidgetTester tester,
+        {List<String> cards = const [], List<Map<String, dynamic>> extra = const [], bool realPicks = false}) async {
       tester.view.physicalSize = const Size(1400, 1800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -320,7 +321,7 @@ void main() {
       server.extra = extra;
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
-        home: MissionControlHome(feed: feed, picks: picks, repository: repo, servers: () => const [_a]),
+        home: MissionControlHome(feed: feed, picks: realPicks ? null : picks, repository: repo, servers: () => const [_a]),
       ));
       await tester.pumpAndSettle();
     }
@@ -345,6 +346,28 @@ void main() {
       expect(find.textContaining('Answered: sqlite'), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
       expect(server.nowCalls - base, greaterThanOrEqualTo(2), reason: 'the poll is an hour away: only the quick re-reads explain these');
+      await leave(tester);
+    });
+
+    testWidgets('#780 an answer that is refused leaves its reason on the card, from the card and from the sheet', (tester) async {
+      // The app knows no session, so the real sender refuses both.
+      await pumpHome(tester, cards: ['1'], extra: [wait], realPicks: true);
+      final ids = [for (final c in feed.now!.answerNow) c.id];
+      await tester.tap(inCard('1', 'mc-card-opt-0'));
+      await tester.pump();
+      await _pastUndo(tester);
+      final onCard = feed.lives.of(ids.first)!;
+      expect(onCard.returned, isTrue);
+      expect(onCard.reason, contains("not in this app's list"));
+      await tester.pump(const Duration(seconds: 10)); // the toast is gone, the reason is not
+      expect(find.descendant(of: card('1'), matching: find.textContaining("not in this app's list")), findsOneWidget);
+      await tester.tap(key('mc-card-answer'));
+      await tester.pumpAndSettle();
+      await tester.enterText(key('mc-answer-text'), 'built, works');
+      await tester.tap(key('mc-answer-send'));
+      await tester.pumpAndSettle();
+      expect(key('mc-answer-sheet'), findsOneWidget, reason: 'nothing was sent: the words stay');
+      expect(feed.lives.of(ids.last)!.reason, contains("not in this app's list"));
       await leave(tester);
     });
 

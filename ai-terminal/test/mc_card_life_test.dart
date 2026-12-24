@@ -1,5 +1,6 @@
 // #718 - the one card lifecycle (lib/services/mc_card_life.dart): every row of the table, and the model's
 // timers, marks and logging. A card comes back only on a report, and always says why.
+import 'package:ai_terminal/api/api_client.dart' show ApiException;
 import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/services/mc_card_life.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
@@ -25,6 +26,13 @@ void main() {
       ('typed words send from open', null, const McSending('mine'), McLife.sending, 'send', null),
       ('the server took it: answered', _l(McLife.sending, shown: 'pg'), McSentOk(mark: 4, at: _t0), McLife.answered, 'sent', null),
       ('a refused send opens it', _l(McLife.sending), const McSendFailed(), McLife.open, 'send-failed', null),
+      ('#780 a refusal that names its check: open, saying it', _l(McLife.sending), const McSendFailed((slug: 'ask-gone', words: 'No longer asked')),
+          McLife.open, 'send-failed-ask-gone', 'No longer asked'),
+      ('#780 refused from the sheet: the open card says it too', null, const McSendFailed((slug: 'busy', words: 'Still being sent')),
+          McLife.open, 'send-failed-busy', 'Still being sent'),
+      ('#780 a sheet refusal never ends a pick in its Undo window', _l(McLife.answering, pick: 1),
+          const McSendFailed((slug: 'busy', words: 'x')), null, null, null),
+      ('#780 nor an answer that went out', _l(McLife.answered, mark: 1), const McSendFailed((slug: 'busy', words: 'x')), null, null, null),
       ('answered from the sheet folds an open card', null, McAnsweredElsewhere(mark: 1, at: _t0), McLife.answered, 'answered-elsewhere', null),
       ('the sheet never folds a card whose own answer is on its way', _l(McLife.sending), McAnsweredElsewhere(mark: 1, at: _t0), null, null, null),
       ('Later folds', null, McLaterAsked(2, _t0), McLife.later, 'later', null),
@@ -141,6 +149,38 @@ void main() {
       expect(sent, 1);
       expect(lives.of(card.id)!.state, McLife.answered);
       expect(logs, ['open>answering:pick', 'answering>sending:send', 'sending>answered:sent']);
+    });
+
+    test('#780 every refused answer is logged with its check, the same one again too; a thrown error is one', () async {
+      final logs = <String>[];
+      final lives = McCardLives(log: (c, f, t, r) => logs.add('$f>$t:$r'));
+      // On the card: the sender names the check while the card is sending.
+      expect(
+          await lives.deliver(card, 'pg', () async {
+            lives.sendRefused(card, 'not-listed', 'Not in the list');
+            return false;
+          }),
+          isFalse);
+      expect(lives.of(card.id)!.reason, 'Not in the list');
+      // On the sheet: the card is open the whole time.
+      lives.sendRefused(card, 'not-listed', 'Not in the list');
+      final told = <String>[];
+      await lives.deliver(card, 'pg', () async => throw const ApiException(0, 'timed out'), say: told.add);
+      expect(lives.of(card.id)!.reason, told.single);
+      expect(told.single, contains('timed out'));
+      expect(logs, [
+        'open>sending:send',
+        'sending>open:send-failed-not-listed',
+        'open>open:send-failed-not-listed',
+        'open>sending:send',
+        'sending>open:send-failed-error',
+      ]);
+      // Refused from the sheet while the card is folded for another answer: it stays, and the log still names the check.
+      logs.clear();
+      await lives.deliver(card, 'pg', () async => true);
+      lives.sendRefused(card, 'ask-gone', 'No longer asked');
+      expect(lives.of(card.id)!.state, McLife.answered);
+      expect(logs.last, 'answered>answered:send-failed-ask-gone');
     });
 
     testWidgets('Undo inside the window sends nothing; a late Undo of an older pick takes nothing back', (tester) async {
