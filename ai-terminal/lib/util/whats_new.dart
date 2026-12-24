@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.162.2', [
+    'When Claude asks to restart a server, the phone alert now says so. Before, it only said that a request waits.',
+    'On Now, the folded title of a card that is about no session no longer ends in a stray dot.',
+  ]),
   WhatsNewEntry('1.162.1', [
     'When an answer to a card cannot be sent, the card now keeps saying why, also when you answered on the full page. Before, it only came back, and the reason was gone after a few seconds.',
     'Answering while another answer to the same session is still being sent now says so. Before, nothing happened.',

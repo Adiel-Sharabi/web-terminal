@@ -71,6 +71,11 @@ void main() {
     expect(NotificationService.tapFromPayload(n['payload'] as String), const NotificationTap('', 'owner-wait', requestId: 'ab12'));
   });
 
+  test('#784: a restart request, about no session, says what is asked', () async {
+    await NotificationService.showFromPush(_push('owner-wait', session: '', ask: 'restart'));
+    expect(of('show').single['body'], 'Claude asks to restart a server. Approve or dismiss.');
+  });
+
   test("another push of the same session does not take the request's place, nor a session clear its alert", () async {
     NotificationService.readAttention = (o, id) async => null;
     await NotificationService.showFromPush(_push('owner-wait'));

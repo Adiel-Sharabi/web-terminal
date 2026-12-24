@@ -463,6 +463,7 @@ class NotificationService {
       'message' => 'Claude asks to send a message to $n. Approve or dismiss.',
       'close' => 'Claude asks to close $n. Approve or dismiss.',
       'devops' => 'Claude asks to change Azure DevOps. Approve or dismiss.',
+      'restart' => 'Claude asks to restart a server. Approve or dismiss.',
       _ => null,
     };
   }

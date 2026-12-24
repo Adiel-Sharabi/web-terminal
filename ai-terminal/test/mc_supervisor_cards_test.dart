@@ -170,6 +170,19 @@ void main() {
       expect(cards.every((c) => c.isSupervisor && isSupervisorCardId(c.id)), isTrue);
     });
 
+    test('#784: the title ends with the session\'s name, and with nothing when the card has none', () {
+      List<String> titles(Object? name) => [
+            for (final c in supervisorCardsOf(_parsed(_state(
+              cards: [{..._proposal(), 'sessionId': null, 'name': name}],
+              cases: [{..._case(), 'name': name}],
+            )))) c.title!,
+          ];
+      expect(titles('Build'), ['The supervisor asks · Build', 'The supervisor proposes: Wake it with a fact · Build']);
+      for (final none in [null, '']) {
+        expect(titles(none), ['The supervisor asks', 'The supervisor proposes: Wake it with a fact']);
+      }
+    });
+
     test('a decided, a put off, a still-checked and a not-escalated one are not', () {
       final state = _state(cards: [
         _proposal(id: 'decided', decision: 'approve'),
