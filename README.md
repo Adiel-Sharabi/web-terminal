@@ -321,7 +321,7 @@ every 30 seconds (`handoff.resendMs`) while no turn has started, never into a me
 you typed there. If it still has not started after 3 minutes, or
 could not be created, you get a push and the old session is told that the work is still its own.
 Once the new session starts, the old one's child sessions (on any server) are moved under it; one
-that could not be moved is pushed to you and named to the new session. A failure never closes the
+whose move is refused is pushed to you and named to the new session (one on a server that cannot be reached is only logged). A failure never closes the
 old session, and **Cancel** works at every step until the moment it closes. The brief is
 written outside the session's folder, so a session that asks before writing files will ask once.
 

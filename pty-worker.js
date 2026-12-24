@@ -2342,7 +2342,7 @@ function sendAutoCommand(session, id, cmdToRun, how) {
 // Defaults to autoCommand. Restore uses this to send `claude --resume <id>`
 // while keeping the user-facing autoCommand (e.g. "claude --continue") intact
 // in sessions.json — so the UI doesn't suddenly show a derived --resume form.
-function createSession(id, cwd, name, autoCommand, savedScrollback, claudeSessionId, runCommand, agent) {
+function createSession(id, cwd, name, autoCommand, savedScrollback, claudeSessionId, runCommand, agent, idCommand) {
   const sessionEnv = buildSafeEnv();
   sessionEnv.WT_SESSION_ID = id;
   sessionEnv.WT_SESSION_PORT = String(PORT_HINT);
@@ -2537,7 +2537,8 @@ function createSession(id, cwd, name, autoCommand, savedScrollback, claudeSessio
 
   // Claude session ID detection
   if (cmdToRun && /\bclaude\b/i.test(cmdToRun)) {
-    const cmdClaudeId = extractClaudeSessionIdFromCmd(cmdToRun);
+    // #886 - [idCommand]: a line carrying a first prompt is never read for flags (its words are free text).
+    const cmdClaudeId = extractClaudeSessionIdFromCmd(idCommand || cmdToRun);
     if (cmdClaudeId && !session.claudeSessionId) {
       session.claudeSessionId = cmdClaudeId;
     } else if (!cmdClaudeId) {
@@ -2883,7 +2884,7 @@ const rpcHandlers = {
     // #886 - a first prompt is put on the line typed ONCE: the stored command never carries it, so a
     // restore does not run it again. What could not be placed is reported, and the caller types it.
     const runCommand = params.firstPrompt ? launchLineWithPrompt(autoCommand, agent, String(params.firstPrompt)) : null;
-    createSession(id, cwd, name, autoCommand, null, null, runCommand || undefined, agent);
+    createSession(id, cwd, name, autoCommand, null, null, runCommand || undefined, agent, runCommand ? autoCommand : undefined);
     if (runCommand) sessions.get(id).promptLaunched = true;
     broadcastEvent('sessionCreated', { id, name, cwd, autoCommand, agent });
     // #147 — readiness travels with the creation answer. The client BUILDS the

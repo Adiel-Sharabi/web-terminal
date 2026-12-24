@@ -3452,8 +3452,8 @@ function setHandoffRun(id, run) {
 // take it (the gated prompt's gates), then goes once.
 const HANDOFF_NOTE_TTL_MS = 2 * 60 * 60 * 1000;
 const FAMILY_SCRIPT = path.join(__dirname, 'scripts', 'wt-family.js');
-function holdHandoffNote(id, text) {
-  setBriefEntry(id, { ...(getBriefEntry(id) || briefLib.emptyEntry()), handoffNote: { text, at: Date.now() } });
+function holdHandoffNote(id, text, successorId = null) {
+  setBriefEntry(id, { ...(getBriefEntry(id) || briefLib.emptyEntry()), handoffNote: { text, at: Date.now(), successorId } });
 }
 const _handoffNoteBusy = new Set();
 async function deliverHandoffNote(id) {
@@ -3462,9 +3462,12 @@ async function deliverHandoffNote(id) {
   _handoffNoteBusy.add(id);
   try {
     const expired = Date.now() - note.at > HANDOFF_NOTE_TTL_MS;
-    const r = expired ? null : await gatedPrompt(id, { text: note.text, tag: 'hand-off' }, 'hand-off', null, { ownFailure: true });
+    // The successor it says never started may have, while this note waited: then it would set two to work.
+    const stale = handoffLib.noteStale(note, note.successorId ? getBriefEntry(note.successorId) : null);
+    const r = expired || stale ? null : await gatedPrompt(id, { text: note.text, tag: 'hand-off' }, 'hand-off', null, { ownFailure: true });
     if (r && !r.json.delivered && (r.status === 409 || r.status === 503)) return; // refused: the next tick tries again
-    if (!r || !r.json.delivered) console.log(`[handoff] ${id}: the hand-off note was never delivered`);
+    if (stale) console.log(`[handoff] ${id}: the successor started after all; the failure note is dropped`);
+    else if (!r || !r.json.delivered) console.log(`[handoff] ${id}: the hand-off note was never delivered`);
     const cur = getBriefEntry(id);
     if (cur && cur.handoffNote && cur.handoffNote.at === note.at) setBriefEntry(id, { ...cur, handoffNote: null });
   } catch (err) {
@@ -3478,7 +3481,7 @@ function reportHandoffFailure(id, run) {
   pushNotify('owner-wait', { id, name, reason: `Hand-off failed (${run.reason}): the new session did not start` })
     .catch((err) => console.error(`[handoff] ${id}: failure push: ${err.message}`));
   // A dead agent's run replaces a shell: nothing is there to tell (#470).
-  if (run.dead !== true) holdHandoffNote(id, handoffLib.failureNote(run));
+  if (run.dead !== true) holdHandoffNote(id, handoffLib.failureNote(run), run.successorId || null);
 }
 
 /** #886 - the old session's children go to the successor once it has started: `replaces` alone names
@@ -3604,7 +3607,7 @@ async function _advanceHandoff(id) {
   const e = getBriefEntry(id);
   const run = e && e.handoff;
   if (!handoffLib.isActive(run)) return;
-  const late = handoffLib.overrun(run, Date.now(), handoffCfg());
+  const late = handoffLib.overrun(run, Date.now(), handoffCfg(), run.successorId ? (getBriefEntry(run.successorId) || {}).turnAt : undefined);
   if (late) {
     if (swapHandoffRun(id, run, handoffLib.fail(run, late, Date.now()))) {
       console.log(`[handoff] ${id}: ${run.state} gave up (${late}); the session stays open`);
@@ -3679,7 +3682,8 @@ async function spawnSuccessor(id, entry, run) {
     const firstPrompt = firstPromptOf(run, old);
     const { sessions } = await workerClient.rpc('listSessions');
     const successorName = sessionName.withItem(handoffLib.successorName(old.name), itemOfOldSession(old, sessions));
-    const next = { ...run, successorId: sid, successorName, ...(run.dead ? { resumed: Boolean(resume) } : {}) };
+    // `unrecorded` until the create has answered and the record is written.
+    const next = { ...run, successorId: sid, successorName, unrecorded: true, ...(run.dead ? { resumed: Boolean(resume) } : {}) };
     // Recorded BEFORE the create: a reload mid-create must never start a second successor.
     // And only if the run is still this one - a Cancel during the awaits above wins.
     if (!swapHandoffRun(id, run, next)) return;
@@ -3688,10 +3692,14 @@ async function spawnSuccessor(id, entry, run) {
         ...(firstPrompt ? { firstPrompt } : {}) });
     } catch (err) {
       console.error(`[handoff] ${id}: successor create failed: ${err.message}`);
+      // #886 - unanswered is not refused: the next tick asks the worker whether it happened.
+      if (handoffLib.createUncertain(err)) return;
       return swapHandoffRun(id, next, handoffLib.fail(next, 'successor-create-failed', Date.now()));
     }
     invalidateClusterSessionsCache();
     recordHandoff(id, sid, { trigger: run.trigger, name: next.successorName, cwd: old.cwd, agent: old.agent, entry });
+    const { unrecorded: _u, ...recorded } = next;
+    swapHandoffRun(id, next, recorded);
     console.log(`[handoff] ${id}: successor ${sid} created`);
     return; // its composer is checked on the next tick; overrun() bounds the wait
   }
@@ -3699,6 +3707,13 @@ async function spawnSuccessor(id, entry, run) {
   try { succ = await workerClient.rpc('getSession', { id: run.successorId }); } catch (err) {
     if (!/not found/i.test(err.message)) throw err; // a stalled worker is retried, not a verdict
     return swapHandoffRun(id, run, handoffLib.fail(run, 'successor-gone', Date.now()));
+  }
+  // It exists, but the create never answered (or a reload fell in it): record it now.
+  if (run.unrecorded) {
+    recordHandoff(id, run.successorId, { trigger: run.trigger, name: run.successorName, cwd: old.cwd, agent: old.agent, entry });
+    const { unrecorded: _u, ...recorded } = run;
+    if (!swapHandoffRun(id, run, recorded)) return;
+    run = recorded;
   }
   const now = Date.now();
   // #886 - the worker put the prompt on the launch line: nothing to type, only the turn to see. It may

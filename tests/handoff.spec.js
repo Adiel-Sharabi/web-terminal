@@ -827,6 +827,24 @@ test.describe('#886 the first prompt on the launch line', () => {
     expect(withoutLaunchPrompt(line, A.launchGrammar('claude'), isClaude)).toBe('claude --model sonnet');
   });
 
+  test('a turn already seen outranks the clock, an unanswered create is not a refusal, a late start drops the note', () => {
+    const H = require('../lib/handoff');
+    const cfg = H.handoffConfig(null);
+    const late = 10 * cfg.successorTimeoutMs;
+    const ve = { state: 'verifying', at: 100, sentAt: 100 };
+    expect(H.overrun(ve, late, cfg)).toBe('successor-not-up');
+    expect(H.overrun(ve, late, cfg, 99)).toBe('successor-not-up');
+    expect(H.overrun(ve, late, cfg, 101)).toBeNull();
+    expect(H.overrun({ state: 'spawning', at: 100 }, late, cfg, 101)).toBeNull();
+    expect(H.createUncertain(new Error('RPC createSession timed out after 30000ms'))).toBe(true);
+    expect(H.createUncertain(new Error('worker disconnected'))).toBe(true);
+    expect(H.createUncertain(new Error('worker-client: not connected'))).toBe(false);
+    expect(H.createUncertain(new Error('command too long'))).toBe(false);
+    expect(H.noteStale({ successorId: 's' }, { turnAt: 5 })).toBe(true);
+    expect(H.noteStale({ successorId: 's' }, {})).toBe(false);
+    expect(H.noteStale({ successorId: null }, { turnAt: 5 })).toBe(false); // the children note
+  });
+
   test('a launched prompt is never re-sent', () => {
     const run = { state: 'verifying', sentAt: 1, launched: true };
     expect(H.resendDue(run, 10 ** 9, H.handoffConfig(null))).toBe(false);
