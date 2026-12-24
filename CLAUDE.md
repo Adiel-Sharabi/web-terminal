@@ -117,6 +117,7 @@ Each line has already cost a bug; the bracketed findings file holds its full tex
 
 ## Tests
 - Port 17681, `testuser` / `testpass:colon`; `playwright.config.js`. Under `WT_TEST` the processes use `config.test.json`, never the production `config.json`.
+- **Known red (#806):** specs that fail on master on one machine only are listed per machine (`node scripts/known-red.js list | add <file>:<line> --ref '#N' | remove`); every local run ends `known-red: N NEW, M known` - fix or report the NEW ones. `docs/WEEKLY-RETRO.md`.
 - **Redirect, don't back up:** `WT_CONFIG_FILE` (all three processes), `WT_API_TOKENS_FILE` (#272), `WT_CLUSTER_TOKENS_FILE`, `WT_CLAUDE_METRICS_FILE`. The per-run reset (#240) is `scripts/reset-test-run-files.js`, the first half of the `webServer` command - **never at `playwright.config.js` module scope** and never in `global-setup.js`.
 - Serial (`workers: 1`; every spec shares one server). `diagnostic`/`mobile-debug`/`paste-diag` specs are `testIgnore`d; `diagnostic.spec.js` hits the LIVE server with `DIAG_PASS`.
 - **CI (#802, #810):** the server suite runs on 6 runners (one server each, serial per runner), its spec files split by recorded TIME (`scripts/test-shard.js`, table `tests/spec-durations.json`, refresh with `--update <dir>` from a green run; a new spec runs without a time); a PR touching ONLY `ai-terminal/` skips it (`changes` job; a skipped job is not red). Companion-only PRs merge on the fast checks + the companion build + a local full `flutter test`; server PRs on all the shards. Master pushes always run everything.
