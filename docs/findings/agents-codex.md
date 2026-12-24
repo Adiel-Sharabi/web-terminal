@@ -284,6 +284,22 @@ to show.
 ### Deployment consequence
 Anything touching `pty-worker.js` (including `lib/agents.js` fields the worker reads) needs a **COLD restart** — a hot `server.js`-only reload leaves the old worker running with the old behaviour. See "Deployment & Operations".
 
+## A kill does not wait for node-pty's exit (#669, measured 2026-12-25, node-pty 1.1.0, `useConptyDll`)
+
+`tests/mc-routes.spec.js` failed now and then in CI: a closed session was neither live nor closed. The worker dropped
+the session at once but sent `sessionExited` only from `term.onExit`, which node-pty fires when the console's output
+pipe closes. Time from `term.kill()` to `onExit`, for a plain `bash --login`:
+
+- never before ~3.15 s after SPAWN (the console waits out its startup query, #418), so a kill at 0.2 s takes ~3 s;
+- 60-80 ms once the shell is older than that (XPS); on a loaded Office up to 6 s;
+- **sometimes never**: on hosted runners 7 of ~650 kills had no exit in 20 s, all of shells ~3.3 s old. One runner's
+  job cleanup listed orphaned `OpenConsole` + `git` pairs, which suggests the first prompt's `git` keeps the console
+  open; that part is an inference. A `ping` or `node` child of a settled shell does NOT hold it (exit in 60-95 ms).
+
+So `endSession` (pty-worker.js) reports the end from the kill, once; a late `onExit` only stops timers again. Without
+it the closed record, the lease release and every other `sessionExited` step waited for an event that might not come.
+Not fixed here: such an orphaned console process stays until it ends by itself.
+
 ## A ConPTY `term.kill()` is ALREADY graceful — `/exit` buys nothing (#191)
 
 **Law, as `CLAUDE.md` stated it until 2026-10-26** — moved here verbatim when `CLAUDE.md` became a one-line-per-rule digest. Frozen history: the digest line in `CLAUDE.md` is the only current law.
