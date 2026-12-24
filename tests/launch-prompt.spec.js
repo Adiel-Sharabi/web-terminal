@@ -3,7 +3,7 @@
 // carries as a positional argument, so a resume does not submit it a second time.
 
 const { test, expect } = require('@playwright/test');
-const { withoutLaunchPrompt } = require('../lib/launch-prompt');
+const { withoutLaunchPrompt, isReadable } = require('../lib/launch-prompt');
 const agents = require('../lib/agents');
 
 const grammar = agents.launchGrammar('claude');
@@ -84,6 +84,31 @@ test.describe('withoutLaunchPrompt (#360)', () => {
       'claude \\\n--model opus "go"',
     ];
     for (const c of whole) expect(strip(c), c).toBe(c);
+  });
+
+  test('#736: a prompt read from a file, "$(cat <path>)", is removed like any other', () => {
+    const prompts = ['"$(cat C:/temp/brief.txt)"', '"$(cat /c/dev/x-1/brief.md)"', '"$(cat ~/b.md)"', '"$(< C:/temp/b.md)"',
+      '"$(cat \'C:/my docs/b.md\')"', '"$(cat "C:/my docs/b.md")"', '"$(cat C:\\temp\\b.md)"', '"Do this: $(cat a.md b.md) and stop."'];
+    for (const p of prompts) {
+      expect(strip(`claude --model opus ${p} --verbose`), p).toBe('claude --model opus --verbose');
+      expect(strip(`claude ${p} && echo done`), p).toBe('claude && echo done');
+    }
+    // As a flag's value it is not the prompt.
+    expect(strip('claude --append-system-prompt "$(cat a.md)" "go"')).toBe('claude --append-system-prompt "$(cat a.md)"');
+  });
+
+  test('#736 SECURITY: any other substitution is still left whole', () => {
+    const whole = [
+      // The first `)` does NOT end this one: read as if it did, `touch PWNED` would leave its quotes and run.
+      'claude "$(case x in a) echo "; touch PWNED; " ;; esac)"',
+      'claude "$(cat a.md; case x in a) echo "; touch PWNED; " ;; esac)"',
+      'claude "$(cat $(case x in a) echo "; touch PWNED; " ;; esac))"',
+      'claude "$(cat a.md # ")"; touch PWNED; ")"',
+      'claude "$(cat a.md | head)"', 'claude "$(cat a.md > b)"', 'claude "$(cat a.md & calc)"',
+      'claude "$(cat \\) b)"', 'claude "$(cat "a)" b)"', 'claude "$(cat $HOME/b.md)"', 'claude "$(cat %TEMP%/b.md)"',
+      'claude "$(cat a.md) `id`"', 'claude "$(cat a.md"', 'claude "$(cat)"', 'claude "$((1+1))"', 'claude $(cat a.md)',
+    ];
+    for (const c of whole) { expect(strip(c), c).toBe(c); expect(isReadable(c), c).toBe(false); }
   });
 
   test('nothing to strip, or nothing safe to parse, returns the command unchanged', () => {

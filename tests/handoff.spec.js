@@ -345,6 +345,12 @@ test.describe('prompts and launch (#340)', () => {
     // The grammar is the registry's: no declaration, no strip, no successor command -
     // never Claude's flags applied to another agent (Codex's `-c` is a config override).
     expect(H.freshLaunchCommand('claude -c', launches, null)).toBeNull();
+    // #736: the old task goes with it when it was read from a file, and a command whose prompt cannot be
+    // looked for is not reused at all (null: the caller starts the default command) - unless it IS the default.
+    expect(f('claude --dangerously-skip-permissions "$(cat C:/temp/brief.txt)"')).toBe('claude --dangerously-skip-permissions');
+    expect(f('claude --dangerously-skip-permissions "$(make-brief 42)"')).toBeNull();
+    expect(H.freshLaunchCommand('claude --model $M', launches, agents.handoffPolicy('claude'), agents.launchGrammar('claude'), { keepUnreadable: true }))
+      .toBe('claude --model $M');
     expect(agents.handoffPolicy('codex')).toBeNull();
   });
 

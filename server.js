@@ -3583,7 +3583,7 @@ async function spawnSuccessor(id, entry, run) {
     const flags = agentsLib.handoffPolicy(old.agent);
     const grammar = agentsLib.launchGrammar(old.agent);
     const fresh = handoffLib.freshLaunchCommand(old.autoCommand, launches, flags, grammar)
-      || handoffLib.freshLaunchCommand(getDefaultCommand(), launches, flags, grammar);
+      || handoffLib.freshLaunchCommand(getDefaultCommand(), launches, flags, grammar, { keepUnreadable: true });
     if (!fresh) return swapHandoffRun(id, run, handoffLib.fail(run, 'no-launch-command', Date.now()));
     // #470 - a dead agent's replacement resumes its conversation when the transcript was sound.
     const resume = run.dead && run.resumeId ? replacementLib.resumeLaunchCommand(fresh, flags, run.resumeId) : null;
