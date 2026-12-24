@@ -53,10 +53,8 @@ Open `http://localhost:7681`. Default login is `admin` / `admin`; the app forces
 password change on first login. Config is written to `config.json` (gitignored);
 [`config.default.json`](config.default.json) is the template it starts from.
 
-There is also an automated installer, `install.ps1` (run as Administrator), which
-installs to `C:\tools\web-terminal`, registers auto-start, and optionally configures
-Tailscale. Its parameters: `-InstallDir -Port -User -Password -Shell -DefaultCwd
--SkipTailscale -Uninstall`.
+There is also an automated installer, `install.ps1`. **Do not use it for now** (#933): what it
+installs cannot start. Use the steps above, then "Auto-start on boot" below.
 
 ## Prove it works — do not skip this
 
@@ -90,8 +88,8 @@ windows from flashing. See the hard rules below — this is not optional styling
 ## Configure
 
 Prefer the in-app Settings panel (gear icon, sidebar footer); most keys apply live. The
-full key-by-key table is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md). Only
-`port`, `host` and `shell` need a restart.
+full key-by-key table, with which keys need a restart, is in
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Optional integrations
 
@@ -105,7 +103,7 @@ Install these only if the user wants the corresponding feature.
 
 Three traps, each of which has silently cost a working feature:
 
-- **The hook set is not à la carte — all nine events or the feature misbehaves.**
+- **The hook set is not à la carte — all eleven events or the feature misbehaves.**
   `install-hooks.js` adds or corrects only web-terminal's own http entry, so a user's own
   hooks survive and it is safe to re-run. `SessionStart` is the one that looks optional
   and is not: every other event fires only once the user is ALREADY interacting, so a
@@ -134,15 +132,15 @@ restart kills every live PTY (destroying running work in every session on the bo
 hot reload does not.
 
 ```bash
-git diff --name-only <old-hash>..HEAD | grep -E 'pty-worker|^lib/'
+git diff --name-only <old-hash>..HEAD | grep -E '^(monitor|pty-worker)\.js|^lib/|^package'
 ```
 
 - **Empty → hot reload.** `powershell -File scripts/hot-reload.ps1`. Restarts only
   `server.js`; the worker keeps every PTY alive and the new web layer reattaches over
   IPC. Browsers reconnect and replay scrollback on their own.
-- **Non-empty → cold restart required**, but confirm it: does `pty-worker.js` actually
-  `require` the changed module, and did a field it reads move? If not, hot is still
-  correct.
+- **Non-empty → cold restart required**, but confirm it: for a `lib/` change, does
+  `monitor.js` or `pty-worker.js` actually `require` the changed module, and did a field it
+  reads move? If not, hot is still correct.
 
 **Always ask the user before a cold restart.** "Deploy the latest" does not authorise
 destroying their running sessions.
@@ -159,8 +157,8 @@ dead one. `-CheckOnly` audits without touching anything.
 - **Never `taskkill /F /IM node.exe`.** It kills unrelated Node processes (MCP servers,
   PM2) and races the VBS launcher, leaving two monitors fighting over port 7681 in a
   crash loop that spawns visible console windows.
-- **Never run `node server.js` and `node monitor.js` at the same time.** The monitor
-  spawns `server.js` as a child; running both means a port conflict.
+- **Never run `node server.js` yourself.** The monitor spawns it with the session worker:
+  alone it has no worker and exits, and beside a running monitor it is a port conflict.
 - **For production, never launch node directly** — always `wscript start-server.vbs`.
   Node is a console-subsystem executable and will flash terminal windows. `node monitor.js`
   in a terminal is fine during development.

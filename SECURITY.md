@@ -63,7 +63,9 @@ reasonable time to patch before public disclosure.
   firewall / Tailscale gateway is not a supported deployment.
 - API bearer tokens expire after 90 days. Session cookies are HMAC-
   signed and server-side expiry is enforced at 90 days.
-- The Claude hook endpoints require a per-process token stored in
-  `.hook-token` (auto-generated on startup, chmod 0600 on unix).
+- The Claude hook endpoints accept a direct request from this machine as it
+  is; any other caller (one through a proxy such as `tailscale serve`
+  included) needs the per-install token in `.hook-token` (generated at the
+  first start, chmod 0600 on unix).
 
 Thank you for helping keep web-terminal users safe.

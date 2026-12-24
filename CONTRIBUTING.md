@@ -73,7 +73,9 @@ npm run lint           # eslint . — must report 0 errors (warnings tolerated)
 
 ### 4. Bump `SERVER_VERSION`
 
-Increment `SERVER_VERSION` in `server.js` (line 10):
+Increment `SERVER_VERSION` in `server.js` (`node scripts/bump-server-version.js [minor|major]`) and prepend a note to that
+line's trailing comment. A change under `ai-terminal/` bumps `version:` in `ai-terminal/pubspec.yaml` instead (both when it
+touches both), with a `kWhatsNew` entry:
 - Patch (`1.0.x`) for bug fixes
 - Minor (`1.x.0`) for new features
 - Major (`x.0.0`) for breaking changes
@@ -106,7 +108,7 @@ Key notes:
 - Tests run **serially** (`workers: 1`): every spec shares one test server. (Before #421 a hard 10-session limit also made parallel runs fail; the limit is now soft.)
 - `diagnostic.spec.js`, `mobile-debug.spec.js`, and `paste-diag.spec.js` are excluded from the default run (see `testIgnore` in `playwright.config.js`). They require special environment variables or extra setup — see the comment header at the top of each spec file.
 - The `conpty_console_list_agent.js: AttachConsole failed` warning in test output is **harmless** — it is a node-pty warning that appears when killing sessions in Session 0 or test environments.
-- The test run backs up and restores `config.json`, but overwrites the password hash. If you run tests against a local dev instance, re-apply the correct password afterward.
+- The suite uses its own `config.test.json` and token files; your `config.json` is never touched.
 
 ---
 
