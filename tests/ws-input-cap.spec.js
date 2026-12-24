@@ -82,6 +82,8 @@ async function attach(ctx, label) {
   };
 }
 
+const STALLED_MS = 45000; // nothing new for this long: the rest is not coming
+
 // Lines of 80, ending in CR. Exact total length, which is the whole point.
 function padTo(n) {
   const LINE = 80;
@@ -103,12 +105,18 @@ async function startReader(s) {
     "process.stdin.on('data', (d) => fs.writeSync(out, d));",
   ].join('\n'));
   s.ws.send(`"${process.execPath.replace(/\\/g, '/')}" reader.js\r`);
-  await expect.poll(() => fs.existsSync(file), { timeout: 30000, message: 'the reader never started, so nothing below is about the cap' }).toBe(true);
+  await expect.poll(() => fs.existsSync(file), { timeout: 60000, message: 'the reader never started, so nothing below is about the cap' }).toBe(true);
   const read = () => fs.readFileSync(file, 'latin1');
   return {
-    /** Wait until exactly [want] has arrived. Lengths first: a diff of 256 KB says nothing. */
+    /** Wait until exactly [want] has arrived. The wait ends when bytes STOP coming, not at a total
+     *  time: on a PC at 100% CPU a ConPTY passes 1 KB blocks seconds apart and loses none, so a total
+     *  would measure the load. Lengths first: a diff of 256 KB says nothing. */
     async got(want, what) {
-      await expect.poll(() => read().length, { timeout: 90000, message: what }).toBeGreaterThanOrEqual(want.length);
+      let size = -1;
+      for (let grewAt = Date.now(); size < want.length && Date.now() - grewAt < STALLED_MS; await sleep(100)) {
+        const now = read().length;
+        if (now !== size) { size = now; grewAt = Date.now(); }
+      }
       expect(read().length, what).toBe(want.length);
       expect(read() === want, `${what}: the bytes are the ones sent`).toBe(true);
     },
@@ -117,7 +125,7 @@ async function startReader(s) {
 
 test.describe('#201 the WS input caps', () => {
   test('a frame over the OLD 64KB cap reaches the PTY whole', async () => {
-    test.setTimeout(180000);
+    test.setTimeout(420000);
     const ctx = await authCtx();
     let s;
     try {
@@ -150,7 +158,7 @@ test.describe('#201 the WS input caps', () => {
   });
 
   test('the app cap is exactly WS_INPUT_MAX: at it passes, one over is refused', async () => {
-    test.setTimeout(180000);
+    test.setTimeout(420000);
     const ctx = await authCtx();
     let s;
     try {
@@ -158,26 +166,27 @@ test.describe('#201 the WS input caps', () => {
 
       const reader = await startReader(s);
 
-      const atCap = padTo(WS_INPUT_MAX);
-      expect(atCap.length).toBe(WS_INPUT_MAX);
-      s.ws.send(atCap);
-      await reader.got(atCap, 'the frame at the cap');
-      expect(s.notices(), 'a frame exactly AT the cap is legal').toEqual([]);
-
       const overCap = padTo(WS_INPUT_MAX + 1);
       expect(overCap.length).toBe(WS_INPUT_MAX + 1);
       s.ws.send(overCap);
       await expect.poll(() => s.notices().length, { timeout: 30000 }).toBeGreaterThan(0);
-      const n = s.notices();
-      expect(n.length, `notices: ${JSON.stringify(n)}`).toBe(1);
-      expect(n[0].bytes).toBe(WS_INPUT_MAX + 1);
-      expect(s.ws.readyState, 'a refusal must not kill the socket').toBe(WebSocket.OPEN);
 
       // AND THE REFUSED FRAME REACHED NO PTY. A notice alone cannot tell "refused" from "refused
       // and forwarded anyway". Input arrives in order, so once a marker sent AFTER the refused
       // frame is in the file, anything of that frame would already be in front of it.
       s.ws.send('END');
-      await reader.got(`${atCap}END`, 'the frame at the cap, then only the marker');
+      await reader.got('END', 'only the marker, nothing of the refused frame');
+      const n = s.notices();
+      expect(n.length, `notices: ${JSON.stringify(n)}`).toBe(1);
+      expect(n[0].bytes).toBe(WS_INPUT_MAX + 1);
+      expect(s.ws.readyState, 'a refusal must not kill the socket').toBe(WebSocket.OPEN);
+      s.clear();
+
+      const atCap = padTo(WS_INPUT_MAX);
+      expect(atCap.length).toBe(WS_INPUT_MAX);
+      s.ws.send(atCap);
+      await reader.got(`END${atCap}`, 'the frame at the cap');
+      expect(s.notices(), 'a frame exactly AT the cap is legal').toEqual([]);
     } finally {
       try { s?.ws.close(); } catch {}
       if (s?.id) { try { await ctx.delete(`/api/sessions/${s.id}`); } catch {} }
@@ -186,7 +195,7 @@ test.describe('#201 the WS input caps', () => {
   });
 
   test('maxPayload is configured: past it the TRANSPORT closes with 1009, no app notice', async () => {
-    test.setTimeout(180000);
+    test.setTimeout(420000);
     const ctx = await authCtx();
     let s;
     try {
