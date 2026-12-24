@@ -56,6 +56,7 @@ test.describe('#526 the rule: does the END of a reply ask the owner for somethin
     ["#860 then now the next", tldr("I've recorded your answer, now Q2.")],
     ["#860 then two left", tldr("Recorded your choice, two left.")],
     ["#860 then A or B next", tldr("Your decision is recorded, A or B for the next one.")],
+    ['#860 needed and only noted', tldr('Your approval is needed and is noted on the card.')],
     ['needs a decision', tldr('The branch needs someone to decide whether to push it.')],
     ['decisions waiting on you', tldr('Two decisions are waiting for you in the inbox.')],
   ];
