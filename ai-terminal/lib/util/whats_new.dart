@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.160.0', [
+    'The app now also runs on a Mac.',
+  ]),
   WhatsNewEntry('1.159.0', [
     'The phone now tells you when an access key that should renew itself has not (the key something outside your computers uses to reach a server), while there is still time to do something about it.',
   ]),
