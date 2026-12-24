@@ -111,7 +111,7 @@ The complete feature reference. For a short overview see the [README](../README.
 - **Instant reconnect on app-switch** — a backgrounded mobile browser/PWA is suspended by the OS (timers freeze, the WebSocket is dropped), so returning to the app used to mean waiting out a stale exponential-backoff timer. The terminal now reconnects the moment the page returns to the foreground (`visibilitychange` / `pageshow` / `focus` / `online`), so switching back feels seamless. A still-open socket is just kept warm rather than needlessly torn down
 - **Responsive layout** — adapts to phone, tablet, and desktop
 
-## Companion App (Android + Windows)
+## Companion App (Android, Windows and macOS)
 - **AiTerminal** — a native [Flutter](https://flutter.dev) client for the same server, living in [`ai-terminal/`](../ai-terminal/). Talks to the identical REST/WebSocket API, so it is a client choice, not a fork. See [Companion App](COMPANION.md) below for what it adds over the browser.
 
 ## Security

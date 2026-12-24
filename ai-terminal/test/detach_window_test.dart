@@ -6,6 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ai_terminal/services/detach_window_service.dart';
 
 void main() {
+  test('a new window is offered only where a second copy can start (#875)', () {
+    expect(DetachWindow.supportedOn('windows'), isTrue);
+    expect(DetachWindow.supportedOn('linux'), isTrue);
+    expect(DetachWindow.supportedOn('macos'), isFalse);
+    expect(DetachWindow.supportedOn('android'), isFalse);
+    expect(DetachWindow.supportedOn('ios'), isFalse);
+  });
+
   group('DetachWindow.parseArgs', () {
     test('parses --session baseUrl id', () {
       final t = DetachWindow.parseArgs(['--session', 'http://home:7681', 'sess-1']);

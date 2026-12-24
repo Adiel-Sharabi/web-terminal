@@ -22,8 +22,12 @@ class DetachWindow {
   DetachWindow._();
 
   /// Detaching to a new window is a desktop-only affordance.
-  static bool get supported =>
-      !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+  static bool get supported => !kIsWeb && supportedOn(Platform.operatingSystem);
+
+  /// Not on macOS (#875): the app is sandboxed there, and the sandbox aborts a
+  /// second copy of itself after the spawn has succeeded, so [open] would do
+  /// nothing and report nothing.
+  static bool supportedOn(String os) => os == 'windows' || os == 'linux';
 
   /// Launches a new, detached instance of this app showing just [sessionId] on
   /// [server]. Best-effort; a launch failure is swallowed (the caller can keep

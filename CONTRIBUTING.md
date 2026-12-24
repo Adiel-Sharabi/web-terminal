@@ -39,7 +39,7 @@ Supporting modules live in `lib/` (`ipc.js`, `worker-client.js`, `cluster-token.
 
 **`lib/agents.js` is the one place that knows anything agent-specific** — parser, transcript root and resolution strategy, submit policy, interrupt policy, label and colour. Adding a CLI agent is one parser module plus one registry entry. If a change has you writing `if (agent === 'codex')` anywhere else, it belongs in the registry instead; see the PR gate below.
 
-`ai-terminal/` holds **AiTerminal**, the native Flutter companion client (Android + Windows). It is a separate toolchain with its own tests (`flutter test`) and its own build docs ([`ai-terminal/WINDOWS-BUILD.md`](ai-terminal/WINDOWS-BUILD.md), [`ai-terminal/README.md`](ai-terminal/README.md)) — the Playwright suite does not cover it. Server changes that alter an API shape must keep the companion working; prefer additive fields over renames.
+`ai-terminal/` holds **AiTerminal**, the native Flutter companion client (Android, Windows and macOS). It is a separate toolchain with its own tests (`flutter test`) and its own build docs ([`ai-terminal/WINDOWS-BUILD.md`](ai-terminal/WINDOWS-BUILD.md), [`ai-terminal/README.md`](ai-terminal/README.md)) — the Playwright suite does not cover it. Server changes that alter an API shape must keep the companion working; prefer additive fields over renames.
 
 ---
 
