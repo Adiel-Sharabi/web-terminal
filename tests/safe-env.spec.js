@@ -27,6 +27,7 @@ test('on Windows the list is the Windows one', () => {
 test('passAll hands on everything, and the caller\'s own variables win in both modes', () => {
   expect(buildSafeEnv({ passAll: true, env: mac, extra: { INPUTRC: 'i' } })).toMatchObject({ SECRET_TOKEN: 's', INPUTRC: 'i', TERM: 'xterm-256color' });
   expect(buildSafeEnv({ env: mac, platform: 'linux', extra: { INPUTRC: 'i' } }).INPUTRC).toBe('i');
+  expect(buildSafeEnv({ env: mac, platform: 'linux', extra: { PATH: 'mine' } }).PATH).toBe('mine');
 });
 
 // One owner: a second list in the worker or the web server would drift again.
