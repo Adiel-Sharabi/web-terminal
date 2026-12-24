@@ -212,6 +212,11 @@ class SessionRepository {
   /// The most recently emitted session list (empty before the first refresh).
   List<Session> get current => _current;
 
+  /// #883 - whether the listed sessions run more than one agent. While they all
+  /// run the same one, naming it on every row says nothing. A plain shell (no
+  /// agent) does not count.
+  bool get showsAgentLabels => _current.map((s) => s.agent).nonNulls.toSet().length > 1;
+
   /// The live API-error state for [id], or `null` when the session is not in an
   /// API error. Folded from `/ws/notify` frames (never present in
   /// `/api/sessions`). The `sessions` stream re-emits whenever this map changes,

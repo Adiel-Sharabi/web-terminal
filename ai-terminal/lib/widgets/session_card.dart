@@ -3,7 +3,7 @@
 ///
 /// ```
 /// ┌──────────────────────────────────────────────┐
-/// │  ●  Session Name              [Codex] [Home] │  ← agent chip only when Session.agent != null
+/// │  ●  Session Name              [Codex] [Home] │  ← agent chip only while the list runs two agents
 /// │     Working        🔔 ☆        2m ago         │  ← status label + bell + star + time
 /// │     [Needs approval ×]                        │  ← only when kind != null
 /// └──────────────────────────────────────────────┘
@@ -267,7 +267,7 @@ class SessionCard extends StatelessWidget {
                   ],
                   ?cardsBadge,
                   const SizedBox(width: 8),
-                  if (session.agent != null) ...[
+                  if (session.agent != null && SessionRepository.instance.showsAgentLabels) ...[
                     _AgentChip(agentId: session.agent!),
                     const SizedBox(width: 8),
                   ],
@@ -529,7 +529,8 @@ Color parseAgentColor(String? hex, Color fallback) {
 
 /// A small pill naming the AI CLI agent driving this session (Claude Code,
 /// Codex, …), tinted with the agent's accent color. [SessionCard] instantiates
-/// this only when [Session.agent] is non-null — a plain shell gets no chip.
+/// this only when [Session.agent] is non-null — a plain shell gets no chip — and
+/// the list runs more than one agent ([SessionRepository.showsAgentLabels], #883).
 ///
 /// Label and colour come from [AgentCatalog], which mirrors the server's
 /// `GET /api/agents` registry — the SINGLE source of truth. The app deliberately
