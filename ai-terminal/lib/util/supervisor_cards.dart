@@ -20,6 +20,9 @@ String supervisorProposalTitle(SupervisorCard c) => 'The supervisor proposes: ${
 String supervisorCaseTitle(SupervisorCase c) =>
     c.ownerKind == 'question' ? (c.title ?? 'The supervisor asks') : 'Stuck: ${c.title ?? 'it looks stuck'}';
 
+/// [title] with the session's [name] after it, or alone when the card hangs on no session (#784).
+String _withName(String title, String? name) => name == null || name.isEmpty ? title : '$title · $name';
+
 /// The supervisor's cards for the person, given [state] (null, not the authority's, or switched off:
 /// none). [home] is Now's own cards: a case the rules raised about a session already waiting there is
 /// that wait itself. [now] is this device's clock.
@@ -43,7 +46,7 @@ List<McCard> supervisorCardsOf(SupervisorState? state, {Iterable<McCard> home = 
       sessionId: c.sessionId,
       sessionName: c.name,
       server: c.server,
-      title: c.request?.title ?? '${supervisorProposalTitle(c)} · ${c.name ?? ''}',
+      title: c.request?.title ?? _withName(supervisorProposalTitle(c), c.name),
       expiresAt: at(c.request?.expiresAt),
       what: c.does ?? c.text,
       askedAt: at(c.at),
@@ -64,7 +67,7 @@ List<McCard> supervisorCardsOf(SupervisorState? state, {Iterable<McCard> home = 
       sessionId: c.sessionId,
       sessionName: c.name,
       server: c.server,
-      title: '${supervisorCaseTitle(c)} · ${c.name ?? ''}',
+      title: _withName(supervisorCaseTitle(c), c.name),
       what: c.ask ?? c.question ?? c.line,
       askedAt: at(c.escalatedAt ?? c.openedAt),
       // The authority's own stamp, so a case asked again reads as newer than what was answered
