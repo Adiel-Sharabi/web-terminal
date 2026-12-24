@@ -39,9 +39,11 @@ const SELF = process.env.WT_SESSION_ID ? String(process.env.WT_SESSION_ID).toLow
 const TOKEN_LABEL = 'client:wt-mcp';
 const HTTP_TIMEOUT_MS = 30000;
 const START_POLL_MS = Math.max(10, Number(process.env.WT_MCP_START_POLL_MS) || T.START_POLL_MS_DEFAULT);
-/** A request's status is read this many times on a transient failure before the call gives up. */
-const STATUS_TRIES = 3;
+/** A request's status is read this many times on a transient failure before the call gives up: 14 s in all, because a hot reload
+ *  keeps the server away for about 6 s (hot-reload.log). No try starts once STATUS_GRACE_MS have passed. */
+const STATUS_TRIES = 8;
 const STATUS_RETRY_MS = Math.min(START_POLL_MS, 2000);
+const STATUS_GRACE_MS = 20000;
 
 /** request id -> AbortController (+ `wait` for a wt_wait, wt_start, wt_send or wt_close), so notifications/cancelled can stop a running call. */
 const inflight = new Map();
@@ -154,7 +156,7 @@ async function reading(ctx, signal, fn) {
       down.push(door.name);
     }
   }
-  throw new Error(R.allDownLine(down));
+  throw new R.AllDown(down);
 }
 
 function sleep(ms, signal) {
@@ -351,12 +353,12 @@ async function findAuthority(ctx, method, path, body, signal, kind) {
     if (!target) throw new Error(R.noEntryLine());
     if (target === door) throw new Error(R.disagreeLine());
     const b = await attempt(target);
-    if (b.down) throw new Error(isPost ? R.inboxDownLine(kind, true) : R.allDownLine([target.name]));
+    if (b.down) throw isPost ? new Error(R.inboxDownLine(kind, true)) : new R.AllDown([target.name]);
     if (R.peerAnswer(b.r.status, b.r.json)) throw new Error(R.disagreeLine());
     learntAuthority = target.name;
     return { r: b.r, door: target, base: '' };
   }
-  throw new Error(isPost ? R.inboxDownLine(kind, true) : R.allDownLine(downNames));
+  throw isPost ? new Error(R.inboxDownLine(kind, true)) : new R.AllDown(downNames);
 }
 
 const startError = (r) => T.line(r.json && r.json.error, 400) || 'no reason given';
@@ -373,13 +375,42 @@ async function startRefusal(ctx, r, signal) {
   return text;
 }
 
-/** One read of request [id]'s status on authority [A], up to STATUS_TRIES times while the failure is transient (an unreachable server,
+/** Did fetch itself fail (this machine's server is away or did not answer in time), rather than a rule of ours? */
+const fetchFailed = (e) => (e instanceof TypeError && Boolean(e.cause)) || (e && e.name === 'TimeoutError');
+
+/** Numbers the tries of one status read: true before each try (after a pause from the second on), false once STATUS_TRIES are
+ *  used or STATUS_GRACE_MS have passed (a server that hangs costs HTTP_TIMEOUT_MS a try, so the count alone is no limit). */
+function statusTries(signal) {
+  const started = Date.now();
+  let n = 0;
+  return async () => {
+    if (n && (n >= STATUS_TRIES || Date.now() - started > STATUS_GRACE_MS)) return false;
+    if (n++) { await sleep(STATUS_RETRY_MS, signal); if (signal.aborted) throw new Cancelled(); }
+    return true;
+  };
+}
+
+/** Finds the authority with the first status read of the earlier request [id] (a GET, so it may be sent again). A server that cannot be
+ *  reached is asked again as in readStatus: a hot reload must not end the call. An answer, a refusal and a disagreement are final. */
+async function findByStatus(ctx, kind, id, signal) {
+  const next = statusTries(signal);
+  let last;
+  while (await next()) {
+    try { return await findAuthority(ctx, 'GET', `/api/mc/${kind}-request/${id}`, undefined, signal, kind); } catch (e) {
+      if (signal.aborted || !(e instanceof R.AllDown || fetchFailed(e))) throw e;
+      last = e;
+    }
+  }
+  throw last;
+}
+
+/** One read of request [id]'s status on authority [A], tried again (statusTries) while the failure is transient (an unreachable server,
  *  a 5xx, an unreadable answer); never again on a refusal of the token (thrown) or a 404. [first] is an answer already in hand
  *  for the first try. -> {st} | {missing: true} | {failed: Error}. */
 async function readStatus(A, kind, id, signal, first) {
   let last = new Error('no answer');
-  for (let i = 0; i < STATUS_TRIES; i++) {
-    if (i) { await sleep(STATUS_RETRY_MS, signal); if (signal.aborted) throw new Cancelled(); }
+  const next = statusTries(signal);
+  for (let i = 0; await next(); i++) {
     let r;
     try { r = i === 0 && first ? first : await request(A.door, 'GET', `${A.base}/api/mc/${kind}-request/${id}`, undefined, signal); } catch (e) {
       if (e instanceof Cancelled || signal.aborted || e instanceof R.DoorRefused || e instanceof R.ConfigRefusal) throw e;
@@ -411,7 +442,7 @@ async function askOwner(ctx, { kind, tool, id, body, waitSec, refusal }, signal)
     id = r.json.id;
   } else {
     // The authority-finding read IS the one status read.
-    A = await findAuthority(ctx, 'GET', `/api/mc/${kind}-request/${id}`, undefined, signal, kind);
+    A = await findByStatus(ctx, kind, id, signal);
     first = A.r;
   }
   const where = filing

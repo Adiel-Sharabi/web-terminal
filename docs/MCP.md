@@ -78,9 +78,15 @@ So this process cannot start a session, and its own word that the owner agreed c
 - Only the Mission Control authority takes requests. A server that is not it answers `409 {role:
   'peer', authority:{url}}`; the tool then repeats the call through this server's own
   `/cluster/<authority>/api/...` proxy, and reads the status the same way.
-- The request is filed ONLY with this machine's own `client:wt-mcp` token (the POST sends nothing and
+- This process sends the request ONLY with this machine's own `client:wt-mcp` token (the POST sends nothing and
   the tool says so when none is unexpired): the server refuses the owner's Approve for the credential
   that asked, so a request filed with another client's token (the newest one) could never be approved.
+- **Which credential the authority records as the asker.** On the authority itself: `client:wt-mcp`. On any other machine the
+  proxy swaps in its own cluster token, so the authority records THAT machine's peer token. An Approve sent through the same
+  machine's proxy carries the same peer token and is refused (`canApprove`). The companion is not affected: on a `409 {role:
+  'peer'}` it asks the authority directly, with its own credential. In remote mode the asker is `scoped:<label>`.
+- A status read that fails while the server is away (a hot reload, a 502) is tried again, up to 8 times over about 14 s, before the
+  call gives up; the POST is never sent again. `request=<id>` with an id the inbox does not know says that nothing was filed.
 - A task is at most 5000 characters, line breaks included. The server decides what it may hold and refuses in
   words (400, nothing filed). Until 1.198.0 it was 200, because it could only ride in the launch command (500, about 300 of them
   taken): the first real request with full instructions was refused, 2026-12-22.
@@ -171,10 +177,6 @@ set but empty, it is a refusal, never a fall-back to local.
   session, so a close of the asking session itself is not caught.
 - `GET /api/mc/projects` is not in the bridge grant, so it cannot be listed there. The server's refusal of a missing or
   unknown project names the ids instead, at most 8 (`lib/mc-start.js` `projectIds`): ask once with a wrong id and nothing is filed.
-
-**Finding (doc only): who can approve.** The owner's Approve is refused for the credential that asked. On a machine that is NOT the
-authority, a request filed through a peer's proxy carries that peer's cluster credential, so the Approve must reach the authority
-directly, not through that same peer's proxy. Remote mode files with `scoped:<label>` instead, so there is no such trap.
 
 ## A wait longer than two minutes
 

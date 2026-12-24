@@ -390,6 +390,48 @@ test.describe('wt_start over stdio (stub authority)', () => {
     expect(r.content[0].text).toContain('wt_start request=' + REQ);
     expect(posts()).toHaveLength(1);
   });
+
+  // #760: a hot reload keeps the server away for about 6 s: neither a wait in progress nor a check of an earlier request ends on it.
+  test('a run of failed status reads (as long as a hot reload) does not end the wait', async () => {
+    const was = state.http;
+    let fails = 0;
+    state.http = (req, body, json) => (req.url === '/api/mc/start-request/' + REQ && fails < 5 ? (fails++, json(502, {})) || true : was(req, body, json));
+    statuses.splice(0, 1, { id: REQ, server: 'Home', project: 'web-terminal', status: 'dismissed' });
+    spawnMcp();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toMatch(/DISMISSED/);
+    expect(fails).toBe(5);
+    expect(posts()).toHaveLength(1);
+  });
+
+  test('request=<id> while the server is away (no answer at all) is read again; the filing POST never is', async () => {
+    const was = state.http;
+    let cut = 0;
+    state.http = (req, body, json) => {
+      if (cut < 3 && (req.method === 'POST' || req.url === '/api/mc/start-request/' + REQ)) { cut++; req.socket.destroy(); return true; }
+      return was(req, body, json);
+    };
+    spawnMcp();
+    const r = await mcp.call('wt_start', { request: REQ, waitSec: 0 });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toMatch(/WAITING/);
+    expect(cut).toBe(3);
+    cut = 0;
+    const filed = await mcp.call('wt_start', { ...ASK, waitSec: 0 });
+    expect(filed.isError).toBe(true);
+    expect(posts()).toHaveLength(1);
+  });
+
+  test('a server that stays away: the call gives up after its tries, with one plain error', async () => {
+    let n = 0;
+    state.http = (req) => { if (req.url !== '/api/mc/start-request/' + REQ) return false; n++; req.socket.destroy(); return true; };
+    spawnMcp();
+    const r = await mcp.call('wt_start', { request: REQ, waitSec: 0 });
+    expect(r.isError).toBe(true);
+    expect(n).toBe(8);
+    expect(posts()).toHaveLength(0);
+  });
 });
 
 // #756: wt_send files ONE message request (POST) and polls it, as wt_start does; nothing here types into a session.
