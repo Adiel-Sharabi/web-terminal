@@ -11,7 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 const lib = require('../lib/account-autoswitch');
 const usageLimit = require('../lib/usage-limit');
-const { startServer, bearer, until } = require('./supervisor-rig');
+const { startServer, bearer, until, removeRigDir } = require('./supervisor-rig');
 
 const MIN = 60 * 1000;
 const DAY = 24 * 60 * MIN;
@@ -422,7 +422,7 @@ test.describe('account auto-switch end to end (#483)', () => {
     } finally {
       await ctx.dispose();
       await srv.stop();
-      fs.rmSync(dir, { recursive: true, force: true });
+      await removeRigDir(dir);
     }
   });
 

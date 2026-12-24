@@ -2,7 +2,7 @@
 // the host's ~/.claude/projects. The server refused them, /transcript was a 404, and the app hid the
 // Chat view of the bridge session. An isolated server hosts a made-up bridge here.
 const { test, expect } = require('@playwright/test');
-const { startServer, bearer } = require('./supervisor-rig');
+const { startServer, bearer, removeRigDir } = require('./supervisor-rig');
 const { claudeProjectDirName } = require('../lib/transcript');
 const fs = require('fs');
 const os = require('os');
@@ -58,7 +58,7 @@ test.describe('the Duet bridge conversation in the chat view', () => {
       await ctx.dispose();
     }
     if (srv) await srv.stop();
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    if (dir) await removeRigDir(dir);
   });
 
   test('a hook that names the bridge\'s transcript makes it readable', async () => {
