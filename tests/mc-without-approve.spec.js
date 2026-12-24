@@ -19,7 +19,8 @@ const B = require('../lib/session-brief');
 const K = require('../lib/mc-close-request');
 const S = require('../lib/mc-start');
 const CO = require('../lib/closeout');
-const { classifyUserTurn, USER_KINDS, DUET_PROMPT_TAG, DUET_ASK_PROMPT_TAG } = require('../lib/user-turn');
+const { classifyUserTurn, USER_KINDS, DUET_PROMPT_TAG, DUET_ASK_PROMPT_TAG, DUET_ANSWER_PROMPT_TAG, SUPERVISOR_PROMPT_TAG } = require('../lib/user-turn');
+const { wakeCause } = require('../lib/usage-wake');
 const { formatSend, formatStart, formatClose } = require('../lib/wt-mcp-tools');
 const { bootRig, DONE } = require('./mc-request-rig');
 const { until, sleep } = require('./supervisor-rig');
@@ -53,6 +54,44 @@ test.describe('#763 without Approve: the rules (pure)', () => {
     expect(A.goesAlone('message', { ...ok, scoped: false })).toBe(false);
     expect(A.goesAlone('message', { ...ok, asker: R.askerOf({ id: 'x', name: 'duet-bridge' }, 'scoped:other') })).toBe(false);
     expect(A.goesAlone('message', { ...ok, asker: null })).toBe(false);
+  });
+
+  test('the owner\'s own answer is its own switch: `message` never covers it, and it covers nothing else', () => {
+    expect([A.messageKind({ answer: true }), A.messageKind({}), A.messageKind(null)]).toEqual(['answer', 'message', 'message']);
+    expect(A.goesAlone('answer', ok), 'message alone').toBe(false);
+    expect(A.goesAlone('answer', { ...ok, mc: ALL }), 'all four others').toBe(false);
+    const mc = A.withAnswers(ALL, true);
+    expect(A.goesAlone('answer', { ...ok, mc })).toBe(true);
+    expect(A.goesAlone('answer', { ...ok, mc, scoped: false })).toBe(false);
+    expect(A.goesAlone('answer', { ...ok, mc, asker: R.askerOf(null, 'scoped:other') })).toBe(false);
+    const only = A.withAnswers({ startCommand: 'x' }, true);
+    expect(only).toEqual({ startCommand: 'x', withoutApprove: ['answer'] });
+    for (const cls of Object.keys(R.REQUEST_CLASSES)) expect(A.goesAlone(cls, { ...ok, mc: only }), cls).toBe(false);
+    expect(A.withAnswers(A.withAnswers(ALL, true), true).withoutApprove, 'never twice').toEqual([...ALL.withoutApprove, 'answer']);
+    expect(A.withAnswers(A.withAnswers(ALL, true), false)).toEqual(ALL);
+    for (const bad of [null, 'x', [], { withoutApprove: 'message' }]) expect(A.withAnswers(bad, false).withoutApprove).toEqual([]);
+  });
+
+  test('only a device the owner signed in on may turn it', () => {
+    const yes = [{ mode: 'cookie', label: 'x' }, { mode: 'bearer', label: 'companion' }, { mode: 'bearer', label: 'client:companion' }];
+    const no = [null, {}, { mode: 'scoped', label: 'scoped:companion' }, { mode: 'scoped', label: 'companion' }, { mode: 'bearer', label: 'bearer' }, { mode: 'bearer' },
+      { mode: 'bearer', label: 'client:wt-mcp' }, { mode: 'bearer', label: 'cluster:beta' }, { mode: 'bearer', label: 'cluster:companion' }, { mode: 'bearer', label: 'my companion' }];
+    expect(yes.map(A.ownerDevice)).toEqual(yes.map(() => true));
+    expect(no.map(A.ownerDevice)).toEqual(no.map(() => false));
+  });
+
+  test('a relayed answer says who carried it, reads as a system turn (to an older worker too), and keeps the full quiet period', () => {
+    const p = SP.promptOf({ text: 'yes, go ahead', tag: 'duet-answer' });
+    expect(p).toEqual({ prompt: `${DUET_ANSWER_PROMPT_TAG} yes, go ahead`, relayed: true });
+    expect(DUET_ANSWER_PROMPT_TAG).toMatch(/owner's answer, relayed by Claude from Duet/);
+    expect(DUET_ANSWER_PROMPT_TAG.startsWith(SUPERVISOR_PROMPT_TAG)).toBe(true);
+    expect(classifyUserTurn(p.prompt)).toMatchObject({ kind: USER_KINDS.SYSTEM, from: 'Your answer, relayed by Duet', body: 'yes, go ahead' });
+    expect(wakeCause(p.prompt)).toBe('message');
+    const waiting = { reported: { wait: { on: 'you', what: 'may I?', at: NOW } } };
+    expect(SP.promptFor(p, waiting), 'it IS the answer: never the "not their answer" tag').toBe(p.prompt);
+    const room = Number(/at most (\d+) bytes/.exec(SP.tooLongToMark('x', true, true))[1]);
+    expect(SP.promptOf({ text: 'y'.repeat(room), tag: 'duet-answer' }).prompt).toBeTruthy();
+    expect(SP.promptOf({ text: 'y'.repeat(room + 1), tag: 'duet-answer' }).error).toBeTruthy();
   });
 
   test('the tag says it is not the owner\'s word, is a system turn, and leaves the message its own words', () => {
@@ -327,6 +366,58 @@ test.describe.serial('#763 without Approve, end to end', () => {
     const j = await (await send('bridge', to, 'new priority')).json();
     expect(j).toMatchObject({ status: 'sent', withoutApprove: true });
     await until(async () => (await screen(to)).includes('new priority'), 'on the screen');
+  });
+
+  test('the owner\'s switch for relayed answers: off by default, turned only by their app, kept in the config; then an answer goes at once, marked and on record', async () => {
+    const at = '/api/mc/relay-answers';
+    const cfgOf = () => JSON.parse(fs.readFileSync(path.join(X.dir, 'config.json'), 'utf8'));
+    const answerTo = async (to, text) => (await X.c.bridge.post('/api/mc/message-request', { data: { session: to, text, answer: true } })).json();
+    await allow(ALL.withoutApprove);
+    expect(await (await X.c.owner.get(at)).json()).toEqual({ on: false });
+    const before = cfgOf();
+    // The bridge, a reader and an agent's own full token (an MCP client's) neither read nor turn it.
+    for (const who of ['bridge', 'read', 'asker']) {
+      expect((await X.c[who].get(at)).status(), who).toBe(403);
+      expect((await X.c[who].post(at, { data: { on: true } })).status(), who).toBe(403);
+    }
+    // Nor does the general config route carry it.
+    expect((await X.c.asker.put('/api/config', { data: { mc: { withoutApprove: ['answer'] } } })).ok()).toBe(true);
+    expect(cfgOf().mc).toEqual(before.mc);
+    for (const on of ['true', 1, null, undefined]) expect((await X.c.owner.post(at, { data: { on } })).status(), String(on)).toBe(400);
+    expect(cfgOf().mc).toEqual(before.mc);
+
+    const to = await X.open('w763-relay');
+    await X.turn(to, { on: 'you', what: 'may I merge it?' });
+    await until(async () => (await X.node(to))?.wait?.on === 'you', 'the wait in the scan');
+    expect(await (await X.c.owner.post(at, { data: { on: true } })).json()).toEqual({ on: true });
+    expect(await (await X.c.owner.get(at)).json()).toEqual({ on: true });
+    expect(cfgOf()).toEqual({ ...cfgOf(), mc: { ...before.mc, withoutApprove: [...ALL.withoutApprove, 'answer'] }, projects: before.projects, cluster: before.cluster });
+    const j = await answerTo(to, 'yes, merge it');
+    expect(j).toMatchObject({ status: 'sent', withoutApprove: true });
+    await until(async () => (await screen(to)).replace(/\s+/g, ' ').includes('(the owner\'s answer, relayed by Claude from Duet) yes, merge it'), 'typed under its mark');
+    const said = async () => (await X.state()).actions.map((a) => a.text);
+    expect(await X.cardOf(j.id)).toMatchObject({ cls: 'message', decision: 'approve', withoutApprove: true, answer: true });
+    expect(await said()).toContain('Your answer, relayed by Duet without an Approve: yes, merge it');
+    expect(await said()).toContain('Duet may now pass on your answers without an Approve');
+    // Another caller's answer still waits, and so does an Azure DevOps change and a cold restart cannot be asked for (their own tests).
+    const other = await (await X.c.asker.post('/api/mc/message-request', { data: { session: to, text: 'yes', answer: true, from: X.from } })).json();
+    expect(other.status).toBe('pending');
+    await X.decide('owner', other.id, { decision: 'dismiss' });
+
+    // Turned off while one waits for its session: that one ends unsent, and the next is a card again.
+    await X.hook(to, { hook_event_name: 'UserPromptSubmit', session_id: crypto.randomUUID(), prompt: 'work' });
+    await until(async () => (await X.node(to))?.status === 'working', 'working in the scan');
+    const held = await answerTo(to, 'never relayed');
+    expect(held).toMatchObject({ status: 'pending', approved: true, withoutApprove: true });
+    expect(await (await X.c.owner.post(at, { data: { on: false } })).json()).toEqual({ on: false });
+    expect(cfgOf().mc).toEqual(before.mc);
+    await until(async () => (await status(held.id)).status === 'withdrawn', 'ended');
+    expect(await status(held.id)).toMatchObject({ reason: 'not-allowed-now' });
+    expect(await screen(to)).not.toContain('never relayed');
+    const asks = await answerTo(to, 'yes again');
+    expect(asks.status).toBe('pending');
+    expect(asks).not.toHaveProperty('withoutApprove');
+    await X.decide('owner', asks.id, { decision: 'dismiss' });
   });
 
   test('a session that waits on the owner: typed under the tag that says it is not their answer, and the question stays open', async () => {
@@ -629,6 +720,8 @@ test.describe.serial('#763 without Approve, end to end', () => {
       [{ event: 'card', card: cut }, { event: 'applying', cardId: cut.id, by: A.BY }].map((e) => `${JSON.stringify({ at: Date.now(), ...e })}\n`).join('')));
     expect((await (await X.c.bridge.get(`/api/mc/restart-request/${j.id}`)).json()).status).toBe('asked');
     expect(await status(cut.id)).toMatchObject({ status: 'uncertain', withoutApprove: true });
+    // What Duet relayed as the owner's answer is still there to look back at.
+    expect((await X.state()).actions.map((a) => a.text)).toContain('Your answer, relayed by Duet without an Approve: yes, merge it');
     expect((await (await X.c.owner.get('/api/push/test-sink')).json()).items.filter((m) => m.data.sessionId === FAR)).toEqual([]);
     X.made.length = 0;
   });

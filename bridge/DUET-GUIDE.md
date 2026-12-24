@@ -36,7 +36,8 @@ Approve card; `NO APPROVE NEEDED` means the owner lets these go, and it was done
 - **NOT SENT**, **NOT STARTED** or **NOT CLOSED** with a reason: it ended, and nothing waits for the owner. Act on the reason (a session that says
   something is still open needs that done first), or tell the owner. Do not file the same request again unchanged.
 - A message never answers a question that a session put to the owner. The session is told so, and the question stays open: pass such a
-  question to the owner, and send what they answered with `answer: true`: that is their word, so they approve it on a card.
+  question to the owner, and send what they answered with `answer: true`: that is their word, so they approve it
+  on a card unless they switched that off. Use it only for what they really said, never for what you think they would say.
 - UNCERTAIN means the change may have happened: look at the session or the work item before asking again.
 - You never approve anything and nothing you say counts as the owner's approval.
 

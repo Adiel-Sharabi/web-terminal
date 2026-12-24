@@ -37,6 +37,7 @@ import '../services/token_renewal.dart';
 import '../theme/app_theme.dart';
 import '../theme/status_colors.dart';
 import 'quiet_hours_screen.dart';
+import 'relay_answers_screen.dart';
 import '../widgets/app_bottom_sheet.dart';
 import '../widgets/token_expiry_banner.dart';
 import '../services/ui_events.dart';
@@ -81,6 +82,15 @@ class SettingsScreen extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => QuietHoursScreen()),
+            ),
+          ),
+          ListTile(
+            key: const ValueKey('settings-relay-answers'),
+            title: const Text('Answers from Duet'),
+            subtitle: const Text('Whether Claude in Duet may pass your answers on without a second Approve'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => RelayAnswersScreen(servers: _store.servers)),
             ),
           ),
           const Divider(height: 1),

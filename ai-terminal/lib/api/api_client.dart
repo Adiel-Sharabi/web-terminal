@@ -448,6 +448,14 @@ class ApiClient {
     return m is String ? m : null;
   }
 
+  /// #763 - whether Duet may pass the owner's own answers on with no Approve (`GET /api/mc/relay-answers`), on the lease
+  /// authority only. The server answers a device the owner signed in on, and no other caller.
+  Future<bool> relayAnswers() async => _asMap(_decode(await _send('GET', '/api/mc/relay-answers')))['on'] == true;
+
+  /// #763 - turns that on or off (`POST /api/mc/relay-answers`). Returns what the server holds now.
+  Future<bool> setRelayAnswers(bool on) async =>
+      _asMap(_decode(await _send('POST', '/api/mc/relay-answers', body: {'on': on})))['on'] == true;
+
   /// Answers an escalated supervisor case (#498, `POST /api/supervisor/cases/:id`), on the
   /// lease authority only. [action] is `write` ([text]: typed into the session through the
   /// gated prompt; the case closes), `later` ([hours]), `tell` ([note]: to the supervisor,
