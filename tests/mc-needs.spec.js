@@ -214,12 +214,13 @@ test.describe('#506 the park message and the to-do actions', () => {
     // What came back is recorded; a refusal is said in plain words.
     const t = N.newTodo({ id: 'card', kind: 'wait', ref: 'ado:5', askedAt: NOW - MIN, sessionId: 's', server: 'alpha' }, { id: 't-2', text: null, now: NOW });
     expect(t.park).toMatchObject({ state: 'sending', body: { expectWaitAt: NOW - MIN } });
-    const refused = N.parkResult(t, { why: 'draft' }, NOW);
-    expect(N.parkedAnswer(refused)).toEqual({ delivered: false, refused: 'draft', reason: 'it has unsent text in its prompt box' });
-    expect(N.publicTodo(refused).park).toEqual({ state: 'refused', refused: 'draft', reason: 'it has unsent text in its prompt box', at: NOW });
+    const after = (d) => ({ ...t, park: require('../lib/mc-held').outcome('park', { ...t.park, since: NOW }, d, { now: NOW }).rec });
+    const refused = after({ why: 'no-agent' });
+    expect(N.parkedAnswer(refused)).toEqual({ delivered: false, refused: 'no-agent', reason: 'no agent runs in it' });
+    expect(N.publicTodo(refused).park).toEqual({ state: 'refused', refused: 'no-agent', reason: 'no agent runs in it', at: NOW });
     expect(N.publicTodo(refused).park.body).toBeUndefined();
-    expect(N.parkedAnswer(N.parkResult(t, { delivered: true }, NOW), { already: true })).toEqual({ delivered: true, already: true });
-    expect(N.parkedAnswer(N.parkResult(t, { uncertain: true }, NOW))).toEqual({ delivered: false, uncertain: true });
+    expect(N.parkedAnswer(after({ delivered: true }), { already: true })).toEqual({ delivered: true, already: true });
+    expect(N.parkedAnswer(after({ uncertain: true }))).toEqual({ delivered: false, uncertain: true });
   });
 
   test('a prompt on screen is never sent a park message: typed text would answer it, and later it may name another wait', () => {
@@ -364,22 +365,21 @@ test.describe('#522 action waits: on My to-do, never Answer now, and their Done'
     expect(nowDone([again], { [id]: { state: 'delivered', at: NOW } }).actions).toHaveLength(1);
   });
 
-  test('the Done message: one fixed line under 512 bytes with the tag, naming what was done, checking the wait it answers', () => {
+  test('the Done message: one fixed line under 512 bytes with the tag, naming what was done, and the action it says was done', () => {
     const card = { kind: 'action', what: 'try on-duty on 0.2.51', askedAt: NOW - MIN };
-    const body = N.actionDoneBody(card);
-    // clearWait: the Done ENDS the wait it answers on the session's own server (that wait only).
-    expect(body).toEqual({ text: '[Mission Control] Done: try on-duty on 0.2.51. The user did it; carry on.', tag: 'supervisor', expectWaitAt: NOW - MIN, clearWait: true });
-    const p = promptOf(body);
+    const record = N.actionSending(card, NOW);
+    expect(record.body).toEqual({ text: '[Mission Control] Done: try on-duty on 0.2.51. The user did it; carry on.', tag: 'supervisor' });
+    expect(record.action).toEqual({ at: NOW - MIN, what: 'try on-duty on 0.2.51' });
+    const p = promptOf({ ...record.body, action: record.action });
     expect(p.error).toBeUndefined();
-    expect(p).toMatchObject({ expectWaitAt: NOW - MIN, clearWait: true });
     expect(Buffer.byteLength(p.prompt, 'utf8')).toBeLessThanOrEqual(PROMPT_BYTES_MAX);
     // Hostile or long text: one line, cut by code point, still under the cap.
     const nl = String.fromCodePoint(10);
     const esc = String.fromCodePoint(27);
-    const long = N.actionDoneBody({ kind: 'action', what: `a${nl}b${esc}[2J${String.fromCodePoint(0x1F600).repeat(200)}`, askedAt: NOW });
+    const long = N.actionSending({ kind: 'action', what: `a${nl}b${esc}[2J${String.fromCodePoint(0x1F600).repeat(200)}`, askedAt: NOW }, NOW).body;
     expect(/[\u0000-\u001f]/.test(long.text)).toBe(false);
     expect(promptOf(long).error).toBeUndefined();
-    expect(N.actionDoneBody({ kind: 'action', what: '', askedAt: null })).toEqual({ text: '[Mission Control] Done: what you asked the user to do. The user did it; carry on.', tag: 'supervisor' });
+    expect(N.actionSending({ kind: 'action', what: '', askedAt: null }, NOW).body).toEqual({ text: '[Mission Control] Done: what you asked the user to do. The user did it; carry on.', tag: 'supervisor' });
   });
 
   test('the gated prompt clears ONLY the wait it answers (session-brief clearWait, the one owner)', () => {
@@ -412,10 +412,7 @@ test.describe('#522 action waits: on My to-do, never Answer now, and their Done'
     // Told once: pressed again it says so, even after the wait has ended.
     expect(N.actionDonePlan(undefined, { state: 'delivered', at: NOW })).toEqual({ already: { state: 'delivered', at: NOW } });
     expect(N.actionDonePlan(undefined, { state: 'refused', why: 'draft' })).toMatchObject({ status: 404 });
-    expect(N.actionSending(NOW)).toEqual({ state: 'sending', why: null, at: NOW });
-    expect(N.actionDoneResult({ delivered: true }, NOW)).toEqual({ state: 'delivered', why: null, at: NOW });
-    expect(N.actionDoneResult({ uncertain: true }, NOW)).toEqual({ state: 'uncertain', why: null, at: NOW });
-    expect(N.actionDoneResult({ why: 'draft' }, NOW)).toEqual({ state: 'refused', why: 'draft', at: NOW });
+    expect(N.actionSending({ ...card, rank: 3, done: null }, NOW)).toMatchObject({ state: 'sending', why: null, at: NOW, since: NOW, card });
     expect(N.doneAnswer({ state: 'refused', why: 'draft' })).toEqual({ delivered: false, refused: 'draft', reason: 'it has unsent text in its prompt box' });
     expect(N.doneAnswer({ state: 'delivered' }, { already: true })).toEqual({ delivered: true, already: true });
     // An action is never turned into a to-do: it is on My to-do already.
@@ -759,9 +756,9 @@ test.describe('#547 a wait answered in another session is marked "maybe answered
   });
 
   test('the answer shape: delivered, refused with the reason in words, or maybe landed', () => {
-    expect(N.tellAnswer({ delivered: true })).toEqual({ delivered: true });
-    expect(N.tellAnswer({ why: 'draft' })).toMatchObject({ delivered: false, refused: 'draft', reason: expect.stringContaining('unsent text') });
-    expect(N.tellAnswer({ uncertain: true })).toMatchObject({ delivered: false, uncertain: true });
+    expect(N.doneAnswer({ state: 'delivered' })).toEqual({ delivered: true });
+    expect(N.doneAnswer({ state: 'refused', why: 'draft' })).toMatchObject({ delivered: false, refused: 'draft', reason: expect.stringContaining('unsent text') });
+    expect(N.doneAnswer({ state: 'uncertain' })).toMatchObject({ delivered: false, uncertain: true });
   });
 });
 

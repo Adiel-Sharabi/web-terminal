@@ -133,6 +133,7 @@ const mcStart = require('./lib/mc-start'); // #512 - Start work: the request, th
 const usageTokens = require('./lib/usage-tokens'); // one session's tokens, out of the usage ledger and into it
 const mcStartReq = require('./lib/mc-start-request'); // #739 - a start that waits for the owner's Approve
 const mcMessageReq = require('./lib/mc-message-request'); // #756 - a message that waits for the owner's Approve
+const mcHeld = require('./lib/mc-held'); // #882 - a Done, park message or Tell its session cannot take yet
 const mcNoApprove = require('./lib/mc-no-approve'); // #763 - what the owner lets the Duet bridge do with no Approve per request
 const mcRestartReq = require('./lib/mc-restart-request'); // #763 - a hot restart that waits for the owner's Approve
 const mcCloseReq = require('./lib/mc-close-request'); // #771 - a close that waits for the owner's Approve
@@ -8012,16 +8013,20 @@ app.get('/api/mc/projects', async (req, res) => {
  *  (lib/mc-needs.js withDone): both screens agree on whether Done is offered. The cached view
  *  is shared, so this copies, never mutates. */
 function mcSubjectsWithDone(subjects) {
-  const done = mcNeeds.pruneActionsDone(mcState.actionsDone(), Date.now());
-  return subjects.map((s) => (s.needsYou && s.needsYou.kind === 'action' ? { ...s, needsYou: mcNeeds.withDone(s.needsYou, done) } : s));
+  const done = mcDoneRecords();
+  const tells = mcTellRecords();
+  mcState.seeActions(subjects.map((s) => s.needsYou));
+  return subjects.map((s) => (!s.needsYou ? s : { ...s, needsYou: mcNeeds.withTold(mcNeeds.withDone(s.needsYou, done), tells) }));
 }
 /** #546 - the same for the waits that name no item (a card of kind action carries its Done record; a
  *  question card its questions, as on Now and a subject's page: the card at the top of a line or
  *  project page is the question's only place). A copy: the cached view is shared. */
 async function mcWaitsWithFaces(waits) {
-  const done = mcNeeds.pruneActionsDone(mcState.actionsDone(), Date.now());
+  const done = mcDoneRecords();
+  const tells = mcTellRecords();
+  mcState.seeActions(waits.map((w) => w.card));
   const faced = await mcCardFaces(waits.map((w) => w.card));
-  return waits.map((w, i) => ({ ...w, card: w.card.kind === 'action' ? mcNeeds.withDone(w.card, done) : faced[i] }));
+  return waits.map((w, i) => ({ ...w, card: mcNeeds.withTold(w.card.kind === 'action' ? mcNeeds.withDone(w.card, done) : faced[i], tells) }));
 }
 
 app.get('/api/mc/subjects', async (req, res) => {
@@ -8397,8 +8402,8 @@ app.post('/api/mc/lines/move', express.json({ limit: '4kb' }), async (req, res) 
 // (cachedMcView), and the to-dos and "later"s live in mc-state.json (lib/mc-state.js), on
 // the authority only. Moving a card to My to-do tells its session ONCE, through the gated
 // prompt of the session's own server (deliverGatedPrompt, the supervisor's path): the to-do
-// is written to disk BEFORE the message goes out, so nothing ever sends it twice, and a
-// refusal (a draft, a turn running) is answered, never retried on its own (#479).
+// is written to disk BEFORE the message goes out, so nothing ever sends it twice. #882: what
+// the session cannot take yet (a draft, a turn running) is held, and told by a later scan.
 const MC_TODO_ID_RE = /^t-[0-9a-f]{16}$/;
 
 /** Change one stored to-do: `{todo, ok}` (ok: stored, on disk when [writeNow]; a failed write
@@ -8414,20 +8419,112 @@ function mcUpdateTodo(id, fn, writeNow) {
   return { todo: list[i], ok };
 }
 
-/** Send to-do [todo]'s park message (its body was fixed when the to-do was made) and record
- *  the answer. An error here is "it may have landed": never sent again. */
-async function mcPark(todo) {
-  const body = (todo.park && todo.park.body) || {};
+// #882 - a Done, a park message or a "Tell it" its session cannot take at that moment is HELD, and tried by
+// every scan after (mcHeldScan) until it is told or given up. The rules are lib/mc-held.js. The records: a
+// Done in actionsDone[cardId], a park on its to-do (`park`), a Tell in tells[cardId] (lib/mc-state.js).
+const _mcHeldNow = new Map(); // `<kind>|<key>` -> the record being sent right now, read as held (a second press is told so)
+/** A card store's records, by card id: `get`, `put` (on disk at once; null removes; false: not written) and `held`. */
+function mcHeldCardStore(read, write) {
+  return {
+    get: (key) => { const all = read(); return Object.hasOwn(all, key) ? all[key] : null; },
+    put(key, rec) {
+      const before = read();
+      const all = mcNeeds.pruneActionsDone(before, Date.now());
+      if (rec) all[key] = rec; else delete all[key];
+      const ok = write(all, { now: true });
+      if (!ok) write(before);
+      return ok;
+    },
+    held: () => Object.entries(read()).filter(([, r]) => r.state === 'held').map(([k]) => k),
+  };
+}
+const MC_HELD_STORES = {
+  done: mcHeldCardStore(() => mcState.actionsDone(), (v, o) => mcState.setActionsDone(v, o)),
+  tell: mcHeldCardStore(() => mcState.tells(), (v, o) => mcState.setTells(v, o)),
+  park: {
+    get: (id) => { const t = mcState.todos().find((x) => x.id === id); return t ? t.park : null; },
+    put: (id, rec) => { const u = mcUpdateTodo(id, (t) => ({ ...t, park: rec }), true); return Boolean(u && u.ok); },
+    held: () => mcState.todos().filter((t) => t.park && t.park.state === 'held').map((t) => t.id),
+  },
+};
+/** The records as a screen reads them now (a week's). */
+function mcCardRecords(kind, all) {
+  const out = mcNeeds.pruneActionsDone(all, Date.now());
+  for (const [k, rec] of _mcHeldNow) if (k.startsWith(`${kind}|`)) out[k.slice(kind.length + 1)] = rec;
+  return out;
+}
+const mcDoneRecords = () => mcCardRecords('done', mcState.actionsDone());
+const mcTellRecords = () => mcCardRecords('tell', mcState.tells());
+/** The session [to] as a scan read it: its node, and whether its server answered at all. */
+function mcHeldNode(nodes, servers, to) {
+  return {
+    node: (nodes || []).find((x) => x && x.id === to.sessionId && (x.server || null) === (to.server || null)) || null,
+    serverRead: (servers || []).some((s) => s && s.name === to.server && s.ok === true),
+  };
+}
+
+/** One try at message [key] of [kind], whose record is [rec]; recorded here. [retry]: a scan's, not the person's
+ *  press. `{rec, drop?}` (lib/mc-held.js outcome), or null when it could not be recorded and nothing was sent. */
+async function mcHeldStep(kind, key, rec, { retry = false, node = null, serverRead = true, ui = null, uiSrc = null } = {}) {
+  const store = MC_HELD_STORES[kind];
+  const t = mcHeld.attempt(kind, rec, { node, serverRead, retry, now: Date.now() });
   let out;
-  try {
-    out = await deliverGatedPrompt({ server: todo.server, id: todo.sessionId, text: body.text, expectWaitAt: body.expectWaitAt }, 'mission-control');
-  } catch (e) {
-    console.error(`[mc] park message: ${e.message}`);
-    out = { uncertain: true };
+  if (t.hold) out = { rec: { ...rec, state: 'held', why: t.hold } };
+  else if (t.end) out = mcHeld.ended(kind, rec, t.end, Date.now());
+  else {
+    // On disk BEFORE the request goes out: a server that dies in the middle reads `sending`, never sent again.
+    if (!store.put(key, { ...rec, state: 'sending' })) return null;
+    _mcHeldNow.set(`${kind}|${key}`, { ...rec, state: 'held', why: rec.why || 'busy' });
+    let d;
+    try {
+      d = await deliverGatedPrompt({ server: rec.to.server, id: rec.to.sessionId, ...t.send, ui, uiSrc }, 'mission-control');
+    } catch (e) {
+      console.error(`[mc] ${kind} message: ${e.message}`);
+      d = { uncertain: true };
+    } finally { _mcHeldNow.delete(`${kind}|${key}`); }
+    out = mcHeld.outcome(kind, rec, d, { node, now: Date.now() });
   }
+  // With the scan off nothing would try it again: the person is told it was refused, as before.
+  if (out.rec.state === 'held' && !supervisorCfg().enabled) out = { rec: { ...out.rec, state: 'refused', at: Date.now() } };
+  const r = out.rec;
+  const changed = r.state !== rec.state || r.why !== rec.why;
+  if (retry && !changed && !t.send) return out;
+  // Given up with nobody at the screen: a Done's card is listed again for a while, to say so (lib/mc-needs.js).
+  const ended = retry && !out.drop && !out.quiet && (r.state === 'refused' || r.state === 'uncertain');
+  store.put(key, out.drop ? null : ended ? { ...r, lost: true } : r);
+  if (changed || !retry) supervisorLog({ event: 'mc-held', kind, key, id: rec.to.sessionId, server: rec.to.server, state: r.state, why: r.why });
+  // It ended with nobody at the screen, not told or not known to be: said once.
+  if (ended) {
+    ownerPush(rec.to.sessionId, rec.to.server, rec.to.name, mcHeld.lostText(kind, supCases.oneLine(rec.to.name || String(rec.to.sessionId).slice(0, 8), 60), r.state, mcNeeds.refusalWords(r.why)));
+  }
+  return out;
+}
+
+/** Each scan: every held message is tried again. */
+async function mcHeldScan() {
+  const g = _sup.graph || {};
+  for (const [kind, store] of Object.entries(MC_HELD_STORES)) {
+    for (const key of store.held()) {
+      const rec = store.get(key); // read again: a press or an earlier step may have moved it
+      if (!rec || rec.state !== 'held') continue;
+      // A to-do ticked done, or taken back, is told nothing more.
+      if (kind === 'park' && (mcState.todos().find((x) => x.id === key) || {}).state !== 'open') {
+        store.put(key, { ...rec, state: 'refused', why: 'todo-closed', at: Date.now() });
+        continue;
+      }
+      await mcHeldStep(kind, key, rec, { retry: true, ...mcHeldNode(g.nodes, g.servers, rec.to) });
+    }
+  }
+}
+
+/** Send to-do [todo]'s park message (its body was fixed when the to-do was made), or hold it (#882). Returns the
+ *  to-do as it is now. An error is "it may have landed": never sent again. */
+async function mcPark(todo) {
   const now = Date.now();
-  const u = mcUpdateTodo(todo.id, (t) => mcNeeds.parkResult(t, out, now), true);
-  return u ? u.todo : mcNeeds.parkResult(todo, out, now);
+  const rec = { ...todo.park, state: 'sending', why: null, at: now, since: now,
+    to: { server: todo.server || null, sessionId: todo.sessionId, name: todo.sessionName || null } };
+  const out = await mcHeldStep('park', todo.id, rec);
+  return mcState.todos().find((t) => t.id === todo.id) || { ...todo, park: out ? out.rec : { ...rec, state: 'refused', why: 'refused' } };
 }
 
 // #531 - a question card shows its questions. The wait's own words ("answer a question") say
@@ -8445,8 +8542,10 @@ const mcFaceReads = new Map(); // card id -> the read in flight (a second poll s
  *  on it). GET /api/mc/now and GET /api/mc/efforts (#561) both read exactly this, never their own copy. */
 function mcBuildNow(v, { supervisor = null, agents = null } = {}) {
   const now = Date.now();
-  return mcNeeds.buildNow({ nodes: v.nodes, view: v, supervisor, agents, todos: mcState.todos(), later: mcNeeds.pruneLater(mcState.later(), now),
-    actionsDone: mcNeeds.pruneActionsDone(mcState.actionsDone(), now), now });
+  const n = mcNeeds.buildNow({ nodes: v.nodes, view: v, supervisor, agents, todos: mcState.todos(), later: mcNeeds.pruneLater(mcState.later(), now),
+    actionsDone: mcDoneRecords(), tells: mcTellRecords(), now });
+  mcState.seeActions(n.pending); // #882: a Done pressed on one is still its card's once the session stops waiting
+  return n;
 }
 
 async function mcCardFaces(cards, { keep = null } = {}) {
@@ -8560,7 +8659,9 @@ app.post('/api/mc/later', express.json({ limit: '8kb' }), async (req, res) => {
     const v = await cachedMcView(clusterReqUser(req));
     if (v.error) return res.status(500).json({ error: v.error });
     const now = Date.now();
-    if (!mcNeeds.pendingCards({ nodes: v.nodes, view: v, now }).some((c) => c.id === inp.cardId)) {
+    // #882: a card listed again because its held Done was given up can be put off like any other.
+    const pending = mcNeeds.pendingCards({ nodes: v.nodes, view: v, now });
+    if (![...pending, ...mcNeeds.lostCards(pending, mcDoneRecords(), now)].some((c) => c.id === inp.cardId)) {
       return res.status(404).json({ error: 'that card no longer waits on you' });
     }
     const until = now + inp.hours * 60 * 60 * 1000;
@@ -8601,7 +8702,9 @@ app.post('/api/mc/later/cancel', express.json({ limit: '8kb' }), (req, res) => {
 // refused with its reason (lib/mc-needs.js doneCheckVerdict) and nothing is recorded or sent. The rules are lib/mc-needs.js (actionDonePlan, the fixed text); the
 // message goes through the gated prompt of the session's own server (deliverGatedPrompt, as the
 // park does), so it never lands on an unsent draft (#479). It is recorded ON DISK before it goes
-// out and is never sent twice; a refusal is answered and kept, and Done may be pressed again.
+// out and is never sent twice. #882: a session that cannot take it yet keeps it held (`held`,
+// lib/mc-held.js) and is told by a later scan; any other refusal is answered and kept, and Done may
+// be pressed again. A card served lately is still pressed on once its session stops waiting.
 const MC_DONE_LOOKUP_MS = 6000;
 function mcBoundedLookup(p) {
   let timer;
@@ -8625,11 +8728,11 @@ app.post('/api/mc/actions/done', express.json({ limit: '8kb' }), async (req, res
     // The plan is made before the #718 PR lookups and made again after them, from a fresh read of the
     // records: from that second plan to the record on disk nothing awaits, so a second press finds the record.
     const now = Date.now();
-    const card = mcNeeds.pendingCards({ nodes: v.nodes, view: v, now }).find((c) => c.id === inp.cardId);
+    // #882: a session mid-turn lists no card, though the person still has it on screen: the card as it was served.
+    const card = mcNeeds.pendingCards({ nodes: v.nodes, view: v, now }).find((c) => c.id === inp.cardId) || mcState.seenCard(inp.cardId) || undefined;
     // The records /api/mc/now reads (pruned): what the person saw is what Done decides on.
-    const before = mcNeeds.pruneActionsDone(mcState.actionsDone(), now);
-    // Own keys only: a cardId of "constructor" must not read the prototype.
-    const plan = mcNeeds.actionDonePlan(card, Object.hasOwn(before, inp.cardId) ? before[inp.cardId] : undefined);
+    // Own keys only (doneRecordOf): a cardId of "constructor" must not read the prototype.
+    const plan = mcNeeds.actionDonePlan(card, mcNeeds.doneRecordOf(mcDoneRecords(), card, inp.cardId));
     if (plan.error) return res.status(plan.status).json({ error: plan.error });
     if (plan.already) return res.json({ cardId: inp.cardId, done: mcNeeds.doneAnswer(plan.already, { already: true }), generatedAt: now });
     let unchecked = [];
@@ -8646,23 +8749,12 @@ app.post('/api/mc/actions/done', express.json({ limit: '8kb' }), async (req, res
     // Read again after the lookups (a second press may have recorded meanwhile); from here to the
     // record nothing awaits.
     const at = Date.now();
-    const fresh = mcNeeds.pruneActionsDone(mcState.actionsDone(), at);
-    const again = mcNeeds.actionDonePlan(card, Object.hasOwn(fresh, inp.cardId) ? fresh[inp.cardId] : undefined);
+    const again = mcNeeds.actionDonePlan(card, mcNeeds.doneRecordOf(mcDoneRecords(), card, inp.cardId));
     if (again.already) return res.json({ cardId: inp.cardId, done: mcNeeds.doneAnswer(again.already, { already: true }), generatedAt: at });
-    if (!mcState.setActionsDone(mcNeeds.pruneActionsDone({ ...fresh, [inp.cardId]: mcNeeds.actionSending(at) }, at), { now: true })) {
-      mcState.setActionsDone(fresh);
-      return res.status(500).json({ error: 'could not record the Done' });
-    }
-    let out;
-    try {
-      out = await deliverGatedPrompt({ server: card.server, id: card.sessionId, ...mcNeeds.actionDoneBody(card), ui: uiOfReq(req, 'done'), uiSrc: deviceOps.clientSource(req) }, 'mission-control');
-    } catch (e) {
-      console.error(`[mc] done message: ${e.message}`);
-      out = { uncertain: true };
-    }
-    const rec = mcNeeds.actionDoneResult(out, Date.now());
-    mcState.setActionsDone({ ...mcState.actionsDone(), [inp.cardId]: rec }, { now: true });
-    res.json({ cardId: inp.cardId, done: { ...mcNeeds.doneAnswer(rec), ...(unchecked.length ? { unchecked } : {}) }, generatedAt: Date.now() });
+    const sending = mcNeeds.actionSending(card, at);
+    const out = await mcHeldStep('done', inp.cardId, sending, { ...mcHeldNode(v.nodes, v.servers, sending.to), ui: uiOfReq(req, 'done'), uiSrc: deviceOps.clientSource(req) });
+    if (!out) return res.status(500).json({ error: 'could not record the Done' });
+    res.json({ cardId: inp.cardId, done: { ...mcNeeds.doneAnswer(out.rec), ...(unchecked.length ? { unchecked } : {}) }, generatedAt: Date.now() });
   } catch (e) {
     console.error(`[mc] done: ${e.message}`);
     res.status(500).json({ error: 'could not mark it done' });
@@ -8675,9 +8767,11 @@ app.post('/api/mc/actions/done', express.json({ limit: '8kb' }), async (req, res
 // answeredElsewhere) is told so: one fixed message (lib/mc-needs.js tellText) naming that session, what the
 // person typed there and its last reply (the recap's, read from its own server; unreadable = left out),
 // through the gated prompt of the waiting session's own server (deliverGatedPrompt, as the park does), so it
-// never lands on an unsent draft (#479) and is refused `stale` once the session has reported again. Nothing
-// is recorded: the message is a note, not a state change (a system turn clears no wait: if the session ends
-// its turn without reporting, the card returns marked and Tell it can be pressed again). 400 bad body - 404 the card is gone - 409 not marked / not the authority (mcRefusal).
+// never lands on an unsent draft (#479) and is refused `stale` once the session has reported again. The
+// message is a note, not a state change (a system turn clears no wait: if the session ends its turn without
+// reporting, the card returns marked and Tell it can be pressed again), so nothing is kept of one that
+// arrived. #882: one the session cannot take yet is held like a Done, and its card says so (`tell`).
+// 400 bad body - 404 the card is gone - 409 not marked / not the authority (mcRefusal).
 app.post('/api/mc/tell', express.json({ limit: '8kb' }), async (req, res) => {
   const refused = mcRefusal(supervisorAuthority());
   if (refused) return res.status(refused.status).json(refused.json);
@@ -8687,21 +8781,23 @@ app.post('/api/mc/tell', express.json({ limit: '8kb' }), async (req, res) => {
     const v = await cachedMcView(clusterReqUser(req));
     if (v.error) return res.status(500).json({ error: v.error });
     const card = mcNeeds.pendingCards({ nodes: v.nodes, view: v, now: Date.now() }).find((c) => c.id === inp.cardId);
+    const told = () => { const all = mcTellRecords(); return Object.hasOwn(all, inp.cardId) && mcHeld.open(all[inp.cardId]) ? all[inp.cardId] : null; };
+    const answered = (rec) => res.json({ cardId: inp.cardId, tell: mcNeeds.tellAnswer(rec, { already: true }), generatedAt: Date.now() });
+    if (told()) return answered(told());
     const plan = mcNeeds.tellPlan(card);
     if (plan.error) return res.status(plan.status).json({ error: plan.error });
     const a = card.answeredIn;
     const from = v.nodes.find((x) => x && !x.closed && x.id === a.sessionId && x.server === a.server);
     const recap = await mcSessionRead({ id: a.sessionId, serverUrl: a.serverUrl || null }, sessionRecap, 'recap');
     const reply = recap && !recap.error && recap.reply && typeof recap.reply.text === 'string' ? recap.reply.text : null;
-    let out;
-    try {
-      out = await deliverGatedPrompt({ server: card.server, id: card.sessionId, ...mcNeeds.tellBody(card, { said: from ? from.promptText : null, reply }),
-        ui: uiOfReq(req, 'tell'), uiSrc: deviceOps.clientSource(req) }, 'mission-control');
-    } catch (e) {
-      console.error(`[mc] tell message: ${e.message}`);
-      out = { uncertain: true };
-    }
-    res.json({ cardId: inp.cardId, tell: mcNeeds.tellAnswer(out), generatedAt: Date.now() });
+    // Read again after the recap (a second press may have recorded meanwhile); from here to the record nothing awaits.
+    if (told()) return answered(told());
+    const at = Date.now();
+    const sending = { state: 'sending', why: null, at, since: at, to: { server: card.server || null, sessionId: card.sessionId, name: card.sessionName || null },
+      body: mcNeeds.tellBody(card, { said: from ? from.promptText : null, reply }) };
+    const out = await mcHeldStep('tell', inp.cardId, sending, { ...mcHeldNode(v.nodes, v.servers, sending.to), ui: uiOfReq(req, 'tell'), uiSrc: deviceOps.clientSource(req) });
+    if (!out) return res.status(500).json({ error: 'could not record the message' });
+    res.json({ cardId: inp.cardId, tell: mcNeeds.tellAnswer(out.rec), generatedAt: Date.now() });
   } catch (e) {
     console.error(`[mc] tell: ${e.message}`);
     res.status(500).json({ error: 'could not tell the session' });
@@ -10592,6 +10688,7 @@ async function gatedPrompt(id, body, by, ui = null) {
     const ctx = () => ({ brief: getBriefEntry(id) || {}, hold: Boolean(_maint.hold), freeze: Boolean(usageFrozen()), busy: _checkInBusy || _autoScanBusy,
       inputAt: _lastInputAt.get(id), serverPromptAt: _lastServerPromptAt.get(id), startedAt: CHECKIN_STARTED_AT, now: Date.now(), cfg: checkInCfg(),
       expectWaitAt: p.expectWaitAt === undefined ? null : p.expectWaitAt, draft: composerHasDraft(id), owner: p.owner === true, unmarked: p.notOwner === true && !p.askPrompt,
+      action: p.action || null,
       turnOver: !p.template && (p.owner === true || p.notOwner === true || p.relayed === true) && handoffLib.turnEndedAt(getBriefEntry(id)) !== null });
     const row = await handoffRowFor(id, sessions);
     // #469 - the close-out is asked once per done, and only of a session still done.
@@ -10616,8 +10713,10 @@ async function gatedPrompt(id, body, by, ui = null) {
     // #522 - a prompt that ENDS the wait it answers (Mission Control's Done): a tagged prompt is
     // a system turn, so nothing else clears it, and the owner-wait push, the inbox and the
     // subject's counts would keep it. Only that wait (its `at`), never one reported since.
-    if (p.clearWait) {
-      const cleared = briefLib.clearWait(getBriefEntry(id), p.expectWaitAt);
+    // #882 - a Done (`action`) ends whatever wait stands: the gates above let it through only when that is the
+    // same action, however it was reported again, and nothing has awaited since.
+    if (p.clearWait || p.action) {
+      const cleared = briefLib.clearWait(getBriefEntry(id), p.action ? null : p.expectWaitAt);
       if (cleared) setBriefEntry(id, cleared);
     }
     // The check-in and the hand-off scan leave the session alone for their quiet period, so neither
@@ -11012,7 +11111,8 @@ const supervisorDeliver = (a) => deliverGatedPrompt(a, 'supervisor');
 async function deliverGatedPrompt(a, by) {
   // #469: a.template names a text the session's own server builds (the close-out).
   const body = { ...(a.template ? { template: a.template } : { text: a.text }), tag: a.tag || 'supervisor', ...(a.expectWaitAt ? { expectWaitAt: a.expectWaitAt } : {}),
-    ...(a.clearWait && a.expectWaitAt ? { clearWait: true } : {}), ...(a.owner ? { owner: true } : {}) }; // #763 - an older peer ignores `owner` and keeps its full quiet period
+    ...(a.clearWait && a.expectWaitAt ? { clearWait: true } : {}), ...(a.owner ? { owner: true } : {}), // #763 - an older peer ignores `owner` and keeps its full quiet period
+    ...(a.action ? { action: a.action } : {}) }; // #882 - and `action` (lib/mc-held.js applies its rule for one that does)
   if (a.server === getServerName()) {
     const out = await gatedPrompt(a.id, body, by, a.ui ? { ctx: a.ui, src: a.uiSrc || null } : null);
     return out.json && out.json.delivered ? { delivered: true } : supRefusal(out.status, out.json);
@@ -11104,6 +11204,8 @@ async function supervisorAct(cfg, graph, verdicts, known) {
   try { await mcClosings(); } catch (e) { console.error(`[supervisor] approved closes: ${e.message}`); }
   // #763 - a message the owner approved that its session could not take yet.
   try { await mcSendings(); } catch (e) { console.error(`[supervisor] approved messages: ${e.message}`); }
+  // #882 - a Done, park message or Tell its session could not take yet.
+  try { await mcHeldScan(); } catch (e) { console.error(`[supervisor] held messages: ${e.message}`); }
   // #469 - R5: a done session is asked to close out, then closed (an agent's) or marked (the owner's).
   try { await supervisorCloseout(cfg, graph); } catch (e) { console.error(`[supervisor] close-out: ${e.message}`); }
   const quiet = quietNow(now).quiet;
