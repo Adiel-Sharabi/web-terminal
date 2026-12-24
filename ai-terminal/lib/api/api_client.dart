@@ -9,9 +9,12 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpClient, WebSocket;
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../services/ui_events.dart';
@@ -1526,6 +1529,39 @@ class ApiClient {
   }
 }
 
+/// Opens a WebSocket that cannot fail silently - the one way this app opens one.
+///
+/// [connectTimeout] bounds the whole handshake. A peer that accepts the TCP connection and
+/// never answers the upgrade would otherwise be waited on for ever: no error, so no retry
+/// and no "reconnecting" banner. A socket that opens after the deadline is closed, or it
+/// would live on as a viewer nobody holds.
+///
+/// [pingInterval] is what notices a peer that vanished without closing (a laptop that slept,
+/// a server that lost power): an unanswered ping ends the stream, and the owner reconnects.
+/// The notify socket never writes, so nothing else could tell it.
+@visibleForTesting
+WebSocketChannel connectWebSocket(
+  Uri uri, {
+  Duration connectTimeout = const Duration(seconds: 15),
+  Duration pingInterval = const Duration(seconds: 30),
+}) {
+  final client = HttpClient();
+  final opening = WebSocket.connect(uri.toString(), customClient: client);
+  Future<WebSocket> open() async {
+    try {
+      return (await opening.timeout(connectTimeout))..pingInterval = pingInterval;
+    } on TimeoutException {
+      unawaited(opening.then((late) => late.close(), onError: (_) {}));
+      client.close(force: true);
+      rethrow;
+    } finally {
+      client.close(); // an upgraded socket is detached from it, so this ends only the client
+    }
+  }
+
+  return IOWebSocketChannel(open());
+}
+
 /// Minimal transport abstraction behind [TerminalConnection], so its
 /// reconnect / heartbeat / input-buffer logic can be unit-tested with a fake
 /// socket. The default implementation wraps a [WebSocketChannel].
@@ -1548,7 +1584,7 @@ abstract class TerminalSocket {
 typedef TerminalSocketFactory = TerminalSocket Function(Uri uri);
 
 TerminalSocket _defaultTerminalSocketFactory(Uri uri) =>
-    _WebSocketTerminalSocket(WebSocketChannel.connect(uri));
+    _WebSocketTerminalSocket(connectWebSocket(uri));
 
 class _WebSocketTerminalSocket implements TerminalSocket {
   _WebSocketTerminalSocket(this._ch);
@@ -2208,7 +2244,7 @@ class _NotifyConnection {
 
   Future<void> _connect() async {
     if (!_active) return;
-    final ch = WebSocketChannel.connect(_wsUri(_server, '/ws/notify'));
+    final ch = connectWebSocket(_wsUri(_server, '/ws/notify'));
     _channel = ch;
     try {
       await ch.ready;

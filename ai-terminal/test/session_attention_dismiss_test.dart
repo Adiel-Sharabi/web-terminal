@@ -49,6 +49,38 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('dismissAttention (#24)', () {
+    // #909: the alert for a second wait is a socket frame, and a phone in the background has no
+    // socket. The list alone has to be enough to show the chip again.
+    test('an acknowledgement ends with its wait, with no frame heard', () async {
+      var status = 'waiting';
+      SharedPreferences.setMockInitialValues({
+        'wt.servers': jsonEncode([
+          {'name': 'A', 'baseUrl': _serverA.baseUrl, 'bearerToken': 'ta'},
+        ]),
+      });
+      final store = ServerStore.forTest();
+      await store.init();
+      final repo = SessionRepository.forTest(
+        store: store,
+        clientFactory: (s) => ApiClient(s, httpClient: MockClient((req) async {
+          if (req.url.path == '/api/sessions') {
+            return http.Response(jsonEncode([{'id': 's1', 'name': 'n', 'status': status}]), 200);
+          }
+          return http.Response('{}', 200);
+        })),
+      );
+      await repo.refresh();
+      await repo.dismissAttention(repo.current.single);
+      await repo.refresh();
+      expect(repo.isAttentionDismissed('s1'), isTrue, reason: 'still the same wait');
+
+      status = 'working';
+      await repo.refresh();
+      status = 'waiting';
+      await repo.refresh();
+      expect(repo.isAttentionDismissed('s1'), isFalse, reason: 'a new wait');
+    });
+
     test('hides the chip locally and POSTs the clear to the session server',
         () async {
       String? clearedPath;
