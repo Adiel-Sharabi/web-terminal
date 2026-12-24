@@ -8,14 +8,20 @@ import '../api/models.dart';
 /// A session id as the server mints it.
 final RegExp _uuid = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', caseSensitive: false);
 
-/// The configured server named [name] (case-insensitive), or null.
+/// The configured server named [name] (case-insensitive), or null. The ONE lookup by name. The authority
+/// names a peer as its cluster config does, often by the machine (`acme-xps`), and this app as the server
+/// names itself (`XPS`): when no server has that name, the one whose address starts with it is meant.
 ServerConfig? serverNamed(List<ServerConfig> servers, String? name) {
   if (name == null) return null;
   final want = name.toLowerCase();
   for (final s in servers) {
     if (s.name.toLowerCase() == want) return s;
   }
-  return null;
+  final byHost = [
+    for (final s in servers)
+      if (Uri.tryParse(s.baseUrl)?.host.toLowerCase().split('.').first == want) s,
+  ];
+  return byHost.length == 1 ? byHost.single : null;
 }
 
 /// The app's own row for session [id] on the server named [server] when [current] has it,

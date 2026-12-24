@@ -15,6 +15,7 @@
 
 import '../api/models.dart';
 import '../api/supervisor_models.dart';
+import 'supervisor_session.dart' show serverNamed;
 
 /// One server's answer to `GET /api/supervisor/state`: the parsed state, or the failure.
 class SupervisorProbe {
@@ -87,14 +88,7 @@ SupervisorFind findSupervisor(List<ServerConfig> servers, Map<String, Supervisor
     final st = probes[sv.baseUrl]?.state;
     final name = st?.role == 'peer' ? st?.authorityName : null;
     if (name == null) continue;
-    final want = name.toLowerCase();
-    ServerConfig? match;
-    for (final c in servers) {
-      if (c.name.toLowerCase() == want) {
-        match = c;
-        break;
-      }
-    }
+    final match = serverNamed(servers, name);
     if (match == null) {
       return SupervisorFind(SupervisorFindKind.notListed,
           message: "No supervisor here: its server ($name) is not in this app's server list");

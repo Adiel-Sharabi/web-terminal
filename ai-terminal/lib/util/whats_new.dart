@@ -16,6 +16,12 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.160.2', [
+    'The notification bell, messages to a session, moving a session, the supervisor screens and the Claude login notice now also work when a computer goes by two names (for example acme-xps and XPS).',
+  ]),
+  WhatsNewEntry('1.160.1', [
+    'Answering a card now works when the card and this app call the computer by different names (for example acme-xps and XPS). Before, nothing was sent and the card came back.',
+  ]),
   WhatsNewEntry('1.160.0', [
     'The app now also runs on a Mac.',
   ]),
