@@ -1168,10 +1168,15 @@ class ContextBudget {
   final int handoffAt;
   final int compactAt;
 
+  /// #627 — the window the agent's own ctx% is a share of (Claude's is the
+  /// auto-compact window, not the model's). null from an older server.
+  final int? window;
+
   const ContextBudget({
     required this.warnAt,
     required this.handoffAt,
     required this.compactAt,
+    this.window,
   });
 
   /// null unless all three are positive and ordered — a budget that is not one
@@ -1181,7 +1186,7 @@ class ContextBudget {
     int? t(dynamic v) => v is num && v > 0 ? v.toInt() : null;
     final w = t(json['warnAt']), h = t(json['handoffAt']), c = t(json['compactAt']);
     if (w == null || h == null || c == null || w > h || h > c) return null;
-    return ContextBudget(warnAt: w, handoffAt: h, compactAt: c);
+    return ContextBudget(warnAt: w, handoffAt: h, compactAt: c, window: t(json['window']));
   }
 }
 
@@ -1226,10 +1231,14 @@ class SessionMetrics {
     this.compactions,
   });
 
+  /// #627 — the denominator of a ctx%: the window the server's budget names,
+  /// else the model's [ctxWindow] (an older server, or no budget).
+  int? get pctWindow => budget?.window ?? ctxWindow;
+
   /// The occupancy behind a ctx% computed elsewhere (the transcript estimate),
   /// so it can be judged against [budget] too. null without a window.
   int? tokensAt(int pct) =>
-      ctxWindow == null ? null : (pct * ctxWindow! / 100).round();
+      pctWindow == null ? null : (pct * pctWindow! / 100).round();
 
   /// Parses the `metrics` object from a session JSON element. Returns `null`
   /// when the field is absent/null or when no numeric metric is present, so the

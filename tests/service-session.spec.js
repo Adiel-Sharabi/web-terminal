@@ -136,7 +136,7 @@ test.describe('#770 replacement, reaper and freeze', () => {
   test('the idle reaper never closes a service session, however old and idle', () => {
     const cfg = reaper.reaperConfig(6);
     const meta = { by: 'agent', createdAt: T0 - 10 * HOUR, spawnedBy: null, lastViewedAt: null };
-    const idle = { status: 'idle', compacting: false, lastActivity: T0 - 10 * HOUR, activeViewers: 0, favorite: false, usageLimit: { waiting: false }, backgroundTasks: [] };
+    const idle = { status: 'idle', compacting: false, lastActivity: T0 - 10 * HOUR, activeViewers: 0, favorite: false, waitsOnOwner: false, usageLimit: { waiting: false }, backgroundTasks: [] };
     expect(reaper.shouldClose(idle, meta, T0, cfg)).toMatchObject({ close: true });
     expect(reaper.shouldClose({ ...idle, service: 'duet-bridge' }, meta, T0, cfg)).toEqual({ close: false, why: 'service' });
   });

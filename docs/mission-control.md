@@ -359,7 +359,7 @@ question stands. `brief.asks` = `[{id, question, context, options, recommended?,
 (`askDigest`).
 A session that holds open asks is never closed under them: the close-out (R5) neither asks, marks nor
 closes it (`openAsks` on the graph node, `open-asks` from the session's own server), and the idle reaper
-keeps it. A card answer typed into a session that is still working is queued by Claude; it reaches the
+keeps it - as it keeps a session that stopped on a `you` wait or whose last reply put a question (#878). A card answer typed into a session that is still working is queued by Claude; it reaches the
 UserPromptSubmit hook when the turn takes it (measured, `docs/findings/chat-lens.md`), and that is when the ask clears.
 
 What ends an ask is the owner's answer FROM ITS CARD, never a guess. The app types the answer behind the

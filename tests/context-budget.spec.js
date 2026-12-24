@@ -16,23 +16,25 @@ const RECORD = agents.compactionRecord('claude');
 test.describe('contextBudget (#393)', () => {
   test('a 400k auto-compact window: warn 250k, hand-off 300k, compact 367k', () => {
     expect(B.contextBudget({ ctxWindow: 1_000_000, autoCompactWindow: 400_000 }))
-      .toEqual({ warnAt: 250_000, handoffAt: 300_000, compactAt: 367_000, source: 'autoCompactWindow' });
+      .toEqual({ warnAt: 250_000, handoffAt: 300_000, compactAt: 367_000, source: 'autoCompactWindow', window: 400_000 });
   });
 
-  test('unset, or not below the model window, the model window is the limit', () => {
-    // Compaction at the window minus the same 33k (Office: median 967k unset). The hand-off
+  test('no agent window, or one not below the model window: the model window is the limit', () => {
+    // Compaction at the window minus the same 33k (Office: median 967k unset, Oct 2026). The hand-off
     // is capped at the old 500k - never 750k, past the ~700k harm zone - and warn keeps 5/6.
-    const model = { warnAt: 416_667, handoffAt: 500_000, compactAt: 967_000, source: 'model' };
+    const model = { warnAt: 416_667, handoffAt: 500_000, compactAt: 967_000, source: 'model', window: 1_000_000 };
     expect(B.contextBudget({ ctxWindow: 1_000_000 })).toEqual(model);
     expect(B.contextBudget({ ctxWindow: 1_000_000, autoCompactWindow: 1_000_000 })).toEqual(model);
     expect(B.contextBudget({ ctxWindow: 1_000_000, autoCompactWindow: 2_000_000 })).toEqual(model);
     expect(B.contextBudget({ ctxWindow: 1_000_000, autoCompactWindow: -5 })).toEqual(model);
     // The setting alone still describes the budget (the window is unknown, not small).
     expect(B.contextBudget({ autoCompactWindow: 400_000 })).toMatchObject({ handoffAt: 300_000, source: 'autoCompactWindow' });
+    // #627 - but it names no `window`: the model's could be smaller, and a client divides by it.
+    expect(B.contextBudget({ autoCompactWindow: 400_000 })).not.toHaveProperty('window');
     expect(B.contextBudget({})).toBeNull();
     expect(B.contextBudget({ ctxWindow: 0 })).toBeNull();
     // A 200k model: 150k hand-off, 167k compaction - the ratios, uncapped.
-    expect(B.contextBudget({ ctxWindow: 200_000 })).toEqual({ warnAt: 125_000, handoffAt: 150_000, compactAt: 167_000, source: 'model' });
+    expect(B.contextBudget({ ctxWindow: 200_000 })).toEqual({ warnAt: 125_000, handoffAt: 150_000, compactAt: 167_000, source: 'model', window: 200_000 });
   });
 
   test('the hand-off point never passes the cap, whatever the window', () => {
@@ -56,15 +58,21 @@ test.describe('contextBudget (#393)', () => {
     expect(B.occupancy({ ctx: 31 })).toBeNull();
   });
 
-  test('the setting is read through the registry declaration, and off means unset', () => {
+  test('the setting is read through the registry declaration: unset is the agent\'s own default (#627), off is no window', () => {
     const p = agents.contextBudgetPolicy('claude');
     expect(p).toBeTruthy();
     expect(B.autoCompactWindowFrom({ autoCompactWindow: 400_000 }, p)).toBe(400_000);
     expect(B.autoCompactWindowFrom({ autoCompactWindow: 400_000, autoCompactEnabled: true }, p)).toBe(400_000);
     expect(B.autoCompactWindowFrom({ autoCompactWindow: 400_000, autoCompactEnabled: false }, p)).toBeNull();
-    expect(B.autoCompactWindowFrom({ autoCompactWindow: '400k' }, p)).toBeNull();
-    expect(B.autoCompactWindowFrom({}, p)).toBeNull();
-    expect(B.autoCompactWindowFrom(null, p)).toBeNull();
+    expect(B.autoCompactWindowFrom({ autoCompactWindow: 600_000 }, p)).toBe(600_000);
+    // Claude with no setting works to 400k, whatever the model's window (measured, lib/agents.js defaultWindow).
+    for (const none of [{ autoCompactWindow: '400k' }, { autoCompactWindow: 0 }, {}, null, undefined, 'junk']) {
+      expect(B.autoCompactWindowFrom(none, p), JSON.stringify(none)).toBe(400_000);
+    }
+    expect(B.contextBudget({ ctxWindow: 200_000, autoCompactWindow: B.autoCompactWindowFrom({}, p) })).toMatchObject({ source: 'model', window: 200_000 });
+    // An agent that declares no default: unset stays unknown.
+    expect(B.autoCompactWindowFrom({}, { ...p, defaultWindow: undefined })).toBeNull();
+    expect(B.autoCompactWindowFrom({}, null)).toBeNull();
     // Undeclared means never: Codex and a plain shell keep the client's old rule.
     expect(agents.contextBudgetPolicy('codex')).toBeNull();
     expect(agents.contextBudgetPolicy(null)).toBeNull();
@@ -172,7 +180,7 @@ test.describe('the server publishes the budget, occupancy and compaction count (
   test('on the row, and the count follows the transcript as it grows', async () => {
     // The settings file's 400k decides - read from the file, not from the model window.
     await expect.poll(async () => (await metricsOf()).budget, { timeout: 15000, intervals: [300] })
-      .toEqual({ warnAt: 250_000, handoffAt: 300_000, compactAt: 367_000, source: 'autoCompactWindow',
+      .toEqual({ warnAt: 250_000, handoffAt: 300_000, compactAt: 367_000, source: 'autoCompactWindow', window: 400_000,
         idleCompact: { minTokens: 200_000, afterMin: 54 } }); // #610: Claude declares its idle compaction
     expect(await metricsOf()).toMatchObject({ ctx: 31, ctxWindow: 1_000_000, ctxUsed: 310_000 });
     // Counted behind the poll, so it lands within a poll or two - never the quoted line.
@@ -188,6 +196,18 @@ test.describe('the server publishes the budget, occupancy and compaction count (
     await expect.poll(async () => (await metricsOf()).budget.source, { timeout: 15000, intervals: [500] }).toBe('model');
     writeSettings({ autoCompactWindow: 400_000 });
     await expect.poll(async () => (await metricsOf()).budget.handoffAt, { timeout: 15000, intervals: [500] }).toBe(300_000);
+  });
+
+  test('#627 no setting, then no settings file: the window is the agent\'s own default, not the model\'s 1M', async () => {
+    const windowOf = async () => (await metricsOf()).budget.window;
+    const other = async () => { writeSettings({ autoCompactWindow: 600_000 }); await expect.poll(windowOf, { timeout: 15000, intervals: [500] }).toBe(600_000); };
+    await other();
+    writeSettings({ model: 'opus' });
+    await expect.poll(windowOf, { timeout: 15000, intervals: [500] }).toBe(400_000);
+    await other();
+    fs.rmSync(SETTINGS);
+    await expect.poll(windowOf, { timeout: 15000, intervals: [500] }).toBe(400_000);
+    writeSettings({ autoCompactWindow: 400_000 });
   });
 
   test('every session list carries the same fields (the cluster merge too)', async () => {

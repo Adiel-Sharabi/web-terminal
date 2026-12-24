@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.162.4', [
+    'The estimated context figure (ctx ~) is now a share of the same window as the live one. It read about 2.5x too low where Claude compacts below the model window. Needs the updated server.',
+  ]),
   WhatsNewEntry('1.162.3', [
     'On Android, swiping back now closes only what is on top. Before, with a session or a dialog open over a work item\'s page, one swipe also closed the page underneath, and the dialog stayed. A waiting request\'s pop-up is now closed first too.',
     'Pages no longer move with your finger while you swipe back; they close when you let go.',

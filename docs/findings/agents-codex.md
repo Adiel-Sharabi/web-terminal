@@ -874,6 +874,17 @@ and it picks the step, so nothing is cut mid-task and no second hand-off path ex
 - Not measured: whether a child deep in real work asks as readily as one given eight small steps. The
   weekly figures on #630's change-log line (`child_peak_ctx`, `child_compactions`) are what will say.
 
+**The window a percentage is of is on the wire (#627):** `metrics.budget.window`. A client that
+estimates a percentage from tokens divides by it (the companion's `SessionMetrics.pctWindow`);
+`ctxWindow` is the model's, and gave an estimate 2.5x under the live figure. With auto-compaction
+switched off it is the model window - the budget's own rule, not measured on the status line.
+
+**With the setting UNSET Claude now works to 400k, not to the model's window (#627).** MEASURED 2026-12-24 on
+ShoshanaNew, whose settings file names no window (claude 2.1.334-2.1.358, 1M models): all 65 auto-compactions of
+350k or more fired at 364k-384k, and five live sessions' used_percentage was a share of 400k (tokens / % =
+399.6k-403.1k). October's reading (Office, unset, a median 967k) is overtaken. The registry's
+`contextBudget.defaultWindow` holds the figure; re-measure it after a claude release that changes compaction.
+
 ## Claude compacts an idle session before its cache expires; the hand-off goes first (#610)
 
 Measured Nov 26-Dec 7 on Home, Office and ShoshanaNew (claude 2.1.325-2.1.337; XPS had none),

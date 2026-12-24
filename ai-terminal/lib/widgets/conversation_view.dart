@@ -976,7 +976,8 @@ class _ConversationViewState extends State<ConversationView> {
   /// used only when the live status line hasn't posted a real ctx (e.g. an idle
   /// session). Shown with a `~` to signal it's an estimate.
   ///
-  /// #71 — the denominator comes from the SERVER (`metrics.ctxWindow`), never
+  /// #71 — the denominator comes from the SERVER ([SessionMetrics.pctWindow],
+  /// #627: the same window the live % is measured against), never
   /// from here. It used to be a hardcoded 200000, which is right for most
   /// sessions and wrong for every extended-context one: a 1M session at 45%
   /// computed 450000/200000 = 225%, clamped to 100, and sat pinned at `~100%`
@@ -1001,7 +1002,7 @@ class _ConversationViewState extends State<ConversationView> {
   int? _deriveCtxFromTranscript() {
     final m = widget.session.metrics;
     if (m?.ctx != null) return null; // live value wins
-    final window = m?.ctxWindow;
+    final window = m?.pctWindow;
     if (window == null || window <= 0) return null;
     for (var i = _turns.length - 1; i >= 0; i--) {
       final t = _turns[i];

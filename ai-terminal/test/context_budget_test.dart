@@ -7,8 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
+import 'package:ai_terminal/widgets/conversation_view.dart';
 import 'package:ai_terminal/widgets/format_utils.dart';
 import 'package:ai_terminal/widgets/session_card.dart';
+import 'package:ai_terminal/widgets/session_meta_bar.dart';
 
 /// What the server publishes for a 1M session under a 400k auto-compact window.
 const Map<String, dynamic> _budgetJson = {
@@ -106,6 +108,51 @@ void main() {
       expect(ContextBudget.fromJson({'warnAt': 300000, 'handoffAt': 250000, 'compactAt': 367000}), isNull);
       expect(ContextBudget.fromJson({'warnAt': 250000, 'handoffAt': 300000}), isNull);
       expect(ContextBudget.fromJson(null), isNull);
+    });
+  });
+
+  // #627 - Claude's live ctx% is a share of the auto-compact window, not of the
+  // model's. The estimate must divide by the same window, which the server names.
+  group('the transcript estimate (#627)', () {
+    Future<int?> estimate(WidgetTester tester, SessionMetrics m, int ctxTokens) async {
+      final sink = ValueNotifier<int?>(null);
+      addTearDown(sink.dispose);
+      await tester.pumpWidget(_wrap(SizedBox(
+        height: 600,
+        child: ConversationView(
+          session: _session(m),
+          derivedCtxSink: sink,
+          fetchPage: (id, {before, limit}) async => TranscriptPage(
+            messages: [
+              TranscriptTurn(
+                  role: 'assistant', text: 'ok', toolUses: const [], ts: null, ctxTokens: ctxTokens),
+            ],
+            cursor: null,
+            hasMore: false,
+          ),
+        ),
+      )));
+      await tester.pumpAndSettle();
+      return sink.value;
+    }
+
+    SessionMetrics metrics(Map<String, dynamic> budget) => SessionMetrics.fromJson(
+        {'ctxWindow': 1000000, 'budget': budget, 'model': 'Opus'})!;
+
+    testWidgets('divides by the window the server names, and is coloured by its tokens',
+        (tester) async {
+      final m = metrics({..._budgetJson, 'window': 400000});
+      final pct = await estimate(tester, m, 200000);
+      expect(pct, 50); // of 400k; of the 1M model window it read 20
+
+      await tester.pumpWidget(_wrap(SessionMetaBar(session: _session(m), derivedCtx: pct)));
+      // 200k is under the 250k warn point: turning 50% back into tokens must use
+      // the same window, or it reads 500k and goes red.
+      expect(tester.widget<Text>(find.text('ctx ~50%')).style?.color, green);
+    });
+
+    testWidgets('an older server names no window: the model window, as before', (tester) async {
+      expect(await estimate(tester, metrics(_budgetJson), 200000), 20);
     });
   });
 
