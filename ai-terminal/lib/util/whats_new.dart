@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.162.3', [
+    'On Android, swiping back now closes only what is on top. Before, with a session or a dialog open over a work item\'s page, one swipe also closed the page underneath, and the dialog stayed. A waiting request\'s pop-up is now closed first too.',
+    'Pages no longer move with your finger while you swipe back; they close when you let go.',
+  ]),
   WhatsNewEntry('1.162.2', [
     'When Claude asks to restart a server, the phone alert now says so. Before, it only said that a request waits.',
     'On Now, the folded title of a card that is about no session no longer ends in a stray dot.',

@@ -14,6 +14,7 @@ import 'dart:io';
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
+import 'package:ai_terminal/screens/mission_control/home_view.dart';
 import 'package:ai_terminal/screens/mission_control/lines_view.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/project_view.dart';
@@ -23,6 +24,7 @@ import 'package:ai_terminal/screens/mission_control/subject_widgets.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
@@ -163,6 +165,16 @@ Map<String, dynamic> _homeWithLines() => {
       ],
       'complete': true,
     };
+
+/// Android's Back gesture, as the engine sends it (a swipe from the left edge, released).
+Future<void> _backGesture(WidgetTester tester) async {
+  Future<void> send(String method, [Map<String, Object>? event]) => tester.binding.defaultBinaryMessenger
+      .handlePlatformMessage('flutter/backgesture', const StandardMethodCodec().encodeMethodCall(MethodCall(method, event)), (_) {});
+  await send('startBackGesture', {'touchOffset': <double>[5, 300], 'progress': 0.0, 'swipeEdge': 0});
+  await tester.pump();
+  await send('commitBackGesture');
+  await tester.pumpAndSettle();
+}
 
 Future<void> _openIdle(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('mc-home-rest-toggle')));
@@ -412,6 +424,48 @@ void main() {
       expect(find.text('Projects'), findsWidgets);
       expect(find.byType(McLineCard), findsNothing);
     });
+  });
+
+  // #849 - Android's Back GESTURE takes another road than `handlePopRoute`: the engine asks every page's
+  // predictive-back transition, and pops each one that says yes.
+  group('Android Back gesture on an item page', () {
+    Future<BuildContext> openSubject(WidgetTester tester) async {
+      await _size(tester, const Size(420, 2400));
+      final feed = _Authority().feed();
+      addTearDown(feed.dispose);
+      await tester.pumpWidget(_home(feed));
+      await feed.refresh();
+      await tester.pumpAndSettle();
+      tester.widget<McHomeView>(find.byType(McHomeView)).onOpenSubject('acme/widgets#41');
+      await tester.pumpAndSettle();
+      return tester.element(find.byType(McSubjectScreen));
+    }
+
+    testWidgets('a session over it: one swipe closes the session only', (tester) async {
+      final page = await openSubject(tester);
+      // The app's own navigator, as a session is opened.
+      Navigator.of(page, rootNavigator: true)
+          .push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('the session'))));
+      await tester.pumpAndSettle();
+      await _backGesture(tester);
+      expect(find.text('the session'), findsNothing);
+      expect(find.byType(McSubjectScreen), findsOneWidget);
+      // ...and the next one leaves the page, to Now.
+      await _backGesture(tester);
+      expect(find.byType(McSubjectScreen), findsNothing);
+      expect(find.byKey(const ValueKey('mc-home-list')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('a dialog over it: one swipe closes the dialog, not the page under it', (tester) async {
+      final page = await openSubject(tester);
+      showDialog<void>(context: page, builder: (_) => const AlertDialog(title: Text('the dialog')));
+      await tester.pumpAndSettle();
+      await _backGesture(tester);
+      expect(find.text('the dialog'), findsNothing);
+      expect(find.byType(McSubjectScreen), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   });
 
   group('Line pages (no Lines tab)', () {
