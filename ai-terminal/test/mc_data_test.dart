@@ -263,6 +263,14 @@ void main() {
       expect(McFeed.mcParkWords(u), '; the message may have reached the session');
       expect(McFeed.mcParkWords(McTodoResult.fromJson({'parked': {'delivered': true}})), '; the session was told to carry on');
       expect(McFeed.mcParkWords(McTodoResult.fromJson({'parked': {'refused': 'busy'}})), ', but the session was not told: busy');
+      // #882 - a held park message is still to be told: no "not told", no Tell button, and when it goes.
+      final held = McTodo.fromJson({
+        'id': 't',
+        'park': {'state': 'none', 'held': true, 'refused': 'held', 'reason': 'x', 'whenTurnEnds': true}
+      })!;
+      expect((held.park.notSent, held.park.isRefused, held.park.heldWords), (false, false, 'told when its turn ends'));
+      expect(McFeed.mcParkWords(McTodoResult.fromJson({'parked': {'held': true, 'refused': 'held', 'reason': 'x', 'waitsFor': 'its menu to be closed'}})),
+          '; its session is told when it can take it: its menu to be closed');
       // A to-do from an older server carries no park: nothing to say about it.
       expect(McTodo.fromJson({'id': 't'})!.park.state, isNull);
     });

@@ -184,7 +184,38 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mc-card-tell')));
       await tester.pump();
       await tester.pump();
-      expect(find.text('Not told yet: it has unsent text in its prompt box. Press Tell it again when it can be told'), findsOneWidget);
+      expect(find.text('Not told: it has unsent text in its prompt box'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('#882 a held Tell says when it goes, never to press again', (tester) async {
+      server.tell = {'delivered': false, 'held': true, 'refused': 'held', 'reason': 'x', 'waitsFor': 'its turn to end', 'whenTurnEnds': true};
+      await pump(tester);
+      await tester.tap(find.byKey(const ValueKey('mc-card-tell')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('It will be told when its turn ends'), findsOneWidget);
+      expect(find.textContaining('again'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('#882 a card whose Tell is held offers no second one and says why; a refused one may be pressed', (tester) async {
+      server.cards = [
+        {..._card(answeredIn: _answeredIn), 'tell': {'state': 'none', 'held': true, 'refused': 'held', 'whenTurnEnds': true}}
+      ];
+      await pump(tester);
+      expect(find.byKey(const ValueKey('mc-card-tell')), findsNothing);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('mc-card-tell-state'))).data,
+          'Where it was answered: it will be told when its turn ends');
+      server.cards = [
+        {..._card(answeredIn: _answeredIn), 'tell': {'state': 'refused', 'refused': 'draft', 'reason': 'it has unsent text'}}
+      ];
+      await feed.refresh();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('mc-card-tell')), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('mc-card-tell-state'))).data, 'Its session was not told: it has unsent text');
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 5));
     });

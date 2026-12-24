@@ -354,10 +354,15 @@ class McFeed extends ChangeNotifier {
   static Map<String, DateTime?> listedCards(McNow now, McHome? home) {
     final out = <String, DateTime?>{};
     for (final c in [...now.answerNow, ...now.actions, ...?home?.allCards]) {
+      // #882 - a card whose Done the server holds is done: a list that still carries it says nothing new.
+      if (c.done?.held == true) continue;
       if (!out.containsKey(c.id) || out[c.id] == null) out[c.id] = c.saidAt;
     }
     return out;
   }
+
+  /// #882 - the action cards a read lists saying their Done was not delivered.
+  static Set<String> notToldCards(McNow now) => {for (final c in now.actions) if (c.done?.isRefused == true) c.id};
 
   /// #550 - the person asks to see the latest list: the cards held back are shown. No network.
   void showLatest() {
@@ -547,7 +552,7 @@ class McFeed extends ChangeNotifier {
         } else {
           unknown.addAll(lives.ids.where(isSupervisorCardId));
         }
-        lives.observeRead(seq, listed, unknown: unknown, laters: now.laters);
+        lives.observeRead(seq, listed, unknown: unknown, laters: now.laters, notTold: notToldCards(now));
         // #715: what is cached is what is on screen: a view whose read merely failed keeps its last good
         // raw answer; only a server that said it has none (404) clears it.
         if (_rawServer != sv.baseUrl) {
@@ -810,6 +815,7 @@ class McFeed extends ChangeNotifier {
 
   /// What the server said about the park message, as the end of a sentence.
   static String mcParkWords(McTodoResult r) {
+    if (r.held) return '; its session is ${r.heldWords}';
     // Not told wins: a card moved again after a refusal must never read as "told".
     final why = r.refused;
     if (why != null) return ', but the session was not told: $why';
@@ -900,10 +906,12 @@ class McFeed extends ChangeNotifier {
   static String actionDoneWords(McTodoResult r) {
     final notDone = r.notDone;
     if (notDone != null) return 'Not done: $notDone';
-    final why = r.refused;
-    if (why != null) return 'Not told yet: $why. Press Done again when it can be told';
-    if (r.already) return 'Its session was already told';
     final unread = r.unchecked.isEmpty ? '' : '; could not check ${r.unchecked.join(', ')}';
+    // #882 - a click on Done is done: a held one only says when its session hears of it.
+    if (r.held) return 'Done: ${r.heldWords}$unread';
+    final why = r.refused;
+    if (why != null) return 'Not told: $why';
+    if (r.already) return 'Its session was already told';
     if (r.uncertain) return 'Marked done; the message may have reached the session$unread';
     return 'Done - the session was told to carry on$unread';
   }
@@ -913,8 +921,9 @@ class McFeed extends ChangeNotifier {
   Future<String> tellAnswered(McCard card) async {
     final r = await _authority().mcTell(card.id);
     unawaited(refresh());
+    if (r.held) return 'It will be ${r.heldWords}';
     final why = r.refused;
-    if (why != null) return 'Not told yet: $why. Press Tell it again when it can be told';
+    if (why != null) return 'Not told: $why';
     if (r.uncertain) return 'The message may have reached the session';
     return 'The session was told it was answered in "${card.answeredIn?.name ?? 'another session'}"';
   }

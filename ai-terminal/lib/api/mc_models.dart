@@ -356,6 +356,9 @@ class McCard {
   /// when Done was never pressed. My to-do never serves a told card; a subject may, briefly.
   final McPark? done;
 
+  /// #882 - its "Tell it" that the session has not taken yet; null: none.
+  final McPark? tell;
+
   /// #729 - a supervisor recommendation card ([proposal]) or escalated case ([supCase]), built by the app
   /// from `GET /api/supervisor/state` ([supervisorCardsOf]); null on every card of Mission Control's own.
   /// Answered by the supervisor's routes, never by typing into the session from here.
@@ -392,6 +395,7 @@ class McCard {
     this.questions = const [],
     this.action,
     this.done,
+    this.tell,
     this.proposal,
     this.supCase,
     this.expiresAt,
@@ -439,6 +443,7 @@ class McCard {
       questions: _list(m['questions'], McCardQuestion.fromJson),
       action: McAction.fromJson(m['action']),
       done: m['done'] is Map ? McPark.fromJson(m['done']) : null,
+      tell: m['tell'] is Map ? McPark.fromJson(m['tell']) : null,
     );
   }
 
@@ -482,22 +487,46 @@ class McPark {
   final String? refused;
   final String? reason;
   final DateTime? at;
-  const McPark({this.state, this.refused, this.reason, this.at});
+
+  /// #882 - its session cannot take it yet: the server keeps it and tells it by itself. [waitsFor]: what it
+  /// waits for; [whenTurnEnds]: the session's turn only.
+  final bool held;
+  final String? waitsFor;
+  final bool whenTurnEnds;
+  const McPark({this.state, this.refused, this.reason, this.at, this.held = false, this.waitsFor, this.whenTurnEnds = false});
 
   static McPark fromJson(dynamic json) {
     final m = _map(json);
-    return McPark(state: _str(m['state']), refused: _str(m['refused']), reason: _str(m['reason']), at: _at(m['at']));
+    return McPark(
+        state: _str(m['state']),
+        refused: _str(m['refused']),
+        reason: _str(m['reason']),
+        at: _at(m['at']),
+        held: _bool(m['held']),
+        waitsFor: _str(m['waitsFor']),
+        whenTurnEnds: _bool(m['whenTurnEnds']));
   }
+
+  /// #882 - "told when ..." of a held message; null: not held.
+  String? get heldWords => held ? mcHeldWords(waitsFor, whenTurnEnds) : null;
+
+  /// A second press would send nothing: it is held, or may have arrived.
+  bool get holdsSecondPress => held || maybeSent;
 
   /// The session was not told, and the person may ask again.
   bool get isRefused => state == 'refused';
 
-  /// The session was not told, and why ([reason]): a refusal, or a prompt on its screen.
-  bool get notSent => state == 'refused' || state == 'none';
+  /// The session was not told, and why ([reason]): a refusal, or a prompt on its screen. A held one is not:
+  /// it is still to be told.
+  bool get notSent => !held && (state == 'refused' || state == 'none');
 
   /// It may have reached the session (no answer came, or none yet).
   bool get maybeSent => state == 'uncertain' || state == 'sending';
 }
+
+/// #882 - when a held message is told, as the end of a sentence.
+String mcHeldWords(String? waitsFor, bool whenTurnEnds) =>
+    whenTurnEnds ? 'told when its turn ends' : 'told when it can take it: ${waitsFor ?? 'it cannot take it yet'}';
 
 /// One "My to-do" entry: a hands-on thing for the desk, parked by its session.
 class McTodo {
@@ -675,8 +704,13 @@ class McTodoResult {
 
   /// #718 - the PRs Done could not read; it told the session all the same.
   final List<String> unchecked;
+
+  /// #882 - the session cannot take it yet: the server keeps it and tells it by itself (a held Done is
+  /// [delivered] too: it IS done). [heldWords] says when.
+  final bool held;
+  final String? heldWords;
   const McTodoResult({this.todo, this.delivered = false, this.refused, this.uncertain = false, this.already = false,
-      this.notDone, this.unchecked = const []});
+      this.notDone, this.unchecked = const [], this.held = false, this.heldWords});
 
   static McTodoResult fromJson(dynamic json) {
     final m = _map(json);
@@ -691,10 +725,14 @@ class McTodoResult {
 
   static McTodoResult _of(Map<String, dynamic> parked, McTodo? todo) {
     final refused = parked['refused'];
+    final held = _bool(parked['held']);
     return McTodoResult(
       todo: todo,
+      held: held,
+      heldWords: held ? mcHeldWords(_str(parked['waitsFor']), _bool(parked['whenTurnEnds'])) : null,
       delivered: _bool(parked['delivered']),
-      refused: parked['checked'] == false ? null : _str(parked['reason']) ?? (refused is String ? _str(refused) : (refused == true ? 'refused' : null)),
+      // A held message is not refused (the server says 'held' there for an app from before this).
+      refused: held || parked['checked'] == false ? null : _str(parked['reason']) ?? (refused is String ? _str(refused) : (refused == true ? 'refused' : null)),
       uncertain: _bool(parked['uncertain']),
       already: _bool(parked['already']),
       notDone: parked['checked'] == false ? (_str(parked['reason']) ?? 'the outcome is not there yet') : null,
