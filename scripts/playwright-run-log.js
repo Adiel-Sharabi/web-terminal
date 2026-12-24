@@ -35,6 +35,12 @@ class RunLogReporter {
       }
       // `--list` also builds the reporters and calls onEnd ("passed", nothing run): not a run.
       if (!ran) return;
+      // #810 - every spec file's time, for the shard table (scripts/test-shard.js --update). CI only sets it.
+      if (process.env.WT_SPEC_DURATIONS_FILE) {
+        const ms = {};
+        for (const t of tests) ms[t.file] = (ms[t.file] || 0) + t.ms;
+        fs.writeFileSync(process.env.WT_SPEC_DURATIONS_FILE, `${JSON.stringify(ms)}\n`);
+      }
       const rec = ops.testRunRecord({
         machine: os.hostname(),
         branch: process.env.GITHUB_HEAD_REF || git(['rev-parse', '--abbrev-ref', 'HEAD'], root),

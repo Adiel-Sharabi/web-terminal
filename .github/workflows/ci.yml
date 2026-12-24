@@ -145,7 +145,17 @@ jobs:
         # The webServer block in playwright.config.js starts node server.js
         # automatically on port 17681 with WT_TEST=1 / WT_SPAWN_WORKER=1.
         # No config.json or pre-existing server is required.
+        env:
+          WT_SPEC_DURATIONS_FILE: ${{ github.workspace }}/spec-durations-${{ matrix.shard }}.json
         run: npx playwright test --shard=${{ matrix.shard }}/4
+
+      - name: Upload spec durations
+        # #810 - what `node scripts/test-shard.js --update` rebuilds the split from.
+        uses: actions/upload-artifact@v7
+        with:
+          name: spec-durations-${{ matrix.shard }}
+          path: spec-durations-${{ matrix.shard }}.json
+          retention-days: 14
 
       - name: Upload Playwright report on failure
         if: failure()
