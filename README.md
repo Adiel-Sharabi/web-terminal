@@ -786,12 +786,14 @@ setting says, not at the model's window: at 400k it compacts at about 367k, whic
 1M window. The server reads that setting from `~/.claude/settings.json` (a change applies within
 seconds, no restart) and publishes each session's **context budget** on its metrics: warn at
 250k at 400k (5/6 of the hand-off point), hand off at 75% of the window (300k; never above 500k), compact at the window minus 33k.
-With the setting unset, the model's window is the limit. The size compared is never above the token
+With the setting unset, Claude's own default (400k) is used; with auto-compaction switched off, or on a model with a smaller window, the model's window is the limit. The size compared is never above the token
 count of the session's last request (Claude computes its percentage against the auto-compact
 window, not the model's). The companion colours the ctx figure on
 the session card and the meta bar against it: green, amber from the warn point, red from the
 hand-off point. It also shows how many times the conversation has compacted (`↻3`), counted
 from the transcript. An older server publishes no budget and the colour keeps its old % rule.
+The budget also names that window (`window`), so the companion's estimate (`ctx ~`, shown when no
+live figure has arrived) is a share of the same window as the live one.
 
 **Prepare a machine for a restart** — one action, one honest answer.
 `node scripts/wt-maintenance.js prepare "Windows update"` (add `--server <url|name>` for a cluster
@@ -1029,7 +1031,7 @@ this does not depend on how the caller logged in), and once its turn has ended a
 looked at it or touched it for `spawnedSessionIdleCloseHours` (default 6, `0` turns it off; only a
 number is accepted, anything else is the default; read
 live from `config.json`) the server closes it and logs a `spawn-reaper: closed` line. A session
-that is running, waiting on you, compacting, running a background command, favourited, or held
+that is running, waiting on you (a question on its screen, one it reported, or one its last reply put), compacting, running a background command, favourited, or held
 by a usage limit is never closed, nor is one whose state the server could not read (it keeps it
 rather than guess), and neither is any session the server did not see created (restored after a
 restart, or made another way). The successor of an agent-started session handed off to a fresh one

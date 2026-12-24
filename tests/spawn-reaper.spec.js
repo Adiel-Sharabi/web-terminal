@@ -27,7 +27,7 @@ const NOW = 1_800_000_000_000;
 const cfg = R.reaperConfig(6);
 const meta = (o = {}) => ({ by: 'agent', createdAt: NOW - 10 * HOUR, spawnedBy: null, lastViewedAt: null, ...o });
 const row = (o = {}) => ({
-  status: 'idle', compacting: false, lastActivity: NOW - 10 * HOUR, activeViewers: 0, favorite: false,
+  status: 'idle', compacting: false, lastActivity: NOW - 10 * HOUR, activeViewers: 0, favorite: false, waitsOnOwner: false,
   usageLimit: { waiting: false }, backgroundTasks: [], ...o,
 });
 const decide = (r = row(), m = meta(), c = cfg) => R.shouldClose(r, m, NOW, c);
@@ -48,7 +48,8 @@ test.describe('#351 shouldClose - every gate, alone', () => {
     ['a background command is running', { backgroundTasks: [{ id: 'b1', description: 'build' }] }, 'background-work'],
     ['whether work is running is unknown (fail closed)', { backgroundTasks: null }, 'work-unknown'],
     ['it is a favorite', { favorite: true }, 'favorite'],
-    ['it holds decisions for the owner (open asks, #526)', { openAsks: 2 }, 'open-asks'],
+    ['it holds a question for the owner (#526, #878)', { waitsOnOwner: true }, 'open-asks'],
+    ['the row does not say whether it holds one (fail closed)', { waitsOnOwner: undefined }, 'open-asks'],
     ['it is sitting out a usage limit', { usageLimit: { waiting: true } }, 'capped'],
     ['the usage-limit read failed (null, fail closed)', { usageLimit: null }, 'usage-unknown'],
     ['it has no usage-limit reading at all (fail closed)', { usageLimit: undefined }, 'usage-unknown'],
@@ -533,12 +534,6 @@ test.describe('#351 server.js wiring (pinned against the source)', () => {
     }
   });
 
-  test('#526 the sweep tells the reaper how many decisions the session holds for the owner', () => {
-    const sweep = SERVER_SRC.slice(SERVER_SRC.indexOf('async function spawnReaperSweep'));
-    const body = sweep.slice(0, sweep.indexOf('const _spawnReaperTicker'));
-    expect(body).toContain('openAsks: ((sessionBriefField(cur) || {}).asks || []).length');
-  });
-
   test('the test-only env knobs are read in ONE place, and only under WT_TEST', () => {
     const at = SERVER_SRC.indexOf('const SPAWN_TEST = process.env.WT_TEST ?');
     const end = SERVER_SRC.indexOf('const SPAWN_CLASSIFY_MS');
@@ -825,6 +820,64 @@ test.describe('#351 against the real server', () => {
     expect((await ctx.patch(`/api/sessions/${id}/service`, { data: { service: null } })).status()).toBe(200);
     await reaped(id);
     expect(await exists(id)).toBe(false);
+  });
+
+  test('#526 #878 a session that holds a question for the owner is never reaped, in any of its three forms - and is once it is answered', async () => {
+    const id = await create('rp-asks', { spawnedBy: 'a lead' });
+    await pastWindow(id);
+    const headers = { 'X-WT-Hook-Token': readHookToken(), 'X-WT-Session-ID': id };
+    const hook = async (event, body = {}) => expect((await ctx.post('/api/hook', { data: { hook_event_name: event, ...body }, headers })).status()).toBe(200);
+    const report = async (data) => expect((await ctx.post(`/api/session/${id}/report`, { data, headers })).status()).toBe(200);
+    const briefOf = async () => (await rowOf(id)).brief;
+    const dir = path.join(claudeProjectsRoot(), '__wt-test-fixture__');
+    fs.mkdirSync(dir, { recursive: true });
+    const fixture = path.join(dir, `wt_reaper_ask_${process.pid}_${Date.now()}.jsonl`);
+    const reply = (text) => fs.writeFileSync(fixture, JSON.stringify({ type: 'assistant', timestamp: '2026-12-24T09:00:00.000Z', message: { role: 'assistant', content: [{ type: 'text', text }] } }) + '\n', 'utf8');
+    const keptForAnAsk = async (what) => {
+      await until(async () => (await rowOf(id)).status === 'idle', 'the turn to end');
+      const out = await sweepUntouched(id);
+      expect(out.closed, what).not.toContain(id);
+      expect(out.kept[id], what).toBe('open-asks');
+      expect(await exists(id), what).toBe(true);
+    };
+    const decision = { question: 'Ship it now, or wait for the review?', context: 'the fix is ready', options: [{ label: 'ship' }, { label: 'wait' }] };
+    try {
+      // 1. It stopped on a `you` wait with a decision; its asks list is empty (the closed session of #878).
+      reply('Ready.');
+      await hook('UserPromptSubmit', { prompt: 'go', transcript_path: fixture });
+      await report({ headline: 'h', items: [], wait: { on: 'you', what: 'ship or wait', decision } });
+      await hook('Stop', { transcript_path: fixture });
+      expect(await briefOf()).toMatchObject({ wait: { on: 'you' }, asks: [], possibleAsk: null });
+      await keptForAnAsk('a you wait');
+
+      // 2. A decision on its standing list, while it waits on nothing (#526).
+      await report({ wait: { on: 'done', what: '' }, asks: [decision] });
+      expect(await briefOf()).toMatchObject({ wait: { on: 'done' }, possibleAsk: null });
+      expect((await briefOf()).asks).toHaveLength(1);
+      await keptForAnAsk('a standing ask');
+
+      // 3. A question its last reply put and no report carries.
+      await report({ asks: [] });
+      reply('The work is delivered.\n\n## TL;DR\nDelivered. Should the old endpoint be removed or kept for a release?');
+      await hook('UserPromptSubmit', { prompt: 'and now?', transcript_path: fixture });
+      await report({ wait: { on: 'done', what: '' } });
+      await hook('Stop', { transcript_path: fixture });
+      await until(async () => (await briefOf()).possibleAsk, 'the question in its reply to be noted');
+      expect(await briefOf()).toMatchObject({ wait: { on: 'done' }, asks: [] });
+      await keptForAnAsk('a question in its last reply');
+
+      // The premise is real: answered, with nothing else asked, the same sweep closes it.
+      reply('Removed. All finished.');
+      await hook('UserPromptSubmit', { prompt: 'remove it', transcript_path: fixture });
+      await report({ wait: { on: 'done', what: '' } });
+      await hook('Stop', { transcript_path: fixture });
+      await until(async () => (await rowOf(id)).status === 'idle', 'the turn to end');
+      await reaped(id);
+      expect(await exists(id)).toBe(false);
+    } finally {
+      try { fs.unlinkSync(fixture); } catch { /* never written */ }
+      try { fs.rmdirSync(dir); } catch { /* another spec's fixture is in it */ }
+    }
   });
 
   test('an ACTIVE viewer that stays past the window -> a person\'s session, never closed', async () => {
