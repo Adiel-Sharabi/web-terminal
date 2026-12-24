@@ -16,7 +16,7 @@ written: in the background, never throwing, at most 20 MB plus one rolled-over c
 
 | log (per machine, `logs/`) | written by | one line per | fields |
 |---|---|---|---|
-| `test-runs.jsonl` | `scripts/playwright-run-log.js`, a Playwright reporter | test run, in the **production checkout's** `logs/` even when the run is in a worktree (`WT_TEST_RUNS_FILE`) | machine, branch, commit, ci, status, duration, test and file counts, passed/failed/flaky/skipped, up to 20 failing specs (`file:line title`), the 10 slowest spec files |
+| `test-runs.jsonl` | `scripts/playwright-run-log.js`, a Playwright reporter | test run, in the **production checkout's** `logs/` even when the run is in a worktree (`WT_TEST_RUNS_FILE`) | machine, branch, commit, ci, status, duration, test and file counts, passed/failed/flaky/skipped, up to 20 failing specs (`file:line title`), the 10 slowest spec files; how many failures were known red on this machine and up to 20 new ones (#806, below) |
 | `lease-log.jsonl` | `server.js`, on the **lease authority** only, from `lib/lease-broker.js`'s one save | lease that ended: released, expired, holder ended, or left the queue | resource, holder server, role, why it ended, granted, wait ms (asked to granted), hold ms (granted to end) |
 | `delivery.jsonl` | `server.js` | input not delivered or not confirmed | `submit-unconfirmed` (no hook after a CR, #179); `input-dropped` with `over-cap`, `buffer-full` or `peer-unreachable` and the wire's size figure (UTF-16 units for over-cap; `peer-unreachable` is the whole outage's loss, so it includes an earlier `buffer-full` write - never add the two); `prompt-refused` at `typePrompt` (`draft`, `worker-down`) |
 | `health.jsonl` | `server.js` | server start (once it listens), then one sample an hour (the first after 2 min) | start: version, commit, pid, node. Sample: uptime, host uptime, worker pid (a new one means a cold restart), the monitor's restarts and crash counts, error lines since the last sample, rss and heap, free memory and commit, free disk per drive, CPU, sessions |
@@ -27,6 +27,21 @@ written: in the background, never throwing, at most 20 MB plus one rolled-over c
 Some refusals already have a log of their own, so they are not recorded again here: check-in and
 hand-off skips (`handoffs/check-in-skips.jsonl`, `handoff-skips.jsonl`) and gated-prompt refusals
 (`supervisor-log.jsonl`).
+
+### Known red (#806)
+
+Some specs fail on master on one machine only. `logs/known-red.json` in that machine's production checkout lists
+them, so a red run says whether something **new** broke:
+
+    node scripts/known-red.js list
+    node scripts/known-red.js add tests/x.spec.js:89 --ref '#N'   # a failure this machine recorded, and its issue
+    node scripts/known-red.js remove tests/x.spec.js:89           # fixed
+
+`add` takes only a failure in this machine's `test-runs.jsonl`, and reads the title and the first commit it failed on
+from there. Entries match by file and title, not by line. Every local run ends with `known-red: 1 NEW, 4 known`, and
+says when a listed spec passed. `lib/usage-ops.js` `isNewRed` owns the rule: a run is new red unless each failing test
+is known (a run that died with no failing test is new). `new_red_pct` is over the runs whose line carries the mark;
+`new_red_h` shows only for a week in which every run does. A list that cannot be read marks nothing.
 
 ### Derived later, no recorder
 
@@ -191,6 +206,7 @@ the records but does not show them.
 | Quality | `corrections` | Prompts that read as a correction | down | count | fleet usage ledger and week records |
 | Quality | `ci_first_try` | Pull requests green on the first CI run (this repository) (%) | up | share | GitHub, through `gh` |
 | Quality | `red_runs_pct` | Local test runs that failed (%) | down | share | operations recorders (step 1) |
+| Quality | `new_red_pct` | Local test runs that failed on something new (%) | down | share | operations recorders (step 1) |
 | Quality | `flaky` | Flaky tests seen | down | count | operations recorders (step 1) |
 | Quality | `review_findings` | Must and should findings per review | down | ratio | operations recorders (step 1) |
 | Quality | `bh_first_pass` | Bug hunter first-pass yield (%) | up | share | fleet usage ledger and week records |
@@ -201,6 +217,7 @@ the records but does not show them.
 | Speed | `ci_failed_h` | Hours of failed CI runs (this repository) (h) | down | amount | GitHub, through `gh` |
 | Speed | `test_hours` | Hours of local test runs (h) | down | amount | operations recorders (step 1) |
 | Speed | `red_test_h` | Hours of failed test runs (h) | down | amount | operations recorders (step 1) |
+| Speed | `new_red_h` | Hours of test runs that failed on something new (h) | down | amount | operations recorders (step 1) |
 | Speed | `lease_wait_h` | Hours queued for a shared resource (h) | down | amount | operations recorders (step 1) |
 | Your time | `prompts` | Messages you sent from your devices | down | count | fleet usage ledger and week records |
 | Your time | `asked` | Questions put to you | down | count | fleet usage ledger and week records |

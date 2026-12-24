@@ -34,12 +34,12 @@ test.describe('week records: the operations logs', () => {
     });
     const { weeks } = wk.rollupLogs(logs);
     for (const k of ['testRuns', 'health', 'delivery', 'leases', 'reviews']) expect(weeks[OLD], k).not.toHaveProperty(k);
-    expect(weeks[NEW].testRuns).toEqual({ n: 2, red: 1, ms: 6000, redMs: 5000, flaky: 0, failFiles: { 'a.spec.js': 2 } });
+    expect(weeks[NEW].testRuns).toEqual({ n: 2, red: 1, ms: 6000, redMs: 5000, marked: 0, newRed: 0, newRedMs: 0, flaky: 0, failFiles: { 'a.spec.js': 2 } });
     expect(weeks[NEW].health).toEqual({ starts: 1, errors: 3, webCrashes: 2, coldRestarts: 1, minMemFreeGb: 4, minDiskFreeGb: 100 });
     // delivery's file appears only when something fails: with the recorder running it is zero, not unknown
     expect(weeks[NEW].delivery).toEqual({});
     // #629 - test runs and reviews likewise: a machine that ran none has no file, and counts as zero
-    expect(wk.rollupLogs(allLogs({ health: logs.health })).weeks[NEW].testRuns).toEqual({ n: 0, red: 0, ms: 0, redMs: 0, flaky: 0, failFiles: {} });
+    expect(wk.rollupLogs(allLogs({ health: logs.health })).weeks[NEW].testRuns).toEqual({ n: 0, red: 0, ms: 0, redMs: 0, marked: 0, newRed: 0, newRedMs: 0, flaky: 0, failFiles: {} });
     expect(weeks[NEW].reviews).toEqual({ n: 0, must: 0, should: 0, nit: 0, fixed: 0 });
     // a lease log lives on the authority alone: no file is "not recorded"
     expect(weeks[NEW]).not.toHaveProperty('leases');

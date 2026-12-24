@@ -9,6 +9,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const ops = require('../lib/usage-ops');
+const { knownRedFile, readKnownRed, keyOf } = require('../lib/known-red');
 
 function git(args, cwd) {
   try { return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
@@ -25,6 +26,16 @@ function writeSpecDurations(tests) {
   } catch (e) {
     console.error(`playwright-run-log: spec durations not written (${e.message})`);
   }
+}
+
+/// The end of a run in one glance (#806): what is new, and which known-red spec passed and can leave the list.
+function sayKnown(rec, tests, state) {
+  if (state === 'unreadable') { console.log('known-red: this machine\'s list cannot be read, failures are not marked'); return; }
+  if (rec.failed) {
+    console.log(`known-red: ${rec.failed - rec.failedKnown} NEW, ${rec.failedKnown} known on this machine${rec.newFailing.length ? `\n${rec.newFailing.map((f) => `  NEW ${f}`).join('\n')}` : ''}`);
+  }
+  const fixed = tests.filter((t) => t.known && t.outcome === 'expected');
+  for (const t of fixed) console.log(`known-red: ${t.file} "${t.title}" passed: if it is fixed, take it off (node scripts/known-red.js list, then remove)`);
 }
 
 class RunLogReporter {
@@ -50,6 +61,9 @@ class RunLogReporter {
       if (!ran) return;
       // #810 - every spec file's time, for the shard table (scripts/test-shard.js --update). CI only sets it.
       writeSpecDurations(tests);
+      const known = readKnownRed(knownRedFile(root));
+      const knownKeys = new Set(known.list.map((e) => keyOf(e.file, e.title)));
+      for (const t of tests) t.known = knownKeys.has(keyOf(t.file, t.title));
       const rec = ops.testRunRecord({
         machine: os.hostname(),
         branch: process.env.GITHUB_HEAD_REF || git(['rev-parse', '--abbrev-ref', 'HEAD'], root),
@@ -58,8 +72,9 @@ class RunLogReporter {
         status: result && result.status,
         startedAt: result && result.startTime ? result.startTime.getTime() : null,
         durationMs: result && result.duration,
-        tests,
+        tests, knownRed: known.state !== 'unreadable',
       }, Date.now());
+      sayKnown(rec, tests, known.state);
       // Synchronous: the runner exits right after onEnd, and an async append could be lost.
       const file = process.env.WT_TEST_RUNS_FILE || path.join(ops.mainLogsDir(root), 'test-runs.jsonl');
       fs.mkdirSync(path.dirname(file), { recursive: true });
