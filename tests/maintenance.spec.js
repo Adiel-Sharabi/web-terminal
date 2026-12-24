@@ -332,6 +332,57 @@ test.describe('restart hold (#359)', () => {
     expect(M.canSendBack(agentRow({ agentReady: false }))).toBe(false);
   });
 
+  test('#864 a typed notice is owed until it is taken; its Enter is sent again a bounded number of times', () => {
+    const L = { reason: 'r', since: T0, pending: ['a', 'b'] };
+    const row = agentRow();
+    expect(M.noticeStep(L, 'a', row, T0)).toBe('type');
+    expect(M.noticeStep(L, 'a', row, T0, () => true)).toBe('wait'); // a draft or a check-in is in the way
+    expect(M.noticeStep(L, 'a', null, T0)).toBe('drop');
+    expect(M.noticeStep(L, 'a', agentRow({ status: 'working' }), T0)).toBe('wait');
+    const late = T0 + M.BACK_TIMEOUT_MS + 1;
+    expect(M.noticeStep(L, 'a', agentRow({ status: 'working' }), late)).toBe('drop');
+    expect(M.noticeStep(L, 'a', row, late, () => true)).toBe('drop'); // a draft does not keep it owed forever
+
+    let l = M.noteNoticeTyped(L, 'a', T0);
+    expect(l.pending).toEqual(['a', 'b']);
+    expect(M.noticeStep(l, 'a', row, T0 + M.NOTICE_CHECK_MS - 1)).toBe('wait'); // a slow hook has its time
+    let t = T0;
+    for (let i = 0; i < M.NOTICE_MAX_ENTERS; i += 1) {
+      t += M.NOTICE_CHECK_MS;
+      expect(M.noticeStep(l, 'a', row, t)).toBe('check');
+      l = M.noteNoticeChecked(l, 'a', t, true);
+      expect(M.noticeStep(l, 'a', row, t)).toBe('wait');
+    }
+    expect(M.noticeStep(l, 'a', row, t + M.NOTICE_CHECK_MS)).toBe('drop');
+    // A look that sent nothing costs no try: only the clock ends it.
+    const looked = M.noteNoticeChecked(M.noteNoticeTyped(L, 'a', T0), 'a', T0 + M.NOTICE_CHECK_MS, false);
+    expect(looked.sent.a.enters).toBe(0);
+    expect(M.noticeStep(looked, 'a', row, late)).toBe('drop');
+  });
+
+  test('#864 only the main agent\'s submit carrying the tag settles a typed notice', () => {
+    const l = M.noteNoticeTyped({ reason: 'r', since: T0, pending: ['a', 'b'] }, 'a', T0);
+    const say = (id, event, body) => M.noteNoticeHook(l, '[web-terminal restart]', id, event, body);
+    const prompt = '[web-terminal restart] The machine is back';
+    expect(say('a', 'UserPromptSubmit', { prompt })).toEqual({ reason: 'r', since: T0, pending: ['b'], sent: {} });
+    expect(say('a', 'UserPromptSubmit', { prompt, agent_id: 'sub' })).toBe(l);
+    expect(say('a', 'UserPromptSubmit', { prompt: 'hello' })).toBe(l);
+    expect(say('a', 'Stop', { prompt })).toBe(l);
+    expect(say('b', 'UserPromptSubmit', { prompt })).toBe(l); // not typed yet: an older prompt's report
+    expect(M.settleNotice({ reason: 'r', since: T0, pending: ['a'] }, 'a')).toBeNull();
+    expect(M.noteNoticeHook(null, 't', 'a', 'UserPromptSubmit', { prompt })).toBeNull();
+  });
+
+  test('#864 the Enter goes into a box seen to hold the notice: everything but composerUp still refuses', () => {
+    const told = (over = {}) => agentRow({ status: 'active', composerUp: false, ...over });
+    expect(M.canPrompt(told())).toBe(false); // typing the notice ended composerUp
+    expect(M.canSendEnter(told())).toBe(true);
+    for (const over of [{ status: 'working' }, { status: 'waiting' }, { inMenu: true }, { blockedPrompt: { id: 'x' } }, { agent: null }, { waitingFor: 'question' }, { compacting: true }]) {
+      expect(M.canSendEnter(told(over)), JSON.stringify(over)).toBe(false);
+    }
+    expect(M.canSendEnter(null)).toBe(false);
+  });
+
   test('#844 a restored session (no hook yet) is told once its composer was SEEN, never on a guess', () => {
     const restored = (over = {}) => agentRow({ status: 'active', composerUp: true, ...over });
     expect(M.canSendBack(restored())).toBe(true);

@@ -212,6 +212,9 @@ test.describe('#359 restart hold - server', () => {
       const sb = await (await ctx.get(`/api/sessions/${agent}/scrollback`)).text();
       return sb.includes('The machine is back');
     }, 'the back notice in the agent\'s terminal');
+    // Typed is not taken (#864): it stays owed until the agent's own report carries it.
+    expect((await status()).back).toMatchObject({ pending: 1 });
+    expect(await hook(agent, 'UserPromptSubmit', { session_id: crypto.randomUUID(), prompt: `${TAG} The machine is back` })).toBe(200);
     await until(async () => (await status()).back === null, 'the back list to empty');
     // Nothing is refused any more.
     await make(`maint-back-after-${Date.now()}`, {});
@@ -227,7 +230,45 @@ test.describe('#359 restart hold - server', () => {
     };
     expect((await ctx.post('/api/test/maintenance-state', { data: { hold } })).status()).toBe(200);
     await until(async () => (await (await ctx.get(`/api/sessions/${agent}/scrollback`)).text()).includes('The machine is back'), 'the back notice');
+    // Typed is not taken (#864): it stays owed until the agent's own report carries it.
+    expect((await status()).back).toMatchObject({ pending: 1 });
+    expect(await hook(agent, 'UserPromptSubmit', { session_id: crypto.randomUUID(), prompt: `${TAG} The machine is back` })).toBe(200);
     await until(async () => (await status()).back === null, 'the back list to empty');
+  });
+
+  // #864 - the Enter behind the notice can be lost. The fake agent reads two lines: the notice
+  // (its Enter "lost": no hook follows), then whatever comes next. [between] is what it draws
+  // after the first one.
+  async function toldButNotTaken(name, between) {
+    const agent = await make(`${name}-${Date.now()}`, { agent: 'claude', autoCommand: `printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude; read -r a; ${between}read -r b; echo "second-line[$b]"` });
+    await until(async () => (await rowOf(agent))?.agentReady === true, 'the agent to be ready');
+    const back = { reason: 'lost enter', since: Date.now(), pending: [agent] };
+    expect((await ctx.post('/api/test/maintenance-state', { data: { back } })).status()).toBe(200);
+    const screen = async () => (await ctx.get(`/api/sessions/${agent}/scrollback`)).text();
+    await until(async () => (await screen()).includes('The machine is back'), 'the back notice');
+    return { agent, screen };
+  }
+  const taken = async (agent) => {
+    expect(await hook(agent, 'UserPromptSubmit', { session_id: crypto.randomUUID(), prompt: `${TAG} The machine is back` })).toBe(200);
+    await until(async () => (await status()).back === null, 'the back list to empty');
+  };
+
+  test('#864 a notice still in the input line gets the Enter again, alone, and is owed until it is taken', async () => {
+    const { agent, screen } = await toldButNotTaken('maint-back-lost', '');
+    await until(async () => (await screen()).includes('second-line[]'), 'a second Enter, alone');
+    const out = await screen();
+    expect(out).not.toContain('second-line[['); // the Enter alone, never the words again
+    expect(out.split('The machine is back').length - 1).toBe(1);
+    expect((await status()).back).toMatchObject({ pending: 1 }); // no report yet: still owed
+    await taken(agent);
+  });
+
+  test('#864 no Enter once the box was drawn empty after the notice: it left the input line', async () => {
+    const { agent, screen } = await toldButNotTaken('maint-back-left', "printf '\\xe2\\x9d\\xaf\\xc2\\xa0\\n'; ");
+    await new Promise((r) => setTimeout(r, 17000)); // past the first check (10 s) and a tick
+    expect(await screen()).not.toContain('second-line[]');
+    expect((await status()).back).toMatchObject({ pending: 1 });
+    await taken(agent);
   });
 
   test('#844 a restored session someone entered a line into, with no hook since, is not typed into', async () => {

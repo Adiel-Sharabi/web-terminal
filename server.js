@@ -30,7 +30,7 @@ const callerSession = require('./lib/caller-session');
 const slowLog = require('./lib/slow-log');
 const speech = require('./lib/speech');
 const agentsLib = require('./lib/agents');
-const { typedPromptFrame } = require('./lib/submit-frames'); // #626
+const { typedPromptFrame, CR_FRAME } = require('./lib/submit-frames'); // #626, #864
 const commandsLib = require('./lib/commands');
 const { getAdapter } = agentsLib;
 const { rollUpUsage, METRICS_TTL_MS } = require('./lib/usage-rollup');
@@ -108,7 +108,8 @@ const { isWtHook } = require('./scripts/install-hooks');
 const supCases = require('./lib/supervisor-cases'); // #468 cases, verbs, cards
 const modelFlag = require('./lib/model-flag'); // #533 --model per task (one owner with the dispatcher's model)
 const { autoCommandOf } = require('./lib/auto-command'); // the launch command's limit: refused over it, never cut
-const { SUPERVISOR_PROMPT_TAG } = require('./lib/user-turn'); // #468 the dispatcher's first prompt
+const { SUPERVISOR_PROMPT_TAG, MAINTENANCE_PROMPT_TAG, USAGE_FREEZE_PROMPT_TAG } = require('./lib/user-turn'); // #468 the dispatcher's first prompt; #864 the notices' own tags
+const { composerHolds } = require('./lib/composer-holds'); // #864
 const { createCirclingScanner } = require('./lib/circling'); // #468 R9
 const safePrompt = require('./lib/safe-prompt');
 const composerDraft = require('./lib/composer-draft'); // #479
@@ -3474,6 +3475,12 @@ function typePrompt(id, agent, text) {
   noteComposerServerSubmit(id); // #479 - an interrupt before its Stop may put it back
   return true;
 }
+/** #864 - the Enter alone, for a prompt typePrompt wrote that is still SEEN in the input line. */
+function typeEnter(id) {
+  if (composerHasDraft(id) || workerClient.sendPtyIn(id, CR_FRAME) === false) return false;
+  noteComposerServerSubmit(id);
+  return true;
+}
 
 /** The row the candidate rule reads for ONE session: the fields both shapers publish,
  *  built by the same helpers, so a POST can never accept what the board did not offer.
@@ -4540,25 +4547,59 @@ function maintCheckRestarted(rows) {
 /** A hook for a held session: delivery (the tagged UserPromptSubmit) and the answer (its Stop). */
 function maintNoteHook(id, event, body) {
   maintUpdate((h) => maintLib.noteHook(h, id, event, body, Date.now()));
+  for (const n of Object.values(NOTICES)) { // #864 - a notice was taken
+    const next = maintLib.noteNoticeHook(n.get(), n.tag, id, event, body);
+    if (next !== n.get()) n.set(next);
+  }
 }
 
-/** Type a notice into each session in `list` ({ since, pending }) that is idle at its
- *  composer; keep the rest until BACK_TIMEOUT_MS. Returns the list still owed, or null. */
-function maintDeliver(list, rows, promptOf, what) {
-  const expired = Date.now() - list.since > maintLib.BACK_TIMEOUT_MS;
-  const pending = [];
-  for (const id of list.pending) {
-    const row = rows[id] && maintRowOf(rows[id]);
+// The notices this server owes, each a list in its own state (lib/maintenance.js noticeStep has
+// the rule). The list is read again at every step: a cancel, a new freeze or the delivery hook
+// may replace it while a check awaits the worker.
+const NOTICES = {
+  back: { get: () => _maint.back, set: (v) => { _maint.back = v; saveMaint(); }, tag: MAINTENANCE_PROMPT_TAG, prompt: maintLib.backPrompt, what: 'told the machine is back' },
+  off: { get: () => _maint.off, set: (v) => { _maint.off = v; saveMaint(); }, tag: MAINTENANCE_PROMPT_TAG, prompt: maintLib.calledOffPrompt, what: 'told the restart is called off' },
+  lifted: { get: () => _freeze.lifted, set: (v) => { _freeze.lifted = v; saveFreezeState(); }, tag: USAGE_FREEZE_PROMPT_TAG, prompt: freezeLib.liftedPrompt, what: 'told the usage freeze is lifted' },
+};
+// #443 - never behind a check-in still landing; #479 - never on a person's draft.
+const noticeHeld = (id) => checkInInFlight(id) || maintDraftHeld(id);
+
+/** Type a notice into each session it is owed to that is idle at its composer. Synchronous:
+ *  `rows` was just read, and nothing is typed on a stale row. */
+function deliverNotice(n, rows) {
+  for (const id of n.get() ? n.get().pending : []) {
     // Not in the list: not restored. The worker restores every saved session before it
     // answers its first RPC, so a missing id here is gone for good, not still coming.
-    if (!row) continue;
-    if (maintLib.canSendBack(row) && !checkInInFlight(id) && !maintDraftHeld(id)) { // #443 - never behind a check-in still landing
-      typePrompt(id, row.agent, promptOf(list.reason));
-      console.log(`[maintenance] ${id}: ${what}`);
-    } else if (!expired) pending.push(id);
+    const row = rows[id] && maintRowOf(rows[id]);
+    const step = maintLib.noticeStep(n.get(), id, row, Date.now(), () => noticeHeld(id));
+    if (step === 'type' && typePrompt(id, row.agent, n.prompt(n.get().reason))) {
+      console.log(`[maintenance] ${id}: ${n.what}`);
+      // An agent with no composer marker cannot be checked: typed is all there is to know.
+      const checkable = agentsLib.readinessMarker(row.agent) !== null;
+      n.set(checkable ? maintLib.noteNoticeTyped(n.get(), id, Date.now()) : maintLib.settleNotice(n.get(), id));
+    } else if (step === 'drop') {
+      if (row) console.log(`[maintenance] ${id}: ${n.what}: given up, ${(n.get().sent || {})[id] ? 'no turn was seen to start' : 'it never came to its composer'}`);
+      n.set(maintLib.settleNotice(n.get(), id));
+    }
   }
-  return pending.length === list.pending.length ? list : (pending.length ? { ...list, pending } : null);
 }
+
+/** #864 - a notice typed and not taken: when its words are still in the input line, send the
+ *  Enter alone. Awaits the worker, so it runs last in a tick and re-reads before it types. */
+async function checkNotice(n) {
+  const due = (id, row) => Boolean(n.get()) && n.get().pending.includes(id) && maintLib.noticeStep(n.get(), id, row, Date.now()) === 'check';
+  for (const id of n.get() ? n.get().pending : []) {
+    if (!due(id, {})) continue;
+    const out = await workerClient.rpc('getScrollback', { id, limit: NOTICE_TAIL_BYTES }).then((r) => (r && r.data) || '', () => null);
+    const row = await workerClient.rpc('getSession', { id }).then(maintRowOf, () => null);
+    if (out === null || !row || !due(id, row)) continue; // gone, cancelled or taken meanwhile
+    const enter = maintLib.canSendEnter(row) && composerHolds(out, n.prompt(n.get().reason), agentsLib.readinessMarker(row.agent))
+      && !noticeHeld(id) && typeEnter(id);
+    n.set(maintLib.noteNoticeChecked(n.get(), id, Date.now(), enter));
+    if (enter) console.log(`[maintenance] ${id}: ${n.what}, but it was still in the input line; sent the Enter again (${n.get().sent[id].enters})`);
+  }
+}
+const NOTICE_TAIL_BYTES = 256 * 1024; // an unsent box is at the very end: an idle agent writes nothing
 
 /** #410: where what runs decides the verdict (said yes and its turn ended, or a plain shell),
  *  read it into busySince, so status can say since when - and a yes that stays BUSY gets ONE
@@ -4603,7 +4644,6 @@ async function maintTick() {
     const { sessions } = await workerClient.rpc('listSessions');
     const rows = maintRowsOf(sessions);
     maintCheckRestarted(rows);
-    let changed = false;
     if (_maint.hold) {
       // An agent that appeared while the hold is on (created between the refusal check and
       // the prepare's session list) is tracked, so it is asked like the rest.
@@ -4621,19 +4661,14 @@ async function maintTick() {
         }
       }
     }
-    if (_maint.back) {
-      const next = maintDeliver(_maint.back, rows, maintLib.backPrompt, 'told the machine is back');
-      if (next !== _maint.back) { _maint.back = next; changed = true; }
-    }
-    if (_maint.off) {
-      const next = maintDeliver(_maint.off, rows, maintLib.calledOffPrompt, 'told the restart is called off');
-      if (next !== _maint.off) { _maint.off = next; changed = true; }
-    }
-    if (changed) saveMaint();
+    deliverNotice(NOTICES.back, rows);
+    deliverNotice(NOTICES.off, rows);
     // LAST, and on its own: everything above types from `rows` with no await in between, so
     // a prompt is never typed on a stale idle row. The #410 pass awaits, so it must not run
     // before (or inside) that pass - final-gate finding.
     if (_maint.hold) await maintBusyPass(rows);
+    await checkNotice(NOTICES.back);
+    await checkNotice(NOTICES.off);
   } catch (e) {
     console.error(`[maintenance] tick: ${e.message}`);
   } finally { _maintBusy = false; }
@@ -4749,11 +4784,11 @@ async function freezeTick() {
         console.log(`[usage-freeze] ${id}: told (${row.status})`);
       }
     }
-    if (!cur && _freeze.lifted) {
-      const next = maintDeliver(_freeze.lifted, rows, freezeLib.liftedPrompt, 'told the usage freeze is lifted');
-      if (next !== _freeze.lifted) { _freeze.lifted = next; changed = true; }
-    }
     if (changed) saveFreezeState();
+    if (!cur) {
+      deliverNotice(NOTICES.lifted, rows);
+      await checkNotice(NOTICES.lifted);
+    }
   } catch (e) {
     console.error(`[usage-freeze] tick: ${e.message}`);
   } finally { _freezeBusy = false; }

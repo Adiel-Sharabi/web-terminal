@@ -446,3 +446,28 @@ Detail that CLAUDE.md no longer carries; the operative rule stays there.
 - (under leases / restart hold / peer reads) Fan-out #715: "Node's `request.setTimeout` does not cover the connect; the short view caches count from arrival
 - (under tests) (every worker and listing re-requires `playwright.config.js`: a reset at module scope revoked a live run's tokens)
 - (under tests) the 10-session limit is soft since #421
+
+### A restart notice typed is not a notice taken (#864)
+
+**Seen 2026-12-22, five cold restarts:** 4 of 29 told sessions kept the whole "machine is back" notice unsent in the
+input line, all on one server that told 9 sessions in the same millisecond. A lone Enter sent it, 4 of 4. The list
+forgot a session as soon as the text was typed, and the worker's submit watch (#179) cannot help: it is not armed in a
+session that has had no hook yet, which is every restored one.
+
+**Reproduced** (`scripts/rig/probe-held-notice.js`, claude 2.1.358, claude suspended while text and CR are written):
+
+| | first Enter | text seen in the box | lone Enter | seen after |
+|---|---|---|---|---|
+| reading (4 runs) | turn 4/4 | no 4/4 (2 replayed from captures) | not sent | no |
+| stalled (4 runs) | no turn 4/4 | yes 4/4 (2 replayed from captures) | turn 4/4 | no |
+
+**What the bytes say.** Held: the text is drawn after the last composer marker (U+276F + U+00A0) and no marker follows.
+Submitted: the text is echoed with caret + U+0020, then an empty composer is drawn, marker first. So what follows the
+LAST marker is the box (`lib/composer-holds.js`); every doubt reads as "not held" and nothing is sent.
+
+**Rule** (`lib/maintenance.js` `noticeStep`): owed until the `UserPromptSubmit` with its tag; looked at after 10 s, then
+every 10 s; the Enter alone when the text is seen in the box, 3 at most, 15 minutes at most. `composerUp` cannot gate
+it: typing the notice ends it (#844). Applies to the back, called-off and freeze-lifted notices, which share the code.
+An agent that declares no composer marker cannot be checked: typed is all that is known, as before.
+`server.js` only: a hot reload.
+**Not covered:** a session where someone typed on top of the notice is left alone (a draft, #479).
