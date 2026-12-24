@@ -908,6 +908,11 @@ class ApiClient {
   Future<QuietHours> setQuietHours(QuietHours q) async => QuietHours.fromJson(_asMap(_decode(
       await _send('PUT', '/api/quiet-hours', body: {'enabled': q.enabled, 'nights': q.nights, 'holyDays': q.holyDays}))));
 
+  /// #868: mutes everything on this server until [muteUntil] (epoch ms), or unmutes (null). Sent
+  /// alone, so it never overwrites the server's quiet hours. An older server answers 400.
+  Future<QuietHours> setMute(int? muteUntil) async => QuietHours.fromJson(_asMap(
+      _decode(await _send('PUT', '/api/quiet-hours', body: {'muteUntil': muteUntil}))));
+
   /// #699: one session ignores quiet hours (`PATCH /api/sessions/:id/ignore-quiet-hours`).
   Future<void> setIgnoreQuietHours(String sessionId, bool ignore) async {
     await _send('PATCH', '/api/sessions/$sessionId/ignore-quiet-hours', body: {'ignore': ignore});

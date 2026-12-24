@@ -15,6 +15,13 @@ import 'package:http/testing.dart';
 const _a = ServerConfig(name: 'Office', baseUrl: 'http://office:7681', bearerToken: 't');
 const _b = ServerConfig(name: 'Home', baseUrl: 'http://home:7681', bearerToken: 't');
 
+/// Tall enough for the whole screen: its server lines sit under the mute row (#868) and the form.
+void _tall(WidgetTester tester) {
+  tester.view.physicalSize = const Size(800, 1000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+}
+
 void main() {
   test('the four names sit over the unchanged wire values', () {
     expect(kNotifyLevels.map((l) => l.wire), ['off', 'important', 'finished', 'all']);
@@ -84,6 +91,7 @@ void main() {
     expect(find.textContaining('Saved on 1 of 2. Not saved: Home'), findsOneWidget);
   });
   testWidgets('Quiet hours screen shows each server\'s value and flags one that differs', (tester) async {
+    _tall(tester);
     ApiClient fake(ServerConfig s) => ApiClient(s, httpClient: MockClient((req) async {
           final nights = s.name == 'Home' ? '23:00-07:00' : '22:00-08:00';
           return http.Response(jsonEncode({'enabled': true, 'nights': nights, 'holyDays': true, 'quiet': {'quiet': false}}), 200);
@@ -95,6 +103,7 @@ void main() {
     expect(find.textContaining('23:00-07:00, Shabbat + Yom Tov - differs'), findsOneWidget);
   });
   testWidgets('Quiet hours screen keeps Save off while no server could be read', (tester) async {
+    _tall(tester);
     ApiClient fake(ServerConfig s) => ApiClient(s, httpClient: MockClient((req) async => http.Response('{"error":"down"}', 500)));
     await tester.pumpWidget(MaterialApp(home: QuietHoursScreen(servers: const [_a, _b], apiFor: fake)));
     await tester.pumpAndSettle();

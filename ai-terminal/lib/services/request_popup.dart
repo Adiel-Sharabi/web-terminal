@@ -81,7 +81,8 @@ class RequestPopup extends ChangeNotifier {
   final Set<String> _announced = {};
   bool _disposed = false;
 
-  /// Told once of every request that starts waiting (the desktop's toast).
+  /// Told once of every request that starts waiting (the desktop's toast); of one whose alert is
+  /// held (#868), only once the hold ends and it still waits.
   void Function(McCard card)? onArrived;
 
   // --- what is on screen ---------------------------------------------------
@@ -343,6 +344,8 @@ class RequestPopup extends ChangeNotifier {
       _announced.removeWhere((key) => !listed.contains(key));
     }
     for (final c in _pending()) {
+      // #868 - held: not marked announced, so it is told when the hold ends.
+      if (c.proposal!.request!.quietHeld) continue;
       if (_announced.add(requestKeyOf(c))) onArrived?.call(c);
     }
     _notify();

@@ -52,6 +52,9 @@ const String kClaudeReloginTitle = 'Claude logins need your attention';
 const String kAccessKeyKind = 'access-key';
 const String kAccessKeyTitle = 'An access key needs your attention';
 
+/// #868 - the kind of the one desktop toast for several alerts a quiet hold kept back.
+const String kHeldSummaryKind = 'held-summary';
+
 /// The pushes that are about a server, never a session.
 const Set<String> kServerKinds = {kClaudeReloginKind, kAccessKeyKind};
 
@@ -196,6 +199,28 @@ class NotificationService {
       );
     } catch (_) {
       // Best-effort — a desktop toast failure must never break the app.
+    }
+  }
+
+  /// #868 - the desktop's one toast for [count] sessions whose hold ended together. Its tap is a
+  /// summary's: it opens the app on Now. Never throws.
+  static Future<void> showHeldSummary(int count) async {
+    try {
+      await init();
+      final key = notifKey(kHeldSummaryKind);
+      await _plugin.show(
+        id: key.id,
+        title: 'AiTerminal',
+        body: '$count sessions need you',
+        notificationDetails: const NotificationDetails(
+          windows: WindowsNotificationDetails(),
+          linux: LinuxNotificationDetails(),
+          macOS: DarwinNotificationDetails(),
+        ),
+        payload: payloadFor(kHeldSummaryKind, '', '', count: count),
+      );
+    } catch (_) {
+      // Best-effort: a failed toast must never break the app.
     }
   }
 
