@@ -31,23 +31,39 @@ import '../api/mc_models.dart';
 import '../api/models.dart';
 import '../util/needs_you.dart' show replyStillWanted;
 import '../widgets/question_overlay.dart' show AnswerFrame, buildAnswerFrames;
+import 'mc_feed.dart' show serverForUrl;
 import 'needs_you_actions.dart';
 
 /// The session [card] is about among [sessions], or null when it is not known or not one session.
-/// A cluster peer's name and this app's name for that server can differ in case. The ONE lookup:
-/// the pick sender writes to this session and the card's context sheet (#571) reads it.
-Session? mcSessionOfCard(Iterable<Session> sessions, McCard card) => mcSessionById(sessions, card.sessionId, card.server);
+/// By the card's server ADDRESS first: the authority names a peer as ITS cluster config does
+/// (`acme-xps`) and this app as the server names itself (`XPS`), so by name alone every answer to
+/// such a card was refused unsent and the card came back. By name when the address finds none (the
+/// authority's own cards carry no address; a server can be configured here under another one).
+/// The ONE lookup: the pick sender writes to this session and the card's context sheet (#571) reads it.
+Session? mcSessionOfCard(Iterable<Session> sessions, McCard card) {
+  final id = card.sessionId;
+  if (id == null) return null;
+  final server = serverForUrl([for (final s in sessions) if (s.id == id) s.server], card.serverUrl);
+  if (server == null) return mcSessionById(sessions, id, card.server);
+  final hits = [
+    for (final s in sessions)
+      if (s.id == id && s.server.baseUrl == server.baseUrl) s,
+  ];
+  return hits.length == 1 ? hits.single : null;
+}
 
 /// The session [id] on the server Mission Control names [serverName] (any server when null), or null
 /// when it is not known or not one session. #589: the home's Message on a mission's session reads it too.
+/// The authority may name a server otherwise than this app does (`acme-xps` / `XPS`). The id is a UUID,
+/// so when no server of that name lists it, the ONE server that does is the session's; the name only
+/// decides between several, and several with none of that name is null, never a guess.
 Session? mcSessionById(Iterable<Session> sessions, String? id, String? serverName) {
   if (id == null) return null;
+  final hits = [for (final s in sessions) if (s.id == id) s];
   final server = serverName?.toLowerCase();
-  final hits = [
-    for (final s in sessions)
-      if (s.id == id && (server == null || s.server.name.toLowerCase() == server)) s,
-  ];
-  return hits.length == 1 ? hits.single : null;
+  final named = server == null ? const <Session>[] : [for (final s in hits) if (s.server.name.toLowerCase() == server) s];
+  final found = named.isEmpty ? hits : named;
+  return found.length == 1 ? found.single : null;
 }
 
 class McPickSender {
@@ -63,8 +79,7 @@ class McPickSender {
   /// that cannot be read (#661): either way nothing is written on no evidence, and which it was is said.
   final Future<McQuestionAsk?> Function(McCard card) currentAsk;
 
-  /// The card's session, or null when it is not known or not one session. A cluster peer's
-  /// name and this app's name for that server can differ in case.
+  /// The card's session, or null when it is not known or not one session ([mcSessionOfCard]).
   Session? sessionOf(McCard card) => mcSessionOfCard(sessions(), card);
 
   /// The AskUserQuestion on [card]'s session's screen, from the route the session screen's

@@ -16,6 +16,7 @@ import '../api/api_client.dart';
 import '../api/models.dart';
 import '../services/app_config.dart';
 import '../services/notification_service.dart';
+import '../util/supervisor_session.dart' show serverNamed;
 
 /// The navigator the dialog is open on: one tap may arrive twice (cold start and stream).
 NavigatorState? _openOn;
@@ -70,7 +71,7 @@ class _ClaudeLoginsNoticeState extends State<_ClaudeLoginsNotice> {
 
   Future<void> _ask() async {
     final name = widget.serverName;
-    final server = widget.servers.where((s) => s.name.toLowerCase() == name.toLowerCase()).firstOrNull;
+    final server = serverNamed(widget.servers, name);
     if (server == null) {
       _say((_) => name.isEmpty
           ? 'The notice named no server, so this phone cannot say what waits.'

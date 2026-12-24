@@ -323,6 +323,23 @@ void main() {
       expect(said, isEmpty);
     });
 
+    test('the card names its server otherwise than this app does: found by the server\'s address', () async {
+      final s = await sender();
+      final card = McCard.fromJson(_askJson()..addAll({'server': 'acme-home', 'serverUrl': 'http://H:7681/'}))!;
+      expect(await s.send(card, 'use sqlite'), isTrue, reason: said.join('|'));
+      expect(typed, ['${_prefix}use sqlite\r']);
+      typed.clear();
+      // The same session id on two servers: the address picks the one the card is about.
+      const xps = ServerConfig(name: 'acme-home', baseUrl: 'http://x:7681', bearerToken: 't2');
+      Session on(ServerConfig sv) => Session.fromJson(sv, {'id': 'q', 'name': 'Lead', 'cwd': '/w', 'status': 'idle'});
+      expect(mcSessionOfCard([on(xps), on(server)], card)?.server.baseUrl, server.baseUrl);
+      // By name alone (a mission's session, a bell): the one server that lists the id, a name between two, never a guess.
+      expect(mcSessionById([on(server)], 'q', 'acme-xps')?.server.baseUrl, server.baseUrl);
+      expect(mcSessionById([on(xps), on(server)], 'q', 'home')?.server.baseUrl, server.baseUrl);
+      expect(mcSessionById([on(xps), on(server)], 'q', 'office'), isNull);
+      expect(mcSessionById([on(server)], 'other', 'Home'), isNull);
+    });
+
     test('refused, nothing typed: the session no longer holds that decision, or the server named none', () async {
       final s = await sender();
       final card = McCard.fromJson(_askJson())!;
