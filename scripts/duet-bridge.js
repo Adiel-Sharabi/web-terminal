@@ -202,7 +202,8 @@ function preflight() {
     if (exists(cred)) acls.push(['the bridge login file', cred, false]);
     for (const [what, p, dir] of acls) { const v = aclCheck(p, { dir }); if (!v.ok) problems.push(`${what} is not owner-only: ${v.why}`); }
     const login = account.readConfigDirLogin(lay.claudeHome);
-    if (!login) problems.push('claude-home holds no login: run "duet-bridge.js login" on this host (the owner signs in; a login is never copied between machines)');
+    if (!account.configDirLoginSupported()) problems.push('the bridge login is not supported on macOS: it is in a keychain item wt does not read');
+    else if (!login) problems.push('claude-home holds no login: run "duet-bridge.js login" on this host (the owner signs in; a login is never copied between machines)');
     else if (login.refreshExpiresAt !== null && login.refreshExpiresAt < Date.now()) problems.push('the bridge login has expired: renew it on the Claude logins page, or run "duet-bridge.js login" on this host');
     else if (login.refreshExpiringSoon) warnings.push(`the bridge login runs out in ${D.daysLeft(login.refreshExpiresAt, Date.now())} days: renew it on the Claude logins page`);
     const trust = trustWarning(lay);

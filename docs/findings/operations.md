@@ -434,6 +434,23 @@ final review found, each now gated:
   records it as sent: the companion ships before the server.
 
 
+## Claude login on macOS (#885, 2026-12-24)
+
+Measured on macOS 27.2 with Claude Code 2.1.358, on throwaway keychain items and a fake `security` on PATH:
+
+- The login is a generic password, service `Claude Code-credentials`, account = the macOS user name; the same JSON as
+  the file elsewhere (`claudeAiOauth` + `mcpOAuth`). With `CLAUDE_CONFIG_DIR` set, the service has a suffix per directory.
+- Claude Code reads the item FIRST; the file is read only when there is no item.
+- The web process has no `USER` under launchd (and `LOGNAME=root`): the name comes from `os.userInfo()`.
+- Stdin routes for a write: `security -i` cuts a line at 4096 bytes and **stores the cut value** (exit 1);
+  `add-generic-password ... -w` prompted keeps **128 bytes**; `SecItemUpdate` from another Apple binary (osascript) writes
+  any size but moves the item's partition list from `apple-tool:` to `apple:`, so `security` then asks for permission, and
+  a later attribute change by `security` does not move it back.
+- Claude Code itself passes a larger item as an argument. We do not: the write is refused over one line (about 2 KB of JSON).
+  The measured Mac's item was 6.3 KB, 5.6 KB of it MCP sign-in state.
+- `security` exit 44 = no such item. Every other failure is "could not tell" (bounded by 5 s, remembered 60 s for the polled status).
+- A RUNNING session following a switch: not verified on macOS (needs a second login there).
+
 ## Moved from CLAUDE.md (usage retro 2026-12-21, #811)
 Detail that CLAUDE.md no longer carries; the operative rule stays there.
 
