@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.162.0', [
+    'You press Done once. If the session is busy (or has unsent text in its box, or its computer is away), the message is kept and sent by itself as soon as it can; the same for "Tell it" and for moving a wait to your to-do list. The card never asks you to press again. (It needs server 1.209.0.)',
+    'The session list no longer writes the agent\'s name on every row while all sessions use the same agent.',
+  ]),
   WhatsNewEntry('1.161.0', [
     'New in Settings: "Answers from Duet". Turn it on, and an answer you give Claude in Duet goes to the session without a second Approve. It is off until you turn it on, and only you can, here in the app. It means you trust Duet to pass your answers on correctly. (It needs server 1.208.0.)',
   ]),
