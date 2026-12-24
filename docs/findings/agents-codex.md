@@ -300,6 +300,11 @@ So `endSession` (pty-worker.js) reports the end from the kill, once; a late `onE
 it the closed record, the lease release and every other `sessionExited` step waited for an event that might not come.
 Not fixed here: such an orphaned console process stays until it ends by itself.
 
+So the end is reported while the process may still be going away (about 870 ms for Claude, the #191 table below), and
+it still prints: `processPtyOutput` ignores an ended session, or a late "API Error" would push an alert for a closed
+one. Its `SessionEnd` hook can likewise land after `sessionExited`; `server.js` may keep one small `_notifyState`
+entry for it until it restarts.
+
 ## A ConPTY `term.kill()` is ALREADY graceful — `/exit` buys nothing (#191)
 
 **Law, as `CLAUDE.md` stated it until 2026-10-26** — moved here verbatim when `CLAUDE.md` became a one-line-per-rule digest. Frozen history: the digest line in `CLAUDE.md` is the only current law.

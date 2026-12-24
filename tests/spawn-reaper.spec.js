@@ -945,7 +945,7 @@ test.describe('#351 against the real server', () => {
     expect((await rowOf(id)).spawn.by).toBe('agent');
     expect(verdicts()[id]).toMatchObject({ by: 'agent', spawnedBy: 'file-test' });
     expect((await ctx.delete(`/api/sessions/${id}`)).status()).toBe(200);
-    // sessionExited arrives a moment after the row leaves the list; no sweep runs in between
+    // sessionExited is handled apart from the row leaving the list; no sweep runs in between
     await expect.poll(() => Object.prototype.hasOwnProperty.call(verdicts(), id), { timeout: 30000 }).toBe(false);
   });
 

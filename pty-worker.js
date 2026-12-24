@@ -723,7 +723,7 @@ function broadcastEvent(event, params) {
  *  earliest and sometimes never (about 1% of kills on the CI runners, docs/findings/agents-codex.md). The
  *  timers are stopped on every call (a late chunk may have armed one); the rest happens once. */
 function endSession(id, session) {
-  for (const t of ['idleTimer', '_autoContinueTimer', '_compactReplayTimer', '_submitTimer', '_readyFallback', '_readySettleTimer']) {
+  for (const t of ['idleTimer', '_autoContinueTimer', '_compactReplayTimer', '_submitTimer', '_readyFallback', '_readySettleTimer', '_compactingFallbackTimer', '_blockAnswerTimer']) {
     if (session[t]) { clearTimeout(session[t]); session[t] = null; }
   }
   session._compactReplay = null;
@@ -1443,6 +1443,9 @@ function cancelSubmitWatch(session) {
 // Per-chunk PTY output processing — shared by the real term.onData handler and
 // the test-only __testInjectOutput RPC so both exercise the same path.
 function processPtyOutput(session, buf) {
+  // #669: a killed shell still prints after its end was reported; a sniff of that would raise an
+  // alert (API error, usage limit) for a closed session that nothing is left to retract.
+  if (session._ended) return;
   // Track bracketed-paste mode so we can re-assert it on re-attach.
   const bp = scanBracketedPaste(buf);
   if (bp !== null) session.bracketedPaste = bp;
