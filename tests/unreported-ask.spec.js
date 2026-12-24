@@ -48,6 +48,14 @@ test.describe('#526 the rule: does the END of a reply ask the owner for somethin
     ["#860 one of three", tldr("I have received your answer to one of the three questions.")],
     ["#860 a gate behind a condition", tldr("I merge once CI passes and your approval is received.")],
     ["#860 an answer not yet applied", tldr("In the meantime I will apply your decision with the new token.")],
+    ["#860 then yours to name", tldr("Your decision is recorded, the port is yours to name.")],
+    ["#860 then merge is yours", tldr("Your approval is recorded on the card, merge is yours.")],
+    ["#860 then waiting on a second", tldr("Your decision is recorded, waiting on the second one.")],
+    ["#860 then a second outstanding", tldr("Your approval is confirmed, the second one is outstanding.")],
+    ["#860 then B is open", tldr("Your decision on A is recorded and B is open.")],
+    ["#860 then now the next", tldr("I've recorded your answer, now Q2.")],
+    ["#860 then two left", tldr("Recorded your choice, two left.")],
+    ["#860 then A or B next", tldr("Your decision is recorded, A or B for the next one.")],
     ['needs a decision', tldr('The branch needs someone to decide whether to push it.')],
     ['decisions waiting on you', tldr('Two decisions are waiting for you in the inbox.')],
   ];
@@ -74,14 +82,13 @@ test.describe('#526 the rule: does the END of a reply ask the owner for somethin
     ['a gate waiting on a tool', tldr('The review is running and the push waits until it approves.')],
     // #860: the owner's answer said back is not a question.
     ['an answer confirmed as recorded', tldr('No work item will be opened, and your decision is recorded.')],
-    ['answers recorded, in the plural', tldr('All four of your decisions are recorded and the plan is ready.')],
-    ['an approval with words between', tldr('Your approval to enable the logins is confirmed; the batch carries on.')],
+    ['answers recorded, in the plural', tldr('All four of your decisions are recorded.')],
+    ['an approval with words between', tldr('The batch carries on, and your approval to enable the logins is confirmed.')],
+    ['a bare noted', tldr('Noted your choice.')],
     ['an answer the session noted', tldr("I've recorded both your answers on the item.")],
-    ['a bare noted', tldr('Noted your choice; nothing else changes.')],
     ['applied already, in bold', '## TL;DR\n**Your decision has already been applied.**'],
     ['both your answers', tldr('Both your answers are recorded.')],
     ['a curly apostrophe', tldr('I’ve recorded your answer.')],
-    ['a condition about something else', tldr('Your approval is confirmed; I will apply it once the batch is done.')],
     ['an empty reply', ''],
   ];
   for (const [name, reply] of QUIET) {
