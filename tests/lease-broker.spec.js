@@ -111,6 +111,29 @@ test.describe('lease broker (#412)', () => {
     expect(r.body.error).toMatch(/loop/);
   });
 
+  test('#778: a lease id is one encoded segment of the peer path; a route takes nothing but a lease id', async () => {
+    const odd = 'a/b?c#d';
+    fs.writeFileSync(path.join(dir, 'records.json'), JSON.stringify(Object.fromEntries(['\ud800', odd].map((id) => [id, { resource: 'vm:X', tableId: TABLE, at: 1, items: [] }]))));
+    const sent = [];
+    const { b } = broker(dir, {
+      fetch: async (url, o) => {
+        sent.push(`${o.method} ${url}`);
+        return { status: 200, body: JSON.stringify({ lease: { id: LEASE, resource: 'vm:X', state: 'held', holder: {} }, tableId: TABLE }) };
+      },
+    });
+    // The ledger is a file: its keys reach the path without the routes' id check.
+    await b.sweepAll();
+    expect(sent).toEqual(['GET http://alpha.test/api/leases/%EF%BF%BD', 'GET http://alpha.test/api/leases/a%2Fb%3Fc%23d']);
+    sent.length = 0;
+    for (const route of ['get', 'heartbeat', 'release', 'record']) {
+      expect((await call(b.routes[route], { params: { id: odd } })).code, route).toBe(400);
+    }
+    expect(sent).toEqual([]);
+    // A real id goes out unchanged.
+    for (const route of ['get', 'heartbeat', 'release']) await call(b.routes[route], { params: { id: LEASE } });
+    expect(sent).toEqual([`GET http://alpha.test/api/leases/${LEASE}`, `POST http://alpha.test/api/leases/${LEASE}/heartbeat`, `DELETE http://alpha.test/api/leases/${LEASE}`]);
+  });
+
   test('a grant that cannot be saved is not granted', async () => {
     const solo = (stateFile) => createLeaseBroker({
       stateFile, recordsFile: path.join(dir, 'records.json'), checkoutDir: path.join(__dirname, '..'),
