@@ -146,6 +146,55 @@ test.describe('claude-account on macOS (#885)', () => {
     expect(m.account()).toEqual(B.account);
   });
 
+  test('a read-back that fails once is asked again', () => {
+    const m = mac();
+    // finds 1 and 2 are switchTo's reads; 3 is the check after the write.
+    m.kc.onFind = (n) => (n === 3 ? { status: null, stdout: '', error: 'ETIMEDOUT' } : null);
+    expect(m.switchToA().to).toBe('a@example.com');
+    expect(m.kc.added()).toHaveLength(1);
+  });
+
+  test('a write that cannot be read back is not "undone" blindly', () => {
+    const m = mac();
+    // A running session stored a fresh token meanwhile: writing the old one over it would lose the login.
+    const theirs = itemText({ oauth: { ...B.oauth, refreshToken: 'refresh-b9-secret' } });
+    m.kc.onFind = (n) => {
+      if (n < 3) return null;
+      m.kc.text = theirs;
+      return { status: null, stdout: '', error: 'ETIMEDOUT' };
+    };
+    const e = thrown(m.switchToA);
+    expect(e).not.toBeInstanceOf(lib.Refusal);
+    expect(e.message).toContain('cannot be read');
+    expect(e.message).toContain('/login');
+    noSecret(e.message);
+    expect(m.kc.text).toBe(theirs);
+    expect(m.kc.added()).toHaveLength(1);
+    expect(m.account()).toEqual(B.account);
+  });
+
+  test('an item removed during the write is not created again', () => {
+    const m = mac();
+    m.kc.onFind = (n) => { if (n === 3) m.kc.text = null; return null; };
+    expect(thrown(m.switchToA).message).toContain('removed from the keychain');
+    expect(m.kc.added()).toHaveLength(1);
+    expect(m.kc.text).toBeNull();
+    expect(m.account()).toEqual(B.account);
+  });
+
+  test("one account's token is never saved under another's name", () => {
+    // What an unchecked write can leave: the keychain holds A, .claude.json names B.
+    const m = mac({ item: itemText(A), saved: [A, B], active: B });
+    for (const fn of [() => lib.save(null, m.home, m.env), () => lib.switchTo('a@example.com', m.home, m.env)]) {
+      const e = thrown(fn);
+      expect(e).toBeInstanceOf(lib.Refusal);
+      expect(e.message).toContain('/login');
+      noSecret(e.message);
+    }
+    expect(m.savedToken(B)).toBe(B.oauth.refreshToken);
+    expect(m.kc.added()).toHaveLength(0);
+  });
+
   test('a session refreshing the new login right after the write is not rolled back', () => {
     const m = mac();
     const rotated = itemText({ oauth: { ...A.oauth, refreshToken: 'refresh-a2-secret' } });
@@ -188,6 +237,26 @@ test.describe('claude-account on macOS (#885)', () => {
     m.kc.onFind = null;
     expect(m.switchToA().to).toBe('a@example.com');
     expect(m.status().active.email).toBe('a@example.com'); // a good read ends the remembered failure
+  });
+
+  test('an unanswered prompt is asked less and less often by the polled status', () => {
+    const m = mac();
+    let now = 0;
+    m.env.now = () => now;
+    m.kc.onFind = () => ({ status: null, stdout: '', error: 'ETIMEDOUT' });
+    const askedAfter = (minutes) => { now += minutes * 60 * 1000; const was = m.kc.finds; thrown(m.status); return m.kc.finds > was; };
+    expect(askedAfter(0)).toBe(true);
+    expect(askedAfter(1)).toBe(true); // then 5 minutes
+    expect(askedAfter(4)).toBe(false);
+    expect(askedAfter(1)).toBe(true); // then 25
+    expect(askedAfter(24)).toBe(false);
+    expect(askedAfter(1)).toBe(true); // then 30, the most
+    expect(askedAfter(29)).toBe(false);
+    expect(askedAfter(1)).toBe(true);
+    // a keychain that says no at once costs nothing to ask again
+    m.kc.onFind = () => ({ status: 36, stdout: '', error: null });
+    expect(askedAfter(30)).toBe(true);
+    expect(askedAfter(1)).toBe(true);
   });
 
   test('only "not found" reads as logged out, and a switch then creates no item', () => {
