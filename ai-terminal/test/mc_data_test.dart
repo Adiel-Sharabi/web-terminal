@@ -269,6 +269,8 @@ void main() {
         'park': {'state': 'none', 'held': true, 'refused': 'held', 'reason': 'x', 'whenTurnEnds': true}
       })!;
       expect((held.park.notSent, held.park.isRefused, held.park.heldWords), (false, false, 'told when its turn ends'));
+      final kept = McTodoResult.fromJson({'parked': {'held': true, 'refused': 'held', 'reason': 'x'}});
+      expect((kept.held, kept.refused), (true, null), reason: 'held is not refused');
       expect(McFeed.mcParkWords(McTodoResult.fromJson({'parked': {'held': true, 'refused': 'held', 'reason': 'x', 'waitsFor': 'its menu to be closed'}})),
           '; its session is told when it can take it: its menu to be closed');
       // A to-do from an older server carries no park: nothing to say about it.

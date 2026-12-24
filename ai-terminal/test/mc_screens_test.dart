@@ -420,6 +420,20 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     });
 
+    testWidgets('#882 a to-do whose message is held says when it goes, with no Tell', (tester) async {
+      final todo = Map<String, dynamic>.from((_fixture()['todo'] as List).first as Map);
+      server.extra = {
+        'todo': [
+          {...todo, 'park': {'state': 'none', 'held': true, 'refused': 'held', 'reason': 'x', 'whenTurnEnds': true}}
+        ]
+      };
+      await pump(tester);
+      expect(find.text('Its session is told when its turn ends'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mc-todo-tell-t-1')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
     testWidgets('project cards with area labels and a stage bar in the server order', (tester) async {
       await _size(tester, const Size(1400, 1600));
       await tester.pumpWidget(MaterialApp(
