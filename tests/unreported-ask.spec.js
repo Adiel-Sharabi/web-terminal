@@ -28,6 +28,14 @@ test.describe('#526 the rule: does the END of a reply ask the owner for somethin
     ['a please-confirm', tldr('Built. Please confirm the port before I continue.')],
     ['tell me if', tldr('Tell me if you want that or want to keep the account.')],
     ['your call', tldr('Both work; it is your call which ships first.')],
+    ['#860 this is your decision', tldr('This is your decision.')],
+    ['#860 waiting for an approval', tldr('The PR is waiting for your approval.')],
+    ['#860 an ask after an acknowledgment', tldr('Your answer is recorded, and the port still waits for your approval.')],
+    ['#860 held until it is received', tldr('The branch stays local until your approval is received.')],
+    ['#860 not received', tldr('I have not received your approval.')],
+    ['#860 what happens once it is received', tldr('Once I have received your approval I will merge.')],
+    ['#860 a decision about what gets logged', tldr('Your decision on what is logged is still open.')],
+    ['#860 an imperative', tldr('Apply your approval in the portal.')],
     ['needs a decision', tldr('The branch needs someone to decide whether to push it.')],
     ['decisions waiting on you', tldr('Two decisions are waiting for you in the inbox.')],
   ];
@@ -52,6 +60,13 @@ test.describe('#526 the rule: does the END of a reply ask the owner for somethin
     ['a question quoted from inline code', tldr('The log said `did you mean x?` and it was ignored.')],
     ['a question for a third party, not the owner', tldr('The spec marks that rule as a question for management.')],
     ['a gate waiting on a tool', tldr('The review is running and the push waits until it approves.')],
+    // #860: the owner's answer said back is not a question.
+    ['an answer confirmed as recorded', tldr('No work item will be opened, and your decision is recorded.')],
+    ['answers recorded, in the plural', tldr('All four of your decisions are recorded and the plan is ready.')],
+    ['an approval with words between', tldr('Your approval to enable the logins is confirmed; the batch carries on.')],
+    ['an answer the session noted', tldr("I've recorded both your answers on the item.")],
+    ['an answer the session applies', tldr('In the meantime I will apply your decision with the new token.')],
+    ['a bare noted', tldr('Noted your choice; nothing else changes.')],
     ['an empty reply', ''],
   ];
   for (const [name, reply] of QUIET) {
