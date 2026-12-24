@@ -1,6 +1,6 @@
 # AiTerminal — the Web Terminal companion app
 
-A native [Flutter](https://flutter.dev) client for [Web Terminal](../README.md), built for **Android and Windows**. It talks to the same REST/WebSocket API the browser app uses, so it is a second *client*, never a second server — anything the server derives (status, usage metrics, transcripts, recaps, the agent catalogue) reaches the app from the same endpoints, and adding an agent or a field needs no app release.
+A native [Flutter](https://flutter.dev) client for [Web Terminal](../README.md), built for **Android, Windows and macOS**. It talks to the same REST/WebSocket API the browser app uses, so it is a second *client*, never a second server — anything the server derives (status, usage metrics, transcripts, recaps, the agent catalogue) reaches the app from the same endpoints, and adding an agent or a field needs no app release.
 
 The browser app needs nothing installed and remains the primary client. Install this one for what a browser tab structurally cannot do.
 
@@ -51,9 +51,17 @@ bash scripts/build-apk.sh
 # Windows — builds from a scratch copy with the Firebase bits stripped
 # (firebase_core has no working Windows build); the canonical tree is untouched
 bash scripts/build-windows.sh
+
+# macOS — needs full Xcode (license accepted, first launch run); no CocoaPods:
+# every macOS plugin resolves through Swift Package Manager
+flutter config --enable-swift-package-manager
+flutter build macos --release
+ditto build/macos/Build/Products/Release/AiTerminal.app /Applications/AiTerminal.app
 ```
 
 Windows additionally needs **Developer Mode ON** (Flutter's plugin symlinks require it) and Visual Studio 2022 with "Desktop development with C++".
+
+The macOS build is ad-hoc signed (runs on the machine that built it) and, like Windows, has push guarded off — Firebase is linked but never initialised.
 
 **Keep the Android and Windows builds version-matched** and deploy both after any change. The version lives in [`pubspec.yaml`](pubspec.yaml).
 

@@ -1414,7 +1414,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   the retrospective shows that figure before and in each whole week since, what is due for review, and no trend
   across a figure whose definition changed.
 
-**Companion app** — a native Android + Windows client with the chat lens and push that
+**Companion app** — a native Android, Windows and macOS client with the chat lens and push that
 works while the app is closed.
 
 Full list: **[docs/FEATURES.md](docs/FEATURES.md)**.
@@ -1428,7 +1428,7 @@ Full list: **[docs/FEATURES.md](docs/FEATURES.md)**.
 | **[docs/AI-AGENTS.md](docs/AI-AGENTS.md)** | Claude vs Codex support, hooks setup |
 | **[docs/FEATURES.md](docs/FEATURES.md)** | The complete feature reference |
 | **[docs/CLUSTER.md](docs/CLUSTER.md)** | Multi-server setup and direct terminal mode |
-| **[docs/COMPANION.md](docs/COMPANION.md)** | The Android + Windows companion app |
+| **[docs/COMPANION.md](docs/COMPANION.md)** | The Android, Windows and macOS companion app |
 | **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)** | Known symptoms and dev tooling |
 | **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | How the three-process design works |
 | **[docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md)** | The weekly retrospective: the operations recorders (test runs, leases, delivery, health, reviews) and the report |
