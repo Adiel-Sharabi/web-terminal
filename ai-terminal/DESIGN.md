@@ -487,7 +487,7 @@ own.
 | **Open** | The full card (anatomy above). | Answering, on an option or Send. Later, on Later. To-do, on To my to-do. Done-pending, on Done (action). Changed, Gone or Not heard from, on the server's report. |
 | **Returned** | Open, with the report that brought it back as a reason line at the top (the rule below). | Exactly as Open. The reason line stays until the person acts or the server drops the card. |
 | **Answering** | A folded row: "Answering: X", with **Take it back**. The undo window is 5 s (`kMcUndoWindow`). | Open, on Take it back. Sending, when the window ends. |
-| **Sending** | A folded row: "Sending: X". | Answered, when the server accepts. Open, plus the error snackbar, when it refuses or fails. |
+| **Sending** | A folded row: "Sending: X". | Answered, when the server accepts. **Returned (not sent)**, plus the error snackbar, when it refuses or fails. |
 | **Answered** | A folded row with a check icon: "Answered: X". On a held screen it stays. Elsewhere it shows for 3 s (`kMcAnsweredShow`), fades over 0.5 s (`kMcAnsweredFade`) and leaves. | Gone, when the session took it. **Returned (not taken)**, only on a report (below). |
 | **Later** | A folded row: "Later: hidden for 2 hours". | Open, on Bring back. Gone, when the server drops it. **Returned (Later ended)**, when the time is up and the server still lists it. |
 | **To-do** | Leaves Needs you and becomes a row in My to-do. | Gone, on Done or Send back on the to-do, folded at once (#711). |
@@ -510,6 +510,8 @@ showing that report as its reason line:
   the last 2 minutes, `kMcNotTakenWindow`, that no read has dropped yet).
 - **Asked again: the session asks this again** (a read dropped the card, a later one lists it again with a
   newer `saidAt`).
+- **The refusal's own words** (`"X" no longer asks that - nothing was sent`): a check refused the answer before anything
+  was sent, from the card, the answer sheet or the ask dialog (#780). The card log names the check: `send-failed-<check>`.
 - **Later ended: it still waits on you** / **Still listed: the Later did not hold.**
 - **Back from your to-do.**
 - **Still open: PR #703** (Done's check) / **Not told for sure: Done may not have reached the session.**

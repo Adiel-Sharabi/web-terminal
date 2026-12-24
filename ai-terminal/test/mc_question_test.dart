@@ -235,6 +235,7 @@ void main() {
     late Map<String, dynamic>? pending;
     late List<String> posted;
     late List<String> said;
+    late List<(String, String)> refused;
     // What the server reads the card as now (null: the card no longer waits).
     var unread = false;
     McQuestionAsk? nowAsk;
@@ -277,17 +278,64 @@ void main() {
         questionEvery: Duration.zero,
       );
       addTearDown(a.dispose);
-      return McPickSender(actions: a, sessions: () => [session], currentAsk: (c) async => unread ? throw const ApiException(0, 'timed out') : nowAsk);
+      return McPickSender(
+          actions: a,
+          sessions: () => [session],
+          currentAsk: (c) async => unread ? throw const ApiException(0, 'timed out') : nowAsk,
+          onRefused: (c, slug, words) => refused.add((slug, words)));
     }
 
     setUp(() {
       posted = [];
       said = [];
+      refused = [];
       nowAsk = shownAsk;
       unread = false;
     });
 
     const qCard = McCard(id: 'Home|q|question:1', kind: 'question', server: 'Home', sessionId: 'q');
+
+    test('#780 every refusal names its check, in the words that were said, and fits the server\'s log grammar', () async {
+      pending = question();
+      final s = await sender();
+      final shown = PendingQuestion.fromJson({'pending': true, 'question': question()})!;
+      final frames = buildAnswerFrames(shown.questions, [{1}]);
+      const other = McCard(id: 'x', kind: 'question', server: 'Home', sessionId: 'nope');
+      await s.send(other, 'Green');
+      await s.answerQuestion(other, shown, frames);
+      unread = true;
+      await s.send(qCard, 'Green', shown: shownAsk);
+      unread = false;
+      nowAsk = null;
+      await s.send(qCard, 'Green', shown: shownAsk);
+      nowAsk = const McQuestionAsk(kind: 'question', questions: ['Delete the old table?']);
+      await s.send(qCard, 'Green', shown: shownAsk);
+      nowAsk = shownAsk;
+      pending = null;
+      await s.send(qCard, 'Green', shown: shownAsk);
+      await s.answerQuestion(qCard, shown, frames);
+      expect(posted, isEmpty);
+      expect([for (final (slug, _) in refused) slug],
+          ['not-listed', 'not-listed', 'card-unread', 'ask-gone', 'ask-changed', 'question-gone', 'question-gone']);
+      expect([for (final (_, words) in refused) words], said, reason: 'the card shows what the person was told, once each');
+      // lib/usage-log.js UI_SLUG_RE: any other reason is recorded as null.
+      for (final (slug, _) in refused) {
+        expect('send-failed-$slug', matches(RegExp(r'^[a-z][a-z0-9-]{0,39}$')));
+      }
+    });
+
+    test('#780 a second answer while the first is still being sent: refused as busy, and said', () async {
+      pending = question();
+      final s = await sender();
+      final shown = PendingQuestion.fromJson({'pending': true, 'question': question()})!;
+      final frames = buildAnswerFrames(shown.questions, [{1}]);
+      final first = s.answerQuestion(qCard, shown, frames);
+      expect(await s.answerQuestion(qCard, shown, frames), isFalse);
+      expect(refused.single.$1, 'busy');
+      expect(refused.single.$2, contains('still being sent'));
+      expect(said.first, refused.single.$2);
+      expect(await first, isTrue, reason: 'the first answer goes on');
+    });
 
     test('#661 the card cannot be read: says that, not "no longer asks", and writes nothing', () async {
       pending = question();
@@ -355,6 +403,7 @@ void main() {
       expect(s.sessionOf(lower), isNotNull);
       expect(await s.send(lower, 'Green', shown: shownAsk), isFalse);
       expect(said.single, contains('takes no typed answer'));
+      expect(refused.single.$1, 'no-typed-answer');
       expect(posted, isEmpty);
     });
 
@@ -366,6 +415,7 @@ void main() {
         expect(await s.send(wait, t), isFalse);
       }
       expect(said, everyElement(contains('run as a command')));
+      expect([for (final (slug, _) in refused) slug], ['command', 'command']);
       expect(McPickSender.runsAsCommand('Use the cache'), isFalse);
       expect(posted, isEmpty);
     });

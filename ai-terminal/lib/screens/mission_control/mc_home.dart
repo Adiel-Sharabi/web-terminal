@@ -276,7 +276,13 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       // a card names its server by the server's own name, which this app's configured name need not be.
       onNotTaken: (s) => _feed.lives.notTakenBy(null, s.id));
   late final McPickSender _picks =
-      widget.picks ?? McPickSender(actions: _needs, sessions: () => _repo.current, currentAsk: _currentAsk);
+      widget.picks ??
+      McPickSender(
+          actions: _needs,
+          sessions: () => _repo.current,
+          currentAsk: _currentAsk,
+          // #780 - a refused answer leaves its reason on the card and in the card log, the sheet's too.
+          onRefused: (card, slug, words) => _feed.lives.sendRefused(card, slug, words));
   bool _needsMade = false;
 
   /// #179 for a pick sent as a reply: a CR the agent swallowed is said, as on the board.
