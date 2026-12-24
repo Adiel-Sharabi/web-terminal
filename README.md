@@ -518,6 +518,9 @@ only on what can be undone, and only through the gated prompt of the session's o
   buzzes for these at most once in `pushGapMin` (30): what falls due meanwhile goes out together, one
   notification per session, one sound (#830). An answer stops it; a new report starts it again.
   Approvals, live questions and the supervisor's cards are pushed at once.
+- **A session that skips permissions and still asks (#863).** Claude stops on a command it cannot check for a dangerous
+  removal, even with permissions skipped. It alerts like any approval; opt in with `autoAllowUncheckedCommands` (off by
+  default) and the server says yes for you when the command holds no delete (`docs/CONFIGURATION.md`).
 - **A notification says what is asked (#830).** The push itself stays content-free: it carries the pushing
   server's URL (`data.origin`), and the phone reads the words from that server's
   `GET /api/sessions/:id/attention` over the private network - the question with its options, the tool that

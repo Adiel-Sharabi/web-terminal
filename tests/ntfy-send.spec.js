@@ -78,7 +78,7 @@ test.describe('#774 sendNtfy: the one ntfy sender', () => {
     const res = await notifyPush.sendNtfy({ server: url, topic: TOPIC }, MSG);
     expect(res.ok).toBe(false);
     expect(res.status).toBeNull();
-    expect(typeof res.error).toBe('string');
+    expect(res.error).toBe('ECONNREFUSED'); // the code, never the relay's address
     expect(JSON.stringify(res)).not.toContain(TOPIC);
   });
 
@@ -87,7 +87,7 @@ test.describe('#774 sendNtfy: the one ntfy sender', () => {
     try {
       const t0 = Date.now();
       const res = await notifyPush.sendNtfy({ server: r.url, topic: TOPIC }, MSG, { timeoutMs: 300 });
-      expect(res.ok).toBe(false);
+      expect(res).toEqual({ ok: false, status: null, error: 'timed out' });
       expect(Date.now() - t0).toBeLessThan(5000);
       let signal = 'unset';
       await notifyPush.sendNtfy({ server: 'http://x.invalid', topic: TOPIC }, MSG, { fetchImpl: async (_u, init) => { signal = init.signal; return { ok: true, status: 200 }; } });
@@ -95,6 +95,45 @@ test.describe('#774 sendNtfy: the one ntfy sender', () => {
       await notifyPush.sendNtfy({ server: 'http://x.invalid', topic: TOPIC }, MSG, { timeoutMs: 1000, fetchImpl: async (_u, init) => { signal = init.signal; return { ok: true, status: 200 }; } });
       expect(signal).toBeInstanceOf(AbortSignal);
     } finally { await r.close(); }
+  });
+
+  test('#861 one address gets 3 s to connect, not Node\'s 250 ms, on every hop; the process default is untouched', async () => {
+    const net = require('net');
+    const r = await relay();
+    const first = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(307, { Location: `${r.url}/moved` }); res.end(); }); });
+    await new Promise((done) => first.listen(0, '127.0.0.1', () => done(undefined)));
+    const seen = [];
+    const real = net.Socket.prototype.connect;
+    const before = net.getDefaultAutoSelectFamilyAttemptTimeout();
+    net.Socket.prototype.connect = /** @type {any} */ (function (...a) {
+      const o = Array.isArray(a[0]) ? a[0][0] : a[0];
+      seen.push(o && o.autoSelectFamilyAttemptTimeout);
+      return real.apply(this, /** @type {any} */ (a));
+    });
+    try {
+      const res = await notifyPush.sendNtfy({ server: `http://127.0.0.1:${/** @type {any} */ (first.address()).port}`, topic: TOPIC }, MSG);
+      expect(res).toEqual({ ok: true, status: 200, error: null });
+    } finally {
+      net.Socket.prototype.connect = real;
+      await new Promise((done) => first.close(done)); await r.close();
+    }
+    expect(seen).toEqual([3000, 3000]);
+    expect(net.getDefaultAutoSelectFamilyAttemptTimeout()).toBe(before);
+  });
+
+  test('#861 redirects end: a relay that only redirects is not ok, and a 302 is never a delivery', async () => {
+    let hits = 0;
+    let code = 307;
+    const loop = http.createServer((req, res) => { hits += 1; req.resume(); req.on('end', () => { res.writeHead(code, { Location: '/' }); res.end(); }); });
+    await new Promise((done) => loop.listen(0, '127.0.0.1', () => done(undefined)));
+    const target = { server: `http://127.0.0.1:${/** @type {any} */ (loop.address()).port}`, topic: TOPIC };
+    try {
+      expect((await notifyPush.sendNtfy(target, MSG)).ok).toBe(false);
+      expect(hits).toBe(6);
+      code = 302; hits = 0;
+      expect(await notifyPush.sendNtfy(target, MSG)).toEqual({ ok: false, status: 302, error: null });
+      expect(hits).toBe(1);
+    } finally { await new Promise((done) => loop.close(done)); }
   });
 
   test('no target sends nothing', async () => {
@@ -128,7 +167,7 @@ test.describe('#774 sendNtfy: the one ntfy sender', () => {
     expect(i).toBeGreaterThan(0);
     const body = src.slice(i, src.indexOf('\n}\n', i));
     expect(body).toContain('_NTFY_SINK.push(sinkEntry)');
-    expect(body).toContain('notifyPush.sendNtfy(');
+    expect(body).toContain('notifyPush.sendNtfy(target, msg, { timeoutMs: NTFY_TIMEOUT_MS })');
     expect(body).not.toMatch(/\bfetch\(/);
   });
 });
