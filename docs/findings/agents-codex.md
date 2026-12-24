@@ -905,6 +905,30 @@ command or a Monitor, which a successor starts again from the brief. A child ses
 wake-up or cron job, a wait on the person, a menu and a cap still block, and a caller's own terms
 (#525 dispatcher) are not widened. The mid-turn class is #409's.
 
+## A session its hand-off left open is asked once more (#879)
+
+Seen 2026-12-24: three generations of one job side by side. Both old sessions had ended `kept` / `unsaved-work`
+only because a child session still ran; the children finished and nothing looked again. Counted that day in the
+hand-off logs since 2026-12-08: 42 runs ended `kept` for `unsaved-work` (Office 7, Home 15, ShoshanaNew 14, Help 4,
+Office-Tests 2) and 5 for `in-use`.
+
+The server cannot judge the reason itself (it is the agent's prose), so it asks the agent again, ONCE
+(`lib/handoff.js` recheckBlock, `server.js` recheckKept, on the automatic scan and only when that starts no run):
+- **When:** `recheckMin` (60) after `kept`, for `unsaved-work` and `still-busy`; no child session, no running work
+  (unreadable = no), no question for the owner, no viewer, no typing or draft, its agent alive, its successor (or the
+  one that replaced it) live, and every safety gate of handoffCandidate. `in-use` is never asked: a person worked there.
+- **How:** the run goes back to `closing` with `recheckAt`. The state is an old one on purpose: every reader (the
+  companion, the lease transfer, the check-in and close gates) already treats it right. Until a verdict NEWER than
+  `recheckAt` arrives, closeDecision waits, so neither the old "no" nor a still-busy run's old "yes" is taken as the
+  answer. Then the ordinary close rules decide.
+- **Ends:** a yes closes it when its turn is over and every one of those facts, read again, still holds (`recheckClose`);
+  anything a person typed there after the question keeps it (`in-use`), since the brief is long written and only that
+  session knows it. A no, or no answer in `wrapTimeoutMs`, is `kept` for good: closing it is the owner's call (#763).
+- **Children** are this machine's, those opened by a session it replaced included (`hasChildren`). One on another
+  machine is not seen, so the question names that case and the agent answers for it.
+- The log (`handoff-log.jsonl`) marks its ending `recheck: true` (`closed` or `kept`).
+- Cost: one turn on a session idle an hour (its cache has expired), at most once per kept session.
+
 ## Ask at 2 h idle, not 1 h; routine sessions start on Sonnet (#685)
 
 Evidence (`scripts/usage-report.js --days 5`, Home, 2026-12-15): of 24 automatic wake-ups with a recorded cause, 19 were check-ins that asked an idle session; 47.5% of them changed nothing; 16 of 19 fired at 1-1.5 h idle. Opus was the main model of 17.5% (36.6M units) of the routine classes (child, headless, hand-off successor). Owner, 2026-12-15: "apply them".
