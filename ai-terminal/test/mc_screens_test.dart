@@ -15,6 +15,7 @@ import 'package:ai_terminal/screens/adaptive_home.dart';
 import 'package:ai_terminal/screens/dashboard_screen.dart';
 import 'package:ai_terminal/screens/home_shell.dart';
 import 'package:ai_terminal/screens/mission_control/machines_view.dart';
+import 'package:ai_terminal/screens/mission_control/mc_cards.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/mc_projects.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
@@ -22,6 +23,7 @@ import 'package:ai_terminal/screens/settings_screen.dart';
 import 'package:ai_terminal/screens/work_board_screen.dart';
 import 'package:ai_terminal/services/launch_settings.dart';
 import 'package:ai_terminal/services/mc_analyst.dart';
+import 'package:ai_terminal/services/mc_card_life.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/server_store.dart';
 import 'package:ai_terminal/services/session_repository.dart';
@@ -319,7 +321,68 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mc-action-done')));
       await tester.pump();
       await tester.pump();
-      expect(find.text('Not told yet: it has unsent text in its prompt box. Press Done again when it can be told'), findsOneWidget);
+      expect(find.text('Not told: it has unsent text in its prompt box'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('#882 a Done the server holds is done: it says when the session hears, and never to press again', (tester) async {
+      server.extra = {
+        'actions': [action]
+      };
+      // What the server answers for one its session cannot take yet (it reads delivered for an older app).
+      server.done = {'delivered': true, 'held': true, 'waitsFor': 'its turn to end', 'whenTurnEnds': true};
+      await pump(tester);
+      await tester.tap(find.byKey(const ValueKey('mc-action-done')));
+      // The server lists a held card no longer.
+      server.extra = {'actions': <Object>[]};
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Done: told when its turn ends'), findsOneWidget, reason: 'the snack bar');
+      expect(find.byKey(const ValueKey('mc-action-done')), findsNothing);
+      expect(find.textContaining('again'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('#882 the folded row of a held Done says when the session is told', (tester) async {
+      final lives = McCardLives(log: (_, _, _, _) {});
+      addTearDown(lives.dispose);
+      final card = McCard.fromJson(action)!;
+      await _size(tester, const Size(1400, 1600));
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark,
+        home: Scaffold(
+          body: McActionCard(
+            card: card,
+            lives: lives,
+            onLater: (_) {},
+            onDone: () => lives.done(card, () async => const McTodoResult(delivered: true, held: true, heldWords: 'told when its turn ends')),
+          ),
+        ),
+      ));
+      await tester.tap(find.byKey(const ValueKey('mc-action-done')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('mc-card-done-pending')), findsOneWidget);
+      expect(find.textContaining('Done: told when its turn ends'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mc-action-done')), findsNothing);
+    });
+
+    testWidgets('#882 a listed card whose Done is held says so and offers no Done', (tester) async {
+      server.extra = {
+        'actions': [
+          {
+            ...action,
+            'done': {'state': 'delivered', 'held': true, 'waitsFor': 'the text in its prompt box to be sent or cleared'}
+          }
+        ]
+      };
+      await pump(tester);
+      expect(tester.widget<Text>(find.byKey(const ValueKey('mc-action-held'))).data,
+          'Done: told when it can take it: the text in its prompt box to be sent or cleared.');
+      expect(find.byKey(const ValueKey('mc-action-done')), findsNothing);
+      expect(find.byKey(const ValueKey('mc-action-told')), findsNothing);
+      expect(find.byKey(const ValueKey('mc-action-not-told')), findsNothing);
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 5));
     });
@@ -353,6 +416,20 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mc-todo-tell-t-1')));
       await tester.pump();
       expect(server.posts.map((r) => '${r.url.path} ${r.body}'), ['/api/mc/todo/t-1 {"action":"park"}']);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('#882 a to-do whose message is held says when it goes, with no Tell', (tester) async {
+      final todo = Map<String, dynamic>.from((_fixture()['todo'] as List).first as Map);
+      server.extra = {
+        'todo': [
+          {...todo, 'park': {'state': 'none', 'held': true, 'refused': 'held', 'reason': 'x', 'whenTurnEnds': true}}
+        ]
+      };
+      await pump(tester);
+      expect(find.text('Its session is told when its turn ends'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mc-todo-tell-t-1')), findsNothing);
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 5));
     });

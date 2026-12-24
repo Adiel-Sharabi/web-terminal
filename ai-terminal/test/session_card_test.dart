@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ai_terminal/api/agent_catalog.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/dashboard_screen.dart';
+import 'package:ai_terminal/services/session_repository.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:ai_terminal/widgets/attention_chip.dart';
 import 'package:ai_terminal/widgets/session_card.dart';
@@ -41,6 +42,18 @@ Widget _wrap(Widget child) => MaterialApp(
   theme: AppTheme.dark,
   home: Scaffold(body: child),
 );
+
+/// #883 - what the whole list holds, which decides whether any row names its agent.
+void _list(List<Session> sessions) {
+  SessionRepository.instance.debugSetSessions(sessions);
+  addTearDown(() => SessionRepository.instance.debugSetSessions(const <Session>[]));
+}
+
+/// A list where [session] is beside a session of another agent, so it is chipped.
+void _twoAgents(Session session) => _list(<Session>[
+  session,
+  _session(status: 'idle', id: 'other000', agent: 'another-agent'),
+]);
 
 void main() {
   testWidgets('working session renders its name with no attention chip', (
@@ -288,6 +301,7 @@ void main() {
     addTearDown(AgentCatalog.instance.clear);
 
     final session = _session(status: 'idle', agent: 'codex');
+    _twoAgents(session);
     await tester.pumpWidget(_wrap(SessionCard(session: session)));
 
     expect(find.text('Codex'), findsOneWidget);
@@ -305,6 +319,7 @@ void main() {
     addTearDown(AgentCatalog.instance.clear);
 
     final session = _session(status: 'idle', agent: 'codex');
+    _twoAgents(session);
     await tester.pumpWidget(_wrap(SessionCard(session: session)));
 
     expect(find.text('OpenAI Codex CLI'), findsOneWidget);
@@ -314,6 +329,7 @@ void main() {
     tester,
   ) async {
     final session = _session(status: 'idle'); // agent defaults to null
+    _twoAgents(session);
     await tester.pumpWidget(_wrap(SessionCard(session: session)));
 
     expect(find.text('Codex'), findsNothing);
@@ -329,9 +345,48 @@ void main() {
     addTearDown(AgentCatalog.instance.clear);
 
     final session = _session(status: 'idle', agent: 'some-future-agent');
+    _twoAgents(session);
     await tester.pumpWidget(_wrap(SessionCard(session: session)));
 
     expect(find.text('some-future-agent'), findsOneWidget);
+  });
+
+  // #883 - the label shows only while the list runs more than one agent.
+  Future<void> pumpRows(WidgetTester tester, List<Session> rows) async {
+    AgentCatalog.instance.clear();
+    AgentCatalog.instance.adopt(const AgentInfo(id: 'claude', label: 'Claude Code', color: '#d97757'));
+    AgentCatalog.instance.adopt(const AgentInfo(id: 'codex', label: 'Codex', color: '#10a37f'));
+    addTearDown(AgentCatalog.instance.clear);
+    _list(rows);
+    await tester.pumpWidget(_wrap(ListView(children: [for (final s in rows) SessionCard(session: s)])));
+  }
+
+  testWidgets('one agent across the list: no row names it (#883)', (tester) async {
+    await pumpRows(tester, <Session>[
+      _session(status: 'idle', id: 'a', agent: 'claude'),
+      _session(status: 'idle', id: 'b', agent: 'claude'),
+    ]);
+
+    expect(find.text('Claude Code'), findsNothing);
+  });
+
+  testWidgets('a plain shell is not a second agent (#883)', (tester) async {
+    await pumpRows(tester, <Session>[
+      _session(status: 'idle', id: 'a', agent: 'claude'),
+      _session(status: 'idle', id: 'b'),
+    ]);
+
+    expect(find.text('Claude Code'), findsNothing);
+  });
+
+  testWidgets('two agents: every row with one names it (#883)', (tester) async {
+    await pumpRows(tester, <Session>[
+      _session(status: 'idle', id: 'a', agent: 'claude'),
+      _session(status: 'idle', id: 'b', agent: 'codex'),
+    ]);
+
+    expect(find.text('Claude Code'), findsOneWidget);
+    expect(find.text('Codex'), findsOneWidget);
   });
 
   test('parseAgentColor accepts a valid #rrggbb and rejects garbage', () {

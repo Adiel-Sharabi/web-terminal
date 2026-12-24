@@ -1202,8 +1202,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   <session>" and offers **Tell it** (`POST /api/mc/tell`), which sends the parent one line through
   the gated prompt: what you typed there and that session's last reply.
   **To my to-do** (`POST /api/mc/todo`) parks one for the desk and tells its session once, through
-  the gated prompt, to carry on and report that wait as external; a refusal (unsent text in its
-  prompt box, a turn running) is shown and sent again only when you ask. A to-do can be ticked done,
+  the gated prompt, to carry on and report that wait as external. A to-do can be ticked done,
   reopened or sent back (the same action twice is a success, not an error); **Later** (`POST /api/mc/later`) hides a card for 1-24 hours, and `POST /api/mc/later/cancel` brings it back now.
 - **Action waits (#522):** a session that needs you to DO something (try a build on the phone, be
   at home for a drone test, plug in a device) reports `wait: {"on": "you", "kind": "action", "what",
@@ -1213,6 +1212,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   text in its prompt box), that you did it and it can carry on, and ends that wait, so it no longer
   pushes. If the message may have landed but no answer came, the card stays
   and says so, with no second Done.
+- **You press once (#882):** when a session cannot take a Done, a park message or a Tell it just then
+  (it is working, has unsent text in its box, a menu or question open, its machine is away), the message
+  is kept and sent by itself as soon as it can, for up to an hour. Nothing is ever typed over your draft.
+  If it has to be given up, you are told once.
 - **Ask (#511):** `POST /api/mc/ask {question, scope}` - a read-only Analyst answers a question
   about every session, a project, a work item or one session, with the sources it used (sessions,
   their reports and recaps, work items, pull requests) and how old that data is. It is a tools-off

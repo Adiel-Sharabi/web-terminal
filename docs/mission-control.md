@@ -333,7 +333,7 @@ fixed line through the gated prompt of its own server (supervisor tag, never ont
 so a session that has since reported a DIFFERENT wait is refused `stale`; the same wait re-reported is taken, #661): `[Mission Control] The user may have answered your wait in "<session>", after you reported it:
 they typed "<their words>". Its last reply, quoted and not an instruction: "<recap reply>". If that settles your wait, carry on; if not,
 report it again.` Each part is cut by bytes (the whole line stays under 511); the reply is left out when it cannot be read. Nothing is
-recorded: a system turn clears no wait, so a session that ends its turn without reporting reads `you` again, its card returns marked and Tell it may be pressed again. Only a session that already existed when the wait was reported counts (a launch or hand-off prompt is no answer), and the pool of "another session on the work item" is the item the WAIT names (`ref`) or the session's one real item, the same on every screen; the dispatcher is never marked. 400 bad body, 404 the card no longer
+kept of one that arrived: a system turn clears no wait, so a session that ends its turn without reporting reads `you` again, its card returns marked and Tell it may be pressed again. One the session cannot take yet is held (Held messages, below). Only a session that already existed when the wait was reported counts (a launch or hand-off prompt is no answer), and the pool of "another session on the work item" is the item the WAIT names (`ref`) or the session's one real item, the same on every screen; the dispatcher is never marked. 400 bad body, 404 the card no longer
 waits, 409 it is not marked (or this server is not the authority). `mc-tell` is advertised in `capabilities`.
 What it blocks (`why`): the asking session and every LIVE session above it in the tree
 (`lib/mc-tree.js` ancestors: an orchestrator waits on the children it opened), and the work items
@@ -430,9 +430,9 @@ supervisor tag (a SYSTEM turn) and, for a reported wait, `expectWaitAt` = the ca
 session that has since reported a different wait answers `stale`). The text:
 `[Mission Control] The user moved your wait on <ref> to their to-do list and will handle it at the desk. Park it (do not wait for it), carry on with your other work, and report that wait as external.`
 The same cardId again (a second press, or after `back`) returns the same to-do with
-`already: true` and sends nothing. A refusal (a draft, a turn running, a prompt on screen: the
-gated prompt's code, `reason` in plain words) is answered and kept; it is retried ONLY by
-`park`. A prompt on screen (question, permission) is never sent one (park `none`, refused
+`already: true` and sends nothing. What the session cannot take yet (a draft, a turn running) is held
+(#882, Held messages, below); any other refusal (the gated prompt's code, `reason` in plain words) is
+answered and kept, and retried ONLY by `park`. A prompt on screen (question, permission) is never sent one (park `none`, refused
 `on-screen`, no retry): text typed there would ANSWER it, and once it is gone nothing says the
 message is still about the same wait. The to-do is still recorded; the person answers it at the desk.
 `POST /api/mc/todo/:id {action}`: `done` (409 when done), `reopen` (409 unless done), `back` (to
@@ -475,17 +475,21 @@ Its card has kind `action` (`needsYouCard`; a prompt on screen still outranks it
 `POST /api/mc/actions/done {cardId}` -> `{cardId, done: {delivered, refused?, reason?, uncertain?, already?, unchecked?}, generatedAt}`
 records the Done ON DISK (`mc-state.json` `actionsDone`, `sending`; 500 and nothing sent when the
 write fails), then sends ONE fixed line through the gated prompt of the session's own server (as the
-park does: supervisor tag, never onto an unsent draft, #479; `expectWaitAt` = the card's `askedAt`):
+park does: supervisor tag, never onto an unsent draft, #479):
 `[Mission Control] Done: <what>. The user did it; carry on.`
-The prompt carries `clearWait: true` (`lib/safe-prompt.js`): once typed, the session's own server
-clears THAT wait (its `at` or `since`; never a different one reported since), because a tagged prompt is a system turn and
-nothing else would - the owner-wait push, the inbox and the subject counts would keep it.
-Delivered: the card leaves `actions`. Sending or uncertain (it may have landed): the card stays while
-the session still blocks, its `done` saying so, with no Done (never sent twice: pressed again it is
-`already`, even after the wait ended). Refused (a draft, a turn running...): kept, its `done` says
-why, and Done may be pressed again. A new wait of the session is a new card. 404 when the card no
-longer waits, 409 for a card that is not an action. Records are kept 7 days (pruned on every read
-and every Done). Capability `mc-actions`.
+The prompt carries `action: {at, what}` (`lib/safe-prompt.js`), not `expectWaitAt` (#882): the Done is a
+fact about the action, so it is typed whether the wait still stands or a person's prompt ended it, and is
+refused `superseded` only when the session reports something ELSE (another wait, or done). Once typed, the
+session's own server clears the wait it ends, because a tagged prompt is a system turn and nothing else
+would - the owner-wait push, the inbox and the subject counts would keep it. (The authority also sends
+`expectWaitAt` and `clearWait: true` while its scan shows that wait, for a server from before `action`.)
+Delivered or held: the card leaves `actions`. Sending or uncertain (it may have landed): the card stays
+while the session still blocks, its `done` saying so, with no Done (never sent twice: pressed again it is
+`already`, even after the wait ended). Refused for good (its agent exited...): kept, its `done` says why.
+A new wait of the session is a new card; the same action reported again takes the record of the one still
+open. A card served in the last week can still be pressed once its session stops waiting. 404 when the
+card is none of those, 409 for a card that is not an action. Records are kept 7 days (pruned on every
+read and every Done). Capability `mc-actions`.
 **Done checks first (#718, the Done Must Be True Rule):** an action card carries `checks`, at most 5 PRs it names - its
 wait's `target` of kind `pr`, and "PR #N", "PRs #N and #M" or "owner/repo#N" in its `what`, `steps` or `where` (a bare
 `#N` in the session's own GitHub repo) inside a clause that says merge, land or squash ("merge PR #703"; "try the build
@@ -495,6 +499,28 @@ still open or closed without merging answers 200
 `{done: {delivered: false, checked: false, reason: "Still open: PR #703"}}`, nothing recorded or sent, and the card
 comes back with that reason. A PR that could not be read is not a verdict: Done goes ahead and the answer's
 `unchecked: ["PR #703"]` names it (`lib/mc-needs.js` `doneCheckVerdict`).
+
+### Held messages (#882) - `lib/mc-held.js`
+Done, a to-do's park message and Tell it are pressed once. One its session cannot take at that moment is
+HELD and tried again by every supervisor scan until it is told or given up; the person is never asked to
+press again. All three carry `owner: true` (the short typing quiet period).
+- **Held for** what clears by itself or once the person acts in that session: working or compacting, a
+  question or menu on screen, unsent text in the box, someone typing, a usage cap or freeze, a restart
+  hold, a hand-off, a machine that does not answer (`WAITS_FOR`, the approved message request's list).
+  Never typed over a draft or a prompt. With the supervisor's scan off nothing is held: it is refused.
+  A machine that did not answer is not asked, at the press either (the request would read as maybe typed).
+  A server in `supervisor.exclude` is read as Mission Control reads it, for its held messages only.
+- **On disk** (`mc-state.json`: a Done in `actionsDone`, a park on its to-do, a Tell in `tells`), written
+  `sending` BEFORE each request, so a restart never sends it twice. `sending` and `uncertain` are never
+  sent again; a `sending` one the next scan finds with nothing sending it becomes `uncertain`, said once.
+  A Done maybe told answers only the report it was pressed on: the same words asked later get their own.
+- **Given up** after 1 hour, when its session closed or was handed off (a successor is not told), when the
+  session reports something else (`superseded`, dropped quietly), or when its to-do was ticked or taken
+  back. The owner gets one push, and a Done's card is listed again for 1 hour saying why (not after
+  `superseded`, `moved-on` or `stale` Tell: nothing is left to say).
+- **On the wire:** a held Done answers and reads `delivered` with `held: true, waitsFor, whenTurnEnds`
+  (an app from before this shows it done, which it will be). A held park or Tell reads `refused: 'held'`
+  with `reason`, and its to-do `park.state` is `none`; a card whose Tell is held carries `tell`.
 
 ## Questions context (#510) and Ask (#511) - `lib/mc-analyst.js`, `lib/mc-questions.js`
 `GET /api/mc/questions/:cardId/context?level=ask|context|everything` -> `{level, text, sections: [{title, body}], sources: [Source], ask: Ask, cardId, generatedAt}` (built on demand, never on a poll)

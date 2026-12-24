@@ -2,6 +2,7 @@
 // timers, marks and logging. A card comes back only on a report, and always says why.
 import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/services/mc_card_life.dart';
+import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final _t0 = DateTime.utc(2026, 12, 17, 10);
@@ -193,6 +194,32 @@ void main() {
       await lives.done(action, () async => const McTodoResult(delivered: true));
       expect(lives.of('a')!.state, McLife.donePending);
       expect(lives.of('a')!.checking, isTrue);
+    });
+
+    test('#882 a held Done stays folded saying when it is told; one the server gives up comes back', () async {
+      final lives = McCardLives(log: (_, _, _, _) {});
+      const action = McCard(id: 'a', kind: 'action');
+      await lives.done(action, () async => const McTodoResult(delivered: true, held: true, heldWords: 'told when its turn ends'));
+      expect(lives.of('a')!.state, McLife.donePending);
+      expect(lives.of('a')!.shown, 'Done: told when its turn ends');
+      // Not listed while held: it stays folded.
+      lives.observeRead(lives.readStarted(), const {});
+      expect(lives.of('a')!.state, McLife.donePending);
+      // Listed again saying it was not delivered: back, saying so.
+      lives.observeRead(lives.readStarted(), const {'a': null}, notTold: {'a'});
+      expect(lives.of('a')!.returned, isTrue);
+      expect(lives.of('a')!.reason, 'Back: your Done was not delivered.');
+    });
+
+    test('#882 a list that still carries a card with a held Done says nothing; a given-up one is named', () {
+      final now = McNow.fromJson({
+        'actions': [
+          {'id': 'held', 'kind': 'action', 'done': {'state': 'delivered', 'held': true}},
+          {'id': 'lost', 'kind': 'action', 'done': {'state': 'refused', 'refused': 'draft'}},
+        ]
+      });
+      expect(McFeed.listedCards(now, null).keys, ['lost']);
+      expect(McFeed.notToldCards(now), {'lost'});
     });
 
     test('the worker report returns only the answered cards of that session', () async {

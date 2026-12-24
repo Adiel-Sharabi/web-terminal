@@ -420,6 +420,18 @@ class _McAnswerCardState extends State<McAnswerCard> {
     return c.kind == 'question' && c.sessionId != null ? McQuestionScope.maybeOf(context)?.answerPort : null;
   }
 
+  /// #882 - Tell it, unless one is already held or may have arrived (it would send nothing).
+  VoidCallback? get _onTell => widget.card.tell?.holdsSecondPress == true ? null : widget.onTell;
+
+  /// #882 - what became of a Tell that has not arrived.
+  String? get _tellWords {
+    final t = widget.card.tell;
+    if (t == null) return null;
+    if (t.held) return 'Where it was answered: it will be ${t.heldWords}';
+    if (t.notSent) return 'Its session was not told: ${t.reason ?? t.refused ?? 'refused'}';
+    return t.maybeSent ? 'The message may have reached its session' : null;
+  }
+
   /// Being answered: inside its Undo window, or on its way.
   bool get _busy => _life?.state == McLife.answering || _life?.state == McLife.sending;
 
@@ -668,7 +680,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
       // #662 - on the phone face Open session moves here, so the row keeps room for 48 dp targets.
       if (phone && widget.onOpenSession != null) ('mc-card-open', 'Open session', widget.onOpenSession),
       if (c.answerable && answerInMore) ('mc-card-answer', 'Answer', answer),
-      if (widget.onTell != null) ('mc-card-tell', 'Tell it', gone ? null : widget.onTell),
+      if (_onTell != null) ('mc-card-tell', 'Tell it', gone ? null : _onTell),
       if (questions != null) ('mc-card-ask', 'Ask about this', gone ? null : () => questions.open(context, c, askFirst: true)),
       if (questions != null) ('mc-card-context', 'More context', gone ? null : () => questions.open(context, c)),
       ('mc-card-todo', 'To my to-do', gone ? null : widget.onTodo),
@@ -946,6 +958,10 @@ class _McAnswerCardState extends State<McAnswerCard> {
               const SizedBox(height: 4),
               _questionBody(context),
             ],
+            if (_tellWords != null) ...[
+              const SizedBox(height: 4),
+              Text(_tellWords!, key: const ValueKey('mc-card-tell-state'), style: muted),
+            ],
             if (mcReasonLine(c) != null) ...[
               const SizedBox(height: 4),
               Text(
@@ -975,10 +991,10 @@ class _McAnswerCardState extends State<McAnswerCard> {
                   label: const Text('Answer'),
                 ),
               // #547 - one tap to tell the waiting session where it was answered.
-              if (widget.onTell != null)
+              if (_onTell != null)
                 TextButton.icon(
                   key: const ValueKey('mc-card-tell'),
-                  onPressed: gone ? null : widget.onTell,
+                  onPressed: gone ? null : _onTell,
                   icon: const Icon(Icons.forward_to_inbox, size: 18),
                   label: const Text('Tell it'),
                 ),
@@ -1077,7 +1093,7 @@ Widget? mcLifeRow(BuildContext context, McCard c, McCardLife life,
     case McLife.donePending:
       return mcFoldedRow(context, c,
           icon: Icons.check_circle_outline,
-          label: life.checking ? 'Done - checking' : 'Done: told the session',
+          label: life.shown ?? (life.checking ? 'Done - checking' : 'Done: told the session'),
           labelKey: const ValueKey('mc-card-done-pending'),
           onTap: onOpen);
     case McLife.open:
@@ -1332,6 +1348,7 @@ class _McTodoSectionState extends State<McTodoSection> {
         : park.notSent
             ? 'Its session was not told: ${park.reason ?? park.refused ?? 'refused'}'
             : (park.maybeSent ? 'The message may have reached its session' : null);
+    final toldLater = done || !park.held ? null : 'Its session is ${park.heldWords}';
     return Card(
       key: ValueKey('mc-todo-${t.id}'),
       margin: const EdgeInsets.only(bottom: 6),
@@ -1350,6 +1367,7 @@ class _McTodoSectionState extends State<McTodoSection> {
               if (t.endedWords != null) Text(t.endedWords!, key: ValueKey('mc-todo-ended-${t.id}'), style: muted),
               if (notTold != null)
                 Text(notTold, key: ValueKey('mc-todo-park-${t.id}'), style: muted?.copyWith(color: AppColors.caution)),
+              if (toldLater != null) Text(toldLater, key: ValueKey('mc-todo-park-${t.id}'), style: muted),
             ]),
           ),
           if (done) ...[
@@ -1444,7 +1462,9 @@ class McActionCard extends StatelessWidget {
     // its session's wait ends.
     final maybeTold = done != null && done.maybeSent;
     // Told (a subject's card until its wait leaves the view): never offered again.
-    final told = done != null && done.state == 'delivered';
+    // #882 - a held Done reads delivered too: it says when the session is told instead.
+    final later = done?.heldWords;
+    final told = done != null && done.state == 'delivered' && later == null;
     // #706 - the agent's own word first; the server's "blocks ..." text drops its verb below.
     final unblocks = c.why.agentLine ?? c.why.text;
     final ctx = McQuestionScope.maybeOf(context)?.contextPort;
@@ -1522,6 +1542,10 @@ class McActionCard extends StatelessWidget {
               const SizedBox(height: 2),
               Text(notTold, key: const ValueKey('mc-action-not-told'), style: small?.copyWith(color: AppColors.caution)),
             ],
+            if (later != null) ...[
+              const SizedBox(height: 2),
+              Text('Done: $later.', key: const ValueKey('mc-action-held'), style: muted),
+            ],
             if (told) ...[
               const SizedBox(height: 2),
               Text('Done: its session was told to carry on.', key: const ValueKey('mc-action-told'), style: muted),
@@ -1533,7 +1557,7 @@ class McActionCard extends StatelessWidget {
             ],
             const SizedBox(height: 4),
             Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              if (!maybeTold && !told)
+              if (!maybeTold && !told && later == null)
                 FilledButton.tonalIcon(
                   key: const ValueKey('mc-action-done'),
                   onPressed: gone ? null : onDone,

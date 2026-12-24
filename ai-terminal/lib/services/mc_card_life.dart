@@ -76,6 +76,7 @@ class McCardLife {
   final McLife state;
 
   /// What was answered ("sqlite", the person's words), shown in the folded row; null: keys were typed.
+  /// Done-pending: the row's words when the server holds the Done (#882).
   final String? shown;
 
   /// A returned card's reason line ("Not taken: ..."); null on every other state.
@@ -115,8 +116,8 @@ class McCardLife {
   /// The Later is on its way: no Bring back yet (the server has not taken it).
   bool get pending => mark == null;
 
-  McCardLife _with({bool? dropped, int? mark, DateTime? at, bool? ticked}) => McCardLife(state,
-      shown: shown,
+  McCardLife _with({String? shown, bool? dropped, int? mark, DateTime? at, bool? ticked}) => McCardLife(state,
+      shown: shown ?? this.shown,
       reason: reason,
       saidAt: saidAt,
       mark: mark ?? this.mark,
@@ -242,8 +243,11 @@ class McDoneAsked extends McCardEvent {
 }
 
 class McDoneTaken extends McCardEvent {
-  const McDoneTaken(this.mark);
+  const McDoneTaken(this.mark, {this.held});
   final int mark;
+
+  /// #882 - the row's words when the server holds the Done; null: the session was told.
+  final String? held;
 }
 
 /// Done was not done: [reason] is the server's check verdict ("Still open: PR #703"), shown on the card;
@@ -260,10 +264,13 @@ class McNotTaken extends McCardEvent {
 
 /// A Now read that started as read [seq]: whether it lists the card, and the card's `saidAt` there.
 class McRead extends McCardEvent {
-  const McRead(this.seq, {required this.listed, this.saidAt});
+  const McRead(this.seq, {required this.listed, this.saidAt, this.notTold = false});
   final int seq;
   final bool listed;
   final DateTime? saidAt;
+
+  /// #882 - the card is listed saying its Done was not delivered.
+  final bool notTold;
 }
 
 /// One step: the card's next life (null: open, no reason) and the reason slug the log gives the move.
@@ -320,20 +327,20 @@ McCardStep? mcCardStep(McCardLife? e, McCardEvent ev) {
       return state == McLife.todo ? _to(null, 'todo-failed') : null;
     case McDoneAsked(:final checking, :final saidAt, :final at):
       return open ? _to(McCardLife(McLife.donePending, checking: checking, saidAt: saidAt, at: at), 'done') : null;
-    case McDoneTaken(:final mark):
-      return state == McLife.donePending && e!.pending ? _to(e._with(mark: mark), 'done-taken') : null;
+    case McDoneTaken(:final mark, :final held):
+      return state == McLife.donePending && e!.pending ? _to(e._with(mark: mark, shown: held), 'done-taken') : null;
     case McDoneRefused(:final reason):
       if (state != McLife.donePending) return null;
       return reason == null ? _to(null, 'done-refused') : _to(_back(reason), 'check-failed');
     case McNotTaken():
       return state == McLife.answered ? _to(_back('Not taken: the session did not take ${_quoted(e!.shown)}.'), 'unconfirmed') : null;
-    case McRead(:final seq, :final listed, :final saidAt):
-      return _judge(e, seq: seq, listed: listed, saidAt: saidAt);
+    case McRead(:final seq, :final listed, :final saidAt, :final notTold):
+      return _judge(e, seq: seq, listed: listed, saidAt: saidAt, notTold: notTold);
   }
 }
 
 /// What a read says of a card that was acted on. Only a read started after the server took the action.
-McCardStep? _judge(McCardLife? e, {required int seq, required bool listed, DateTime? saidAt}) {
+McCardStep? _judge(McCardLife? e, {required int seq, required bool listed, DateTime? saidAt, bool notTold = false}) {
   if (e == null || e.mark == null || seq <= e.mark!) return null;
   if (!listed) return e.dropped ? null : _to(e._with(dropped: true), 'dropped');
   switch (e.state) {
@@ -358,6 +365,8 @@ McCardStep? _judge(McCardLife? e, {required int seq, required bool listed, DateT
           ? _to(_back('Still waiting: you ticked the to-do done, but the session still asks.'), 'todo-ticked-still-asks')
           : _to(_back('Back from your to-do.'), 'todo-back');
     case McLife.donePending:
+      // #882 - a held Done the server gave up: the card says why itself.
+      if (notTold) return _to(_back('Back: your Done was not delivered.'), 'done-not-told');
       return e.dropped && _newer(saidAt, e.saidAt)
           ? _to(_back('Asked again: the session asks this again.'), 'asked-again')
           : _to(_back('Not told for sure: Done may not have reached the session.'), 'done-unsure');
@@ -571,7 +580,7 @@ class McCardLives extends ChangeNotifier {
     } else if (r.refused != null) {
       apply(card, const McDoneRefused());
     } else {
-      apply(card, McDoneTaken(_reads));
+      apply(card, McDoneTaken(_reads, held: r.held ? 'Done: ${r.heldWords}' : null));
     }
     return r;
   }
@@ -580,7 +589,8 @@ class McCardLives extends ChangeNotifier {
 
   /// What Now read [seq] (from [readStarted]) says: [listed] is every card id it lists, with its saidAt.
   /// [unknown]: ids this read cannot speak of (a home that could not be read): left as they are.
-  void observeRead(int seq, Map<String, DateTime?> listed, {Set<String> unknown = const {}, List<McLater> laters = const []}) {
+  void observeRead(int seq, Map<String, DateTime?> listed,
+      {Set<String> unknown = const {}, List<McLater> laters = const [], Set<String> notTold = const {}}) {
     if (_disposed) return;
     final now = _clock();
     // #724 - a Later the server reports that this app holds no row for is drawn (it is not in [listed]: hidden).
@@ -595,7 +605,7 @@ class McCardLives extends ChangeNotifier {
       final c = _cards[id];
       final l = _lives[id];
       if (c == null || l == null || unknown.contains(id)) continue;
-      apply(c, McRead(seq, listed: listed.containsKey(id), saidAt: listed[id]));
+      apply(c, McRead(seq, listed: listed.containsKey(id), saidAt: listed[id], notTold: notTold.contains(id)));
       // Let go of a returned card the server dropped (its reason line has nothing left to say) and of an
       // entry whose card is long gone (memory only: nothing comes back for it).
       final at = l.at;
