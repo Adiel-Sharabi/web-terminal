@@ -16,6 +16,9 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.161.0', [
+    'New in Settings: "Answers from Duet". Turn it on, and an answer you give Claude in Duet goes to the session without a second Approve. It is off until you turn it on, and only you can, here in the app. It means you trust Duet to pass your answers on correctly. (It needs server 1.208.0.)',
+  ]),
   WhatsNewEntry('1.160.2', [
     'The notification bell, messages to a session, moving a session, the supervisor screens and the Claude login notice now also work when a computer goes by two names (for example acme-xps and XPS).',
   ]),

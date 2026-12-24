@@ -107,7 +107,9 @@ a session's last answer whole in one call; `wt_start` can name and pin the new s
 hot restart of one server; its sessions keep running. Config `mc.withoutApprove: ["message", "hot-restart", "start", "close"]` (default: none; each name its own switch) lets the Duet bridge
 message a session, hot-restart a server, start a session and close a finished one with no Approve each time. Azure DevOps changes
 always need one and a cold restart cannot be asked for. A message never stands for the owner's word: into a session that waits for their answer it says that it is not that
-answer, and the question stays open. A favorite, or a session whose close you dismissed, still asks you first. Everything that went this way stays on
+answer, and the question stays open. A favorite, or a session whose close you dismissed, still asks you first. Your own answers (`wt_send` with `answer: true`) also
+wait for your Approve, until you switch on **Settings > Answers from Duet** in the app (companion 1.161.0; off by default, and only a signed-in device can turn it):
+you then trust Duet to pass them on correctly. Everything that went this way stays on
 record, and one that cannot be done ends with its reason instead of asking you ([docs/mission-control.md](docs/mission-control.md)).
 
 **Azure DevOps requests (#777)** — `POST /api/mc/ado-request {op: create|update|comment, id, fields, state, comment, from}` (the MCP tool `wt_ado`) lets an agent

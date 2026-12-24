@@ -874,8 +874,8 @@ keep running in the worker). A cold restart ends sessions and is never one of th
 ## Without Approve (#763) - `lib/mc-no-approve.js`
 
 Config `mc.withoutApprove` on the authority: what the owner lets the **Duet bridge** do with no Approve per request. A list, empty by
-default, of four names, each its own switch: `"message"` (a message to a running session), `"hot-restart"`, `"start"` (a new session) and
-`"close"` (closing a finished one). No other value does anything: a cold restart cannot be asked for at all, an Azure DevOps change always waits
+default, of five names, each its own switch: `"message"` (a message to a running session), `"hot-restart"`, `"start"` (a new session),
+`"close"` (closing a finished one) and `"answer"` (the owner's own answer, below). No other value does anything: a cold restart cannot be asked for at all, an Azure DevOps change always waits
 for Approve, and so does every request of any caller but the bridge's own scoped token (`scoped` and a label that ends in `duet-bridge`;
 never the caller's own word). The list is read at each request, and again at each try of one under way: a word taken out stops both.
 
@@ -893,10 +893,20 @@ to a phone: they said these need no Approve. (Until 1.204.0 a message that could
   `waitsForOwner` in `lib/session-brief.js`) gets it under `DUET_ASK_PROMPT_TAG` ("[web-terminal Duet, NOT the owner's answer: your question to them
   stays open]"), chosen by the session's own server right before typing (`promptFor` in `lib/safe-prompt.js`). A tagged prompt is a system turn, so it
   clears no wait and marks no ask as answered (what the owner DID answer is sent with `answer: true`: an ordinary request, typed as their word once they
-  approve); a question that only the last reply put stays noted through that turn too. A text too long
+  approve, unless `"answer"` is on); a question that only the last reply put stays noted through that turn too. A text too long
   for the tag it needs is refused at filing (400, with the length it may have: 1.204.0 made it a card for the owner), and ends (`owner-wait`)
   when the wait appears later. (Until 1.204.0 such a session took
   nothing from the bridge without Approve, so one idle behind a question could not be told anything.)
+- **The owner's own answer** (`"answer"`, server 1.208.0): `wt_send` with `answer: true` goes with no second Approve. `"message"` never covers it, and it
+  covers nothing else. The server cannot check that the owner said it: **it trusts Duet to pass their answers on correctly.** Off by default, and turned
+  in ONE place: the companion's Settings, "Answers from Duet" (1.161.0), through `GET`/`POST /api/mc/relay-answers` `{on}` on the authority. That
+  route takes the login cookie or the companion's own token (`ownerDevice`), and no other credential: not the bridge's (no grant lists it), not an MCP client's, not a
+  peer's. What it cannot stop is a program on the server's own machine that takes the app's token or edits `config.json`; the feed names every change made through it. The
+  answer is typed under `DUET_ANSWER_PROMPT_TAG` ("[web-terminal supervisor] (the owner's answer, relayed by Claude from Duet)"): it opens with the supervisor's tag, so
+  a terminal worker from before it reads a system turn too. Nobody pressed, so it keeps the full typing quiet period and every other refusal. The Supervisor
+  page's "Recent decisions" says "Your answer, relayed by Duet without an Approve: ..."; the last 20 are put back there from the journal after a restart.
+  A cold restart, an Azure DevOps change and closing a favorite are requests of their own and keep their Approve; but a session that ASKED whether to do
+  such a thing takes the relayed answer as the owner's yes.
 - **A start** runs at once, through the same check and the same start as Approve. Its agent is told that Claude in the Duet app wrote the task,
   that the owner has not read it, and to ask them before anything that cannot be undone. `applying` is on disk first, so a server that dies in
   the middle reads it as `uncertain`, never starts it twice.
