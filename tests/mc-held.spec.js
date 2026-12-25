@@ -188,13 +188,15 @@ const LAUNCH = "bind 'set enable-active-region off'; printf '\\xe2\\x9d\\xaf\\xc
 const hookToken = () => fs.readFileSync(path.join(ROOT, '.hook-token'), 'utf8').trim();
 
 /** One isolated authority. [X.env] points its state, freeze and fake-gh files into its own folder. */
+// #939: the close-out (#469) is off. Its prompt, typed into a session that reports done, is in flight for a moment,
+// and a press that lands then is held instead of answered.
 async function boot(label, portBase, { env = {}, checkIn = { typingQuietMin: 0.01, deliverMs: 1000 } } = {}) {
   const port = portBase + Math.floor(Math.random() * 40);
   const url = `http://127.0.0.1:${port}`;
   const token = crypto.randomBytes(32).toString('hex');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt882-'));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ serverName: 'alpha', publicUrl: url, cluster: [{ name: 'alpha', url }],
-    leases: { authority: 'alpha' }, supervisor: {}, checkIn }));
+    leases: { authority: 'alpha' }, supervisor: { closeout: { enabled: false } }, checkIn }));
   fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token]: { label: 'companion', created: Date.now(), expires: Date.now() + 3600e3 } }));
   fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), '{}');
   // A stand-in for gh: it answers what pr.json says.

@@ -26,7 +26,9 @@ const CFG_FILE = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'confi
 const FAST = { handoff: { staleSelfMin: 0.01 }, checkIn: { afterMin: 0.01, everyMs: 300, typingQuietMin: 0.01 } };
 // Every session gets a real (tiny) transcript: with none, live work "cannot be told" and
 // the check-in fails closed - the last test pins exactly that.
-const FIXTURE_DIR = path.join(claudeProjectsRoot(), '__wt-checkin-fixture__');
+// #939: the folder is this process's own. Every run of one user shares the projects root, and the
+// cleanup after each test deletes the folder.
+const FIXTURE_DIR = path.join(claudeProjectsRoot(), `__wt-checkin-fixture-${process.pid}__`);
 const iso = (ms) => new Date(ms).toISOString();
 function transcript(name, lines = []) {
   fs.mkdirSync(FIXTURE_DIR, { recursive: true });
@@ -209,7 +211,7 @@ test.describe('#443 check-in - server', () => {
   });
 
   test('a live waker (a Monitor in the transcript) means no check-in', async () => {
-    const dir = path.join(claudeProjectsRoot(), '__wt-checkin-fixture__');
+    const dir = FIXTURE_DIR;
     const fixture = path.join(dir, `wt_checkin_${process.pid}.jsonl`);
     fs.mkdirSync(dir, { recursive: true });
     const at = Date.now() - 60 * 1000;
