@@ -358,6 +358,22 @@ test.describe.serial('#882 held and told by itself (real server)', () => {
     } finally { box.close(); fs.rmSync(X.freezeFile, { force: true }); }
   });
 
+  test('#915 a card that only the supervisor knows of (an unsent draft) takes More context, Later and To my to-do', async () => {
+    const id = await agent(X, 'w915-draft');
+    const box = await draft(X, id, 'half a thought');
+    try {
+      const card = await until(async () => (await now(X)).answerNow.find((c) => c.sessionId === id && c.kind === 'draft'), 'the draft card');
+      const context = await X.owner.get(`/api/mc/questions/${encodeURIComponent(card.id)}/context?level=ask`);
+      expect(context.status(), await context.text()).toBe(200);
+      const later = await X.owner.post('/api/mc/later', { data: { cardId: card.id, hours: 1 } });
+      expect(later.status(), await later.text()).toBe(200);
+      expect((await X.owner.post('/api/mc/later/cancel', { data: { cardId: card.id } })).status()).toBe(200);
+      const todo = await X.owner.post('/api/mc/todo', { data: { cardId: card.id } });
+      expect(todo.status(), await todo.text()).toBe(200);
+      expect((await todo.json()).todo).toMatchObject({ cardId: card.id, park: { state: 'none' } });
+    } finally { box.close(); }
+  });
+
   test('the prompt that says an action was done ends the wait that still asks for it, however it was reported', async () => {
     const { id, card } = await waiting(X, 'w882-ends', 'try theta');
     const r = await X.owner.post(`/api/sessions/${id}/prompt`, { data: { text: 'done it', tag: 'supervisor', owner: true, action: { at: card.askedAt - 1000, what: 'try theta' } } });

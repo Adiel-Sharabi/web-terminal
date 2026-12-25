@@ -11,7 +11,7 @@ const M = require('../lib/mc-subjects');
 const N = require('../lib/mc-needs');
 const { createMcState } = require('../lib/mc-state');
 const pj = require('../lib/projects');
-const { createPromptEpisodes } = require('../lib/mc-episodes');
+const { createPromptEpisodes, unreadServers } = require('../lib/mc-episodes');
 const { promptOf, PROMPT_BYTES_MAX } = require('../lib/safe-prompt');
 const { clearWait } = require('../lib/session-brief');
 
@@ -160,6 +160,39 @@ test.describe('#506 Answer now: which waits, ranked by what they block', () => {
     // A session with no turn and no activity known still has a card (named by zeros).
     expect(now({ rows: [row('alpha', { status: 'waiting', waitingFor: 'question', reason: { kind: 'you' }, turnAt: null, lastActivity: null })] })
       .answerNow[0].id).toMatch(/\|question:0\.0$/);
+  });
+});
+
+test.describe('#916 a prompt on a server that was not read', () => {
+  const PID = 'away-0000-4000-8000-000000000001';
+  const node = (lastActivity) => ({ id: PID, server: 'beta', waitingFor: 'question', turnAt: NOW - 20 * MIN, lastActivity });
+  const seen = (episodes, nodes, unread) => { episodes.observe(nodes, NOW, unread); return nodes[0] && nodes[0].promptSince; };
+
+  test('keeps its card: the same prompt has the same name when the server is back', () => {
+    const episodes = createPromptEpisodes();
+    const first = seen(episodes, [node(NOW - 10 * MIN)]);
+    seen(episodes, [], ['beta']);
+    expect(seen(episodes, [node(NOW - 2 * MIN)])).toBe(first);
+  });
+
+  test('which servers were not read: an offline peer, a peer that refused us, this machine\'s failed read', () => {
+    const servers = [
+      { name: 'me', url: null, online: true, needsAuth: false, sessionsRead: false },
+      { name: 'off', url: 'http://off', online: false, needsAuth: false },
+      { name: 'refused', url: 'http://refused', online: true, needsAuth: true },
+      { name: 'read', url: 'http://read', online: true, needsAuth: false },
+    ];
+    expect(unreadServers(servers)).toEqual(['me', 'off', 'refused']);
+    expect(unreadServers([{ name: 'me', url: null, online: true, sessionsRead: true }])).toEqual([]);
+    expect(unreadServers(undefined)).toEqual([]);
+  });
+
+  test('a prompt that ended is closed: the server was read and the session is not at it', () => {
+    const episodes = createPromptEpisodes();
+    const first = seen(episodes, [node(NOW - 10 * MIN)]);
+    seen(episodes, [], ['gamma']); // another server is away: this one's answer still counts
+    expect(seen(episodes, [node(NOW - 2 * MIN)])).toBe(NOW - 2 * MIN);
+    expect(first).toBe(NOW - 10 * MIN);
   });
 });
 

@@ -36,7 +36,7 @@ function home(rows, { metaByKey = {}, attached = {} } = {}) {
   const now = needs.buildNow({ nodes, view: v, now: NOW });
   const efforts = E.buildEfforts({ nodes, subjects: v.subjects, cards: now.answerNow, actions: now.actions,
     servers: [{ name: 'alpha', ok: true }], now: NOW });
-  return S.buildSessionsHome({ efforts, subjects: v.subjects, metaByKey, attached, now: NOW });
+  return S.buildSessionsHome({ efforts, subjects: v.subjects, metaByKey, attached, nodes, now: NOW });
 }
 
 test.describe('#603 rows: every session the person started, its live children inside', () => {
@@ -147,6 +147,29 @@ test.describe('#603 the tracker item: attached, else offered', () => {
       attached: { [lead.id]: { key: 'ado:40', ref: 'ado:40', at: NOW } } }).rows[0];
     expect(after.item).toMatchObject({ key: 'ado:40', title: 'Docs', type: 'Feature' });
     expect(after.suggest).toBeNull();
+  });
+
+  test('#917 an attachment follows the lead through hand-offs; its own wins over an older one', () => {
+    const lead = row({ id: 'third', name: 'clarity' });
+    lead.spawn.replaces = ['second', 'first'];
+    const at = (key) => ({ key, ref: key, at: NOW });
+    expect(home([lead], { attached: { first: at('ado:40') } }).rows[0].item).toMatchObject({ key: 'ado:40' });
+    expect(home([lead], { attached: { first: at('ado:40'), second: at('ado:41') } }).rows[0].item).toMatchObject({ key: 'ado:41' });
+    expect(home([lead], { attached: { first: at('ado:40'), third: at('ado:42') } }).rows[0].item).toMatchObject({ key: 'ado:42' });
+    expect(S.leadIds('third', M.sessionNodes({ rows: [lead], closed: [], now: NOW }))).toEqual(['third', 'second', 'first']);
+  });
+
+  test('#917 a detach after a hand-off really detaches: the older sessions\' attachment goes too', () => {
+    const lead = row({ id: 'heir', name: 'clarity' });
+    lead.spawn.replaces = ['elder'];
+    const nodes = M.sessionNodes({ rows: [lead], closed: [], now: NOW });
+    const kept = { elder: { key: 'ado:40', ref: 'ado:40', at: NOW }, other: { key: 'ado:43', ref: 'ado:43', at: NOW } };
+    const store = { setAttached: (id, item) => { if (item) kept[id] = item; else delete kept[id]; return true; } };
+    expect(S.attach(store, 'heir', { key: 'ado:41', ref: 'ado:41' }, nodes)).toBe(true);
+    expect(Object.keys(kept).sort()).toEqual(['elder', 'heir', 'other']);
+    expect(S.attach(store, 'heir', null, nodes)).toBe(true);
+    expect(home([lead], { attached: kept }).rows[0].item).toBeNull();
+    expect(Object.keys(kept)).toEqual(['other']);
   });
 
   test('a session that reported nothing has no item and no offer', () => {
