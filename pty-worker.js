@@ -19,7 +19,8 @@ const { claudeProjectDirName } = require('./lib/transcript');
 const usageFreeze = require('./lib/usage-freeze');
 const { typedTextOf } = require('./lib/user-turn');
 const agents = require('./lib/agents');
-const { splitTrailingCr, bracketLongBody, isEscapeKey, endsBracketedPaste } = require('./lib/submit-frames');
+const sessionStore = require('./lib/session-store'); // #918 - sessions.json, read and written
+const { splitTrailingCr, bracketLongBody, isEscapeKey, isTerminalReply, endsBracketedPaste } = require('./lib/submit-frames');
 const { endsInAltScreen } = require('./lib/replay-sanitize');
 const { scanOsc9 } = require('./lib/osc9-notify');
 // #147 — the pure readiness latch; the marker itself is a lib/agents.js field.
@@ -36,7 +37,7 @@ const blockingPrompt = require('./lib/blocking-prompt');
 const capSample = require('./lib/cap-sample');
 
 const WORKER_STARTED_AT = Date.now();
-const WORKER_VERSION = '0.12.0'; // 0.12.0: a rename keeps the conversation id the session's own hook gave (it took the newest in the folder, another session's when two share it). 0.11.0: a permission is answered only by the agent that asked (#833); the summary says whether the composer was seen (`composerUp`, #844). 0.10.0: usage freeze (lib/usage-freeze.js) - while the freeze file is present the worker types nothing that restarts spending: the 5h auto-resume `continue` is deferred (re-armed, never consumed), the API-error continue / compact and the compact replay are skipped. 0.9.0: #406 - the ping reply carries `pid` and `startedAt`, so the restart hold (lib/maintenance.js) can tell a new worker from the old one. 0.8.0: #316 - a Claude session whose composer is covered by a panel or menu (/status, /usage, /model, /config, Agent View) publishes `inMenu` (lib/menu-state.js, by the ORDER of the composer marker and a panel footer in the PTY stream). 0.7.0: #179 — a client submit that produces no agent activity within the provider's submitConfirm window is reported as `submitUnconfirmed`, so a prompt swallowed by a TUI that was not at its composer stops vanishing silently. Prior 0.6.2: a session restored from a scrollback that ends mid-alt-screen (Claude killed while in /tui fullscreen, so ?1049l never arrived) gets a corrective ?1049l appended, instead of stranding xterm in the alt buffer showing a frozen frame over a live shell. Prior 0.6.1: the submit gap is measured against the wire, not the frame.
+const WORKER_VERSION = '0.13.0'; // 0.13.0: the saved session list survives a failed start, a failed restore and an unreadable file (#918); a rename waits for the agent (#922); the API-error replay stands down when someone types (#931); only a UUID after --resume is a conversation id (#924). 0.12.0: a rename keeps the conversation id the session's own hook gave (it took the newest in the folder, another session's when two share it). 0.11.0: a permission is answered only by the agent that asked (#833); the summary says whether the composer was seen (`composerUp`, #844). 0.10.0: usage freeze (lib/usage-freeze.js) - while the freeze file is present the worker types nothing that restarts spending: the 5h auto-resume `continue` is deferred (re-armed, never consumed), the API-error continue / compact and the compact replay are skipped. 0.9.0: #406 - the ping reply carries `pid` and `startedAt`, so the restart hold (lib/maintenance.js) can tell a new worker from the old one. 0.8.0: #316 - a Claude session whose composer is covered by a panel or menu (/status, /usage, /model, /config, Agent View) publishes `inMenu` (lib/menu-state.js, by the ORDER of the composer marker and a panel footer in the PTY stream). 0.7.0: #179 — a client submit that produces no agent activity within the provider's submitConfirm window is reported as `submitUnconfirmed`, so a prompt swallowed by a TUI that was not at its composer stops vanishing silently. Prior 0.6.2: a session restored from a scrollback that ends mid-alt-screen (Claude killed while in /tui fullscreen, so ?1049l never arrived) gets a corrective ?1049l appended, instead of stranding xterm in the alt buffer showing a frozen frame over a live shell. Prior 0.6.1: the submit gap is measured against the wire, not the frame.
 
 // --- Optional latency instrumentation (opt-in via WT_LATENCY_DEBUG=1) -----
 const _LATENCY_DEBUG = process.env.WT_LATENCY_DEBUG === '1';
@@ -254,11 +255,17 @@ function stripAnsiForScan(s) {
 // Retryable or not: the rule and the real lines it was measured on live in lib/api-error.js (#461).
 const { isTransientApiError } = require('./lib/api-error');
 
+// Declared above everything that runs while this file loads: the block below logs its failure (#920).
+const log = (...args) => {
+  if (process.env.WT_WORKER_QUIET) return;
+  console.log(`[pty-worker ${new Date().toISOString()}]`, ...args);
+};
+
 // Write a minimal readline config that enables bracketed paste mode.
 // Bash 4.4 ships with the setting available but OFF by default; this opts it
 // back on without overriding the user's own .inputrc (we $include it first).
 // Written once per worker process; sessions share the same file.
-const _WT_INPUTRC_PATH = path.join(__dirname, '.wt_inputrc');
+const _WT_INPUTRC_PATH = process.env.WT_INPUTRC_FILE || path.join(__dirname, '.wt_inputrc'); // the variable is for tests
 (function _ensureInputrc() {
   try {
     const content = [
@@ -296,11 +303,6 @@ function buildSafeEnv() {
     HOMEPATH: process.env.HOMEPATH,
   };
 }
-
-const log = (...args) => {
-  if (process.env.WT_WORKER_QUIET) return;
-  console.log(`[pty-worker ${new Date().toISOString()}]`, ...args);
-};
 
 // --- Claude session helpers -----------------------------------------------
 let _claudeHome = null;
@@ -436,9 +438,11 @@ function ownClaudeSessionId(session) {
   return null;
 }
 
+// #924 - a whole UUID or nothing: after a bare `--resume` comes the next flag, or a prompt's next word.
+const RESUME_ID_RE = /--resume\s+["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w-])/i;
 function extractClaudeSessionIdFromCmd(cmd) {
   if (!cmd) return null;
-  const match = cmd.match(/--resume\s+([a-f0-9-]+)/i);
+  const match = cmd.match(RESUME_ID_RE);
   return match ? match[1] : null;
 }
 
@@ -531,14 +535,21 @@ function concatScrollback(sb) {
 }
 
 // --- Persistence ----------------------------------------------------------
+// #918 - the list is saved only once THIS process has read it and restored from it. Before that the
+// map is empty or half full, and the `exit` handler of a worker that never got the pipe wrote that
+// over the running worker's list.
+let _sessionListOwned = false;
+// Records of sessions whose restore failed: kept in the file, tried again at the next start.
+let _unrestored = [];
+
 function loadSessionConfigs() {
-  try {
-    if (fs.existsSync(SESSIONS_FILE)) return JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
-  } catch (e) { log('failed to load sessions.json:', e.message); }
-  return [];
+  const { sessions: saved, safeToSave, problem } = sessionStore.loadSessionList(SESSIONS_FILE);
+  if (problem) console.error(`[pty-worker] could not read sessions.json: ${problem}`);
+  return { saved, safeToSave };
 }
 
 function saveSessionConfigs() {
+  if (!_sessionListOwned) return;
   const configs = [];
   for (const [id, s] of sessions) {
     configs.push({
@@ -550,7 +561,8 @@ function saveSessionConfigs() {
       autoResumeFiredForResetAt: s.autoResumeFiredForResetAt || null,
     });
   }
-  try { fs.writeFileSync(SESSIONS_FILE, JSON.stringify(configs, null, 2), 'utf8'); }
+  configs.push(..._unrestored.filter((c) => !sessions.has(c.id)));
+  try { sessionStore.saveSessionList(SESSIONS_FILE, configs); }
   catch (e) { log('failed to save sessions.json:', e.message); }
 }
 
@@ -939,6 +951,15 @@ function armCompactReplay(session) {
   if (typeof session._compactReplayTimer.unref === 'function') session._compactReplayTimer.unref();
 }
 
+// #931 - the person is back (a key, an Esc, a prompt of their own): the words we were about to send
+// again would join their line, or repeat an order they have just replaced.
+function cancelCompactReplay(session, why) {
+  if (session._compactReplayTimer) { clearTimeout(session._compactReplayTimer); session._compactReplayTimer = null; }
+  if (!session._compactReplay) return;
+  session._compactReplay = null;
+  log(`api-error: "${session.name}" compact-replay cancelled - ${why}`);
+}
+
 function doCompactReplay(session, reason) {
   const s = sessions.get(session.id);
   if (!s || !s._compactReplay) return;
@@ -1242,8 +1263,16 @@ function writePromptToTerm(session, text) {
 // write. Every agent we ship does fold one, so in practice every submit is split — see
 // the measurements on `claude.submit` in lib/agents.js.
 function writeUserInput(session, data) {
-  // #461 - someone is typing: a pending auto-continue would be appended to their line.
-  if (session._autoContinueTimer) { clearTimeout(session._autoContinueTimer); session._autoContinueTimer = null; log(`api-error: "${session.name}" auto-continue cancelled - input arrived`); }
+  // #461 - someone is typing: a pending auto-continue would be appended to their line. A terminal's
+  // own replies are not typing: just looking at the session sends them (#931).
+  const typed = !isTerminalReply(data);
+  if (typed) cancelCompactReplay(session, 'input arrived');
+  if (typed && session._autoContinueTimer) { clearTimeout(session._autoContinueTimer); session._autoContinueTimer = null; log(`api-error: "${session.name}" auto-continue cancelled - input arrived`); }
+  queueInput(session, data);
+}
+
+// Write a frame now, or behind the submit whose CR is still being withheld.
+function queueInput(session, data) {
   if (!agents.submitPolicy(sessionAgent(session)).crBurstsAsPaste) {
     deliver(session, data);
     return;
@@ -1809,6 +1838,8 @@ function armReadyFallback(session) {
 // but a hook did" is the case worth seeing in a log when a CLI changes its UI.
 function announceAgentReady(session, why) {
   log(`ready: session "${session.name}" agent accepting input (${why})`);
+  // Before the broadcast: a prompt a client sends on that news then queues behind the rename's CR.
+  typePendingRename(session);
   session.dirty = true;
   if (session._readySettleTimer) { clearTimeout(session._readySettleTimer); session._readySettleTimer = null; }
   // #190 — the composer is up, so nothing is parked in front of it. This is the one
@@ -1816,6 +1847,20 @@ function announceAgentReady(session, why) {
   // rather than being copied to each of them (the #239 lesson, in miniature).
   clearBlockingPrompt(session);
   broadcastEvent('agentReady', { id: sessionIdOf(session), agentReady: true });
+}
+
+// #922 - the name is mirrored into Claude as `/rename`. Held, never dropped, until the agent has shown
+// it is there (its composer, or a hook - not the fallback's guess) and is between turns: typed earlier
+// it reaches the shell, or a startup dialog whose default row is `No, exit`. The latest name wins.
+function typePendingRename(session) {
+  if (!session._pendingRename) return;
+  const d = session._ready;
+  if (d && !(d.ready && (d.markerSeen || session.hookStatus))) return;
+  if (session.status !== 'idle' && session.status !== 'active') return;
+  const name = session._pendingRename;
+  session._pendingRename = null;
+  // One frame ending in CR: queueInput sends the CR on its own, after the agent's gap. LF is not Enter.
+  try { queueInput(session, Buffer.from(`/rename ${name}\r`, 'utf8')); } catch (e) { log(`rename: write failed: ${e.message}`); }
 }
 
 // The SAFETY NET. An agent that fired a hook is self-evidently up, whatever its
@@ -2062,6 +2107,7 @@ function applyIdle(session, event) {
     doCompactReplay(session, 'idle-hook');
   }
   maybeStartApiErrorLadder(session, event); // #461 - after lastTurnEndAt is stamped above
+  typePendingRename(session); // #922 - one that arrived before the agent was up
 
   // #129 — idle does NOT mean the compaction settled, and this is where the
   // reported bug lived. `clearCompacting(session, 'idle')` used to run here on
@@ -2581,7 +2627,7 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
     const p = prompt.trim();
     const turnRunning = prevStatus === 'working' && !session.idleTimer && !session.heldStop;
     if (p && p !== 'continue' && !p.startsWith('/')) {
-      if (typedTextOf(prompt)) session.lastPrompt = prompt.slice(0, 8000);
+      if (typedTextOf(prompt)) { session.lastPrompt = prompt.slice(0, 8000); cancelCompactReplay(session, 'a new prompt was submitted'); }
       else if (!turnRunning) session.lastPrompt = null;
     }
   }
@@ -2866,15 +2912,13 @@ const rpcHandlers = {
     const newName = String(params.name || '').substring(0, 100).replace(/[\x00-\x1f]/g, '');
     if (!newName) throw new Error('name required');
     session.name = newName;
-    if ((session.status === 'idle' || session.status === 'active') &&
-        session.autoCommand && /\bclaude\b/i.test(session.autoCommand)) {
-      const safeName = newName.replace(/[`$"\\]/g, '');
-      // Submit through the SSOT, not a raw write: LF is not Enter (the TUI reads
-      // raw mode, where submit is CR), and the CR must land AFTER the agent's gap
-      // or the TUI folds the whole burst into a paste and swallows it. A raw
-      // `...\n` here typed the slash command into the prompt box and added a
-      // newline — it never ran.
-      try { submitLine(session, `/rename ${safeName}`); } catch {}
+    if (session.autoCommand && /\bclaude\b/i.test(session.autoCommand)) {
+      // Mid-turn it is not typed, now or later: at the next idle a person may have a draft in the box.
+      const starting = !!session._ready && !session._ready.ready;
+      if (starting || session.status === 'idle' || session.status === 'active') {
+        session._pendingRename = newName.replace(/[`$"\\]/g, '');
+        typePendingRename(session);
+      }
     }
     if (session.autoCommand && /\bclaude\b/i.test(session.autoCommand)) {
       // Claude Code forks a resumed conversation into a NEW jsonl (new UUID) on disk.
@@ -3399,7 +3443,14 @@ async function handleRpc(conn, msg) {
 
 // --- Startup: restore sessions from disk ----------------------------------
 function restoreSessionsOnStartup() {
-  const saved = loadSessionConfigs();
+  const { saved, safeToSave } = loadSessionConfigs();
+  restoreSessions(saved);
+  // Only now is the map this process's own answer to "which sessions exist" (#918).
+  _sessionListOwned = safeToSave;
+  saveSessionConfigs();
+}
+
+function restoreSessions(saved) {
   if (saved.length === 0) {
     // Match legacy behavior: create a default session so the server has at least one.
     // Tests rely on getSessions() returning a non-empty list by default.
@@ -3445,7 +3496,9 @@ function restoreSessionsOnStartup() {
         armAutoResumeTimer(session);
       }
     } catch (e) {
-      log(`failed to restore session ${cfg.id}: ${e.message}`);
+      const kept = sessionStore.unrestoredRecord(cfg || {});
+      if (kept && kept.id) _unrestored.push(kept);
+      console.error(`[pty-worker] could not restore session ${cfg && cfg.id}: ${e.message} - ${kept ? 'its record is kept for the next start' : 'dropped, it has failed for 30 days'}`);
     }
   }
 }

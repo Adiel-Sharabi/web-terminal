@@ -78,7 +78,7 @@ async function startMonitor(overrides = {}) {
     ...overrides.env,
   };
 
-  const proc = spawn(process.execPath, [MONITOR_SCRIPT], {
+  const proc = spawn(overrides.execPath ?? process.execPath, [MONITOR_SCRIPT], {
     cwd: path.dirname(MONITOR_SCRIPT),
     stdio: ['pipe', 'pipe', 'pipe'],  // pipe stdin for graceful shutdown signaling
     env,
@@ -366,6 +366,45 @@ test.describe('Phase 5: monitor.js supervises worker + web independently', () =>
     } finally {
       await h.stop();
       rmRf(h.dataDir);
+    }
+  });
+
+  test('#929 a worker slower than one pipe wait still gets its web server', async () => {
+    // 1 ms: the first wait always ends before the worker listens, as 20 s did on a starved machine.
+    const h = await startMonitor({ env: { WT_MONITOR_WORKER_READY_TIMEOUT: '1' } });
+    try {
+      await h.waitForHealthy(20000);
+      expect(h.getStdout()).toContain('worker pipe wait failed: worker pipe not ready');
+      expect(h.readStatus().worker.restarts).toBe(0);
+    } finally {
+      await h.stop();
+      rmRf(h.dataDir);
+    }
+  });
+
+  test('#929 a web that cannot be started is a crash to retry, not the end of the monitor', async () => {
+    test.slow();
+    // The monitor starts its children with its own executable: run it from a copy, take the copy
+    // away (a running one can be renamed), and bring it back - what a Node upgrade does.
+    const dataDir = makeTempDir();
+    const exe = path.join(dataDir, path.basename(process.execPath));
+    const away = path.join(dataDir, 'away.bin');
+    fs.copyFileSync(process.execPath, exe);
+    const h = await startMonitor({ dataDir, execPath: exe, env: { WT_MONITOR_BACKOFF_INITIAL: '300', WT_MONITOR_BACKOFF_MAX: '300', WT_MONITOR_BACKOFF_MULT: '1', WT_MONITOR_CRASH_BUDGET: '50' } });
+    try {
+      await h.waitForHealthy(20000);
+      const before = h.readStatus();
+      fs.renameSync(exe, away);
+      killPid(before.web.pid);
+      await h.waitForStatus((s) => /ENOENT/.test(s?.web?.lastCrash?.error || ''), 10000);
+      expect(h.proc.exitCode).toBe(null);
+      fs.renameSync(away, exe);
+      const back = await h.waitForStatus((s) => s?.web?.pid && s.web.pid !== before.web.pid && isPidAlive(s.web.pid), 10000);
+      expect(back.worker.pid).toBe(before.worker.pid);
+      await h.waitForHealthy(20000);
+    } finally {
+      await h.stop();
+      rmRf(dataDir);
     }
   });
 

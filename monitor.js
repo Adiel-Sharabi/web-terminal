@@ -27,7 +27,9 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const ipc = require('./lib/ipc');
+const { EventEmitter } = require('events');
 const { nextRestartDelay, isHealthyRun } = require('./lib/restart-backoff');
+const logRotate = require('./lib/log-rotate');
 
 // --- Config ---
 const WORKER_SCRIPT = path.join(__dirname, 'pty-worker.js');
@@ -51,7 +53,7 @@ const BACKOFF_MULTIPLIER = parseFloat(process.env.WT_MONITOR_BACKOFF_MULT) || 2;
 const HEALTHY_RUN_MS = parseInt(process.env.WT_MONITOR_HEALTHY_RUN_MS) || 60 * 1000;
 // #579: how long a web that spent its crash budget waits before the monitor tries it again.
 const WEB_CRASH_COOLDOWN = parseInt(process.env.WT_MONITOR_WEB_COOLDOWN) || 5 * 60 * 1000;
-const WORKER_READY_TIMEOUT = 20000;        // wait up to 20s for pipe to accept a connection
+const WORKER_READY_TIMEOUT = parseInt(process.env.WT_MONITOR_WORKER_READY_TIMEOUT) || 20000; // how long one wait for the pipe lasts
 const WORKER_READY_RETRY_MS = 150;
 
 const WORKER_PIPE = process.env.WT_WORKER_PIPE || (
@@ -108,18 +110,7 @@ if (!fs.existsSync(LOG_DIR)) fs.mkdirSync(LOG_DIR, { recursive: true });
 // --- Log rotation ------------------------------------------------------------
 function rotateLog(logPath) {
   try {
-    if (!fs.existsSync(logPath)) return;
-    const stat = fs.statSync(logPath);
-    if (stat.size < MAX_LOG_SIZE) return;
-    for (let i = MAX_LOG_FILES - 1; i >= 1; i--) {
-      const from = i === 1 ? logPath : `${logPath}.${i}`;
-      const to = `${logPath}.${i + 1}`;
-      if (fs.existsSync(from)) {
-        if (i + 1 > MAX_LOG_FILES) fs.unlinkSync(from);
-        else fs.renameSync(from, to);
-      }
-    }
-    fs.renameSync(logPath, `${logPath}.1`);
+    logRotate.rotateLog(logPath, MAX_LOG_SIZE, MAX_LOG_FILES);
   } catch (e) {
     console.error(`[monitor] Log rotation failed: ${e.message}`);
   }
@@ -235,22 +226,41 @@ function waitForPipeReady(pipe, timeoutMs) {
 }
 
 // --- Spawn helpers -----------------------------------------------------------
+/** spawn() reports some failures by throwing and some by an 'error' event: here always the event (#929). */
+function launch(script, env) {
+  try {
+    return spawn(process.execPath, [script], { cwd: __dirname, stdio: ['ignore', 'pipe', 'pipe'], env, windowsHide: true });
+  } catch (err) {
+    const proc = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(), stderr: new EventEmitter(), pid: undefined, exitCode: null, signalCode: null, kill: () => false,
+    });
+    process.nextTick(() => proc.emit('error', err));
+    return proc;
+  }
+}
+
+/** Runs [ended] once when the child is over: it exited, or it never started - which is a crash like any other. */
+function onChildEnd(child, proc, ended) {
+  proc.on('exit', ended);
+  proc.on('error', (err) => {
+    monitorLog(`${child.name} process error: ${err.message}`);
+    if (proc.pid !== undefined) return; // it runs, or its exit event will say so
+    child.recentStderr += err.message;
+    ended(null, null);
+  });
+}
+
 function spawnWorker() {
   if (stopping || worker.stoppedForever) return;
   worker.startedAt = Date.now();
   worker.recentStderr = '';
   monitorLog(`starting worker (restart #${worker.restarts}) pipe=${WORKER_PIPE}`);
 
-  const proc = spawn(process.execPath, [WORKER_SCRIPT], {
-    cwd: __dirname,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      ...process.env,
-      WT_WORKER_PIPE: WORKER_PIPE,
-      // Issue #18: share the handshake token with the worker. Never logged.
-      [ipc.ENV_TOKEN_VAR]: WORKER_IPC_TOKEN,
-    },
-    windowsHide: true,
+  const proc = launch(WORKER_SCRIPT, {
+    ...process.env,
+    WT_WORKER_PIPE: WORKER_PIPE,
+    // Issue #18: share the handshake token with the worker. Never logged.
+    [ipc.ENV_TOKEN_VAR]: WORKER_IPC_TOKEN,
   });
   worker.proc = proc;
 
@@ -265,7 +275,7 @@ function spawnWorker() {
     if (worker.recentStderr.length > 5000) worker.recentStderr = worker.recentStderr.slice(-5000);
   });
 
-  proc.on('exit', (code, signal) => {
+  onChildEnd(worker, proc, (code, signal) => {
     const uptime = Date.now() - worker.startedAt;
     const msg = `worker exited: code=${code} signal=${signal} uptime=${Math.round(uptime / 1000)}s`;
     monitorLog(msg);
@@ -325,11 +335,14 @@ function spawnWorker() {
 // Spawn web once worker is ready. Used after worker (re)starts.
 async function scheduleWebAfterWorker() {
   if (stopping) return;
+  const waitedFor = worker.proc;
   try {
     await waitForPipeReady(WORKER_PIPE, WORKER_READY_TIMEOUT);
   } catch (err) {
     monitorLog(`worker pipe wait failed: ${err.message}`);
-    // If worker died before pipe came up its exit handler will recover.
+    // If the worker died before its pipe came up, its exit handler recovers. One that is only slow
+    // never exits, so nothing else would ever start the web (#929): wait again.
+    if (!stopping && waitedFor && worker.proc === waitedFor) setTimeout(scheduleWebAfterWorker, WORKER_READY_RETRY_MS);
     return;
   }
   if (stopping) return;
@@ -354,18 +367,13 @@ function spawnWeb() {
   web.expectedExit = false;
   monitorLog(`starting web (restart #${web.restarts})`);
 
-  const proc = spawn(process.execPath, [SERVER_SCRIPT], {
-    cwd: __dirname,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: {
-      ...process.env,
-      WT_WORKER_PIPE: WORKER_PIPE,
-      // Issue #18: same handshake token as the worker.
-      [ipc.ENV_TOKEN_VAR]: WORKER_IPC_TOKEN,
-      // Make sure server.js does NOT also spawn its own worker — we own it.
-      WT_SPAWN_WORKER: '',
-    },
-    windowsHide: true,
+  const proc = launch(SERVER_SCRIPT, {
+    ...process.env,
+    WT_WORKER_PIPE: WORKER_PIPE,
+    // Issue #18: same handshake token as the worker.
+    [ipc.ENV_TOKEN_VAR]: WORKER_IPC_TOKEN,
+    // Make sure server.js does NOT also spawn its own worker — we own it.
+    WT_SPAWN_WORKER: '',
   });
   web.proc = proc;
   writeStatus('running');
@@ -381,7 +389,7 @@ function spawnWeb() {
     if (web.recentStderr.length > 5000) web.recentStderr = web.recentStderr.slice(-5000);
   });
 
-  proc.on('exit', (code, signal) => {
+  onChildEnd(web, proc, (code, signal) => {
     const uptime = Date.now() - web.startedAt;
     const msg = `web exited: code=${code} signal=${signal} uptime=${Math.round(uptime / 1000)}s`;
     monitorLog(msg);

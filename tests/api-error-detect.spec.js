@@ -469,6 +469,31 @@ test.describe('API-error detection + auto-continue', () => {
     });
   });
 
+  // #931 - between our /compact and the re-send of the last prompt, the person may be back.
+  const FOCUS_IN = String.fromCodePoint(27) + '[I';
+  for (const [what, act, resent] of [
+    ['a keystroke', (c, id) => c.send(ipc.encodePtyIn(id, Buffer.from('h', 'utf8'))), false],
+    ['an Esc', (c, id) => c.send(ipc.encodePtyIn(id, Buffer.from([27]))), false],
+    ['a prompt of their own', (c, id) => rpc(c, 'hookEvent', { id, event: 'UserPromptSubmit', prompt: 'do this instead' }), false],
+    ['only the terminal answering for itself', (c, id) => c.send(ipc.encodePtyIn(id, Buffer.from(FOCUS_IN, 'latin1'))), true],
+  ]) {
+    test(`#931: ${what} while the replay waits: re-sent = ${resent}`, async () => {
+      await ladderCase('replay-cancel', async (client, id, ev) => {
+        const seen = (action) => ev.apiActions().filter((e) => e.params.id === id && e.params.action === action).length;
+        for (let i = 0; i < 3; i++) {
+          await rpc(client, 'hookEvent', { id, event: 'UserPromptSubmit', prompt: 'the old order' });
+          await inject(client, id, CUT_LINES[0] + '\r\n');
+          await cutIdle(client, id);
+          if (i < 2) await sleep(500);
+        }
+        await ev.waitFor((e) => e.event === 'apiError' && e.params.id === id && e.params.action === 'compact');
+        await act(client, id);
+        await sleep(600); // twice the fast fallback
+        expect(seen('replay-prompt')).toBe(resent ? 1 : 0);
+      });
+    });
+  }
+
   test('#461: an episode ends only on a turn that SUCCEEDED, never on our /compact\'s Stop', async () => {
     await ladderCase('episode', async (client, id, ev) => {
       const actions = () => ev.apiActions().filter((e) => e.params.id === id && (e.params.action === 'continue' || e.params.action === 'compact'));

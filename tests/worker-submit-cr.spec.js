@@ -303,7 +303,9 @@ test.describe('agent-aware submit CR on the PTY input path', () => {
     const { id } = await rpc(client, 'createSession', {
       cwd: dataDir, name: 'Before', agent: 'claude', autoCommand: 'echo claude',
     });
-    await sleep(400); // let the PTY + autoCommand settle so we snapshot cleanly
+    // #922 - typed only once the agent is there; a hook is the proof a test can give.
+    await rpc(client, 'hookEvent', { id, event: 'Stop' });
+    await sleep(1200); // past the idle debounce, and the PTY + autoCommand settle
     const before = writesOf(await rpc(client, '__testGetWrites', { id })).length;
 
     await rpc(client, 'renameSession', { id, name: 'My New Name' });

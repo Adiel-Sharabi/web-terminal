@@ -446,3 +446,13 @@ Detail that CLAUDE.md no longer carries; the operative rule stays there.
 - (under leases / restart hold / peer reads) Fan-out #715: "Node's `request.setTimeout` does not cover the connect; the short view caches count from arrival
 - (under tests) (every worker and listing re-requires `playwright.config.js`: a reset at module scope revoked a live run's tokens)
 - (under tests) the 10-session limit is soft since #421
+
+## Worker and monitor review (2026-12-25, worker 0.13.0)
+
+Reproduced on a private pipe and data folder before the fix; gates in `tests/worker-review-918.spec.js`, `tests/hot-reload.spec.js` and `tests/api-error-detect.spec.js`.
+
+- **`sessions.json` is saved only by a process that has read it and restored from it (#918).** The `exit` handler of a second worker that could not take the pipe wrote `[]` over the running worker's list (one log shows five such failed starts in a row, 2026-07-05). A failed restore (missing folder: error 267) keeps its record; an unreadable file becomes `sessions.json.unreadable-<time>`.
+- **A rename waits for the agent (#922)**: `active` is also the status of a session still starting, where `/rename` + CR reached the shell or the trust dialog. Mid-turn it is still not typed at all.
+- **`close` on a worker connection is reported however it ended (#926)**, and `worker-client` runs the exit handlers only for a connection that had finished `connect()`: a first ping past 3 s used to end the server after its own retry had succeeded.
+- **The monitor keeps waiting for a slow worker, and a child that cannot be spawned is a crash with backoff (#929)**, not an uncaught exception.
+- **Not fixed, filed:** #932 - a new prompt clears the list of running background subagents.

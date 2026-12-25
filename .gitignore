@@ -5,6 +5,8 @@ config.json.bak
 config.test.json
 sessions.json
 sessions.json.bak
+sessions.json.tmp
+sessions.json.unreadable-*
 history.json
 scrollback/
 clipboard-images/
@@ -47,6 +49,8 @@ tests/diagnostic-report.json
 playwright.diag.config.js
 cdp_*.py
 sessions.test.json
+sessions.test.json.tmp
+sessions.test.json.unreadable-*
 .tmp-*
 .wt_inputrc
 .claude/
