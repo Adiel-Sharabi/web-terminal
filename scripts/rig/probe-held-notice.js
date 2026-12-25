@@ -5,8 +5,10 @@
 // claude is suspended (the Enter becomes a newline, #626), judges the bytes with
 // lib/composer-holds.js, sends one CR, and takes the verdict from the transcript. `control`
 // types it into a reading claude: the notice is submitted, and the rule must then say "not held".
+// What is written is the frame the server types (#626, a bracketed paste); `held` leaves that
+// paste in the box with no CR; `stalled-plain` is the unbracketed write #864 was measured with.
 //
-//   node scripts/rig/probe-held-notice.js [control,stalled] [repeats] [dump-dir]
+//   node scripts/rig/probe-held-notice.js [control,held,stalled,stalled-plain] [repeats] [dump-dir]
 //
 // Own PTY, own scratch cwd (under a trusted tree), no web-terminal server. Windows only.
 // Kills only the PTY it spawned. A dump holds the session's raw bytes: never check one in.
@@ -19,6 +21,7 @@ const pty = require('node-pty');
 const { DIRS } = require('../scratch-dirs');
 const agents = require('../../lib/agents');
 const { backPrompt } = require('../../lib/maintenance');
+const { typedPromptFrame } = require('../../lib/submit-frames');
 let composerHolds = null;
 try { ({ composerHolds } = require('../../lib/composer-holds')); } catch { /* measuring before the rule exists */ }
 
@@ -80,9 +83,11 @@ async function trial(mode, n) {
     const typedAt = out.length;
     const stall = mode.startsWith('stalled');
     if (stall) { suspension(term.pid, 'suspend'); suspended = true; }
-    term.write(prompt);
+    const body = mode.endsWith('-plain') ? prompt
+      : typedPromptFrame(prompt, agents.submitPolicy('claude')).subarray(0, -1).toString('utf8');
+    term.write(body);
     await sleep(GAP_MS);
-    term.write('\r');
+    if (mode !== 'held') term.write('\r');
     if (stall) { await sleep(500); suspension(term.pid, 'resume'); suspended = false; }
     const first = await turned(tag, 10000);
     const heldBefore = holds();
@@ -103,7 +108,7 @@ async function trial(mode, n) {
   fs.mkdirSync(CWD, { recursive: true });
   fs.writeFileSync(ps1, SUSPEND_PS1);
   try {
-    for (const m of (process.argv[2] || 'control,stalled').split(',')) {
+    for (const m of (process.argv[2] || 'control,held,stalled').split(',')) {
       for (let n = 0; n < Number(process.argv[3] || 3); n++) await trial(m, n);
     }
   } finally { fs.rmSync(ps1, { force: true }); }

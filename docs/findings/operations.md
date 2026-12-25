@@ -461,6 +461,11 @@ session that has had no hook yet, which is every restored one.
 | reading (4 runs) | turn 4/4 | no 4/4 (2 replayed from captures) | not sent | no |
 | stalled (4 runs) | no turn 4/4 | yes 4/4 (2 replayed from captures) | turn 4/4 | no |
 
+**With the paste of #626** (notices are typed as a bracketed paste since then; same probe, 2.1.358, 229-236 bytes):
+reading 2/2 and stalled 2/2 took a turn on the first Enter, "held" no. A paste left in the box with no CR: seen 2/2,
+the lone Enter sent it 2/2. The unbracketed stalled write still loses the CR (2/2, seen, sent). So #626 removes the
+known way to lose the Enter here; this rule stays for a notice that is not taken for any other reason.
+
 **What the bytes say.** Held: the text is drawn after the last composer marker (U+276F + U+00A0) and no marker follows.
 Submitted: the text is echoed with caret + U+0020, then an empty composer is drawn, marker first. So what follows the
 LAST marker is the box (`lib/composer-holds.js`); every doubt reads as "not held" and nothing is sent.
