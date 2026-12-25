@@ -387,8 +387,11 @@ The "N new · N done - show the latest" pill floats at the top, over the list, n
 
 **The Held Screen Rule (#649).** While a card is on screen, no card leaves and nothing moves under the
 person. New cards and finished ones wait behind the pill. The latest answer is taken only when the person
-asks for it: the pill, Refresh, pull to refresh, or coming back to Mission Control. The counts line and the
-rows are live, because nothing is answered there.
+asks for it: the pill, Refresh, pull to refresh, or a notification tap. The first read after opening is held
+too (#961). The counts line and the rows are live, because nothing is answered there. A notice above the cards
+(the since strip, a stale banner, a machine chip) scrolls the header away instead of pushing the cards, and the
+pill carries the warning sign while one stands. What a poll adds to a card's header stays on its one line. The
+one exception: a card whose question itself changed shows both wordings and may grow.
 
 ## Elevation & Depth
 

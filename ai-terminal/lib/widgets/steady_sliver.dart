@@ -119,7 +119,7 @@ class RenderSteadySliver extends RenderSliverSingleBoxAdapter {
 
 /// The end of a list that holds [SteadySliver.always]: as much blank as keeps the current offset in range
 /// (none while the list fills the view), so a correction is never clamped away. Scrolling up uses it up.
-/// Never more than half the view, and none at a new [resetOn] (what the list holds was replaced): a list
+/// Half the content (or half a view of it) always stays in sight, and there is none at a new [resetOn] (what the list holds was replaced): a list
 /// that became much shorter must not leave the person on an empty page.
 /// Needs clamping physics: a bounce past the end would be taken for the offset to keep.
 class SteadySlackSliver extends LeafRenderObjectWidget {
@@ -148,7 +148,9 @@ class RenderSteadySlackSliver extends RenderSliver {
 
   @override
   void performLayout() {
-    final extent = _reset ? 0.0 : math.min(constraints.remainingPaintExtent, constraints.viewportMainAxisExtent / 2);
+    final c = constraints;
+    final seen = math.min(c.viewportMainAxisExtent, c.precedingScrollExtent) / 2;
+    final extent = _reset ? 0.0 : math.min(c.remainingPaintExtent, c.viewportMainAxisExtent - seen);
     _reset = false;
     geometry = SliverGeometry(scrollExtent: extent, paintExtent: extent, maxPaintExtent: extent);
   }
