@@ -202,7 +202,8 @@ function preflight() {
     if (exists(cred)) acls.push(['the bridge login file', cred, false]);
     for (const [what, p, dir] of acls) { const v = aclCheck(p, { dir }); if (!v.ok) problems.push(`${what} is not owner-only: ${v.why}`); }
     const login = account.readConfigDirLogin(lay.claudeHome);
-    if (!login) problems.push('claude-home holds no login: run "duet-bridge.js login" on this host (the owner signs in; a login is never copied between machines)');
+    if (!account.configDirLoginSupported()) problems.push('the bridge login is not supported on macOS: it is in a keychain item wt does not read');
+    else if (!login) problems.push('claude-home holds no login: run "duet-bridge.js login" on this host (the owner signs in; a login is never copied between machines)');
     else if (login.refreshExpiresAt !== null && login.refreshExpiresAt < Date.now()) problems.push('the bridge login has expired: renew it on the Claude logins page, or run "duet-bridge.js login" on this host');
     else if (login.refreshExpiringSoon) warnings.push(`the bridge login runs out in ${D.daysLeft(login.refreshExpiresAt, Date.now())} days: renew it on the Claude logins page`);
     const trust = trustWarning(lay);
@@ -765,6 +766,7 @@ const VERBS = {
   },
 
   async login(opts, out) {
+    if (!account.configDirLoginSupported()) throw refuse('the bridge login is not supported on macOS: it is in a keychain item wt does not read');
     const lay = D.layout(bridgeHome());
     if (!exists(lay.claudeHome)) throw refuse('run "duet-bridge.js install" first');
     const bad = aclCheck(lay.claudeHome, { dir: true });
@@ -904,7 +906,7 @@ const VERBS = {
     data.ado = { mode: cfg.ado.mode, reads: !ado.length };
     out.say(...(ado.length ? ado : [`Azure DevOps: reads on, mode ${cfg.ado.mode}`]));
     const login = account.readConfigDirLogin(lay.claudeHome);
-    if (!login) { out.say('login: none in claude-home (run "duet-bridge.js login")'); data.problems.push('login'); } else out.say(`login: ${login.plan || 'signed in'}${login.refreshExpiresAt ? `, ${D.daysLeft(login.refreshExpiresAt, now)} days left` : ''}`);
+    if (!login) { out.say(account.configDirLoginSupported() ? 'login: none in claude-home (run "duet-bridge.js login")' : 'login: not supported on macOS'); data.problems.push('login'); } else out.say(`login: ${login.plan || 'signed in'}${login.refreshExpiresAt ? `, ${D.daysLeft(login.refreshExpiresAt, now)} days left` : ''}`);
     const hb = readJson(lay.keeperJson); // #774: the keeper's heartbeat; a stale one means no keeper runs
     if (!hb) out.say('keeper: no heartbeat yet (install it with "duet-bridge.js keeper-install")');
     else if (K.heartbeatStale(hb, now)) out.say(`keeper: not running (its last heartbeat was ${Math.max(0, Math.round((now - Number(hb.at || 0)) / 60000))} min ago)`);

@@ -940,6 +940,15 @@ status | save [label] | switch <label|email>`. Routes: `GET /api/claude-account`
 `POST /api/claude-account/save`; advertised as the `claude-account` capability. No response ever
 carries a token.
 
+**On macOS** the login is in the login keychain (item `Claude Code-credentials`), with
+`~/.claude/.credentials.json` only as Claude Code's fallback when there is no item. The account is
+shown and saved as elsewhere (saved copies are owner-only files). A **switch** works only while the
+whole item is small, about 2 KB: `security` takes no more on stdin, and a token is never put on a
+command line, where every user of the Mac could read it. A login with several MCP server sign-ins is
+larger, and the switch then says so and changes nothing; use `/login` there. Whether a running
+session follows a switch on macOS has not been verified. A login renewal and the Duet bridge's login
+are not supported there.
+
 **Switch automatically at the weekly limit** (opt-in, per machine) — set
 `"claudeAccountAutoSwitch": { "enabled": true, "ntfy": { "topic": "<your topic>" } }` in a machine's
 `config.json` and, when the account it is logged in to reaches `switchAtPct` of its **weekly** window

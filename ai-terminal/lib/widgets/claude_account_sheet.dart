@@ -55,7 +55,7 @@ class _ClaudeAccountSheetState extends State<ClaudeAccountSheet> {
       final s = await widget.client.claudeAccount();
       if (mounted) setState(() { _status = s; _error = null; });
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = e is ApiException ? e.message : 'The Claude account could not be read ($e)');
     }
   }
 
@@ -67,7 +67,7 @@ class _ClaudeAccountSheetState extends State<ClaudeAccountSheet> {
       setState(() { _status = s; _error = null; });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = e is ApiException ? e.message : 'That did not work ($e)');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

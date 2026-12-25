@@ -160,6 +160,8 @@ function spawnPart(script, extraEnv) {
       WT_PASS: PASS,
       WT_WORKER_PIPE: PIPE,
       WT_WORKER_DATA_DIR: DATA,
+      // #885: a redirected home, so the rig never reads or switches the real Claude login (nor the Mac keychain).
+      WT_CLAUDE_ACCOUNT_HOME: path.join(DATA, 'claude-account-home'),
       // Usage freeze: the rig's own file - a probe that freezes must never freeze this machine.
       WT_USAGE_FREEZE_FILE: path.join(DATA, 'usage-freeze.json'),
       WT_USAGE_FREEZE_STATE_FILE: path.join(DATA, 'usage-freeze-state.json'),
