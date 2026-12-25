@@ -231,7 +231,7 @@ Three layers prevent console window flashing on Windows:
 
 - `diagnostic.spec.js` and `mobile-debug.spec.js` require special env vars/setup and are excluded from default `npx playwright test` runs
 - `diagnostic.spec.js` needs `DIAG_PASS` env var and its own config: `DIAG_PASS=yourpass npx playwright test tests/diagnostic.spec.js --config playwright.diag.config.js`
-- CI (#802): `.github/workflows/ci.yml` `changes` job reads the PR's file list from the API; only `ai-terminal/**` => `test` is skipped (not failed), a list it cannot read runs the suite, master/dispatch always run. `test` is a 4-shard matrix (`--shard=i/4`, fail-fast off, `playwright-report-<i>` artifact on failure); shard test counts sum to the `--list` total (5191 on 2026-12-21). Companion files a server spec reads (`ai-terminal/scripts|third_party`, `lib/util/{notify_levels,launch_command,scrollback_window,attach_overlap}.dart`) count as server changes; known residual: `control-bytes.spec.js` scans all of `ai-terminal/lib|test`, so a control-byte literal there is caught only by the master run. Renames count both names. Companion-only PRs merge on fast checks + companion build + local full `flutter test`.
+- CI (#802): `.github/workflows/ci.yml` `changes` job reads the PR's file list from the API; only `ai-terminal/**` => `test` is skipped (not failed), a list it cannot read runs the suite, master/dispatch always run. `test` is a 6-runner matrix (fail-fast off, `playwright-report-<i>` artifact on failure). #810: `--shard` balances by test COUNT while the time sits in a few heavy specs (measured per shard on the 4-way split: about 24-27 / 23-27 / 10 / 14 min, plus 3-4 min setup), so `scripts/test-shard.js <i>/<n>` takes the file list from Playwright's own `--list` and places each spec file in exactly one shard, longest first by `tests/spec-durations.json`; a spec with no time weighs the median and still runs. Refresh the table from a green run: `gh run download <run id> --pattern 'spec-durations-*' --dir <new empty dir>`, then `node scripts/test-shard.js --update <dir>` (`--plan <n>` prints the predicted minutes; over 15% unmeasured specs prints a CI warning). The total is `strategy.job-total`: adding a runner is one number in `ci.yml`. Companion files a server spec reads (`ai-terminal/scripts|third_party`, `lib/util/{notify_levels,launch_command,scrollback_window,attach_overlap}.dart`) count as server changes; known residual: `control-bytes.spec.js` scans all of `ai-terminal/lib|test`, so a control-byte literal there is caught only by the master run. Renames count both names. Companion-only PRs merge on fast checks + companion build + local full `flutter test`.
 - Tests run serially (`workers: 1`): every spec shares one test server (before #421 a hard 10-session limit also failed parallel runs; it is now soft)
 - **The suite is NOT flaky — it was a real bug, now fixed.** The server binds `127.0.0.1` while the suite addressed `localhost`, which resolves to `::1` first; the first connection of a run surfaced `ECONNREFUSED ::1:17681` on whichever spec sorted first, so a *different* spec failed each run. Everything in `tests/` and `playwright.config.js` now uses `127.0.0.1` and an explicit `url:` readiness probe. If a spec fails intermittently, look for a real cause — do not write it off as flake
 - **Suite clients keep no idle connection (#616, `tests/no-pooled-sockets.js`).** Node's server announces `Keep-Alive: timeout=5` and closes an idle connection at **6 s** (measured: 6003-6015 ms on 20.20.2 and 22.17.1); a Playwright request context pools sockets and ignores the announcement, so the request sent right after a 6 s pause failed in CI with `read ECONNRESET`. Reproduced on an isolated server: a server stall spanning the 6 s close, with the request sent into it, gave that exact error 3/3, and with no connection reuse 0/3. The product server keeps Node's default (no server fault)
@@ -433,6 +433,23 @@ final review found, each now gated:
 - **FCM is content-free and names no session**, so a companion that predates #814 drops it while the server
   records it as sent: the companion ships before the server.
 
+
+## Claude login on macOS (#885, 2026-12-24)
+
+Measured on macOS 27.2 with Claude Code 2.1.358, on throwaway keychain items and a fake `security` on PATH:
+
+- The login is a generic password, service `Claude Code-credentials`, account = the macOS user name; the same JSON as
+  the file elsewhere (`claudeAiOauth` + `mcpOAuth`). With `CLAUDE_CONFIG_DIR` set, the service has a suffix per directory.
+- Claude Code reads the item FIRST; the file is read only when there is no item.
+- The web process has no `USER` under launchd (and `LOGNAME=root`): the name comes from `os.userInfo()`.
+- Stdin routes for a write: `security -i` cuts a line at 4096 bytes and **stores the cut value** (exit 1);
+  `add-generic-password ... -w` prompted keeps **128 bytes**; `SecItemUpdate` from another Apple binary (osascript) writes
+  any size but moves the item's partition list from `apple-tool:` to `apple:`, so `security` then asks for permission, and
+  a later attribute change by `security` does not move it back.
+- Claude Code itself passes a larger item as an argument. We do not: the write is refused over one line (about 2 KB of JSON).
+  The measured Mac's item was 6.3 KB, 5.6 KB of it MCP sign-in state.
+- `security` exit 44 = no such item. Every other failure is "could not tell" (bounded by 5 s, remembered 60 s for the polled status).
+- A RUNNING session following a switch: not verified on macOS (needs a second login there).
 
 ## Moved from CLAUDE.md (usage retro 2026-12-21, #811)
 Detail that CLAUDE.md no longer carries; the operative rule stays there.
