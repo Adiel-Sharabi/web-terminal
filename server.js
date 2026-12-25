@@ -8677,6 +8677,12 @@ function mcBuildNow(v, { supervisor = null, agents = null } = {}) {
   return n;
 }
 
+/** #915 - every card a press may name: the SAME inputs the Now list is built from (the supervisor's own state and the
+ *  background agents), or a close-out, draft or agent card it shows "no longer waits on you". */
+function mcPendingCards(v, reqUser, now = Date.now()) {
+  return mcNeeds.pendingCards({ nodes: v.nodes, view: v, supervisor: mcSupervisorNow(), agents: mcBackgroundAgents(reqUser), now });
+}
+
 async function mcCardFaces(cards, { keep = null } = {}) {
   const now = Date.now();
   const list = cards.filter((c) => c && c.kind === 'question' && c.sessionId);
@@ -8746,7 +8752,7 @@ app.post('/api/mc/todo', express.json({ limit: '8kb' }), async (req, res) => {
       }
       return res.json({ todo: mcNeeds.publicTodo(todo), parked: mcNeeds.parkedAnswer(todo, { already: true }), generatedAt: now });
     }
-    const card = mcNeeds.pendingCards({ nodes: v.nodes, view: v, now }).find((c) => c.id === inp.cardId);
+    const card = mcPendingCards(v, clusterReqUser(req), now).find((c) => c.id === inp.cardId);
     if (!card) return res.status(404).json({ error: 'that card no longer waits on you' });
     const notTodo = mcNeeds.todoRefusal(card);
     if (notTodo) return res.status(notTodo.status).json({ error: notTodo.error });
@@ -8799,7 +8805,7 @@ app.post('/api/mc/later', express.json({ limit: '8kb' }), async (req, res) => {
     if (v.error) return res.status(500).json({ error: v.error });
     const now = Date.now();
     // #882: a card listed again because its held Done was given up can be put off like any other.
-    const pending = mcNeeds.pendingCards({ nodes: v.nodes, view: v, now });
+    const pending = mcPendingCards(v, clusterReqUser(req), now);
     if (![...pending, ...mcNeeds.lostCards(pending, mcDoneRecords(), now)].some((c) => c.id === inp.cardId)) {
       return res.status(404).json({ error: 'that card no longer waits on you' });
     }
@@ -8868,7 +8874,7 @@ app.post('/api/mc/actions/done', express.json({ limit: '8kb' }), async (req, res
     // records: from that second plan to the record on disk nothing awaits, so a second press finds the record.
     const now = Date.now();
     // #882: a session mid-turn lists no card, though the person still has it on screen: the card as it was served.
-    const card = mcNeeds.pendingCards({ nodes: v.nodes, view: v, now }).find((c) => c.id === inp.cardId) || mcState.seenCard(inp.cardId) || undefined;
+    const card = mcPendingCards(v, clusterReqUser(req), now).find((c) => c.id === inp.cardId) || mcState.seenCard(inp.cardId) || undefined;
     // The records /api/mc/now reads (pruned): what the person saw is what Done decides on.
     // Own keys only (doneRecordOf): a cardId of "constructor" must not read the prototype.
     const plan = mcNeeds.actionDonePlan(card, mcNeeds.doneRecordOf(mcDoneRecords(), card, inp.cardId));
@@ -8919,7 +8925,7 @@ app.post('/api/mc/tell', express.json({ limit: '8kb' }), async (req, res) => {
   try {
     const v = await cachedMcView(clusterReqUser(req));
     if (v.error) return res.status(500).json({ error: v.error });
-    const card = mcNeeds.pendingCards({ nodes: v.nodes, view: v, now: Date.now() }).find((c) => c.id === inp.cardId);
+    const card = mcPendingCards(v, clusterReqUser(req)).find((c) => c.id === inp.cardId);
     const told = () => { const all = mcTellRecords(); return Object.hasOwn(all, inp.cardId) && mcHeld.open(all[inp.cardId]) ? all[inp.cardId] : null; };
     const answered = (rec) => res.json({ cardId: inp.cardId, tell: mcNeeds.tellAnswer(rec, { already: true }), generatedAt: Date.now() });
     if (told()) return answered(told());
@@ -9949,7 +9955,7 @@ async function mcQuestionCard(req) {
   if (!cardId) return { status: 400, json: { error: 'cardId must be the id of an Answer-now card' } };
   const v = await cachedMcView(clusterReqUser(req));
   if (v.error) return { status: 500, json: { error: v.error } };
-  const card = mcNeeds.pendingCards({ nodes: v.nodes, view: v, now: Date.now() }).find((c) => c.id === cardId);
+  const card = mcPendingCards(v, clusterReqUser(req)).find((c) => c.id === cardId);
   if (!card) return { status: 404, json: { error: 'that card no longer waits on you' } };
   const { sessions } = await cachedClusterSessions(clusterReqUser(req));
   const row = (Array.isArray(sessions) ? sessions : []).find((s) => s && s.id === card.sessionId && (s.server || '') === (card.server || '')) || null;
