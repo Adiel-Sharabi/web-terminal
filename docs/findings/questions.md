@@ -624,7 +624,9 @@ subagent outlives the prompt: the next main `Stop` then idled the session and pu
 real claude: `Stop` (and `SubagentStop`) carry `background_tasks`, one `{id, type: "subagent", status: "running", ...}` per
 running subagent, its `id` equal to the `agent_id` of that agent's events; an empty list once it ended (`SubagentStop`'s own list
 still names the agent that is stopping, so only the main `Stop`'s is read). `server.js` sends those ids with the `Stop`
-(`runningSubagents`, `lib/background-tasks.js`) and the worker ADDS them back; it removes nothing on the list's word.
+(`runningSubagents`, `lib/background-tasks.js`) and the worker ADDS them back; it removes nothing on the list's word. An
+id whose `SubagentStop` arrived since the last prompt is not added: a `Stop` built while it still ran can land after that
+report. It is a worker change (0.13.0): it acts only after a cold restart.
 
 ### A permission was withdrawn by ANOTHER agent's tool (#833)
 

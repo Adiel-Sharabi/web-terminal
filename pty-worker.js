@@ -36,7 +36,7 @@ const blockingPrompt = require('./lib/blocking-prompt');
 const capSample = require('./lib/cap-sample');
 
 const WORKER_STARTED_AT = Date.now();
-const WORKER_VERSION = '0.12.0'; // 0.12.0: a rename keeps the conversation id the session's own hook gave (it took the newest in the folder, another session's when two share it). 0.11.0: a permission is answered only by the agent that asked (#833); the summary says whether the composer was seen (`composerUp`, #844). 0.10.0: usage freeze (lib/usage-freeze.js) - while the freeze file is present the worker types nothing that restarts spending: the 5h auto-resume `continue` is deferred (re-armed, never consumed), the API-error continue / compact and the compact replay are skipped. 0.9.0: #406 - the ping reply carries `pid` and `startedAt`, so the restart hold (lib/maintenance.js) can tell a new worker from the old one. 0.8.0: #316 - a Claude session whose composer is covered by a panel or menu (/status, /usage, /model, /config, Agent View) publishes `inMenu` (lib/menu-state.js, by the ORDER of the composer marker and a panel footer in the PTY stream). 0.7.0: #179 — a client submit that produces no agent activity within the provider's submitConfirm window is reported as `submitUnconfirmed`, so a prompt swallowed by a TUI that was not at its composer stops vanishing silently. Prior 0.6.2: a session restored from a scrollback that ends mid-alt-screen (Claude killed while in /tui fullscreen, so ?1049l never arrived) gets a corrective ?1049l appended, instead of stranding xterm in the alt buffer showing a frozen frame over a live shell. Prior 0.6.1: the submit gap is measured against the wire, not the frame.
+const WORKER_VERSION = '0.13.0'; // 0.13.0: a background subagent the main Stop lists as running holds the session again after a new prompt (#932). 0.12.0: a rename keeps the conversation id the session's own hook gave (it took the newest in the folder, another session's when two share it). 0.11.0: a permission is answered only by the agent that asked (#833); the summary says whether the composer was seen (`composerUp`, #844). 0.10.0: usage freeze (lib/usage-freeze.js) - while the freeze file is present the worker types nothing that restarts spending: the 5h auto-resume `continue` is deferred (re-armed, never consumed), the API-error continue / compact and the compact replay are skipped. 0.9.0: #406 - the ping reply carries `pid` and `startedAt`, so the restart hold (lib/maintenance.js) can tell a new worker from the old one. 0.8.0: #316 - a Claude session whose composer is covered by a panel or menu (/status, /usage, /model, /config, Agent View) publishes `inMenu` (lib/menu-state.js, by the ORDER of the composer marker and a panel footer in the PTY stream). 0.7.0: #179 — a client submit that produces no agent activity within the provider's submitConfirm window is reported as `submitUnconfirmed`, so a prompt swallowed by a TUI that was not at its composer stops vanishing silently. Prior 0.6.2: a session restored from a scrollback that ends mid-alt-screen (Claude killed while in /tui fullscreen, so ?1049l never arrived) gets a corrective ?1049l appended, instead of stranding xterm in the alt buffer showing a frozen frame over a live shell. Prior 0.6.1: the submit gap is measured against the wire, not the frame.
 
 // --- Optional latency instrumentation (opt-in via WT_LATENCY_DEBUG=1) -----
 const _LATENCY_DEBUG = process.env.WT_LATENCY_DEBUG === '1';
@@ -1939,11 +1939,18 @@ function subagentSet(session) {
   if (!(session.subagents instanceof Set)) session.subagents = new Set();
   return session.subagents;
 }
+// #932 - the agent_ids that reported SubagentStop since the last reset. A main Stop built
+// while one of them still ran can arrive after that report, and must not bring it back.
+function finishedSubagents(session) {
+  if (!(session.finishedSubagents instanceof Set)) session.finishedSubagents = new Set();
+  return session.finishedSubagents;
+}
 // Called whenever the turn provably ended (new user prompt, Esc interrupt, stale
 // correction). Without this a subagent that dies without firing SubagentStop would
 // keep the set non-empty and the session could never reach idle again.
 function resetSubagentTracking(session, { keepAskers = false } = {}) {
   subagentSet(session).clear();
+  finishedSubagents(session).clear();
   if (!keepAskers) permissionAskers(session).clear();
   session.heldStop = null;
 }
@@ -2605,10 +2612,11 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
 
   switch (event) {
     case 'UserPromptSubmit':
-      // A new user turn ends the previous one, so any subagent that never
-      // reported SubagentStop died with it. Reset here (and only here): this is
-      // the one event that provably comes from the MAIN agent, so it cannot be a
-      // subagent's own tool call clearing the parent's deferred Stop.
+      // A new user turn drops the tracking, so a subagent that died without
+      // reporting SubagentStop cannot hold the session for good; a background one
+      // that still runs comes back with the next main Stop (#932). Reset here (and
+      // only here): this is the one event that provably comes from the MAIN agent,
+      // so it cannot be a subagent's own tool call clearing the parent's deferred Stop.
       // #833 - a prompt nobody typed (a background task's notification) starts a turn while another agent's
       // permission is still on screen; a person can only type one once no dialog is.
       resetSubagentTracking(session, { keepAskers: typeof prompt === 'string' && !!prompt.trim() && !typedTextOf(prompt) });
@@ -2619,7 +2627,10 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
     case 'PreToolUse':
     case 'PostToolUse':
     case 'SubagentStart':
-      if (event === 'SubagentStart' && fromSubagent) subagentSet(session).add(agentId);
+      if (event === 'SubagentStart' && fromSubagent) {
+        subagentSet(session).add(agentId);
+        finishedSubagents(session).delete(agentId);
+      }
       // #112 — a session that owes an ANSWER is not working, it is waiting.
       //
       // An AskUserQuestion arrives as a PreToolUse, so this line used to mark the
@@ -2725,7 +2736,10 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
       // agent already stopped. Until then the session is NOT idle: it has work in
       // flight, the dot must stay amber and no "Claude is done" push may fire.
       const live = subagentSet(session);
-      if (fromSubagent) live.delete(agentId);
+      if (fromSubagent) {
+        live.delete(agentId);
+        finishedSubagents(session).add(agentId);
+      }
       else live.clear(); // no id to match (shouldn't happen) — don't strand the session
       if (fromSubagent) dropPermissionAsker(session, agentId);
       if (live.size === 0 && session.heldStop) {
@@ -2747,7 +2761,9 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
       if (event === 'Stop' && !fromSubagent) dropPermissionAsker(session, MAIN_AGENT);
       // #932 - a background subagent outlives a new prompt, which cleared the set above: what Claude's own Stop
       // lists as running is added back. Only added: an agent it does not list keeps the hold it had.
-      if (opts && Array.isArray(opts.stillRunning)) for (const a of opts.stillRunning) live.add(a);
+      if (opts && Array.isArray(opts.stillRunning)) {
+        for (const a of opts.stillRunning) if (!finishedSubagents(session).has(a)) live.add(a);
+      }
       if (live.size > 0) {
         // #461 - a held Stop is the turn-end fact: a later idle Notification never replaces it.
         if (session.heldStop !== 'Stop') session.heldStop = event;

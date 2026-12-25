@@ -327,6 +327,34 @@ test.describe('#61 — Stop while subagents are in flight', () => {
     expect(idleFrames(id)).toHaveLength(1);
   });
 
+  test('#932: a Stop that lands after SubagentStop does not bring the finished agent back', async () => {
+    await sendHook(raw, id, 'UserPromptSubmit');
+    await sendHook(raw, id, 'SubagentStart', sub('a1'));
+    await sendHook(raw, id, 'SubagentStop', sub('a1'));
+    await sendHook(raw, id, 'Stop', { background_tasks: [{ id: 'a1', type: 'subagent', status: 'running' }] });
+    await new Promise((r) => setTimeout(r, DEBOUNCE_MS + SLACK_MS));
+    expect(await getStatus(ctx, id)).toBe('idle');
+    expect(idleFrames(id)).toHaveLength(1);
+  });
+
+  test('#932: the Stop list only adds - an agent it does not name keeps its hold', async () => {
+    await sendHook(raw, id, 'UserPromptSubmit');
+    await sendHook(raw, id, 'SubagentStart', sub('a1'));
+    await sendHook(raw, id, 'Stop', { background_tasks: [] });
+    await new Promise((r) => setTimeout(r, DEBOUNCE_MS + SLACK_MS));
+    expect(await getStatus(ctx, id)).toBe('working');
+    expect(idleFrames(id)).toHaveLength(0);
+  });
+
+  test('#932: only a running subagent with a sane id is read from the list', () => {
+    const { runningSubagents } = require('../lib/background-tasks');
+    const task = (taskId, extra) => ({ id: taskId, type: 'subagent', status: 'running', ...extra });
+    expect(runningSubagents({ background_tasks: 'a1' })).toEqual([]);
+    expect(runningSubagents({ background_tasks: [null, task(7), task(''), task('x'.repeat(129)),
+      task('w1', { type: 'workflow' }), task('a1')] })).toEqual(['a1']);
+    expect(runningSubagents({ background_tasks: Array.from({ length: 100 }, (_, i) => task('a' + i)) })).toHaveLength(64);
+  });
+
   test('#932: a background shell or a finished subagent in the Stop list holds nothing', async () => {
     await sendHook(raw, id, 'UserPromptSubmit');
     await sendHook(raw, id, 'Stop', { background_tasks: [
