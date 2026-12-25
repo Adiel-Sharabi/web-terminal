@@ -490,7 +490,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     sessions: () => _repo.current,
     client: _client,
     say: _say,
-    refresh: () => _feed.refresh(show: true),
+    // #961 - no `show`: a remedy changes the rows (drawn live); the cards above them hold still.
+    refresh: () => _feed.refresh(),
     moveUnderPicked: (session, api) => promptAndMoveSession(context, session, onChanged: () {}, api: api, sessions: _repo.current),
   );
 

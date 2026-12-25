@@ -48,7 +48,11 @@ class McStaleBanner extends StatelessWidget {
         child: Row(children: [
           const Icon(Icons.warning_amber_rounded, color: AppColors.caution, size: 18),
           const SizedBox(width: 8),
-          Expanded(child: Text('$message$when', style: Theme.of(context).textTheme.bodySmall)),
+          // #961 - two lines, what fits above the cards without moving them; a tap says it whole.
+          Expanded(
+              child: InkWell(
+                  onTap: () => showTimedSnackBar(context, '$message$when'),
+                  child: Text('$message$when', maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall))),
         ]),
       ),
     );
@@ -802,6 +806,8 @@ class _McAnswerCardState extends State<McAnswerCard> {
     final held = mcHeldTag(widget.state, c);
     final oldWords = widget.old?.askedWords;
     final roomy = widget.roomy;
+    // #961 - what a [McTag] adds around its text: the header is as high without a tag as with one.
+    const tagHigh = EdgeInsets.symmetric(vertical: 2);
     // #662 - the phone face, folded: the question, the reason line, the recommended option and Later.
     final folded = _phoneFace && !_open;
     // The question in full: on an opened card, and on a roomy one but the folded phone face.
@@ -849,13 +855,21 @@ class _McAnswerCardState extends State<McAnswerCard> {
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (roomy)
                 Expanded(
-                  child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  // #961 - one line, whatever a poll adds to it: a tag on a line of its own would push down
+                  // every card below, under the person's finger.
+                  child: Row(spacing: 6, children: [
                     if (heading.isNotEmpty && asked != heading)
-                      Text(heading, key: const ValueKey('mc-card-ref'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
-                    ?held,
+                      Flexible(
+                          flex: 3,
+                          child: Padding(
+                              padding: tagHigh,
+                              child: Text(heading, key: const ValueKey('mc-card-ref'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted))),
+                    if (held != null) Flexible(flex: 2, child: held),
                     if (c.maybeAnswered && !gone)
-                      McTag(c.answeredIn?.name == null ? 'may be answered' : 'may be answered in "${c.answeredIn!.name}"',
-                          muted: true, key: const ValueKey('mc-card-maybe-answered')),
+                      Flexible(
+                          flex: 2,
+                          child: McTag(c.answeredIn?.name == null ? 'may be answered' : 'may be answered in "${c.answeredIn!.name}"',
+                              muted: true, key: const ValueKey('mc-card-maybe-answered'))),
                     if (why.severity != null) McTag('severity ${why.severity}', color: AppColors.caution),
                   ]),
                 )
@@ -876,7 +890,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
               ),
               if (age != null) ...[
                 const SizedBox(width: 8),
-                Text(age, key: const ValueKey('mc-card-age'), style: muted),
+                Padding(padding: roomy ? tagHigh : EdgeInsets.zero, child: Text(age, key: const ValueKey('mc-card-age'), style: muted)),
               ],
               if (c.sessionId != null) NotifyBell(compact: true, sessionId: c.sessionId!, serverName: c.server),
               if (_expandable && !roomy)
@@ -1266,7 +1280,7 @@ class McTag extends StatelessWidget {
         border: Border.all(color: c.withValues(alpha: 0.6)),
         borderRadius: BorderRadius.circular(4),
       ),
-      child: Text(text, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: c)),
+      child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: c)),
     );
   }
 }

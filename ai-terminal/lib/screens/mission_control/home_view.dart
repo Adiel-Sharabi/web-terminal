@@ -12,7 +12,9 @@
 // (`lib/mc-home.js` nowOf / pillOf, `lib/mc-efforts.js`). What is its own: the pill's label and colour,
 // what is folded, and the search (a client-side cut of the same answer, [McHome.filtered]).
 // #649 - what it draws is HELD ([McHold]): while a card is on screen no card leaves and nothing moves;
-// the latest answer shows on Refresh, a pull, the "N new" pill or coming back to Mission Control.
+// the latest answer shows on Refresh, a pull, the "N new" pill or a notification tap.
+// #961 - the first read after opening is held too, and what stands above the cards (the notices, a card
+// scrolled past) changes height without moving them ([SteadySliver]).
 // A card is the same card every Mission Control screen shows ([mcWaitCard], here `roomy`), and a row
 // opens its work item's page, or its mission's ([McEffortScreen]) when it holds no item.
 // With no home to draw (an authority without it, or not read) it says why - see [McFeed.home].
@@ -31,6 +33,8 @@ import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/format_utils.dart';
+import '../../widgets/steady_sliver.dart';
 import '../../widgets/timed_snack_bar.dart';
 import '../../services/mc_sessions_actions.dart';
 import '../../services/mc_sessions_feed.dart';
@@ -240,6 +244,9 @@ class McHomeViewState extends State<McHomeView> {
           silent: (h) => h.silent,
           answered: (id) => widget.feed.wasAnswered(id) || mcPutAway(widget.feed.lives, id));
 
+  /// #961 - how often the person closed the since strip: its place closes with it.
+  int _dismissed = 0;
+
   int? _clearedFor;
 
   /// #702 - a notification tap looks its card up in the whole home, so a search left in the box would
@@ -286,43 +293,63 @@ class McHomeViewState extends State<McHomeView> {
           Positioned.fill(
             child: RefreshIndicator(
               onRefresh: () => mcRefreshNow(widget.feed, widget.missions),
-              child: ListView(
+              // #961 - a warning that came scrolled the header away: one pull still refreshes.
+              triggerMode: _warned ? RefreshIndicatorTriggerMode.anywhere : RefreshIndicatorTriggerMode.onEdge,
+              child: CustomScrollView(
                 key: const ValueKey('mc-home-list'),
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-                children: [
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 900),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        _header(context, live),
-                        if (_searchOpen) _searchField(),
-                        // #709: what changed since the person last looked (one strip; shown only after a while away).
-                        McSinceStrip(feed: widget.feed, now: widget.now),
-                        if (widget.feed.message != null) McStaleBanner(message: widget.feed.message!, at: widget.feed.receivedAt),
-                        if (widget.feed.homeMessage != null)
-                          McStaleBanner(message: widget.feed.homeMessage!, at: widget.feed.homeReceivedAt ?? widget.feed.receivedAt),
-                        if (widget.feed.supervisorMessage != null)
-                          McStaleBanner(message: widget.feed.supervisorMessage!),
-                        // #708: which machine is old or unreachable, one chip each (the generic note it replaces).
-                        McFreshnessChips(machines: widget.feed.freshness, now: widget.now),
-                        const SizedBox(height: 8),
-                        if (cards.isNotEmpty || todo) ...[
-                          mcSectionTitle(context, 'Needs you', key: const ValueKey('mc-home-needs-title')),
-                          ...cards,
-                          // The person's own held to-dos.
-                          if (todo) ...[
-                            McTodoSection(feed: widget.feed, todos: nowData.todo, onOpenSession: widget.onOpenSession, now: widget.now),
-                            const SizedBox(height: 8),
-                          ],
-                          const SizedBox(height: 8),
-                        ],
-                        ..._inProgress(context, live, liveHome),
-                        const SizedBox(height: 12),
-                        _rest(context, live, liveHome),
-                      ]),
-                    ),
+                // Clamping: what [SteadySlackSliver] needs.
+                physics: const AlwaysScrollableScrollPhysics(parent: ClampingScrollPhysics()),
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: _across(top: 8, [
+                      _header(context, live),
+                      if (_searchOpen) _searchField(),
+                    ]),
                   ),
+                  SteadySliver.always(
+                    key: const ValueKey('mc-home-notices'),
+                    resetOn: (widget.feed.seenEpoch, _dismissed),
+                    child: _across([
+                      // #709: what changed since the person last looked (one strip; shown only after a while away).
+                      McSinceStrip(
+                          feed: widget.feed,
+                          now: widget.now,
+                          hold: _pillLabel(latest) != null,
+                          onDismiss: () => setState(() => _dismissed++)),
+                      // The saved answer still being re-read is said in the header's line ([_header]).
+                      if (widget.feed.message != null && !_rereading)
+                        McStaleBanner(message: widget.feed.message!, at: widget.feed.receivedAt),
+                      if (widget.feed.homeMessage != null)
+                        McStaleBanner(message: widget.feed.homeMessage!, at: widget.feed.homeReceivedAt ?? widget.feed.receivedAt),
+                      if (widget.feed.supervisorMessage != null)
+                        McStaleBanner(message: widget.feed.supervisorMessage!),
+                      // #708: which machine is old or unreachable, one chip each (the generic note it replaces).
+                      McFreshnessChips(machines: widget.feed.freshness, now: widget.now),
+                      const SizedBox(height: 8),
+                    ]),
+                  ),
+                  if (cards.isNotEmpty || todo)
+                    SliverToBoxAdapter(
+                      key: const ValueKey('mc-home-needs'),
+                      child: _across([mcSectionTitle(context, 'Needs you', key: const ValueKey('mc-home-needs-title'))]),
+                    ),
+                  for (final (id, card) in cards)
+                    SteadySliver(key: ValueKey('mc-home-slot-$id'), child: _across([card])),
+                  SliverToBoxAdapter(
+                    key: const ValueKey('mc-home-below'),
+                    child: _across(bottom: 24, [
+                      // The person's own held to-dos.
+                      if (todo) ...[
+                        McTodoSection(feed: widget.feed, todos: nowData.todo, onOpenSession: widget.onOpenSession, now: widget.now),
+                        const SizedBox(height: 8),
+                      ],
+                      if (cards.isNotEmpty || todo) const SizedBox(height: 8),
+                      ..._inProgress(context, live, liveHome),
+                      const SizedBox(height: 12),
+                      _rest(context, live, liveHome),
+                    ]),
+                  ),
+                  SteadySlackSliver(resetOn: (widget.feed.seenEpoch, _dismissed, _query)),
                 ],
               ),
             ),
@@ -334,11 +361,35 @@ class McHomeViewState extends State<McHomeView> {
     );
   }
 
+  /// One stretch of the page: its side padding and its widest width.
+  static Widget _across(List<Widget> children, {double top = 0, double bottom = 0}) => Padding(
+        padding: EdgeInsets.fromLTRB(12, top, 12, bottom),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 900),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+          ),
+        ),
+      );
+
+  /// #961 - the saved answer is on screen and its first re-read is still out: news for the header's own
+  /// line, not for a banner that would come and go above the cards at every start.
+  bool get _rereading => widget.feed.message != null && !widget.feed.askFailed;
+
+  /// #961 - a warning stands above the cards: what is shown is old, or a machine did not answer.
+  bool get _warned =>
+      widget.feed.askFailed ||
+      widget.feed.homeMessage != null ||
+      widget.feed.supervisorMessage != null ||
+      widget.feed.freshness.isNotEmpty;
+
+  String? _pillLabel(McHome? latest) => mcHoldPillLabel(_hold.fresh(latest), _hold.done(latest));
+
   /// #649 - the cards that arrived or left since the screen last took the latest: one tap shows them.
   /// Only cards: what is around them is drawn live, so a pill with no new or done card would promise
   /// news that is not there.
   Widget _latestPill(McHome? latest) {
-    final label = mcHoldPillLabel(_hold.fresh(latest), _hold.done(latest));
+    final label = _pillLabel(latest);
     if (label == null) return const SizedBox.shrink();
     // #763 - a request that arrived while the list holds still says what it is: it expires.
     final asks = _hold.fresh(latest, where: (c) => c.isOpenRequest) > 0;
@@ -346,7 +397,10 @@ class McHomeViewState extends State<McHomeView> {
       child: ActionChip(
         key: const ValueKey('mc-home-latest'),
         elevation: 4,
-        avatar: const Icon(Icons.arrow_upward, size: 16),
+        // #961 - the pill may float over a warning that came: it carries the sign itself.
+        avatar: _warned
+            ? const Icon(Icons.warning_amber_rounded, key: ValueKey('mc-home-latest-warned'), size: 16, color: AppColors.caution)
+            : const Icon(Icons.arrow_upward, size: 16),
         backgroundColor: asks ? AppColors.cautionContainer : null,
         label: Text(asks ? 'A request waits for your approval - show it' : '$label - show the latest'),
         tooltip: 'The list holds still while you answer; this shows what changed',
@@ -364,6 +418,7 @@ class McHomeViewState extends State<McHomeView> {
     final rows = sent.now?.rows.length ?? 0;
     final stuck = sent.now?.counts.stuck ?? 0;
     final parts = [
+      if (_rereading) 'Saved ${relativeTime((widget.feed.homeReceivedAt ?? widget.feed.receivedAt ?? DateTime.now()).millisecondsSinceEpoch)}, reading the latest',
       if (owed > 0) '$owed waiting on you',
       if (rows > 0) '$rows in progress',
       if (stuck > 0) '$stuck stuck',
@@ -426,7 +481,8 @@ class McHomeViewState extends State<McHomeView> {
   }
 
   /// Every card of the home, flat and each once ([McHome.cardsInOrder]).
-  List<Widget> _needsYou(BuildContext context, McHome home) => [for (final c in home.cardsInOrder) _card(context, c)];
+  List<(String, Widget)> _needsYou(BuildContext context, McHome home) =>
+      [for (final c in home.cardsInOrder) (c.id, _card(context, c))];
 
   Widget _card(BuildContext context, McCard c) {
     // #661 - the place is the held answer's; what it draws follows the latest.
