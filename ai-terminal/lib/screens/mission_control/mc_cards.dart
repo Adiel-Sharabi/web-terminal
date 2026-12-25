@@ -850,9 +850,15 @@ class _McAnswerCardState extends State<McAnswerCard> {
               if (roomy)
                 Expanded(
                   child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    if (heading.isNotEmpty && asked != heading)
-                      Text(heading, key: const ValueKey('mc-card-ref'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
-                    ?held,
+                    // #961 - one line, the tag beside the heading: on a line of its own it would push down
+                    // every card below, the moment the server drops this one.
+                    if ((heading.isNotEmpty && asked != heading) || held != null)
+                      Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+                        if (heading.isNotEmpty && asked != heading)
+                          Flexible(
+                              child: Text(heading, key: const ValueKey('mc-card-ref'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted)),
+                        ?held,
+                      ]),
                     if (c.maybeAnswered && !gone)
                       McTag(c.answeredIn?.name == null ? 'may be answered' : 'may be answered in "${c.answeredIn!.name}"',
                           muted: true, key: const ValueKey('mc-card-maybe-answered')),
