@@ -1453,6 +1453,7 @@ class _SessionScreenState extends State<SessionScreen>
   late final TerminalController _terminalController = TerminalController();
   final GlobalKey<TerminalViewState> _terminalViewKey =
       GlobalKey<TerminalViewState>();
+  final FocusNode _terminalFocusNode = FocusNode();
 
   // --- Compose-first input state ------------------------------------------
   final TextEditingController _composeController = TextEditingController();
@@ -3469,20 +3470,25 @@ class _SessionScreenState extends State<SessionScreen>
   /// LAYOUT question is answered by available size, but the INPUT-SURFACE
   /// question is genuinely a platform one.
   ///
-  /// The lens pin deliberately survives — the command is still being typed, in
-  /// the terminal, and the user must stay there to finish it.
+  /// The lens pin is raised again — the command is still being typed, in the
+  /// terminal, and the user must stay there to finish it, even after a tap on
+  /// Chat mid-line.
   void _handOverLineToTerminal() {
     if (!isDesktopPlatform() || !_composeLive) return;
     setState(() {
       _composeLive = false;
       _composeLiveSent = '';
       _liveTabbed = false;
+      _lensPinLiveSlash = true;
     });
+    _recomputeActiveLens();
     _settingComposeProgrammatically = true;
     _composeController.clear();
     _composeFocusNode.unfocus();
+    // #923 — the focus node, not requestKeyboard(): that opens the IME connection, which a
+    // hardwareKeyboardOnly (desktop) terminal does not have, so it did nothing.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _terminalViewKey.currentState?.requestKeyboard();
+      if (mounted) _terminalFocusNode.requestFocus();
     });
     unawaited(_saveDraft());
   }
@@ -3637,14 +3643,15 @@ class _SessionScreenState extends State<SessionScreen>
     return false;
   }
 
-  /// Pastes clipboard text into the compose field in compose mode, or
-  /// straight into the terminal (via [Terminal.paste], so bracketed-paste
-  /// markers apply when the remote program wants them) in raw mode.
+  /// Pastes clipboard text into the compose field, or straight into the
+  /// terminal (via [Terminal.paste], so bracketed-paste markers apply when the
+  /// remote program wants them) in raw mode with the terminal on screen.
   Future<void> _pasteFromClipboard() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text;
     if (text == null || text.isEmpty) return;
-    if (_rawMode) {
+    // #923 — raw mode is on by default on desktop, so it alone would paste behind the Chat lens.
+    if (_rawMode && terminalAcceptsInput(_activeLens)) {
       _finishTerminalComposing();
       _terminal.paste(text);
       _scrollToBottom();
@@ -4537,6 +4544,7 @@ class _SessionScreenState extends State<SessionScreen>
     _composeFocusNode.removeListener(_onComposeFocusForDictation);
     _composeController.dispose();
     _composeFocusNode.dispose();
+    _terminalFocusNode.dispose();
     _deepenTimer?.cancel();
     _scrollController.dispose();
     super.dispose();
@@ -4945,6 +4953,7 @@ class _SessionScreenState extends State<SessionScreen>
                           child: TerminalView(
                             key: _terminalViewKey,
                             _terminal,
+                            focusNode: _terminalFocusNode,
                             controller: _terminalController,
                             scrollController: _scrollController,
                             theme: AppTheme.terminal,
