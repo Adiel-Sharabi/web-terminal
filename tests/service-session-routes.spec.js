@@ -217,10 +217,15 @@ test.describe('#770 service sessions - server', () => {
 // an argument), so a caller that forgets to pass it would leave every one of those green: this pins each call site.
 test.describe('#770 every server reader passes the flag to its rule', () => {
   const SRC = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const from = (anchor, n) => { const i = SRC.indexOf(anchor); expect(i, `${anchor} in server.js`).toBeGreaterThan(-1); return SRC.slice(i, i + n); };
+  // [n]: that many characters from the anchor, or the text up to the anchor [n] names.
+  const from = (anchor, n) => {
+    const i = SRC.indexOf(anchor); expect(i, `${anchor} in server.js`).toBeGreaterThan(-1);
+    const end = typeof n === 'string' ? SRC.indexOf(n, i) : i + n; expect(end, `${n} after ${anchor}`).toBeGreaterThan(i);
+    return SRC.slice(i, end);
+  };
   const cases = [
     ['the row both shapers publish (supervisorRowFields)', 'function supervisorRowFields', 900, '...serviceFields(id)'],
-    ['the hand-off row (handoffRowFor)', 'async function handoffRowFor', 900, '...serviceFields(s.id)'],
+    ['the hand-off row (handoffRowFor)', 'async function handoffRowFor', 'async function handoffDescendantRows', '...serviceFields(s.id)'],
     ['the restart hold\'s row (maintRowOf)', 'const maintRowOf', 200, '...serviceFields(row.id)'],
     ['the reaper sweep\'s row', 'const d = spawnReaper.shouldClose({', 300, '...serviceFields(s.id)'],
     ['the freeze\'s list of sessions to tell', 'freezeLib.startState(cur, ', 200, 'serviceFields(s.id)'],

@@ -107,6 +107,31 @@ test.describe('#340 hand-off — server', () => {
     expect((await again.json()).why).toBe('in-progress');
   });
 
+  // #889 - the row is read across awaits; what the session does meanwhile must still be seen.
+  for (const [what, event, body, status] of [
+    ['a turn began', 'UserPromptSubmit', { prompt: 'one more thing' }, 'working'],
+    ['a question was asked', 'PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'toolu_889',
+      tool_input: { questions: [{ question: 'Which?', header: 'Pick', options: [{ label: 'a' }, { label: 'b' }] }] } }, 'waiting'],
+  ]) {
+    test(`#889 nothing is typed when ${what} while the row was being read`, async () => {
+      const name = `handoff-fresh-${status}-${Date.now()}`; made.push(name);
+      const id = await bigIdleSession(ctx, name);
+      const hold = (release) => ctx.post('/api/test/handoff-row-hold', { data: { id, release } }).then((r) => r.json());
+      await hold(false);
+      try {
+        const start = ctx.post(`/api/sessions/${id}/handoff`, { data: { force: true } });
+        await until(async () => (await hold(false)).held > 0, 'the row read to be held');
+        expect(await hook(id, event, body)).toBe(200);
+        await until(async () => (await rowOf(ctx, id))?.status === status, `the session to read ${status}`);
+        await hold(true);
+        const r = await start;
+        expect(r.status()).toBe(409);
+        expect((await r.json()).why).toBe('not-idle');
+        expect((await rowOf(ctx, id)).handoff.run).toBeNull();
+      } finally { await hold(true); }
+    });
+  }
+
   test('a clean verdict: successor created in the same folder, proven up, old session closed', async () => {
     const name = `handoff-ok-${Date.now()}`; made.push(name);
     const id = await bigIdleSession(ctx, name);
