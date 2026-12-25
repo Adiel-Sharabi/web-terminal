@@ -16,6 +16,14 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.162.4', [
+    'A prompt you send while the connection is down is no longer lost: it is sent when the connection is back, or put back in the box. A connection that died without saying so is now noticed, and connecting no longer waits forever.',
+    'A / command typed live is no longer doubled or cut, and Esc on a / line keeps your attachments. A / line you have not sent is now removed from the terminal when you leave the session screen.',
+    'On the desktop, Paste in Chat now goes into the Chat box, and Tab on a / line keeps the keyboard in the terminal.',
+    'Coming back to a session while it was still connecting no longer shows its history twice, and no longer leaves a phone in the background attached to it.',
+    'A new question or approval shows its mark again after you had dismissed an earlier one and the app was in the background.',
+    'When one computer is slow to answer, the app no longer removes the only server it can reach. A server you remove stops sending notifications to this phone.',
+  ]),
   WhatsNewEntry('1.162.3', [
     'On Android, swiping back now closes only what is on top. Before, with a session or a dialog open over a work item\'s page, one swipe also closed the page underneath, and the dialog stayed. A waiting request\'s pop-up is now closed first too.',
     'Pages no longer move with your finger while you swipe back; they close when you let go.',
