@@ -297,3 +297,63 @@ test.describe('the collector scan over a fixture tree', () => {
     expect(r.left).toBe(2);
   });
 });
+
+// #908 - a record was counted before it was written: one failed write left a seq gap that no peer
+// accepted past, and everything after it was cut at the next load.
+test.describe('#908 the disk first, then the memory', () => {
+  /** Run [fn] with `fs[name]` replaced. */
+  function withFs(name, impl, fn) {
+    const real = fs[name];
+    fs[name] = /** @type {any} */ (impl(real));
+    try { return fn(); } finally { fs[name] = /** @type {any} */ (real); }
+  }
+  const fail = (code) => Object.assign(new Error(code), { code });
+  const halfThenFail = (real) => (file, data) => { real(file, String(data).slice(0, 10), 'utf8'); throw fail('ENOSPC'); };
+
+  test('a failed write, half a line included, leaves the ledger as it was and the next one goes on', () => {
+    const dir = mk('us-');
+    const s = store(dir, 'Home');
+    s.append([draft(1), draft(2)]);
+    const before = fs.readFileSync(path.join(dir, 'Home.jsonl'), 'utf8');
+    expect(() => withFs('appendFileSync', halfThenFail, () => s.append([draft(3)]))).toThrow('ENOSPC');
+    expect(s.head('Home')).toBe(2);
+    expect(s.get('Home|k3')).toBeNull();
+    expect(fs.readFileSync(path.join(dir, 'Home.jsonl'), 'utf8')).toBe(before);
+    s.append([draft(4)]);
+    expect(s.feed('Home', 0).map((r) => r.seq)).toEqual([1, 2, 3]);
+    const again = createUsageStore({ dir, origin: 'Home', now });
+    expect(again.head('Home')).toBe(3);
+    expect(again.ownRepaired()).toBe(false);
+  });
+
+  test('a half line that could not be cut at once is cut before the next write', () => {
+    const dir = mk('us-');
+    const s = store(dir, 'Home');
+    s.append([draft(1)]);
+    withFs('truncateSync', () => () => { throw fail('EBUSY'); }, () => {
+      expect(() => withFs('appendFileSync', halfThenFail, () => s.append([draft(2)]))).toThrow('ENOSPC');
+      expect(() => s.append([draft(2)]), 'nothing is written after a half line').toThrow('EBUSY');
+    });
+    s.append([draft(3)]);
+    const again = createUsageStore({ dir, origin: 'Home', now });
+    expect(again.head('Home')).toBe(2);
+    expect(again.ownRepaired()).toBe(false);
+  });
+
+  test('a file that cannot be read is not an empty one: nothing is written until it can', () => {
+    const dir = mk('us-');
+    store(dir, 'Home').append([draft(1), draft(2)]);
+    const file = path.join(dir, 'Home.jsonl');
+    const before = fs.readFileSync(file, 'utf8');
+    const locked = (real) => (p, ...rest) => { if (p === file) throw fail('EBUSY'); return real(p, ...rest); };
+    withFs('readFileSync', locked, () => {
+      const s = store(dir, 'Home');
+      expect(() => s.append([draft(3)])).toThrow(/cannot be read/);
+      expect(s.appendReplica('Home', [{ type: 'session', origin: 'Home', seq: 1, at: new Date().toISOString(), key: 'Home|k1' }])).toBe(0);
+    });
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
+    const s = withFs('readFileSync', locked, () => store(dir, 'Home'));
+    s.append([draft(3)]); // the lock passed: it reads the file again and goes on from it
+    expect(s.head('Home')).toBe(3);
+  });
+});
