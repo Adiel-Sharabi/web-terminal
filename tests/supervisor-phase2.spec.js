@@ -314,7 +314,7 @@ test.describe('#467 R4 the owner ladder', () => {
     const nodes = [you(1, T0), you(2, T0 + HOUR), you(3, T0, 'status')];
     const out = step(nodes, q2.ladder, T0 + 9 * HOUR, false);
     expect(out.pushes).toEqual([]);
-    expect(out.summary).toEqual({ count: 3, id: ID(1), server: 'Home', name: 's1', items: [{ name: 's1', what: 'pick 1' }, { name: 's2', what: 'pick 2' }] });
+    expect(out.summary).toEqual({ count: 3, id: ID(1), server: 'Home', name: 's1', items: [{ name: 's1', what: 'pick 1' }, { name: 's2', what: 'pick 2' }, { name: 's3', what: '' }] }); // #958: the approval is named too
     // Sent once: the next scan neither repeats the summary nor pushes each wait.
     const after = step(nodes, out.ladder, T0 + 9 * HOUR + MIN, false);
     expect(after).toMatchObject({ pushes: [], summary: null });

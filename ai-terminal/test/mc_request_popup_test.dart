@@ -707,6 +707,22 @@ void main() {
     });
   }
 
+  testWidgets('#868 one whose alert is held pops up, and is announced once the hold ends', (tester) async {
+    Map<String, dynamic> held() => {..._request(), 'request': {..._request()['request'] as Map<String, dynamic>, 'quietHeld': true}};
+    final server = _Server([held()]);
+    final popup = RequestPopup();
+    final told = <String>[];
+    popup.onArrived = (c) => told.add(c.id);
+    final h = await _pump(tester, server, popup: popup);
+    await _reread(tester, h.feed);
+    expect(_key('req-popup'), findsOneWidget);
+    expect(told, isEmpty);
+    server.cards = [_request()];
+    await _reread(tester, h.feed);
+    await _reread(tester, h.feed);
+    expect(told, ['sup-card:r1']);
+  });
+
   testWidgets('each request is announced once', (tester) async {
     final server = _Server([_request()]);
     final popup = RequestPopup();

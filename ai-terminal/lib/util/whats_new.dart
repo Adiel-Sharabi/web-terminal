@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.163.0', [
+    'In Settings > Quiet hours you can now "Mute everything until" a time you pick, on all your computers at once. It mutes sessions that ignore quiet hours too.',
+    'In quiet hours or while muted, the desktop app raises no notifications. What still needs you when it ends is shown then; several at once become one. (It needs a newer server.)',
+  ]),
   WhatsNewEntry('1.162.4', [
     'When "Claude account" cannot do something, it now says why in plain words. On a Mac it can show which account the computer is on and save it (update that computer too).',
   ]),

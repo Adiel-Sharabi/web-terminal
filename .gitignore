@@ -122,6 +122,12 @@ sessions-journal.test.jsonl*
 # A restart hold (#359) - per machine; the suite's copy too.
 maintenance.json
 maintenance.json.tmp
+quiet-notices.json
+quiet-notices.test.json
+quiet-notices*.json.tmp
+owner-alerts.json
+owner-alerts.test.json
+owner-alerts*.json.tmp
 maintenance.test.json
 maintenance.test.json.tmp
 usage-freeze-state.json

@@ -250,6 +250,9 @@ class OwnerRequest {
   /// #829 - the minutes Later puts it off; null from a server that does not say (no single Later then).
   final int? later;
 
+  /// #868 - its alert must not sound now (quiet hours or a mute); the card and pop-up show as ever.
+  final bool quietHeld;
+
   bool get closing => state == 'closing';
   bool get stopped => state == 'stopped';
 
@@ -279,7 +282,7 @@ class OwnerRequest {
       facts.isNotEmpty || text.isEmpty ? facts : [(label: 'Change', value: text)];
 
   const OwnerRequest({required this.title, this.facts = const [], this.note = '', this.expiresAt, this.decisions = const {'approve', 'dismiss'},
-      this.state, this.said, this.anyway, this.later});
+      this.state, this.said, this.anyway, this.later, this.quietHeld = false});
 
   /// Null without a title: the card is then shown as any other.
   static OwnerRequest? fromJson(dynamic j) {
@@ -300,6 +303,7 @@ class OwnerRequest {
       said: _str(j['said']),
       anyway: _ms(j['anyway']),
       later: _int(j['later']),
+      quietHeld: j['quietHeld'] == true,
     );
   }
 }

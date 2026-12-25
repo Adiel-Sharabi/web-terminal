@@ -176,6 +176,10 @@ class Session {
   /// sends nothing, which reads as `false`.
   final bool ignoreQuietHours;
 
+  /// #868: this session's alerts must not sound now (quiet hours or a mute; the server has
+  /// already applied [ignoreQuietHours]). An older server sends nothing, which reads as `false`.
+  final bool alertsHeld;
+
   /// The command this session was launched with (e.g.
   /// `claude --dangerously-skip-permissions`), or `''` for a plain shell. Used
   /// to carry launch flags forward when forking a session.
@@ -336,6 +340,7 @@ class Session {
     required this.notifyLevel,
     required this.server,
     this.ignoreQuietHours = false,
+    this.alertsHeld = false,
     this.autoCommand = '',
     this.metrics,
     this.agent,
@@ -376,6 +381,7 @@ class Session {
     lastActivity: lastActivity,
     notifyLevel: notifyLevel,
     ignoreQuietHours: ignoreQuietHours,
+    alertsHeld: alertsHeld,
     server: server,
     autoCommand: autoCommand,
     metrics: metrics,
@@ -414,6 +420,7 @@ class Session {
       lastActivity: _asInt(json['lastActivity']),
       notifyLevel: (json['notifyLevel'] ?? 'important').toString(),
       ignoreQuietHours: json['ignoreQuietHours'] == true,
+      alertsHeld: json['alertsHeld'] == true,
       autoCommand: (json['autoCommand'] ?? '').toString(),
       server: server,
       metrics: SessionMetrics.fromJson(json['metrics']),
@@ -1764,7 +1771,7 @@ num? _num(Object? v) => v is num ? v : null;
 /// [nights] is `HH:MM-HH:MM` (start-end, may cross midnight) or null for holy days only;
 /// the server keeps every other setting (zone, place) in its own config file.
 class QuietHours {
-  const QuietHours({required this.enabled, required this.nights, required this.holyDays, this.quietNow = false});
+  const QuietHours({required this.enabled, required this.nights, required this.holyDays, this.quietNow = false, this.muteUntil});
 
   final bool enabled;
   final String? nights;
@@ -1773,11 +1780,16 @@ class QuietHours {
   /// Whether this server is holding pushes right now.
   final bool quietNow;
 
+  /// #868: everything is muted until this instant (epoch ms); null when no mute is in force.
+  /// Read only: it is written alone, by `ApiClient.setMute`.
+  final int? muteUntil;
+
   factory QuietHours.fromJson(Map<String, dynamic> j) => QuietHours(
         enabled: j['enabled'] != false,
         nights: j['nights'] is String ? j['nights'] as String : null,
         holyDays: j['holyDays'] != false,
         quietNow: (j['quiet'] is Map) && (j['quiet'] as Map)['quiet'] == true,
+        muteUntil: _asInt(j['muteUntil']),
       );
 
   /// The start and end of [nights] as minutes after midnight, or null.
