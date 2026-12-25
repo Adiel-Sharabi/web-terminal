@@ -1347,6 +1347,9 @@ class _SessionScreenState extends State<SessionScreen>
   /// Test-only: what this screen currently talks to its server with (#781).
   @visibleForTesting
   String? get debugApiToken => _api?.server.bearerToken;
+  /// Test-only: a command's terminal output is holding the Terminal lens (#131).
+  @visibleForTesting
+  bool get debugCommandPinned => _lensPinLiveSlash;
   @visibleForTesting
   Object? get debugConnection => _connection;
   @visibleForTesting
@@ -3016,6 +3019,21 @@ class _SessionScreenState extends State<SessionScreen>
     // the two come to disagree, and gating here alone was measured to lose the
     // whole command on Send.
     val = composeLiveProjection(val);
+    _liveCommandText = val; // #131 — '/st' becomes '/status' as it is typed
+    final conn = _connection;
+    if (conn == null) return; // #921 — nowhere to type: do not count it as typed
+    final diff = _liveDiff(val);
+    _composeLiveSent = val;
+    final out = diff.erase + diff.type;
+    if (out.isNotEmpty) {
+      _finishTerminalComposing();
+      conn.sendInput(out);
+      _scrollToBottom();
+    }
+  }
+
+  /// What turns the line the session has into [val]: DELs for what to drop, then what to type.
+  ({String erase, String type}) _liveDiff(String val) {
     var i = 0;
     final n = _composeLiveSent.length < val.length
         ? _composeLiveSent.length
@@ -3023,19 +3041,22 @@ class _SessionScreenState extends State<SessionScreen>
     while (i < n && _composeLiveSent[i] == val[i]) {
       i++;
     }
-    final backspaceCount = _composeLiveSent.length - i;
-    final backspaces = backspaceCount > 0
-        ? String.fromCharCodes(List.filled(backspaceCount, 0x7f))
-        : '';
-    final suffix = val.substring(i);
-    _composeLiveSent = val;
-    _liveCommandText = val; // #131 — '/st' becomes '/status' as it is typed
-    final out = backspaces + suffix;
-    if (out.isNotEmpty) {
-      _finishTerminalComposing();
-      _connection?.sendInput(out);
-      _scrollToBottom();
-    }
+    return (erase: _dels(_composeLiveSent.length - i), type: val.substring(i));
+  }
+
+  static String _dels(int count) => String.fromCharCodes(List.filled(count, 0x7f));
+
+  /// #921 — a live '/' line is a second copy of the box, in the session's prompt. This takes it back
+  /// and leaves live mode, so the box is the only copy. After a Tab the session's line is longer than
+  /// what was typed, by how much is not knowable here, so up to a command name more is erased.
+  void _eraseLiveLine() {
+    if (!_composeLive) return;
+    _finishTerminalComposing(); // #283
+    final count = _composeLiveSent.length + (_liveTabbed ? 64 : 0);
+    if (count > 0) _connection?.sendInput(_dels(count));
+    _composeLive = false;
+    _composeLiveSent = '';
+    _liveTabbed = false;
   }
 
   /// Sends the composed buffer as ONE atomic PTY frame (body + submit `\r`
@@ -3105,8 +3126,13 @@ class _SessionScreenState extends State<SessionScreen>
       if (val.isNotEmpty) {
         _submittedPrompts.add(liveAttachmentSubmissionText(val, livePaths));
       }
+      // #921 — type what the session has not had (nothing, unless dictation or a missing connection
+      // left it behind) in the same frame as the submit. DELs go apart: the worker pastes a long
+      // body, and a pasted DEL deletes nothing.
+      final owed = _liveDiff(composeLiveProjection(val));
+      if (owed.erase.isNotEmpty) conn.sendInput(owed.erase);
       conn.sendInput(
-        buildLiveAttachmentSubmission(livePaths),
+        owed.type + buildLiveAttachmentSubmission(livePaths),
         tag: val.isEmpty && livePaths.isEmpty
             ? null
             : _SentPrompt(val, List.of(_attachments),
@@ -3157,7 +3183,16 @@ class _SessionScreenState extends State<SessionScreen>
     // #131 — an ordinary prompt means the user is done reading whatever TUI
     // output held them in the terminal, and its reply belongs in Chat.
     _releaseCommandPin();
+    if (slashStartsLiveStream(val)) _pinTerminalFor(val);
     _scrollToBottom();
+  }
+
+  /// #131 — a command whose whole result is terminal paint holds the Terminal lens.
+  void _pinTerminalFor(String command) {
+    if (!CommandPolicy.instance.pinsTerminal(command)) return;
+    _lensPinLiveSlash = true;
+    _liveCommandText = command;
+    _recomputeActiveLens();
   }
 
   /// Submit an explicit prompt to the SESSION — the main agent's PTY — via the same
@@ -3243,7 +3278,7 @@ class _SessionScreenState extends State<SessionScreen>
     unawaited(_persistHistory());
   }
 
-  void _clearComposeInput({bool sent = false}) {
+  void _clearComposeInput({bool sent = false, bool keepAttachments = false}) {
     _settingComposeProgrammatically = true;
     _composeLive = false;
     _composeLiveSent = '';
@@ -3252,7 +3287,7 @@ class _SessionScreenState extends State<SessionScreen>
     _composeController.clear();
     // #29: drop any staged image chips too (they were just sent). setState so the
     // chip strip disappears — the controller listener only rebuilds the field.
-    if (_attachments.isNotEmpty) {
+    if (!keepAttachments && _attachments.isNotEmpty) {
       _attachments.clear();
       if (mounted) setState(() {});
     }
@@ -3271,7 +3306,7 @@ class _SessionScreenState extends State<SessionScreen>
   /// left the field and terminal out of length-sync).
   void _composeEscape() {
     _sendRawToTerminal('\x1b');
-    if (_composeLive) _clearComposeInput();
+    if (_composeLive) _clearComposeInput(keepAttachments: true); // #925 — nothing was sent
   }
 
   /// After a live '/' command ends (sent, deleted to empty, or Esc), drop the
@@ -3385,27 +3420,17 @@ class _SessionScreenState extends State<SessionScreen>
     // A half-typed live '/' line is ALREADY IN THE PTY — `_streamComposeLive`
     // writes it as you type (#55). Sending `/compact\r` on top of `/co` submits
     // `/co/compact` into Claude's OPEN FUZZY MENU: the wrong command runs, or
-    // none does. Erase it through its own owner first — `_streamComposeLive('')`
-    // emits exactly the backspaces it knows it wrote — then drop live mode, or
-    // `_composeLiveSent` keeps describing a line that no longer exists and every
-    // later keystroke diffs against a stale projection.
+    // none does. Take it back through its own owner first.
     //
     // AFTER the confirm, never before: a cancelled `/clear` must not cost the
     // user the line they were typing.
     if (_composeLive) {
-      _streamComposeLive('');
-      _composeLive = false;
-      _composeLiveSent = '';
-      _liveTabbed = false;
+      _eraseLiveLine();
       _composeController.clear();
     }
     // Pin BEFORE sending, so a session update arriving between the send and the
     // pin cannot bounce the lens back mid-command — that is #130 exactly.
-    if (CommandPolicy.instance.pinsTerminal(c.text)) {
-      _lensPinLiveSlash = true;
-      _liveCommandText = c.text;
-      _recomputeActiveLens();
-    }
+    _pinTerminalFor(c.text);
     sendSessionPrompt(c.text);
   }
 
@@ -4437,8 +4462,12 @@ class _SessionScreenState extends State<SessionScreen>
         _connectedSub?.cancel();
         _reconnectedSub?.cancel();
         _inputDroppedSub?.cancel();
-        // #919: saved as the draft now, since the OS may kill a backgrounded app.
-        _handBack(_takeUnsentPrompts(_connection), 'The connection was down');
+        // #919: saved as the draft now, since the OS may kill a backgrounded app. #921: so the live
+        // line comes out of the session, or the restored draft would be typed on top of it.
+        final unsent = _takeUnsentPrompts(_connection);
+        _eraseLiveLine();
+        unawaited(_saveDraft());
+        _handBack(unsent, 'The connection was down');
         _connection?.close();
         _connection = null;
         _disconnectDebounce?.cancel();
@@ -4470,6 +4499,7 @@ class _SessionScreenState extends State<SessionScreen>
     }
     HardwareKeyboard.instance.removeHandler(_globalKeyHandler);
     _notFoundTimer?.cancel();
+    final draftPending = _draftDebounce?.isActive ?? false;
     _draftDebounce?.cancel();
     _disconnectDebounce?.cancel();
     _questionPoll?.cancel();
@@ -4483,14 +4513,15 @@ class _SessionScreenState extends State<SessionScreen>
     _connectedSub?.cancel();
     _reconnectedSub?.cancel();
     _inputDroppedSub?.cancel();
-    // #919: no screen is left to say so, so the draft keeps it for the next visit.
+    // #919: no screen is left to say so, so the draft keeps it for the next visit. It also gets what
+    // was typed too late for the debounced save.
     final unsent = _takeUnsentPrompts(_connection);
-    if (unsent.isNotEmpty) {
+    _eraseLiveLine(); // #921
+    if (unsent.isNotEmpty || draftPending) {
       final draft = _withUnsent(unsent);
-      if (draft.isNotEmpty) {
-        unawaited(SharedPreferences.getInstance()
-            .then((prefs) => prefs.setString(sessionDraftKey(widget.sessionId), draft)));
-      }
+      final key = sessionDraftKey(widget.sessionId);
+      unawaited(SharedPreferences.getInstance().then((prefs) =>
+          draft.isEmpty ? prefs.remove(key) : prefs.setString(key, draft)));
       unawaited(_persistStagedAfterDispose([for (final p in unsent) ...p.attachments]));
     }
     _connection?.close();
