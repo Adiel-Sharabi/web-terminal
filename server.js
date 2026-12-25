@@ -830,13 +830,6 @@ function saveClaudeSessionNames(names) {
 // owns sessions; server.js resolves transcripts by cwd via deriveTranscriptPath
 // + the shared transcript.claudeProjectDirName encoder.)
 
-/** Extract Claude session ID from a command string (--resume flag) */
-function extractClaudeSessionIdFromCmd(cmd) {
-  if (!cmd) return null;
-  const match = cmd.match(/--resume\s+([a-f0-9-]+)/i);
-  return match ? match[1] : null;
-}
-
 // --- Password helpers ---
 const DEFAULT_PASSWORDS = ['admin'];
 

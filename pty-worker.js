@@ -539,6 +539,9 @@ function concatScrollback(sb) {
 // map is empty or half full, and the `exit` handler of a worker that never got the pipe wrote that
 // over the running worker's list.
 let _sessionListOwned = false;
+// The old list was still locked when this process gave up reading it. Each save first tries to put it
+// aside; until that works nothing is saved, because the save would destroy the only copy.
+let _sessionListBlocked = false;
 // Records of sessions whose restore failed: kept in the file, tried again at the next start.
 let _unrestored = [];
 
@@ -549,6 +552,13 @@ function loadSessionConfigs() {
 }
 
 function saveSessionConfigs() {
+  if (_sessionListBlocked) {
+    const aside = sessionStore.putAside(SESSIONS_FILE);
+    if (!aside && fs.existsSync(SESSIONS_FILE)) return;
+    _sessionListBlocked = false;
+    _sessionListOwned = true;
+    console.error(`[pty-worker] saving sessions again; the unread list is kept as ${aside}`);
+  }
   if (!_sessionListOwned) return;
   const configs = [];
   for (const [id, s] of sessions) {
@@ -1357,8 +1367,11 @@ function _writeFrame(session, data) {
     session._submitTimer = null;
     // Read the line BEFORE the CR is written — the CR is what resets the tracker.
     const isCommand = session._submitLine ? session._submitLine.isCommand : false;
+    // #922 - our own rename: it leaves the composer as untouched as it was (#844), and has no draft to give back.
+    const ownRename = data === session._renameFrame;
+    const composerUsed = session._composerUsed;
     let wrote = false;
-    try { termWrite(session, split.cr); wrote = true; } catch (e) { log(`submit CR failed: ${e.message}`); }
+    try { termWrite(session, split.cr); wrote = true; if (ownRename) session._composerUsed = composerUsed; } catch (e) { log(`submit CR failed: ${e.message}`); }
     // #179 — the submit is on the wire now; from here it either produces a turn or it
     // was swallowed. Armed HERE, at delivery, for the same reason status is read here:
     // arming at arrival would start the clock while the CR was still being withheld.
@@ -1368,7 +1381,7 @@ function _writeFrame(session, data) {
     // agent for a dead PTY. And the drain runs EITHER WAY — found in review, an early
     // return here stranded `_inputQueue` with `_submitTimer` already null, so the next
     // frame was written ahead of the queued one and input order was silently lost.
-    if (wrote) armSubmitWatch(session, isCommand);
+    if (wrote && !ownRename) armSubmitWatch(session, isCommand);
     _drainInputQueue(session);
   }, submitGapMs(session));
   if (typeof session._submitTimer.unref === 'function') session._submitTimer.unref();
@@ -1408,8 +1421,8 @@ function armSubmitWatch(session, isCommand) {
     compacting: !!session.compacting,
     // _writeFrame is reached only from writeUserInput / _drainInputQueue, both of
     // which carry CLIENT frames. The worker's own submits (auto-resume's `continue`,
-    // the API-error ladder's /compact, /rename) go through submitLine → termWrite and
-    // never land here, which is the point: they have no draft to give back.
+    // the API-error ladder's /compact) go through submitLine → termWrite and never land
+    // here, and _writeFrame skips our own /rename: they have no draft to give back.
     fromClient: true,
     isCommand,
   })) return;
@@ -1849,18 +1862,21 @@ function announceAgentReady(session, why) {
   broadcastEvent('agentReady', { id: sessionIdOf(session), agentReady: true });
 }
 
-// #922 - the name is mirrored into Claude as `/rename`. Held, never dropped, until the agent has shown
-// it is there (its composer, or a hook - not the fallback's guess) and is between turns: typed earlier
-// it reaches the shell, or a startup dialog whose default row is `No, exit`. The latest name wins.
+// #922 - the name is mirrored into Claude as `/rename`. A rename during start-up is held until the agent
+// is ready: typed earlier it reaches the shell, or a startup dialog whose default row is `No, exit`.
+// The latest name wins. Ready without a composer seen (the fallback's guess, or a hook of a turn already
+// running) drops it: later than this moment the person may have a draft in the box.
 function typePendingRename(session) {
-  if (!session._pendingRename) return;
-  const d = session._ready;
-  if (d && !(d.ready && (d.markerSeen || session.hookStatus))) return;
-  if (session.status !== 'idle' && session.status !== 'active') return;
   const name = session._pendingRename;
   session._pendingRename = null;
+  if (name && session._ready && session._ready.markerSeen) typeRename(session, name);
+}
+
+function typeRename(session, name) {
+  if (session.status !== 'idle' && session.status !== 'active') return;
   // One frame ending in CR: queueInput sends the CR on its own, after the agent's gap. LF is not Enter.
-  try { queueInput(session, Buffer.from(`/rename ${name}\r`, 'utf8')); } catch (e) { log(`rename: write failed: ${e.message}`); }
+  session._renameFrame = Buffer.from(`/rename ${name}\r`, 'utf8');
+  try { queueInput(session, session._renameFrame); } catch (e) { log(`rename: write failed: ${e.message}`); }
 }
 
 // The SAFETY NET. An agent that fired a hook is self-evidently up, whatever its
@@ -2107,7 +2123,6 @@ function applyIdle(session, event) {
     doCompactReplay(session, 'idle-hook');
   }
   maybeStartApiErrorLadder(session, event); // #461 - after lastTurnEndAt is stamped above
-  typePendingRename(session); // #922 - one that arrived before the agent was up
 
   // #129 — idle does NOT mean the compaction settled, and this is where the
   // reported bug lived. `clearCompacting(session, 'idle')` used to run here on
@@ -2914,11 +2929,9 @@ const rpcHandlers = {
     session.name = newName;
     if (session.autoCommand && /\bclaude\b/i.test(session.autoCommand)) {
       // Mid-turn it is not typed, now or later: at the next idle a person may have a draft in the box.
-      const starting = !!session._ready && !session._ready.ready;
-      if (starting || session.status === 'idle' || session.status === 'active') {
-        session._pendingRename = newName.replace(/[`$"\\]/g, '');
-        typePendingRename(session);
-      }
+      const typedName = newName.replace(/[`$"\\]/g, '');
+      if (session._ready && !session._ready.ready) session._pendingRename = typedName;
+      else typeRename(session, typedName);
     }
     if (session.autoCommand && /\bclaude\b/i.test(session.autoCommand)) {
       // Claude Code forks a resumed conversation into a NEW jsonl (new UUID) on disk.
@@ -3447,6 +3460,7 @@ function restoreSessionsOnStartup() {
   restoreSessions(saved);
   // Only now is the map this process's own answer to "which sessions exist" (#918).
   _sessionListOwned = safeToSave;
+  _sessionListBlocked = !safeToSave;
   saveSessionConfigs();
 }
 
@@ -3466,23 +3480,25 @@ function restoreSessions(saved) {
   }
   log(`restoring ${saved.length} session(s) from ${SESSIONS_FILE}`);
   for (const cfg of saved) {
-    const original = cfg.autoCommand || '';
-    // Resolve the command to actually run at the restored prompt. Known Claude
-    // conversations reattach with `--resume <id>`; an unknown-id claude session
-    // starts fresh (NO implicit `--continue`, which would hijack the last
-    // conversation in the cwd — #23). See lib/restore-command.js for rationale.
-    const runCmd = resolveRestoreRunCommand(cfg);
-    let savedScrollback = loadScrollback(cfg.id);
-    // The restored session gets a FRESH shell in the NORMAL screen buffer. If the
-    // saved scrollback ends mid-alt-screen (Claude killed in fullscreen, so it never
-    // emitted ?1049l), replaying it as-is strands xterm in the alt buffer — a frozen
-    // stale frame sitting over a live normal-mode shell, which reads to the user as
-    // "I can't type". Append a corrective ?1049l so the replay lands back in the
-    // normal buffer; a resumed Claude that re-enters fullscreen re-emits ?1049h itself.
-    if (savedScrollback.length && endsInAltScreen(Buffer.concat(savedScrollback).toString('latin1'))) {
-      savedScrollback = savedScrollback.concat(Buffer.from('\x1b[?1049l', 'latin1'));
-    }
     try {
+      // #924 - an id an older worker read out of a flag or a word is not a conversation.
+      if (cfg.claudeSessionId && !UUID_RE.test(cfg.claudeSessionId)) cfg.claudeSessionId = null;
+      const original = cfg.autoCommand || '';
+      // Resolve the command to actually run at the restored prompt. Known Claude
+      // conversations reattach with `--resume <id>`; an unknown-id claude session
+      // starts fresh (NO implicit `--continue`, which would hijack the last
+      // conversation in the cwd — #23). See lib/restore-command.js for rationale.
+      const runCmd = resolveRestoreRunCommand(cfg);
+      let savedScrollback = loadScrollback(cfg.id);
+      // The restored session gets a FRESH shell in the NORMAL screen buffer. If the
+      // saved scrollback ends mid-alt-screen (Claude killed in fullscreen, so it never
+      // emitted ?1049l), replaying it as-is strands xterm in the alt buffer — a frozen
+      // stale frame sitting over a live normal-mode shell, which reads to the user as
+      // "I can't type". Append a corrective ?1049l so the replay lands back in the
+      // normal buffer; a resumed Claude that re-enters fullscreen re-emits ?1049h itself.
+      if (savedScrollback.length && endsInAltScreen(Buffer.concat(savedScrollback).toString('latin1'))) {
+        savedScrollback = savedScrollback.concat(Buffer.from('\x1b[?1049l', 'latin1'));
+      }
       // cfg.agent is absent for sessions persisted before the field existed; null
       // there means "infer from the command", preserving their behaviour on restore.
       const session = createSession(cfg.id, cfg.cwd, cfg.name, original, savedScrollback, cfg.claudeSessionId || null, runCmd, cfg.agent || null);

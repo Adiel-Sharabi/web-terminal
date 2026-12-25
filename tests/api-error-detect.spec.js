@@ -469,6 +469,17 @@ test.describe('API-error detection + auto-continue', () => {
     });
   });
 
+  test('#931: the terminal answering for itself does not cancel the typed retry', async () => {
+    await ladderCase('focus', async (client, id, ev) => {
+      await rpc(client, 'hookEvent', { id, event: 'UserPromptSubmit' });
+      await inject(client, id, CUT_LINES[0] + '\r\n');
+      await cutIdle(client, id);
+      await sleep(100); // armed, as in the keystroke case above
+      client.send(ipc.encodePtyIn(id, Buffer.from(String.fromCodePoint(27) + '[I', 'latin1')));
+      expect(await quiet(ev, id)).toBe(1);
+    });
+  });
+
   // #931 - between our /compact and the re-send of the last prompt, the person may be back.
   const FOCUS_IN = String.fromCodePoint(27) + '[I';
   for (const [what, act, resent] of [

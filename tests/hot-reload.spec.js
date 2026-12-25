@@ -370,8 +370,8 @@ test.describe('Phase 5: monitor.js supervises worker + web independently', () =>
   });
 
   test('#929 a worker slower than one pipe wait still gets its web server', async () => {
-    // 1 ms: the first wait always ends before the worker listens, as 20 s did on a starved machine.
-    const h = await startMonitor({ env: { WT_MONITOR_WORKER_READY_TIMEOUT: '1' } });
+    // Already over: a wait ends at its first refused connection, as 20 s did on a starved machine.
+    const h = await startMonitor({ env: { WT_MONITOR_WORKER_READY_TIMEOUT: '-1' } });
     try {
       await h.waitForHealthy(20000);
       expect(h.getStdout()).toContain('worker pipe wait failed: worker pipe not ready');

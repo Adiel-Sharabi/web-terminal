@@ -451,8 +451,8 @@ Detail that CLAUDE.md no longer carries; the operative rule stays there.
 
 Reproduced on a private pipe and data folder before the fix; gates in `tests/worker-review-918.spec.js`, `tests/hot-reload.spec.js` and `tests/api-error-detect.spec.js`.
 
-- **`sessions.json` is saved only by a process that has read it and restored from it (#918).** The `exit` handler of a second worker that could not take the pipe wrote `[]` over the running worker's list (one log shows five such failed starts in a row, 2026-07-05). A failed restore (missing folder: error 267) keeps its record; an unreadable file becomes `sessions.json.unreadable-<time>`.
-- **A rename waits for the agent (#922)**: `active` is also the status of a session still starting, where `/rename` + CR reached the shell or the trust dialog. Mid-turn it is still not typed at all.
+- **`sessions.json` is saved only by a process that has read it and restored from it (#918).** The `exit` handler of a second worker that could not take the pipe wrote `[]` over the running worker's list (one log shows five such failed starts in a row, 2026-07-05). A failed restore (missing folder: error 267) keeps its record; an unreadable file becomes `sessions.json.unreadable-<time>`. A LOCKED file is waited for (5 s) and never judged by the lock; after that nothing is saved until it can be moved aside, tried at each save.
+- **A rename waits for the agent (#922)**: `active` is also the status of a session still starting, where `/rename` + CR reached the shell or the trust dialog. It is typed when the composer is seen, or not at all: later the person may have a draft in the box.
 - **`close` on a worker connection is reported however it ended (#926)**, and `worker-client` runs the exit handlers only for a connection that had finished `connect()`: a first ping past 3 s used to end the server after its own retry had succeeded.
 - **The monitor keeps waiting for a slow worker, and a child that cannot be spawned is a crash with backoff (#929)**, not an uncaught exception.
 - **Not fixed, filed:** #932 - a new prompt clears the list of running background subagents.

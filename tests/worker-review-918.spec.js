@@ -78,12 +78,62 @@ test.describe('#918 the saved session list', () => {
     c.close();
   });
 
-  test('a list that can be neither read nor moved is not to be saved over', () => {
+  test('a bad list that cannot be moved is not to be saved over', () => {
     const rename = fs.renameSync;
     fs.writeFileSync(listFile(), 'zeros');
     fs.renameSync = () => { throw new Error('EPERM'); };
     try { expect(store.loadSessionList(listFile())).toMatchObject({ sessions: [], safeToSave: false }); } finally { fs.renameSync = rename; }
     expect(store.loadSessionList(path.join(dir, 'absent.json'))).toEqual({ sessions: [], safeToSave: true });
+  });
+
+  // Another process holds the file with no sharing, as a scanner or a backup does.
+  async function lock() {
+    const ps = path.join(process.env.SystemRoot || '', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const holder = spawn(ps, ['-NoProfile', '-Command', "$f = [IO.File]::Open($env:LOCK_FILE, 'Open', 'ReadWrite', 'None'); [Console]::Out.WriteLine('held'); [void][Console]::In.ReadLine(); $f.Close()"],
+      { env: { ...process.env, LOCK_FILE: listFile() }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('exit', () => reject(new Error('the lock was not taken'))); });
+    return () => new Promise((r) => { holder.removeAllListeners('exit'); holder.once('exit', r); holder.stdin.end('\n'); });
+  }
+
+  test('a list locked for a moment is waited for and restored', async () => {
+    test.skip(process.platform !== 'win32', 'a Windows sharing lock');
+    fs.writeFileSync(listFile(), JSON.stringify([record('a', dir)]));
+    const release = await lock();
+    const pipe = newPipe();
+    start(pipe);
+    const c = await connectClient(pipe);
+    setTimeout(release, 1000);
+    expect((await rpc(c, 'listSessions')).sessions.map((s) => s.name)).toEqual(['a']);
+    expect(fs.readdirSync(dir).filter((f) => f.includes('unreadable'))).toEqual([]);
+    c.close();
+  });
+
+  test('a list still locked after the wait is not written over, and saving resumes once it is free', async () => {
+    test.skip(process.platform !== 'win32', 'a Windows sharing lock');
+    const old = JSON.stringify([record('a', dir)]);
+    fs.writeFileSync(listFile(), old);
+    const release = await lock();
+    const pipe = newPipe();
+    start(pipe);
+    const c = await connectClient(pipe);
+    await rpc(c, 'createSession', { cwd: dir, name: 'while locked' }); // answered after the 5 s wait
+    await release();
+    expect(fs.readFileSync(listFile(), 'utf8')).toBe(old);
+    await rpc(c, 'createSession', { cwd: dir, name: 'after' });
+    expect(names()).toEqual(['while locked', 'after']);
+    const aside = fs.readdirSync(dir).filter((f) => f.includes('unreadable'));
+    expect(aside).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dir, aside[0]), 'utf8')).toBe(old);
+    c.close();
+  });
+
+  test('a broken entry does not stop the others, and a wrong conversation id is dropped (#924)', async () => {
+    fs.writeFileSync(listFile(), JSON.stringify([null, { ...record('a', dir), claudeSessionId: '--da' }]));
+    const pipe = newPipe();
+    start(pipe);
+    const c = await connectClient(pipe);
+    expect((await rpc(c, 'listSessions')).sessions.map((s) => [s.name, s.claudeSessionId])).toEqual([['a', null]]);
+    c.close();
   });
 
   test('a write that cannot be renamed into place still lands, and leaves no temp file', () => {
@@ -110,26 +160,53 @@ test('#920 the worker starts when its readline file cannot be written', async ()
   c.close();
 });
 
-test('#922 a rename during start-up waits for the agent, then the latest name is typed', async () => {
-  const pipe = newPipe();
-  start(pipe, { WT_HOOK_STOP_DEBOUNCE_MS: '20' });
-  const c = await connectClient(pipe);
-  const renames = async (id) => (await rpc(c, '__testGetWrites', { id })).writes.map((w) => (typeof w === 'string' ? w : Buffer.from(w.data).toString('utf8'))).filter((w) => w.startsWith('/rename'));
-  const { id, agentReady } = await rpc(c, 'createSession', { cwd: dir, name: 'n', agent: 'claude', autoCommand: 'echo claude' });
-  expect(agentReady).toBe(false);
-  await rpc(c, 'renameSession', { id, name: 'First' });
-  await rpc(c, 'renameSession', { id, name: 'Second' });
-  await sleep(500);
-  expect(await renames(id)).toEqual([]);
-  await rpc(c, 'hookEvent', { id, event: 'Stop' });
-  await expect.poll(() => renames(id)).toEqual(['/rename Second']);
-  // Mid-turn a rename is not typed, then or at the next idle: someone may have a draft in the box.
-  await rpc(c, 'hookEvent', { id, event: 'UserPromptSubmit', prompt: 'x' });
-  await rpc(c, 'renameSession', { id, name: 'Third' });
-  await rpc(c, 'hookEvent', { id, event: 'Stop' });
-  await sleep(300);
-  expect(await renames(id)).toEqual(['/rename Second']);
-  c.close();
+test.describe('#922 a rename during start-up', () => {
+  const COMPOSER = String.fromCodePoint(0x276f, 0xa0);
+  const SETTLED = ESC + '[>0q' + ESC + '[?u'; // as in worker-agent-ready.spec.js
+  let c;
+  const writes = async (id) => (await rpc(c, '__testGetWrites', { id })).writes.map((w) => (typeof w === 'string' ? w : Buffer.from(w.data).toString('utf8')));
+  const renames = async (id) => (await writes(id)).filter((w) => w.startsWith('/rename'));
+  const one = async (id) => (await rpc(c, 'listSessions')).sessions.find((s) => s.id === id);
+  async function starting(env) {
+    const pipe = newPipe();
+    start(pipe, env);
+    c = await connectClient(pipe);
+    const { id, agentReady } = await rpc(c, 'createSession', { cwd: dir, name: 'n', agent: 'claude', autoCommand: 'echo claude' });
+    expect(agentReady).toBe(false);
+    await rpc(c, 'renameSession', { id, name: 'First' });
+    await rpc(c, 'renameSession', { id, name: 'Second' });
+    await expect.poll(async () => (await writes(id)).join('').includes('echo claude'), { timeout: 10000 }).toBe(true);
+    expect(await renames(id)).toEqual([]);
+    return id;
+  }
+  test.afterEach(() => c.close());
+
+  test('the latest name is typed when the composer is up, and leaves it untouched', async () => {
+    const id = await starting({});
+    await rpc(c, '__testInjectOutput', { id, data: COMPOSER });
+    expect(await renames(id)).toEqual([]); // drawn, not settled (#404)
+    await rpc(c, '__testInjectOutput', { id, data: SETTLED });
+    await sleep(600);
+    expect((await writes(id)).slice(-2)).toEqual(['/rename Second', '\r']);
+    expect((await one(id)).composerUp).toBe(true); // #844 - nobody has used it
+  });
+
+  test('ready by a hook of a turn already running: never typed, then or at its end', async () => {
+    const id = await starting({ WT_HOOK_STOP_DEBOUNCE_MS: '20' });
+    await rpc(c, 'hookEvent', { id, event: 'UserPromptSubmit', prompt: 'x' });
+    await rpc(c, 'renameSession', { id, name: 'Third' });
+    await rpc(c, 'hookEvent', { id, event: 'Stop' });
+    await expect.poll(async () => (await one(id)).status).toBe('idle');
+    await sleep(200);
+    expect(await renames(id)).toEqual([]);
+  });
+
+  test('ready only by the fallback: no composer was seen, so nothing is typed', async () => {
+    const id = await starting({ WT_READY_FALLBACK_MS: '7000' });
+    await expect.poll(async () => (await one(id)).agentReady, { timeout: 12000 }).toBe(true);
+    await sleep(200);
+    expect(await renames(id)).toEqual([]);
+  });
 });
 
 test('#924 only a whole conversation id counts after --resume', async () => {
@@ -166,6 +243,16 @@ test.describe('#926 the pipe reports a closed connection once, and only when it 
     client.on('error', () => {});
     await expect.poll(() => closes).toBe(1);
     client.close();
+  });
+
+  test('a corrupt frame ends the connection, so the loss is acted on', async () => {
+    let exits = 0, live;
+    const pipe = await serve((c) => { live = c; answer(c); });
+    const w = new WorkerClient();
+    w.onExit(() => exits++);
+    await w.connect(pipe, { maxAttempts: 4, delayMs: 50 });
+    live.send(Buffer.alloc(8)); // a frame of length 0
+    await expect.poll(() => exits).toBe(1);
   });
 
   test('a first ping that times out is retried without running the exit handlers', async () => {
