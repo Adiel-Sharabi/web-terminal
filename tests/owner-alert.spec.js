@@ -80,6 +80,11 @@ test.describe('#958 the gate (pure)', () => {
     expect(relay('Center: working again').routine).toBe(true);
     expect(relay('verify RECOVERED on x').routine).toBe(true);
     expect(relay('Report', { priority: '2' }).routine).toBe(true);
+    // Words that only sound like good news are an alert (priority 4 and up).
+    for (const t of ['Backup not completed', 'CI no longer green', 'Outage not resolved', 'Never recovered']) expect(relay(t, { priority: '5' }), t).toMatchObject({ routine: false, good: false });
+    // A quiet report is dropped but is no "it is over": it leaves a held alert standing.
+    expect(relay('Center: low news', { priority: '3' })).toMatchObject({ routine: true, good: false });
+    expect(relay('Center: ok', { priority: '2', tags: 'white_check_mark' }).good).toBe(true);
     expect(relay('Report', { priority: 'high' }).routine).toBe(false);
     expect(relay('Report', { priority: '2', 'x-needs-owner': '3 worktrees' })).toMatchObject({ routine: false, needs: '3 worktrees' });
   });
@@ -127,6 +132,13 @@ test.describe('#958 the gate (pure)', () => {
     expect(plan([wait], { wake: true })).toMatchObject({ pushes: [], summary: { count: 1, id: 's1', items: [{ name: 'one', what: 'approve a tool' }] } });
     expect(plan([wait], { wake: true, night: [{ name: 'Center', what: 'down' }] }).summary).toMatchObject({ count: 2 });
     expect(plan([], { wake: true, night: [{ name: 'Center', what: 'down' }] }).summary).toMatchObject({ count: 1, id: null, items: [{ name: 'Center', what: 'down' }] });
+    // A session named by its wait is not counted again by the notice its own server held.
+    expect(plan([wait], { wake: true, night: [{ id: 's1', name: 'one', what: 'x' }, { id: 's9', server: 'beta', name: 'nine', what: 'API error' }] }).summary).toMatchObject({ count: 2, id: 's1' });
+    expect(plan([], { wake: true, night: [{ id: 's9', server: 'beta', name: 'nine', what: 'API error' }] }).summary).toMatchObject({ count: 1, id: 's9', server: 'beta' });
+    // An older server may still report a session as ignoring quiet hours: not when this one allows none.
+    const loud = { id: 's2', server: 'old', name: 'two', ignoreQuietHours: true, reason: { kind: 'you', source: 'reported', text: 'pick' }, wait: { on: 'you', what: 'pick', at: NOW - 1 } };
+    expect(plan([loud], { quiet: true }).pushes).toHaveLength(1);
+    expect(plan([loud], { quiet: true, exceptions: false }).pushes).toEqual([]);
     expect(plan([], { wake: true }).summary).toBeNull(); // nothing needs the owner: no notice
     expect(plan([{ ...wait, notifyLevel: 'off' }], { wake: true }).summary).toBeNull();
   });
@@ -204,6 +216,16 @@ test.describe.serial('#958 a cluster: the authority and a peer', () => {
     expect(JSON.stringify(after[0])).not.toContain('Line');
   });
 
+  test('a machine that slept through the summary does not add a second notice', async () => {
+    await drain();
+    const before = all.length;
+    const alert = { key: 'relay|gamma|Late', topic: 'spec', title: 'Late: down', message: 'x', priority: 4, sameText: true, dedupeMs: 1000 };
+    expect(await (await X.c.owner.post('/api/owner-alerts', { data: { alert, night: true, quiet: false } })).json()).toMatchObject({ state: 'dropped' });
+    expect(await (await X.c.owner.post('/api/owner-alerts', { data: { owner: { id: 's', server: 'gamma', name: 'n', text: 't' }, night: true, quiet: false } })).json()).toMatchObject({ state: 'dropped' });
+    await sleep(3000);
+    expect((await drain()).slice(before)).toEqual([]);
+  });
+
   test('a night with nothing left to do ends in silence', async () => {
     await drain();
     const before = all.length;
@@ -213,6 +235,18 @@ test.describe.serial('#958 a cluster: the authority and a peer', () => {
     await setQuiet(false);
     await sleep(4000);
     expect((await drain()).slice(before)).toEqual([]);
+  });
+
+  test('a restart across the end of quiet hours still sends the one notice', async () => {
+    await setQuiet(true);
+    await sleep(2500);
+    expect((await publish(X, 'spec', 'Night: broken', 'still red')).json.state).toBe('held');
+    await X.restart(); // the forced quiet dies with the process: it comes up by day
+    const sink = async () => (await (await X.c.owner.get('/api/push/ntfy-test-sink')).json()).items;
+    const got = await until(async () => { const i = await sink(); return i.length ? i : null; }, 'the notice after the restart');
+    await sleep(4000);
+    expect(got.concat(await sink()).length, JSON.stringify(got)).toBe(1);
+    expect(JSON.stringify(got)).toContain('Night: broken');
   });
 
   test('the authority away: a quiet alert waits on its machine and is handed over later, never sent from there', async () => {

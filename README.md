@@ -556,7 +556,8 @@ only on what can be undone, and only through the gated prompt of the session's o
   the owner. Point every sender that reads the config block at it with
   `claudeAccountAutoSwitch.ntfy.server: "http://127.0.0.1:7681/ntfy-gate"`. One server decides for the cluster (`leases.authority`), so
   one event is one alert: "every Claude account is at its limit" is told once, not by each machine. If the quiet rule
-  cannot be read, alerts are held. `GET /api/owner-alerts` lists what passed and what waits.
+  cannot be read, alerts are held. The summary goes out about three minutes after quiet hours end,
+  so every machine has handed over what it held; one that wakes up later adds no second notice. `GET /api/owner-alerts` lists what passed and what waits.
 - **Mute everything until a time (#868).** In the companion's Quiet hours screen: every alert waits until then, also
   for a session that ignores quiet hours (`PUT /api/quiet-hours {"muteUntil": <epoch ms>}`, at most 25 h ahead,
   `null` to unmute).
