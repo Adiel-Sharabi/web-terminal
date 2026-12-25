@@ -11,6 +11,9 @@
 //   node scripts/bump-server-version.js minor
 //   node scripts/bump-server-version.js 1.60.0     # explicit
 //   node scripts/bump-server-version.js --check     # print the current version only
+//
+// patch and major are accepted as words too. Anything else prints the usage and writes
+// nothing (#452: `--help` used to be a patch bump).
 const fs = require('fs');
 const path = require('path');
 
@@ -25,7 +28,19 @@ function next(cur, kind) {
   return `${maj}.${min}.${pat + 1}`;
 }
 
+const USAGE = 'Usage: node scripts/bump-server-version.js [patch|minor|major|x.y.z|--check]';
+
+function known(args) {
+  return args.length === 0
+    || (args.length === 1 && /^(patch|minor|major|--check|\d+\.\d+\.\d+)$/.test(args[0]));
+}
+
 function main() {
+  const args = process.argv.slice(2);
+  if (!known(args)) {
+    console.error(USAGE);
+    process.exit(1);
+  }
   const src = fs.readFileSync(FILE, 'utf8');
   const m = RE.exec(src);
   if (!m) {
@@ -33,7 +48,7 @@ function main() {
     process.exit(1);
   }
   const cur = m[2];
-  const arg = process.argv[2];
+  const arg = args[0];
   if (arg === '--check') {
     console.log(cur);
     return;
