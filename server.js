@@ -7108,8 +7108,12 @@ app.get('/api/cluster/sessions', async (req, res) => {
 });
 
 // Proxy API requests to remote servers
-app.all('/cluster/:serverUrl/api/*', express.raw({ type: '*/*', limit: '10mb' }), async (req, res) => {
-  const serverUrl = decodeURIComponent(req.params.serverUrl);
+// #912 - `type` is a function so a body sent with no Content-Type is read too; and every parse of
+// what the caller sent is caught here: this handler is async, so a throw would answer nobody and be
+// an unhandled rejection that ends the web server.
+app.all('/cluster/:serverUrl/api/*', express.raw({ type: () => true, limit: '10mb' }), async (req, res) => {
+  const serverUrl = proxiedServerUrl(req.params.serverUrl);
+  if (serverUrl === null) return res.status(400).json({ error: 'Bad server address' });
   const clusterTokens = loadClusterTokens();
   const tokenEntry = clusterTokens[serverUrl];
   if (!tokenEntry) return res.status(401).json({ error: 'Not authenticated to remote server' });
@@ -7129,7 +7133,13 @@ app.all('/cluster/:serverUrl/api/*', express.raw({ type: '*/*', limit: '10mb' })
   const contentType = req.headers['content-type'] || 'application/json';
   let body;
   if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
-    body = contentType.includes('json') ? JSON.stringify(JSON.parse(req.body.toString() || '{}')) : req.body;
+    // A request with no body leaves `req.body` as `{}`, never a Buffer.
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (!contentType.includes('json')) body = raw;
+    else {
+      try { body = JSON.stringify(JSON.parse(raw.toString() || '{}')); }
+      catch { return res.status(400).json({ error: 'Bad JSON body' }); }
+    }
   }
   try {
     const r = await clusterFetch(serverUrl + remotePath, {
@@ -7154,11 +7164,17 @@ app.all('/cluster/:serverUrl/api/*', express.raw({ type: '*/*', limit: '10mb' })
   }
 });
 
+/** The peer a proxy path names, or null when its escapes cannot be decoded (#912). */
+function proxiedServerUrl(param) {
+  try { return decodeURIComponent(param); } catch { return null; }
+}
+
 // Proxy WebSocket to remote server (with transparent reconnection)
 app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
   if (!authenticateWs(localWs, req)) return;
 
-  const serverUrl = decodeURIComponent(req.params.serverUrl);
+  const serverUrl = proxiedServerUrl(req.params.serverUrl);
+  if (serverUrl === null) { localWs.close(1008, 'Bad server address'); return; }
   const clusterTokens = loadClusterTokens();
   const tokenEntry = clusterTokens[serverUrl];
   if (!tokenEntry) { localWs.close(1008, 'Not authenticated to remote'); return; }
@@ -7171,8 +7187,16 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
   // Disable Nagle on local side of proxy
   if (localWs._socket) localWs._socket.setNoDelay(true);
 
-  // Mutable remote connection — replaced on reconnect
+  // Mutable remote connection — replaced on reconnect. Set from the moment it is MADE, not from
+  // `open`, so a viewer who leaves while it is connecting takes it along (#914).
   let remoteWs = null;
+  // #914 - `open` proves nothing: a peer that refuses (an expired token) accepts and closes at once.
+  // The link is PROVEN once the peer has sent something, or has held it open this long. Until then
+  // the retry count stands (so such a peer reaches the limit) and input stays buffered (so none of
+  // it is written into a link that is being refused, and the give-up notice counts it).
+  const PROVEN_MS = 2000;
+  let proven = false;
+  let provenTimer = null;
   let remoteAlive = false;
   let localClosed = false;
   let reconnectAttempts = 0;
@@ -7212,22 +7236,14 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
     const url = held && held.token ? wsUrl.replace(/\?token=.*$/, '?token=' + held.token) : wsUrl;
     const ws = new WebSocket(url, { rejectUnauthorized: false, perMessageDeflate: false });
 
+    remoteWs = ws;
+
     ws.on('open', () => {
       if (ws._socket) ws._socket.setNoDelay(true);
-      remoteWs = ws;
       remoteAlive = true;
-      reconnectAttempts = 0;
       const label = reconnectAttempts === 0 ? 'connected' : 'reconnected';
       console.log(`[${new Date().toISOString()}] ${logPfx}: ${label}`);
-      // Flush buffered input
-      for (const b of buffered) {
-        try { ws.send(b.msg, { binary: b.isBinary }); } catch (e) {}
-      }
-      buffered.length = 0;
-      bufferedBytes = 0;
-      bufferLatched = false;
-      refusedWrites = 0;
-      refusedBytes = 0;
+      provenTimer = setTimeout(() => prove(ws), PROVEN_MS);
       // Ask the local client (browser) to re-send its resize dimensions so
       // the remote PTY matches the client's terminal size after reconnect.
       // Sending this to the remote would get it written to the PTY as input.
@@ -7237,6 +7253,7 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
 
     ws.on('message', (data, isBinary) => {
       if (localClosed) return;
+      prove(ws);
       try { localWs.send(data, { binary: isBinary }); } catch (e) {}
     });
 
@@ -7246,6 +7263,7 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
       const reasonStr = reason ? reason.toString() : '';
       console.log(`[${new Date().toISOString()}] ${logPfx}: remote closed (${code} ${reasonStr})`);
       stopProxyPing();
+      stopProving();
       // Session-level closes: don't reconnect, propagate to browser
       if (code === 4000 || code === 4001) {
         try { localWs.close(code, reason); } catch (e) {}
@@ -7260,6 +7278,27 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
       stopProxyPing();
       // The 'close' event will fire after 'error', which triggers reconnect
     });
+  }
+
+  function prove(ws) {
+    if (proven || ws !== remoteWs || ws.readyState !== WebSocket.OPEN) return;
+    stopProving();
+    proven = true;
+    reconnectAttempts = 0;
+    // Flush buffered input
+    for (const b of buffered) {
+      try { ws.send(b.msg, { binary: b.isBinary }); } catch (e) {}
+    }
+    buffered.length = 0;
+    bufferedBytes = 0;
+    bufferLatched = false;
+    refusedWrites = 0;
+    refusedBytes = 0;
+  }
+
+  function stopProving() {
+    proven = false;
+    if (provenTimer) { clearTimeout(provenTimer); provenTimer = null; }
   }
 
   function attemptReconnect() {
@@ -7366,6 +7405,7 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
   function cleanup() {
     localClosed = true;
     stopProxyPing();
+    stopProving();
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (remoteWs) { try { remoteWs.close(); } catch (e) {} }
   }
@@ -7388,7 +7428,7 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
       const str = Buffer.isBuffer(msg) ? msg.toString() : msg;
       if (str.startsWith('{"heartbeat":')) { localWs._wtAlive = true; return; }
     }
-    if (remoteWs && remoteWs.readyState === WebSocket.OPEN) {
+    if (proven && remoteWs.readyState === WebSocket.OPEN) {
       try { remoteWs.send(msg, { binary: isBinary }); } catch (e) {}
     } else {
       const size = Buffer.isBuffer(msg) ? msg.length : Buffer.byteLength(String(msg));

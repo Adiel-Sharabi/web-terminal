@@ -245,3 +245,21 @@ test.describe('#767 clusterFetch refuses a path that is not the plain /api/ path
     expect(accepted).toBeGreaterThan(1000); // the gate is not simply refusing everything
   });
 });
+
+// #913 - a peer's answer arrives in chunks, and a chunk may end inside a character.
+test('a character split across two chunks arrives whole', async () => {
+  const text = '"שלום ─ done"';
+  const bytes = Buffer.from(text, 'utf8');
+  const srv = await serve((req, res) => {
+    res.writeHead(200);
+    res.write(bytes.subarray(0, 2)); // inside the first Hebrew letter
+    setTimeout(() => res.end(bytes.subarray(2)), 50);
+  });
+  try {
+    const { port } = /** @type {import('net').AddressInfo} */ (srv.address());
+    const r = await clusterFetch(`http://127.0.0.1:${port}/api/x`, { timeout: 3000 });
+    expect(r.body).toBe(text);
+  } finally {
+    srv.close();
+  }
+});
