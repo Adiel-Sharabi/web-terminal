@@ -172,14 +172,20 @@ class SessionRepository {
   final Map<String, ServerConfig> _notifyConfigs = <String, ServerConfig>{};
   StreamSubscription<List<ServerConfig>>? _serversSub;
 
-  // Live per-session API-error state. `/api/sessions` never reports api-error
-  // status, so the ONLY source is the `/ws/notify` frames consumed in
-  // [_applyNotify]. Pruned in [refresh] when a session leaves the list.
+  // Live per-session API-error state. Two sources: the `/ws/notify` frames consumed in
+  // [_applyNotify], which alone carry the retry detail, and `/api/sessions`, applied by
+  // [_seedApiErrors] on every read of a server (#910: a frame sent while the app was
+  // away is never received). Pruned in [refresh] when a session leaves the list.
   final Map<String, ApiErrorInfo> _apiErrors = <String, ApiErrorInfo>{};
 
+  // #910 - which frames are newer than a list still on its way: each api-error frame
+  // takes the next number, and a list skips a session heard of after it was asked for.
+  int _apiErrorFrames = 0;
+  final Map<String, int> _apiErrorHeardAt = <String, int>{};
+
   // Live per-session compaction state (#65), overlaying status the same way
-  // [_apiErrors] does. Unlike api-error, `/api/sessions` DOES report
-  // `compacting`/`compactingSince` — [refresh] seeds this map from that poll
+  // [_apiErrors] does. `/api/sessions` reports
+  // `compacting`/`compactingSince` too — [refresh] seeds this map from that poll
   // (see [_seedCompacting]) — and [_applyNotify] additionally folds in the
   // live `type:'compacting'` `/ws/notify` frame so the indicator can appear
   // ahead of the next poll. Pruned in [refresh] when a session leaves the list.
@@ -218,8 +224,7 @@ class SessionRepository {
   bool get showsAgentLabels => _current.map((s) => s.agent).nonNulls.toSet().length > 1;
 
   /// The live API-error state for [id], or `null` when the session is not in an
-  /// API error. Folded from `/ws/notify` frames (never present in
-  /// `/api/sessions`). The `sessions` stream re-emits whenever this map changes,
+  /// API error. Folded from `/ws/notify` frames and `/api/sessions`. The `sessions` stream re-emits whenever this map changes,
   /// so the dashboard can read this getter during the triggered rebuild to badge
   /// a session (and show [ApiErrorInfo.text] / retry progress).
   ApiErrorInfo? apiErrorFor(String id) => _apiErrors[id];
@@ -738,6 +743,7 @@ class SessionRepository {
     if (evt.sessionId.isEmpty) return;
     final id = evt.sessionId;
     if (evt.hasApiErrorSignal) {
+      _apiErrorHeardAt[id] = ++_apiErrorFrames;
       if (evt.apiError && !evt.cleared) {
         _apiErrors[id] = ApiErrorInfo(
           active: true,
@@ -771,11 +777,28 @@ class SessionRepository {
     }
   }
 
+  /// Applies what one server's answer says about each session's API error (#910).
+  /// `null` is an older server and changes nothing; so is a session a live frame has
+  /// spoken of since the answer was asked for ([asOf]), as that frame is newer. The
+  /// same error keeps its live entry, which carries the retry detail.
+  void _seedApiErrors(List<Session> rows, int asOf) {
+    for (final s in rows) {
+      final reported = s.apiError;
+      if (reported == null || (_apiErrorHeardAt[s.id] ?? 0) > asOf) continue;
+      if (!reported) {
+        _apiErrors.remove(s.id);
+      } else if (_apiErrors[s.id]?.text != s.apiErrorText) {
+        _apiErrors[s.id] = ApiErrorInfo(active: true, text: s.apiErrorText);
+      }
+    }
+  }
+
   /// Drops api-error entries for sessions no longer in [sessions].
   void _pruneApiErrors(List<Session> sessions) {
-    if (_apiErrors.isEmpty) return;
+    if (_apiErrors.isEmpty && _apiErrorHeardAt.isEmpty) return;
     final live = <String>{for (final s in sessions) s.id};
     _apiErrors.removeWhere((id, _) => !live.contains(id));
+    _apiErrorHeardAt.removeWhere((id, _) => !live.contains(id));
   }
 
   /// Seeds/refreshes [_compacting] from each session's own `compacting` /
@@ -865,6 +888,7 @@ class SessionRepository {
 
   Future<void> _fetchServer(ServerConfig server) async {
     final startedAt = DateTime.now();
+    final framesBefore = _apiErrorFrames;
     try {
       final list = await _clientFor(server).listSessions();
       if (_configFor(server.baseUrl) == null) return;
@@ -872,6 +896,9 @@ class SessionRepository {
       _serverNeedsAuth[server.baseUrl] = false;
       _serverFailStreak[server.baseUrl] = 0;
       _lastByServer[server.baseUrl] = list;
+      // Here, from an answer just received, never from the merged list: that one carries
+      // the last-known rows of a server that did not answer.
+      _seedApiErrors(list, framesBefore);
       // A list asked for after a create was recorded has had its chance to carry it.
       _created[server.baseUrl]?.removeWhere((_, c) => !c.at.isAfter(startedAt));
     } catch (e) {

@@ -216,6 +216,14 @@ class Session {
   /// [compacting] is `false` or the server didn't report one.
   final int? compactingSince;
 
+  /// Whether the session is in an unrecovered API error, as the list says it (#910).
+  /// `null` = a server that does not say, which is not "no error": what the live
+  /// `/ws/notify` frames told stands then. Not cached for a cold launch.
+  final bool? apiError;
+
+  /// The error line, when [apiError] is true.
+  final String? apiErrorText;
+
   /// Background commands still RUNNING in this session — descriptions, newest
   /// last. Empty when nothing is running (or the agent has no such channel).
   ///
@@ -344,6 +352,8 @@ class Session {
     this.favoriteRank,
     this.compacting = false,
     this.compactingSince,
+    this.apiError,
+    this.apiErrorText,
     this.backgroundTasks = const <String>[],
     this.waitingFor,
     this.agentReady = true,
@@ -385,6 +395,8 @@ class Session {
     favoriteRank: rank,
     compacting: compacting,
     compactingSince: compactingSince,
+    apiError: apiError,
+    apiErrorText: apiErrorText,
     backgroundTasks: backgroundTasks,
     waitingFor: waitingFor,
     agentReady: agentReady,
@@ -422,6 +434,8 @@ class Session {
       favoriteRank: _asInt(json['favoriteRank']),
       compacting: json['compacting'] == true,
       compactingSince: _asInt(json['compactingSince']),
+      apiError: json['apiError'] is bool ? json['apiError'] as bool : null,
+      apiErrorText: json['apiErrorText']?.toString(),
       backgroundTasks: _backgroundTasks(json['backgroundTasks']),
       // An OLDER server sends no waitingFor at all. Leaving it null means the
       // banner simply never shows, rather than the lens guessing from `status`

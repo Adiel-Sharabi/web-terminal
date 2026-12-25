@@ -752,6 +752,8 @@ void main() {
         favoriteRank: 111,
         compacting: true,
         compactingSince: 42,
+        apiError: true,
+        apiErrorText: 'API Error: 529',
         backgroundTasks: const ['t1', 't2'],
         waitingFor: 'question',
         agentReady: false,
@@ -792,6 +794,8 @@ void main() {
       expect(moved.favorite, original.favorite);
       expect(moved.compacting, original.compacting);
       expect(moved.compactingSince, original.compactingSince);
+      expect(moved.apiError, original.apiError);
+      expect(moved.apiErrorText, original.apiErrorText);
       expect(moved.backgroundTasks, original.backgroundTasks);
       expect(moved.waitingFor, original.waitingFor);
       expect(moved.agentReady, isFalse, reason: 'a dropped agentReady silently reverts to the true default and opens the #147 submit gate');

@@ -6910,6 +6910,9 @@ async function _computeClusterSessions(reqUser) {
         // own /api/sessions and the remote branch spreads their row whole, so leaving
         // it out here would flag a peer's blocked session and never one of ours.
         waitingFor: sessionWaitingFor(s),
+        // #910 - same trap: peers carry these on their own rows.
+        apiError: !!s.apiError,
+        apiErrorText: s.apiError ? (s.apiErrorText || '') : '',
         // #147 — and the same trap a THIRD time. The remote branch spreads a
         // peer's row whole, so a peer's sessions carried real readiness while
         // this server's own carried the `?? true` default — a client gating on
@@ -10176,6 +10179,11 @@ async function sessionsListRows() {
     // push instead of clearing it. Worker-owned (sessionSummary), live-pushed too.
     compacting: s.compacting || false,
     compactingSince: s.compactingSince ?? null,
+    // #910 - the standing API error, on the poll and the cluster merge like `compacting`: the
+    // live frame is missed by an app that was away. false is SAID - an app reads a row with no
+    // such field as an older server and keeps what the socket told it.
+    apiError: !!s.apiError,
+    apiErrorText: s.apiError ? (s.apiErrorText || '') : '',
     // #147 — is the agent's composer up? Rides the poll AND the cluster merge, not
     // just the live push, so a client that opens a session mid-boot (or reconnects,
     // or is looking at a peer's session) starts from the truth instead of assuming.
