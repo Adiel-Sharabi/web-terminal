@@ -86,6 +86,28 @@ void main() {
     expect(f.requests.where((r) => r.method == 'POST'), isEmpty);
   });
 
+  // #885 - the owner saw "ApiException(409, ...)" on a Mac: the server's words are shown alone.
+  testWidgets('a refusal is shown in the server\'s own words, on read and on write', (tester) async {
+    const readWhy = 'this machine has no Claude login file; nothing was changed';
+    final unread = ApiClient(_server, httpClient: MockClient((req) async =>
+        http.Response(jsonEncode({'error': readWhy}), 409)));
+    await _pump(tester, unread);
+    expect(find.text(readWhy), findsOneWidget);
+
+    const writeWhy = 'this login is too large to write; nothing was changed';
+    final refusing = ApiClient(_server, httpClient: MockClient((req) async => req.method == 'GET'
+        ? http.Response(jsonEncode(_status('a@example.com')), 200)
+        : http.Response(jsonEncode({'error': writeWhy}), 409)));
+    await tester.pumpWidget(const SizedBox());
+    await _pump(tester, refusing);
+    await tester.tap(find.byKey(const ValueKey('claude-account-b@example.com')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Switch'));
+    await tester.pumpAndSettle();
+    expect(find.text(writeWhy), findsOneWidget);
+    expect(find.textContaining('ApiException'), findsNothing);
+  });
+
   testWidgets("a refusal from the server is shown, not swallowed", (tester) async {
     final client = ApiClient(_server, httpClient: MockClient((req) async =>
         http.Response(jsonEncode({'error': '~/.claude.json is not valid JSON; nothing was changed'}), 409)));
