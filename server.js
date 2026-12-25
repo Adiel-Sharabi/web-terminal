@@ -10273,8 +10273,15 @@ function _execAudit(entry) {
   }
 }
 
+// #935 - asked on EVERY request, not once at start: switching `enableRemoteExec` off has to close the route
+// without a restart. A config that cannot be read is OFF (fail closed); the env var still forces it on.
+function remoteExecEnabled() {
+  return process.env.WT_ENABLE_REMOTE_EXEC === '1' || readConfigResult().config?.enableRemoteExec === true;
+}
+
 function _registerExecRoute() {
-  app.post('/api/exec', express.json({ limit: '64kb' }), (req, res) => {
+  const gate = (req, res, next) => (remoteExecEnabled() ? next() : next('route')); // 'route': the same 404 as no route
+  app.post('/api/exec', gate, express.json({ limit: '64kb' }), (req, res) => {
     const auth = req._wtAuth || { identity: 'unknown', label: 'unknown' };
     const rl = _execRateCheck(auth.identity);
     if (!rl.allowed) {
@@ -10316,9 +10323,8 @@ function _registerExecRoute() {
   });
 }
 
-const _execEnabled = (liveConfig('enableRemoteExec', false) === true) || process.env.WT_ENABLE_REMOTE_EXEC === '1';
-if (_execEnabled) {
-  _registerExecRoute();
+_registerExecRoute();
+if (remoteExecEnabled()) {
   console.log(`[${new Date().toISOString()}] /api/exec is ENABLED (enableRemoteExec=true) — rate-limited 30/min/token, audited to logs/exec-audit.log`);
 }
 

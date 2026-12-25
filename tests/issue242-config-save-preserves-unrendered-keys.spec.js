@@ -181,7 +181,7 @@ test.describe('#242: a Save cannot discard a key the dialog does not render', ()
     // allowlist does not carry it - so every Save disabled cluster /api/exec.
     //
     // Seeded to `false`, which is the value that cannot change any behaviour: the flag
-    // is read once at startup into `_execEnabled`, and `false` is what the shipped
+    // is read per request (#935), and `false` is what the shipped
     // config.default.json carries. Preservation is observable either way, because a
     // dropped key is absent from the GET entirely.
     const onDisk = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
