@@ -350,3 +350,79 @@ test.describe('only a lease\'s holder may release it or heartbeat it (#412)', ()
     expect(L.notHolder(s, 'aaaaaaaa-0000-4000-8000-0000000000cc', { node: 'self', sessionId: null })).toBe(null);
   });
 });
+
+test.describe('#906 a successor already in line for what it is handed', () => {
+  const from = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const to = 'eeeeeeee-0000-4000-8000-000000000005';
+  const other = 'cccccccc-0000-4000-8000-000000000003';
+  const as = (sid) => ({ body: { holderSessionId: sid, ttlSec: 600 } });
+
+  test('it keeps ONE lease, and its waiter is told it holds it', () => {
+    const a = grant(L.emptyState('t1'), as(from));
+    const w = grant(a.state, as(to), T0 + SEC);
+    const later = T0 + 500 * SEC;
+    const r = L.transferHolder(w.state, 'self', from, to, later);
+    // The held lease stays under its own id: the cleanup ledger is keyed by it.
+    expect(r.state.leases.map((l) => [l.id, l.state, l.holder.sessionId])).toEqual([[a.lease.id, 'held', to]]);
+    // The successor's own request says how long it wants it.
+    expect(r.state.leases[0].expiresAt).toBe(later + 600 * SEC);
+    const beat = L.heartbeat(r.state, w.lease.id, later + SEC);
+    expect(beat.lease).toMatchObject({ id: a.lease.id, state: 'held' });
+    expect(L.notHolder(r.state, w.lease.id, { node: 'self', sessionId: to })).toBeNull();
+    expect(L.notHolder(r.state, w.lease.id, { node: 'self', sessionId: other })).toMatchObject({ status: 403 });
+    // A release of the old id (a waiter that gave up as the hand-off happened) ends nothing.
+    expect(L.release(r.state, w.lease.id, 'released', later + SEC).status).toBe(404);
+  });
+
+  test('the other way round: it holds it, and the old session was in line', () => {
+    const a = grant(L.emptyState('t1'), as(to));
+    const w = grant(a.state, as(from), T0 + SEC);
+    const r = L.transferHolder(w.state, 'self', from, to, T0 + 2 * SEC);
+    expect(r.state.leases.map((l) => [l.id, l.state])).toEqual([[a.lease.id, 'held']]);
+    expect(r.state.leases[0].expiresAt, 'the old session\'s request adds no time').toBe(a.lease.expiresAt);
+  });
+
+  test('both in line: one place, the older one, and it is granted in turn', () => {
+    const h = grant(L.emptyState('t1'), as(other));
+    const first = grant(h.state, as(from), T0 + SEC);
+    const second = grant(first.state, as(to), T0 + 2 * SEC);
+    const r = L.transferHolder(second.state, 'self', from, to, T0 + 3 * SEC);
+    expect(r.state.leases.map((l) => l.id)).toEqual([h.lease.id, first.lease.id]);
+    const freed = L.release(r.state, h.lease.id, 'released', T0 + 4 * SEC);
+    expect(freed.granted.map((g) => g.id)).toEqual([first.lease.id]);
+    expect(L.heartbeat(freed.state, second.lease.id, T0 + 5 * SEC).lease).toMatchObject({ id: first.lease.id, state: 'held' });
+  });
+});
+
+test.describe('#907 a name is the same resource in any case', () => {
+  const b = 'bbbbbbbb-0000-4000-8000-000000000002';
+  const spelled = (resource, sid) => ({ body: { resource, ...(sid ? { holderSessionId: sid } : {}) } });
+
+  test('the second spelling waits, is shown as the first, and one row lists both', () => {
+    const a = grant(L.emptyState('t1'), spelled('vm:AM8-SanityVM'));
+    const w = grant(a.state, spelled('vm:am8-sanityvm', b), T0 + SEC);
+    expect(w.lease.state).toBe('queued');
+    expect(w.lease.resource).toBe('vm:AM8-SanityVM');
+    expect(L.positionOf(w.state, w.lease.id)).toBe(1);
+    const rows = L.listing(w.state, T0 + 2 * SEC).resources;
+    expect(rows.map((x) => [x.resource, x.queue.length])).toEqual([['vm:AM8-SanityVM', 1]]);
+    expect(L.release(w.state, a.lease.id, 'released', T0 + 3 * SEC).granted.map((g) => g.id)).toEqual([w.lease.id]);
+  });
+
+  test('a table that already holds both spellings shows both holders and grants no third', () => {
+    const a = grant(L.emptyState('t1'), spelled('vm:X'));
+    const s = { ...a.state, leases: [...a.state.leases, { ...a.state.leases[0], id: ids(), resource: 'vm:x' }] };
+    expect(L.parseState(s).ok).toBe(true);
+    expect(L.listing(s, T0).resources.map((x) => x.resource).sort()).toEqual(['vm:X', 'vm:x']);
+    const w = grant(s, spelled('vm:X', b), T0 + SEC);
+    expect(w.lease.state).toBe('queued');
+  });
+
+  test('the registry holds for every spelling, and two spellings of one name are refused', () => {
+    const reg = L.registryOf({ 'vm:ci-vm-1': { neverLease: true }, 'vm:AM8-SanityVM': { reservedFor: 'release' } });
+    expect(L.admit('vm:CI-VM-1', null, reg.entries)).toMatchObject({ status: 403 });
+    expect(L.admit('vm:am8-sanityvm', 'test', reg.entries)).toMatchObject({ status: 403 });
+    expect(L.admit('vm:am8-sanityvm', 'release', reg.entries)).toBeNull();
+    expect(L.registryOf({ 'vm:X': { neverLease: true }, 'vm:x': {} }).ok).toBe(false);
+  });
+});
