@@ -16,7 +16,7 @@ const { gzipJson } = require('./lib/json-gzip');
 const { createPeerReads } = require('./lib/peer-reads');
 const { sanitizeReplay } = require('./lib/replay-sanitize');
 const { normalizeCwd } = require('./lib/cwd');
-const { createBackgroundScanner, notEnded: notEndedTasks, addChildWork, childVerdicts } = require('./lib/background-tasks');
+const { createBackgroundScanner, notEnded: notEndedTasks, addChildWork, childVerdicts, runningSubagents } = require('./lib/background-tasks');
 const { execGit, gitSafeArgs, gitSafeEnv } = require('./lib/git-safe');
 const { resolveBin: resolveListingBin } = require('./lib/background-listing');
 const { createBackgroundListing } = require('./lib/background-listing-runner');
@@ -2700,8 +2700,10 @@ async function processHookEvent(id, rawEvent, claudeSessionId, body) {
   // owed an answer. Observed on Office-Tests 2026-08-04, whose server.js had restarted
   // three minutes after its worker. `undefined` is dropped by JSON, so the field simply
   // does not arrive and the worker keeps what it had.
+  // #932 - a new prompt makes the worker forget its subagents; the main agent's Stop names the ones still running.
+  const stillRunning = event === 'Stop' && !agentId ? runningSubagents(body) : undefined;
   return workerClient.rpc('hookEvent',
-    { id, event, claudeSessionId, prompt, agentId, questionPending: questionSignal,
+    { id, event, claudeSessionId, prompt, agentId, stillRunning, questionPending: questionSignal,
       askNamed: rawEvent === 'PermissionRequest' }); // #833 - not the Notification, which names no agent
 }
 

@@ -2745,6 +2745,9 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
       // SubagentStop above releases it through the same debounce.
       const live = subagentSet(session);
       if (event === 'Stop' && !fromSubagent) dropPermissionAsker(session, MAIN_AGENT);
+      // #932 - a background subagent outlives a new prompt, which cleared the set above: what Claude's own Stop
+      // lists as running is added back. Only added: an agent it does not list keeps the hold it had.
+      if (opts && Array.isArray(opts.stillRunning)) for (const a of opts.stillRunning) live.add(a);
       if (live.size > 0) {
         // #461 - a held Stop is the turn-end fact: a later idle Notification never replaces it.
         if (session.heldStop !== 'Stop') session.heldStop = event;
@@ -2950,7 +2953,7 @@ const rpcHandlers = {
     const session = sessions.get(requireUuid(params.id));
     if (!session) throw new Error('session not found');
     return handleHook(session, params.event, params.claudeSessionId, params.prompt, params.agentId,
-      { questionPending: params.questionPending, askNamed: params.askNamed === true });
+      { questionPending: params.questionPending, askNamed: params.askNamed === true, stillRunning: params.stillRunning });
   },
 
   // #69 — server.js calls this whenever sessionMetrics() learns (or loses) this

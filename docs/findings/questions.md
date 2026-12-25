@@ -617,6 +617,15 @@ Detail that CLAUDE.md no longer carries; the operative rule stays there.
 - (under #423/#441 Chat about this) `Enter` on the Other row un-ticks it" (multi-select Other; digit `n+1` only toggles the box).
 - (under #423/#441 Chat about this) A write is lost only when the worker link is down, never on a socket write's `false` (backpressure; the bytes still go); an app pause used to null the socket mid-answer" (#271).
 
+### A new prompt forgot the background subagents (#932, measured 2026-12-25, claude 2.1.358)
+
+The worker clears its subagent set on every `UserPromptSubmit` (a subagent that died sends no `SubagentStop`), but a BACKGROUND
+subagent outlives the prompt: the next main `Stop` then idled the session and pushed "stopped" while it worked. Measured on a
+real claude: `Stop` (and `SubagentStop`) carry `background_tasks`, one `{id, type: "subagent", status: "running", ...}` per
+running subagent, its `id` equal to the `agent_id` of that agent's events; an empty list once it ended (`SubagentStop`'s own list
+still names the agent that is stopping, so only the main `Stop`'s is read). `server.js` sends those ids with the `Stop`
+(`runningSubagents`, `lib/background-tasks.js`) and the worker ADDS them back; it removes nothing on the list's word.
+
 ### A permission was withdrawn by ANOTHER agent's tool (#833)
 
 Found 2026-12-22 while testing #830: with a permission on screen, a subagent's `PreToolUse` moved the session

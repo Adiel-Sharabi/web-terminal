@@ -310,6 +310,34 @@ test.describe('#61 — Stop while subagents are in flight', () => {
     expect(await getStatus(ctx, id)).toBe('working');
   });
 
+  test("#932: a background subagent survives a new prompt - the Stop that lists it is held", async () => {
+    const running = (agentId) => ({ id: agentId, type: 'subagent', status: 'running', agent_type: 'general-purpose' });
+    await sendHook(raw, id, 'UserPromptSubmit');
+    await sendHook(raw, id, 'SubagentStart', sub('a1'));
+    await sendHook(raw, id, 'Stop', { background_tasks: [running('a1')] });
+    await sendHook(raw, id, 'UserPromptSubmit', { prompt: 'and another thing' });
+    await sendHook(raw, id, 'Stop', { background_tasks: [running('a1')] });
+    await new Promise((r) => setTimeout(r, DEBOUNCE_MS + SLACK_MS));
+    expect(await getStatus(ctx, id), 'a1 still runs').toBe('working');
+    expect(idleFrames(id)).toHaveLength(0);
+
+    await sendHook(raw, id, 'SubagentStop', sub('a1'));
+    await new Promise((r) => setTimeout(r, DEBOUNCE_MS + SLACK_MS));
+    expect(await getStatus(ctx, id)).toBe('idle');
+    expect(idleFrames(id)).toHaveLength(1);
+  });
+
+  test('#932: a background shell or a finished subagent in the Stop list holds nothing', async () => {
+    await sendHook(raw, id, 'UserPromptSubmit');
+    await sendHook(raw, id, 'Stop', { background_tasks: [
+      { id: 'b1', type: 'shell', status: 'running' },
+      { id: 'a2', type: 'subagent', status: 'completed' },
+    ] });
+    await new Promise((r) => setTimeout(r, DEBOUNCE_MS + SLACK_MS));
+    expect(await getStatus(ctx, id)).toBe('idle');
+    expect(idleFrames(id)).toHaveLength(1);
+  });
+
   test('no subagents: Stop still goes idle and notifies (no regression)', async () => {
 
     await sendHook(raw, id, 'UserPromptSubmit');
