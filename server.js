@@ -10231,8 +10231,8 @@ if (process.env.WT_TEST) {
 
 // --- API: execute command and return output ---
 // M3: opt-in (enableRemoteExec config key, default false), per-token sliding-window
-// rate limit (30/min), audit logged to logs/exec-audit.log. The route is only
-// registered when the feature is enabled, so it returns 404 when disabled.
+// rate limit (30/min), audit logged to logs/exec-audit.log. A POST gets 404 while
+// the feature is disabled (the gate in _registerExecRoute).
 const EXEC_RATE_MAX = 30;               // 30 calls/min/token
 const EXEC_RATE_WINDOW_MS = 60 * 1000;  // 1 minute
 const _execRateBuckets = new Map();     // identity -> [timestamps...]
@@ -10280,8 +10280,10 @@ function remoteExecEnabled() {
 }
 
 function _registerExecRoute() {
-  const gate = (req, res, next) => (remoteExecEnabled() ? next() : next('route')); // 'route': the same 404 as no route
-  app.post('/api/exec', gate, express.json({ limit: '64kb' }), (req, res) => {
+  const gate = (req, res, next) => (remoteExecEnabled() ? next() : next('route')); // 'route': a POST gets the 404 of no route
+  // Asked twice: before the body (a disabled route answers 404 whatever was sent) and after it, so a request
+  // still sending its body when the switch goes off does not run.
+  app.post('/api/exec', gate, express.json({ limit: '64kb' }), gate, (req, res) => {
     const auth = req._wtAuth || { identity: 'unknown', label: 'unknown' };
     const rl = _execRateCheck(auth.identity);
     if (!rl.allowed) {

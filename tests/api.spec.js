@@ -516,29 +516,33 @@ test.describe('/api/exec Endpoint (default off)', () => {
     expect(res.status()).toBe(404);
     await ctx.dispose();
   });
+});
 
-  test('#935 enableRemoteExec is read per request: on, off and unreadable take effect without a restart', async () => {
-    const file = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'config.test.json');
-    const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+test.describe('/api/exec follows the config without a restart (#935)', () => {
+  const file = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'config.test.json');
+  let before = null;
+  test.beforeEach(() => { before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null; });
+  // A hook, not a finally: it still runs when the test times out.
+  test.afterEach(() => {
+    if (before === null) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, before, 'utf8');
+  });
+
+  test('on, off and unreadable take effect on the next request', async () => {
     const base = before === null ? {} : JSON.parse(before);
     const ctx = await authCtx();
     const call = () => ctx.post('/api/exec', { data: { command: 'echo wt935' } });
     const write = (on) => fs.writeFileSync(file, JSON.stringify({ ...base, enableRemoteExec: on }, null, 2), 'utf8');
-    try {
-      write(true);
-      const on = await call();
-      expect(on.status()).toBe(200);
-      expect((await on.json()).stdout).toContain('wt935');
-      write(false);
-      expect((await call()).status(), 'switched off, still answering').toBe(404);
-      write(true);
-      fs.appendFileSync(file, 'x');
-      expect((await call()).status(), 'an unreadable config must not leave a remote shell open').toBe(404);
-    } finally {
-      if (before === null) fs.rmSync(file, { force: true });
-      else fs.writeFileSync(file, before, 'utf8');
-      await ctx.dispose();
-    }
+    write(true);
+    const on = await call();
+    expect(on.status()).toBe(200);
+    expect((await on.json()).stdout).toContain('wt935');
+    write(false);
+    expect((await call()).status(), 'switched off, still answering').toBe(404);
+    write(true);
+    fs.appendFileSync(file, 'x');
+    expect((await call()).status(), 'an unreadable config must not leave a remote shell open').toBe(404);
+    await ctx.dispose();
   });
 });
 

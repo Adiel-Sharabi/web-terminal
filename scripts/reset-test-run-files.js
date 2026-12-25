@@ -40,7 +40,7 @@ const ROOT = process.env.WT_RESET_ROOT ? path.resolve(process.env.WT_RESET_ROOT)
 // protected but never narrow it: setting WT_RESET_ROOT elsewhere does not make the real
 // checkout's store deletable.
 const PRODUCTION = new Set([CHECKOUT, ROOT].flatMap((dir) =>
-  ['api-tokens.json', 'scoped-tokens.json', 'scoped-tokens.renewed.json', 'config.json', 'cluster-tokens.json', 'push-devices.json', path.join('logs', 'work-items.jsonl'), path.join('logs', 'work-items.jsonl.1'), 'mc-tracker-cache.json', path.join('logs', 'test-runs.jsonl'), path.join('logs', 'reviews.jsonl')].map((f) => path.resolve(dir, f).toLowerCase())));
+  ['api-tokens.json', 'scoped-tokens.json', 'scoped-tokens.renewed.json', 'config.json', 'cluster-tokens.json', 'push-devices.json', path.join('logs', 'work-items.jsonl'), path.join('logs', 'work-items.jsonl.1'), 'mc-tracker-cache.json', path.join('logs', 'test-runs.jsonl'), path.join('logs', 'reviews.jsonl'), path.join('logs', 'exec-audit.log')].map((f) => path.resolve(dir, f).toLowerCase())));
 
 function reset(file, issue) {
   const abs = path.resolve(ROOT, file);
@@ -75,6 +75,7 @@ else {
 // #272 refusal off the briefs file instead of the token store.
 if (process.env.WT_SESSION_BRIEFS_FILE) reset(process.env.WT_SESSION_BRIEFS_FILE, '#298');
 if (process.env.WT_DEVICE_OPS_FILE) reset(process.env.WT_DEVICE_OPS_FILE, '#311');
+if (process.env.WT_EXEC_AUDIT_FILE) reset(process.env.WT_EXEC_AUDIT_FILE, '#935');
 // #425 - the usage logs (and the one rotated generation of each).
 for (const v of ['WT_HANDOFF_SKIPS_FILE', 'WT_SESSION_COST_FILE', 'WT_DEVICE_VIEWS_FILE', 'WT_UI_EVENTS_FILE']) {
   if (process.env[v]) { reset(process.env[v], '#425'); reset(`${process.env[v]}.1`, '#425'); }

@@ -382,8 +382,7 @@ test.describe('App UI', () => {
 
 test.describe('/api/exec opt-in (M3)', () => {
   test('returns 404 when enableRemoteExec is missing/false', async () => {
-    // Default test config does not set enableRemoteExec; the route should not
-    // be registered.
+    // Default test config does not set enableRemoteExec, so the gate answers 404.
     const ctx = await authCtx();
     const res = await ctx.post('/api/exec', { data: { command: 'echo hi' } });
     expect(res.status()).toBe(404);
