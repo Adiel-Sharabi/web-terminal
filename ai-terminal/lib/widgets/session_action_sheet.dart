@@ -534,16 +534,31 @@ String buildForkAutoCommand(Session session) {
       '${skipPermissions ? ' --dangerously-skip-permissions' : ''}';
 }
 
+/// #949 - the sessions whose fork is still on its way, by server and id.
+final ValueNotifier<Set<String>> forksInFlight = ValueNotifier(const {});
+
+String _forkKey(Session session) => '${session.server.baseUrl}|${session.id}';
+
+bool isForking(Session session) => forksInFlight.value.contains(_forkKey(session));
+
 /// Forks [session] on its own server: the ONE fork create call, shared by the actions
 /// sheet and the app-bar menu. A fork is a session the person starts, so it is pinned
-/// unless "Pin sessions I start" (#595) is off.
-Future<Session> createFork(ApiClient api, Session session) async {
-  return api.createSession(
-    name: '${session.name} (fork)',
-    cwd: session.cwd,
-    autoCommand: buildForkAutoCommand(session),
-    favorite: await PinStartedSettings.instance.restore(),
-  );
+/// unless "Pin sessions I start" (#595) is off. Null: a fork of this session is already
+/// on its way (#949) and this call starts nothing.
+Future<Session?> createFork(ApiClient api, Session session) async {
+  final key = _forkKey(session);
+  if (forksInFlight.value.contains(key)) return null;
+  forksInFlight.value = {...forksInFlight.value, key};
+  try {
+    return await api.createSession(
+      name: '${session.name} (fork)',
+      cwd: session.cwd,
+      autoCommand: buildForkAutoCommand(session),
+      favorite: await PinStartedSettings.instance.restore(),
+    );
+  } finally {
+    forksInFlight.value = {...forksInFlight.value}..remove(key);
+  }
 }
 
 class _SessionActionsSheet extends StatelessWidget {
@@ -611,6 +626,7 @@ class _SessionActionsSheet extends StatelessWidget {
   Future<void> _fork(BuildContext context) async {
     try {
       final forked = await createFork(api, session);
+      if (forked == null) return;
       // Recorded, not refreshed-and-awaited: the fork's screen opens before any list has it.
       SessionRepository.instance.noteCreated(forked);
       if (context.mounted) Navigator.pop(context);
@@ -660,10 +676,17 @@ class _SessionActionsSheet extends StatelessWidget {
             onTap: () => _rename(context),
           ),
           if (session.claudeSessionId != null)
-            ListTile(
-              leading: const Icon(Icons.call_split),
-              title: const Text('Fork session'),
-              onTap: () => _fork(context),
+            ValueListenableBuilder(
+              valueListenable: forksInFlight,
+              builder: (context, _, _) {
+                final forking = isForking(session);
+                return ListTile(
+                  leading: const Icon(Icons.call_split),
+                  title: Text(forking ? 'Forking...' : 'Fork session'),
+                  enabled: !forking,
+                  onTap: () => _fork(context),
+                );
+              },
             ),
           // #558 - change who this session is drawn under, or hand its children on.
           if (canMove)

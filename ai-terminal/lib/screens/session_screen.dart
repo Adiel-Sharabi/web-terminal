@@ -2843,6 +2843,7 @@ class _SessionScreenState extends State<SessionScreen>
     final api = _api ?? ApiClient(session.server);
     try {
       final forked = await createFork(api, session);
+      if (forked == null) return;
       SessionRepository.instance.noteCreated(forked);
       if (!mounted) return;
       pushSessionScreen(context, forked.id, initialSession: forked);
@@ -4543,11 +4544,11 @@ class _SessionScreenState extends State<SessionScreen>
             itemBuilder: (context) => [
               PopupMenuItem(
                 value: 'fork',
-                enabled: canForkFromMenu(session),
+                enabled: canForkFromMenu(session) && !isForking(session),
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.call_split),
-                  title: const Text('Fork session'),
+                  title: Text(isForking(session) ? 'Forking...' : 'Fork session'),
                   subtitle: canForkFromMenu(session)
                       ? null
                       : const Text('Only Claude sessions can be forked'),

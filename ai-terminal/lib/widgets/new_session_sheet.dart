@@ -358,7 +358,8 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
       if (!mounted || _server != server) return;
       setState(() => _folders = folders);
     } catch (_) {
-      if (mounted) setState(() => _folders = const []);
+      // #948 - the old server's late failure must not empty the new one's list.
+      if (mounted && _server == server) setState(() => _folders = const []);
     }
     // ApiClient.agents() never throws (failures yield an empty list), so an
     // unreachable server or an older build without the endpoint just leaves
@@ -385,7 +386,17 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
       // Never show one machine's count under another's name.
       _machine = null;
       _machineLoading = true;
+      // #948 - nor its folders, agents or defaults: only what the person typed stays.
+      _folders = const [];
+      _agents = const [];
+      _defaultsUnavailable = false;
     });
+    _cfgRetry?.cancel();
+    _cfgRetryDelay = Duration.zero;
+    _settingProgrammatically = true;
+    if (!_cwdEdited) _cwd.clear();
+    if (!_commandEdited) _command.clear();
+    _settingProgrammatically = false;
     _loadForServer(value);
   }
 
