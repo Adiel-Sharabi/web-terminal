@@ -352,6 +352,13 @@ cases, and dropped if another turn starts before the hand-off does. An asked han
 boundary and size gates, and a wait on itself holds it only for work a successor could not start again; every
 safety gate still applies. Claude only.
 
+**A session kept open is asked once more (#879).** The old session stays open when its verdict said something
+would be lost, often only because a child session was still running. An hour after that (`handoff.recheckMin`,
+default 60; 0 turns it off), once it is idle with no child session or background job left, web-terminal asks it
+once more whether it can close, and closes it on a yes. It is not asked while it holds a question for you, while
+its terminal is open somewhere, while text is unsent in it, after someone worked on in it, or when its successor
+is gone. A second no is final: closing it is then up to you.
+
 **Before Claude's idle compaction (#610).** Claude compacts a conversation of 200k tokens or more
 on its own once it has been idle 54-55 minutes (before its one-hour prompt cache expires), whatever
 it was waiting on: 62% of the fleet's compactions in Nov 26-Dec 7. So from 15 minutes before
