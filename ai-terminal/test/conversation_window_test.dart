@@ -40,6 +40,7 @@ class _Transcript {
   final List<String> asked = [];
   Completer<void>? hold; // set = the next answers arrive late
   int failBefore = 0; // fail this many older-page fetches
+  int failNewest = 0; // fail this many newest-page fetches
   int open = 0, mostOpen = 0;
 
   void add(int n) {
@@ -50,6 +51,10 @@ class _Transcript {
 
   Future<TranscriptPage> fetch(String id, {String? before, int? limit}) async {
     asked.add('${before ?? '-'}/${limit ?? 0}');
+    if (before == null && failNewest > 0) {
+      failNewest--;
+      throw Exception('no');
+    }
     if (before != null && failBefore > 0) {
       failBefore--;
       throw Exception('no');
@@ -296,6 +301,23 @@ void main() {
     await show(tester, t);
     holds(1, 60);
     expect(find.byTooltip('Explore — do it'), findsNothing);
+  });
+
+  testWidgets('#950: a poll still out when Retry is tapped does not put an older page over it', (tester) async {
+    final t = _Transcript(60)..failNewest = 1;
+    await show(tester, t);
+    t.hold = Completer<void>();
+    await show(tester, t); // the poll goes out, unanswered
+    final late = t.hold!;
+    t.hold = null;
+    t.add(1);
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    await tester.pump();
+    late.complete();
+    await tester.pump();
+    await tester.pump();
+    holds(11, 61);
   });
 
   group('#951', () {

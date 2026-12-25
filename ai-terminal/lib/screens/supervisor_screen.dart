@@ -136,6 +136,9 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
   /// Switch changes that landed: an answer asked before one is older than it (#952).
   int _changes = 0;
 
+  /// The [_changes] the shown answer was asked at.
+  int _shown = 0;
+
   /// A switch whose POST is out: `pause`, or `autonomy:<class>`.
   final Set<String> _sending = <String>{};
 
@@ -159,12 +162,13 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
   /// Asks once: a caller while one is out gets that one.
   Future<void> _refresh() => _asking ??= _ask().whenComplete(() => _asking = null);
 
-  /// After a switch landed: let the running ask finish, then ask again.
+  /// After a switch landed: ask until an answer asked since then is in, so the switch is not
+  /// let go on an old value (another one landing meanwhile throws the running answer away).
   Future<void> _refreshAfterChange() async {
-    _changes++;
-    final running = _asking;
-    if (running != null) await running;
-    if (mounted) await _refresh();
+    final mine = ++_changes;
+    while (mounted && _shown < mine) {
+      await _refresh();
+    }
   }
 
   Future<void> _ask() async {
@@ -173,6 +177,7 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
     try {
       final find = await askSupervisor(_servers, _client);
       if (!mounted || changes != _changes) return;
+      _shown = changes;
       SupervisorFeed.instance.publish(find); // the Supervisor entry reads the same answer
       setState(() => _find = find);
     } finally {

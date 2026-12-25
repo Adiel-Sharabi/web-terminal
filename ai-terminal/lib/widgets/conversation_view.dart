@@ -338,11 +338,8 @@ String? turnMatchKey(TranscriptTurn turn) {
 
 /// Whether the prompt [echoText] has already landed as a real turn in [turns].
 ///
-/// The single comparison behind BOTH echo call sites — adding one (has it landed
-/// already? then never show a badge) and reconciling one (has it landed now?
-/// then drop the badge). They were two inline copies of the same broken
-/// comparison, so fixing only the reconcile would have traded a stuck badge for a
-/// duplicate bubble.
+/// The one comparison of a sent prompt's words with a served turn; `_landed` adds the
+/// rule about when the turn was written.
 bool echoMatchesTurns(String echoText, Iterable<TranscriptTurn> turns) {
   final key = normEcho(echoText);
   if (key.isEmpty) return false;
@@ -697,9 +694,8 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// The turn that accounts for [echo]: its words, written after it was sent.
   TranscriptTurn? _landed(_PendingEcho echo) {
-    final key = normEcho(echo.text);
     for (final turn in _turns) {
-      if (turnMatchKey(turn) != key) continue;
+      if (!echoMatchesTurns(echo.text, [turn])) continue;
       final ts = _turnTime(turn);
       if (ts == null || echo.after == null || ts.isAfter(echo.after!)) return turn;
     }
@@ -762,6 +758,7 @@ class _ConversationViewState extends State<ConversationView> {
   }
 
   Future<void> _loadInitial() async {
+    _generation++; // Retry: a poll still out is older than this load
     setState(() {
       _loadingInitial = true;
       _error = null;

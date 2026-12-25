@@ -251,6 +251,35 @@ void main() {
     await done(tester);
   });
 
+  testWidgets('#952: a second switch landing does not let the first go on its old value', (tester) async {
+    await pump(tester);
+    holdState = Completer<void>();
+    answers[_office.baseUrl] = _state(DateTime.now().millisecondsSinceEpoch, paused: true);
+    await tester.tap(find.byKey(const ValueKey('supervisor-pause'))); // landed, asking again
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('supervisor-mode-wake')), matching: find.text('Ask')));
+    await tester.pump();
+    await tester.pump();
+    expect(posted, hasLength(2));
+    final first = holdState!;
+    holdState = Completer<void>(); // the answer asked for now is late too
+    first.complete();
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
+    final pause = tester.widget<ButtonStyleButton>(find.byKey(const ValueKey('supervisor-pause')));
+    expect(pause.onPressed, isNull, reason: 'still held: nothing shown is newer than the change');
+    final second = holdState!;
+    holdState = null;
+    second.complete();
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
+    expect(find.byKey(const ValueKey('supervisor-resume')), findsOneWidget);
+    await done(tester);
+  });
+
   testWidgets('Talk to it opens the dispatcher session on the authority', (tester) async {
     await pump(tester);
     await tester.tap(find.byKey(const ValueKey('supervisor-talk')));
