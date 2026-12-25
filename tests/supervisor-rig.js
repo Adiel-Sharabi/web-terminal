@@ -21,6 +21,23 @@ async function until(fn, what, ms = 30000) {
   }
 }
 
+/**
+ * Remove a rig's folder once its server has stopped (#842). `stop()` waits for the server process
+ * only: a shell of a session it hosted can still be going down, and Windows refuses to remove a
+ * folder that is a live process's cwd. So wait for the release, for a bounded time: a folder still
+ * held after that is a leaked process, and that fails with the real error. The time leaves room in
+ * the 30 s an afterAll hook gets (a describe's test.setTimeout does not reach it).
+ */
+async function removeRigDir(dir, ms = 15000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch (e) {
+      if (!['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(e.code) || Date.now() > end) throw e;
+    }
+    await sleep(100);
+  }
+}
+
 /** Boot one isolated server in [dir] on [port]. Files and tokens are set up by the caller. */
 async function startServer(dir, port, label, extraEnv = {}) {
   const dataDir = path.join(dir, 'data');
@@ -76,4 +93,4 @@ async function startServer(dir, port, label, extraEnv = {}) {
 
 const bearer = (base, token) => pwRequest.newContext({ baseURL: base, extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
 
-module.exports = { ROOT, CONFIRM_MS, sleep, until, startServer, bearer };
+module.exports = { ROOT, CONFIRM_MS, sleep, until, removeRigDir, startServer, bearer };

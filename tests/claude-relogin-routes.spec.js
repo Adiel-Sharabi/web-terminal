@@ -11,7 +11,7 @@
 // not exist.
 const { test, expect, request: pwRequest } = require('@playwright/test');
 const { BASE, authCtx } = require('./test-helpers');
-const { startServer, bearer } = require('./supervisor-rig');
+const { startServer, bearer, removeRigDir } = require('./supervisor-rig');
 const { slugFor } = require('../lib/claude-relogin');
 const fs = require('fs');
 const http = require('http');
@@ -196,7 +196,7 @@ test.describe('/api/claude-account/relogin on an isolated server', () => {
   test.afterAll(async () => {
     if (ctx) await ctx.dispose();
     if (srv) await srv.stop();
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    if (dir) await removeRigDir(dir);
   });
 
   test('a machine that cannot renew says why: start is a 409 and renew starts nothing', async () => {
@@ -337,7 +337,7 @@ test.describe('/api/claude-account/relogin/alert-check with nowhere to send', ()
   test.afterAll(async () => {
     if (ctx) await ctx.dispose();
     if (srv) await srv.stop();
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    if (dir) await removeRigDir(dir);
   });
 
   test('a notice that could not be delivered is a 500, and the day is not recorded', async () => {
@@ -382,7 +382,7 @@ test.describe('/api/claude-account/relogin with a Duet bridge login', () => {
   test.afterAll(async () => {
     if (ctx) await ctx.dispose();
     if (srv) await srv.stop();
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    if (dir) await removeRigDir(dir);
   });
 
   test('the bridge login is listed apart from the host\'s, with its own deadline and no token', async () => {

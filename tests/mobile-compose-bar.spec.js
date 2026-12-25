@@ -90,13 +90,21 @@ function inputFrames(frames) {
     .filter((f) => f !== '');
 }
 
-async function drainSends(page, waitMs = 350) {
+/** Every frame since the last drain, xterm's focus reports included. */
+async function drainRaw(page, waitMs = 350) {
   await page.waitForTimeout(waitMs);
   return page.evaluate(() => {
     const out = [...window.__wtSends];
     window.__wtSends = [];
     return out;
   });
+}
+
+/** The INPUT since the last drain. The filter lives HERE, not at each call (#854): xterm answers
+ *  `?1004h` itself with a focus report, and ConPTY sends that sequence when a shell starts, so on
+ *  a slow machine a report can land in ANY drain, or glued to the frame under test. */
+async function drainSends(page, waitMs) {
+  return inputFrames(await drainRaw(page, waitMs));
 }
 
 test.describe('Mobile compose input bar', () => {
@@ -214,17 +222,18 @@ test.describe('Mobile compose input bar', () => {
     // a focus change, not typing, so those two sequences are left out; everything else still
     // fails this check (see the inputFrames test below). Compared as JSON so a failure prints
     // the frames escaped: a stray ESC... is invisible in a raw "Expected: '' Received: ''".
-    expect(JSON.stringify(inputFrames(await drainSends(page)))).toBe('[]');
+    expect(JSON.stringify(await drainSends(page))).toBe('[]');
     await expect(page.locator('#composeInput')).toHaveValue('line1\nline2');
 
     await page.locator('#composeInput').press('Enter');           // ...and Enter submits it
     const ESC = String.fromCharCode(0x1b);
-    expect((await drainSends(page)).join('')).toBe(`${ESC}[200~line1\rline2${ESC}[201~\r`);
+    expect(JSON.stringify((await drainSends(page)).join('')))
+      .toBe(JSON.stringify(`${ESC}[200~line1\rline2${ESC}[201~\r`));
     await expect(page.locator('#composeInput')).toHaveValue('');
     await context.close();
   });
 
-  test('#774: with focus reporting on, the compose bar taking focus from the terminal sends ONE focus-out report and no input', async ({ browser }) => {
+  test('#774: with focus reporting on, the compose bar taking focus from the terminal sends a focus-out report and no input', async ({ browser }) => {
     // The mechanism behind a CI-only failure of the test above: xterm answers a focus change
     // with ESC[O (or ESC[I) once the program asked for it (?1004), and the page forwards it
     // like any other xterm output. Pinned here so it is a stated fact, not a surprise.
@@ -232,7 +241,28 @@ test.describe('Mobile compose input bar', () => {
     await armFocusReports(page);
     await resetSends(page);
     await page.locator('#composeInput').focus();
-    expect(JSON.stringify(await drainSends(page))).toBe('["\\u001b[O"]');
+    const frames = await drainRaw(page);
+    expect(frames.join('')).toContain(`${String.fromCharCode(0x1b)}[O`);
+    expect(JSON.stringify(inputFrames(frames))).toBe('[]');
+    await context.close();
+  });
+
+  test('#854: a shell that asks for focus reports LATE does not add input to a submit', async ({ browser }) => {
+    // What CI most likely hit: `?1004h` arriving after the first drain. xterm reports at once, with no focus
+    // change at all, so arming the mode early (armFocusReports) does not prevent it.
+    const { context, page } = await openMobile(browser);
+    const askForReports = () => page.evaluate(() => { term.write(String.fromCharCode(0x1b) + '[?1004h'); });
+    await resetSends(page);
+    await askForReports();
+    // At least one, not exactly one: the shell's own request may still be on its way (#854 itself).
+    const reports = await drainRaw(page);
+    expect(reports.join(''), 'the report is really sent').toContain(`${String.fromCharCode(0x1b)}[O`);
+    expect(JSON.stringify(inputFrames(reports))).toBe('[]');
+
+    await page.locator('#composeInput').fill('hello');
+    await askForReports();
+    await page.locator('#composeSendBtn').tap();
+    expect(JSON.stringify((await drainSends(page)).join(''))).toBe('"hello\\r"');
     await context.close();
   });
 

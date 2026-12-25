@@ -4,7 +4,7 @@
 //  - the PC that opens it asks the actor, so another machine's link works there and dies with the actor (D4);
 //  - it never reaches a log, a push record, an FCM message, or ntfy when ntfy.includeContent is false (edge 8).
 const { test, expect, request: pwRequest } = require('@playwright/test');
-const { startServer, bearer } = require('./supervisor-rig');
+const { startServer, bearer, removeRigDir } = require('./supervisor-rig');
 const link = require('../lib/claude-relogin-link');
 const claudeAccount = require('../lib/claude-account');
 const fs = require('fs');
@@ -52,7 +52,7 @@ test.describe('the signed link on two clustered servers', () => {
   test.afterAll(async () => {
     for (const c of [ctxA, ctxB]) if (c) await c.dispose();
     for (const s of [A, B]) if (s) await s.stop();
-    for (const d of [dirA, dirB]) if (d) fs.rmSync(d, { recursive: true, force: true });
+    for (const d of [dirA, dirB]) if (d) await removeRigDir(d);
   });
 
   const anon = (base) => pwRequest.newContext({ baseURL: base });

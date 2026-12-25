@@ -61,6 +61,9 @@ test.describe('resolveRestoreRunCommand', () => {
     })).toBe(`claude --dangerously-skip-permissions --resume ${id}`);
     expect(resolveRestoreRunCommand({ autoCommand: "claude --model opus 'go'", claudeSessionId: id }))
       .toBe(`claude --model opus --resume ${id}`);
+    // #736: nor one it read from a file.
+    expect(resolveRestoreRunCommand({ autoCommand: 'claude --model opus "$(cat C:/temp/brief.txt)"', claudeSessionId: id }))
+      .toBe(`claude --model opus --resume ${id}`);
     // A flag's own quoted value is not a prompt and survives.
     expect(resolveRestoreRunCommand({ autoCommand: 'claude --append-system-prompt "be terse"', claudeSessionId: id }))
       .toBe(`claude --append-system-prompt "be terse" --resume ${id}`);

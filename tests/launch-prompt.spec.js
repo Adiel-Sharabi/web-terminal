@@ -86,6 +86,37 @@ test.describe('withoutLaunchPrompt (#360)', () => {
     for (const c of whole) expect(strip(c), c).toBe(c);
   });
 
+  test('#736: a prompt read from a file, "$(cat <path>)", is removed like any other', () => {
+    const prompts = ['"$(cat C:/temp/brief.txt)"', '"$(cat /c/dev/x-1/brief.md)"', '"$(cat ~/b.md)"', '"$(< C:/temp/b.md)"',
+      '"$(cat \'C:/my docs/b.md\')"', '"$(cat "C:/my docs/b.md")"', '"$(cat C:\\temp\\b.md)"', '"Do this: $(cat a.md) and stop."',
+      '"$(cat $HOME/b.md)"', '"$(cat "${TEMP}/my docs/b.md")"', "\"$(cat 'case')\""];
+    for (const p of prompts) {
+      expect(strip(`claude --model opus ${p} --verbose`), p).toBe('claude --model opus --verbose');
+      expect(strip(`claude ${p} && echo done`), p).toBe('claude && echo done');
+    }
+    // As a flag's value it is not the prompt.
+    expect(strip('claude --append-system-prompt "$(cat a.md)" "go"')).toBe('claude --append-system-prompt "$(cat a.md)"');
+  });
+
+  test('#736 SECURITY: any other substitution is still left whole', () => {
+    const whole = [
+      // The first `)` does NOT end this one: read as if it did, `touch PWNED` would leave its quotes and run.
+      'claude "$(case x in a) echo "; touch PWNED; " ;; esac)"',
+      'claude "$(cat a.md; case x in a) echo "; touch PWNED; " ;; esac)"',
+      'claude "$(cat $(case x in a) echo "; touch PWNED; " ;; esac))"',
+      'claude "$(cat a.md # ")"; touch PWNED; ")"',
+      // bash 4.4 reads a lone `case` as the keyword even here, as an ARGUMENT.
+      'claude --verbose "$(cat case x in a) echo "; touch PWNED; " ;; esac)"',
+      'claude "$(cat a.md case x in a) echo "; touch PWNED; " ;; esac)"',
+      'claude "$(< case x in a) echo "; touch PWNED; " ;; esac)"',
+      'claude "$(cat case)"', 'claude "$(<.case ) in a) z; touch PWNED"', 'claude "$(cat ./case )"', 'claude "$(cat a.md b.md)"',
+      'claude "$(cat a.md | head)"', 'claude "$(cat a.md > b)"', 'claude "$(cat a.md & calc)"',
+      'claude "$(cat \\) b)"', 'claude "$(cat "a)" b)"', 'claude "$(cat ${HOME:-x}/b.md)"', 'claude "$(cat $(pwd)/b.md)"', 'claude "$(cat %TEMP%/b.md)"',
+      'claude "$(cat a.md) `id`"', 'claude "$(cat a.md"', 'claude "$(cat)"', 'claude "$((1+1))"', 'claude $(cat a.md)',
+    ];
+    for (const c of whole) expect(strip(c), c).toBe(c);
+  });
+
   test('nothing to strip, or nothing safe to parse, returns the command unchanged', () => {
     expect(strip('claude --dangerously-skip-permissions')).toBe('claude --dangerously-skip-permissions');
     expect(strip('claude "unbalanced')).toBe('claude "unbalanced');
