@@ -84,8 +84,8 @@ async function until(fn, what, ms) {
   if (fs.existsSync(brief)) console.log(fs.readFileSync(brief, 'utf8').split('\n').slice(0, 25).map((l) => `    | ${l}`).join('\n'));
   const succ = succId && await rowOf(cookie, succId);
   say(`successor: ${succ ? `${succ.name} cwd=${succ.cwd} status=${succ.status} turnAt=${succ.brief && succ.brief.turnAt}` : 'none'}`);
-  // The closed record is written on the worker's sessionExited event, which lands a moment
-  // AFTER the row leaves the list - reading it at once raced that (the first run did).
+  // The closed record is written on the worker's sessionExited event, which the server handles
+  // apart from the row leaving the list - reading it at once can race that.
   const closed = outcome !== 'closed' ? null : await until(async () =>
     (await api(cookie, 'GET', '/api/dashboard/closed')).closed.find((c) => c.id === id), 'the closed record', 15000)
     .catch(() => null);

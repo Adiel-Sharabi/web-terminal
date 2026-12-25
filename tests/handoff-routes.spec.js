@@ -139,8 +139,8 @@ test.describe('#340 hand-off — server', () => {
     expect(await hook(succ.id, 'UserPromptSubmit', { session_id: crypto.randomUUID(), prompt: 'read the brief' })).toBe(200);
     await until(async () => !(await rowOf(ctx, id)), 'the old session to close');
     expect(await rowOf(ctx, succ.id)).toBeTruthy();
-    // Written on the worker's sessionExited event, a moment AFTER the row leaves the list:
-    // read at once it raced that under full-suite load.
+    // Written on the worker's sessionExited event, which the server handles on its own: read at
+    // once it can race the row leaving the list under full-suite load.
     const closed = await until(async () =>
       (await (await ctx.get('/api/dashboard/closed')).json()).closed.find((c) => c.id === id), 'the closed record', 15000);
     expect(closed.handedOffTo).toEqual({ id: succ.id, name: `${name} (2)` });

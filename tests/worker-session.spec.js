@@ -107,6 +107,85 @@ test.describe('pty-worker session RPCs', () => {
     }
   });
 
+  // #669 - node-pty reports an exit only once the console's output pipe closes: ~3 s after spawn at the
+  // earliest, and on the CI runners sometimes never. A kill that waited for it left a session neither
+  // live nor closed: no closed record, its leases never released.
+  test('killSession reports sessionExited itself, before its reply and only once; a shell that exits by itself still reports', async () => {
+    const pipe = workerPipePath();
+    const dataDir = makeTempDataDir();
+    const worker = spawnWorker(pipe, dataDir, { WT_WORKER_QUIET: '' }); // its log says when node-pty reported
+    try {
+      const client = await connectClient(pipe);
+      const events = [];
+      client.on('frame', (frame) => {
+        if (frame.type !== ipc.TYPE_JSON) return;
+        const msg = JSON.parse(frame.payload.toString('utf8'));
+        if (msg.event === 'sessionExited') events.push(msg.params);
+      });
+      const of = (id) => events.filter((e) => e.id === id);
+      const CONV = '0f0e0d0c-1111-2222-3333-444455556666';
+      const killed = await rpc(client, 'createSession', { cwd: dataDir, name: 'killed', autoCommand: `claude --resume ${CONV}` });
+      const own = await rpc(client, 'createSession', { cwd: dataDir, name: 'own-exit', autoCommand: '' });
+
+      // Killed inside the console's startup (~3 s), when node-pty's own exit is still seconds away.
+      expect(await rpc(client, 'killSession', { id: killed.id })).toEqual({ ok: true });
+      expect(of(killed.id)).toEqual([{ id: killed.id, claudeSessionId: CONV }]);
+
+      client.send(ipc.encodePtyIn(own.id, Buffer.from('exit\r', 'utf8')));
+      await expect.poll(() => of(own.id).length, { timeout: 20000 }).toBe(1);
+      // node-pty reports the killed one too, later (or never - the bug): it must not be told twice.
+      const late = Date.now() + 6000;
+      while (Date.now() < late && !worker.getStdout().includes(`session ${killed.id} shell exited`)) await new Promise((r) => setTimeout(r, 100));
+      await new Promise((r) => setTimeout(r, 200));
+      expect(of(killed.id)).toHaveLength(1);
+      await client.close();
+    } finally {
+      await worker.stop();
+      rmRf(dataDir);
+    }
+  });
+
+  // #669 - the end is now reported while the process is still going away, and what it prints then
+  // must not be read: an "API Error" in it pushed an alert for a session that was already closed.
+  test('a killed session says nothing after sessionExited, whatever its shell still prints', async () => {
+    const pipe = workerPipePath();
+    const dataDir = makeTempDataDir();
+    const worker = spawnWorker(pipe, dataDir);
+    try {
+      const client = await connectClient(pipe);
+      const printing = new Set();
+      const ended = new Set();
+      let late = 0;
+      client.on('frame', (frame) => {
+        if (frame.type === ipc.TYPE_PTY_OUT) {
+          const { sessionId, data } = ipc.parsePtyFrame(frame);
+          if (ended.has(sessionId)) late++;
+          else if (data.includes('tick-7')) printing.add(sessionId); // the loop's output, not its echo
+          return;
+        }
+        if (frame.type !== ipc.TYPE_JSON) return;
+        const msg = JSON.parse(frame.payload.toString('utf8'));
+        if (msg.event === 'sessionExited') ended.add(msg.params.id);
+      });
+      // Printing flat out, three at once: a quiet shell often has nothing left to deliver after its kill.
+      const ids = [];
+      for (let i = 0; i < 3; i++) {
+        const { id } = await rpc(client, 'createSession', { cwd: dataDir, name: `loud-${i}`, autoCommand: '' });
+        await rpc(client, 'attachSession', { id, scrollbackLimit: 1024 });
+        client.send(ipc.encodePtyIn(id, Buffer.from('while :; do echo tick-$((3+4)); done\r', 'utf8')));
+        ids.push(id);
+      }
+      await expect.poll(() => printing.size, { timeout: 20000 }).toBe(ids.length);
+      for (const id of ids) await rpc(client, 'killSession', { id });
+      await new Promise((r) => setTimeout(r, 2000));
+      expect(late).toBe(0);
+      await client.close();
+    } finally {
+      await worker.stop();
+      rmRf(dataDir);
+    }
+  });
+
   test('getScrollback eventually shows shell output', async () => {
     const pipe = workerPipePath();
     const dataDir = makeTempDataDir();
