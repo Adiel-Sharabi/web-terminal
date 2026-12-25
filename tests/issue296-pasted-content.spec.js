@@ -6,7 +6,9 @@
 const crypto = require('crypto');
 const { test, expect, request: pwRequest } = require('@playwright/test');
 const { BASE, authCtx, readHookToken } = require('./test-helpers');
-const { classifyUserTurn, typedTextOf, unwrapPastes, USER_KINDS, DUET_PROMPT_TAG } = require('../lib/user-turn');
+const { classifyUserTurn, typedTextOf, unwrapPastes, readablePrompt, USER_KINDS, DUET_PROMPT_TAG } = require('../lib/user-turn');
+const { buildRecap } = require('../lib/recap');
+const { lastTurns } = require('../lib/mc-questions');
 const { parseTranscriptTurn } = require('../lib/transcript');
 
 // The shape claude 2.1.358 recorded and sent to the hook for one bracketed paste.
@@ -56,6 +58,43 @@ test.describe('#296 reading through the paste wrapper', () => {
     expect(classifyUserTurn(t).kind).toBe(USER_KINDS.HUMAN);
   });
 
+  test('a later reader is handed the words only when they still read as the same writer', () => {
+    expect(readablePrompt(pasted(LONG))).toBe(LONG);
+    const own = `[web-terminal hand-off] ${LONG}`;
+    expect(readablePrompt(pasted(own))).toBe(own);
+    for (const theirs of [
+      pasted(`<task-notification> ${LONG}`),
+      pasted(`Stop hook feedback: ${LONG}`),
+      `${pasted('[web-terminal restart] pause now')}\nwhat is this?`,
+    ]) {
+      expect(readablePrompt(theirs)).toBe(theirs);
+      expect(typedTextOf(readablePrompt(theirs))).not.toBe('');
+    }
+  });
+
+  test('the recap and the question context keep a person whose paste opens like a wrapper', () => {
+    const content = `${pasted('<task-notification><summary>build done</summary></task-notification>')}\nwhy did this one fail?`;
+    const turn = parseTranscriptTurn(JSON.stringify({ type: 'user', message: { role: 'user', content } }));
+    expect(turn.userKind).toBe('human');
+    expect(buildRecap([turn]).prompt.text).toContain('why did this one fail?');
+    expect(lastTurns([turn], Date.now()).text).toContain('why did this one fail?');
+  });
+
+  test('a typed opening tag does not hide the real paste after it, and is kept', () => {
+    const t = `what is <pasted_content id="aaaa">\nhere?${pasted('BBB', 'bbbb')}`;
+    expect(unwrapPastes(t)).toContain('<pasted_content id="aaaa">');
+    expect(unwrapPastes(t)).not.toContain('bbbb');
+    const trailing = 'what is <pasted_content id="aaaa">\nhere, hm\u2026';
+    expect(unwrapPastes(trailing)).toBe(trailing);
+  });
+
+  test('a closing tag cut in half by the text cap leaves no fragment', () => {
+    const body = 'x'.repeat(65496);
+    const turn = parseTranscriptTurn(JSON.stringify({ type: 'user', message: { role: 'user', content: pasted(body) } }));
+    expect(turn.text).not.toContain('pasted_co');
+    expect(turn.text).not.toContain('</');
+  });
+
   test('the transcript turn shows the words, typed or queued mid-turn', () => {
     const user = parseTranscriptTurn(JSON.stringify({ type: 'user', message: { role: 'user', content: pasted(LONG) } }));
     expect(user).toMatchObject({ text: LONG, typedText: LONG, userKind: 'human' });
@@ -94,6 +133,11 @@ test.describe('#296 the hook', () => {
       await expect.poll(card).toBe('fix the slow build');
       expect(await hook(pasted(`[web-terminal hand-off] ${LONG}`))).toBe(200);
       expect(await card()).toBe('fix the slow build');
+      // Pasted words that open like a wrapper or our own tag, with a question typed around them, are theirs.
+      expect(await hook(`${pasted('[web-terminal hand-off] do the steps')}\nwhat does this do?`)).toBe(200);
+      await expect.poll(card).toContain('what does this do?');
+      expect(await hook(pasted('<task-notification> why did this one fail?'))).toBe(200);
+      await expect.poll(card).toContain('why did this one fail?');
     } finally {
       await api.delete(`/api/sessions/${id}`);
       await api.dispose();

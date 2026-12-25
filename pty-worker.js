@@ -17,7 +17,7 @@ const { resolveRestoreRunCommand } = require('./lib/restore-command');
 const { autoCommandOf } = require('./lib/auto-command'); // refused over the limit, never cut
 const { claudeProjectDirName } = require('./lib/transcript');
 const usageFreeze = require('./lib/usage-freeze');
-const { typedTextOf } = require('./lib/user-turn');
+const { typedTextOf, unwrapPastes } = require('./lib/user-turn');
 const agents = require('./lib/agents');
 const { splitTrailingCr, bracketLongBody, isEscapeKey, endsBracketedPaste } = require('./lib/submit-frames');
 const { endsInAltScreen } = require('./lib/replay-sanitize');
@@ -2581,7 +2581,8 @@ function handleHook(session, event, claudeSessionId, prompt, agentId, opts) {
     const p = prompt.trim();
     const turnRunning = prevStatus === 'working' && !session.idleTimer && !session.heldStop;
     if (p && p !== 'continue' && !p.startsWith('/')) {
-      if (typedTextOf(prompt)) session.lastPrompt = prompt.slice(0, 8000);
+      // #296 - the replay is retyped, so it carries the words and never a paste wrapper.
+      if (typedTextOf(prompt)) session.lastPrompt = unwrapPastes(prompt).slice(0, 8000);
       else if (!turnRunning) session.lastPrompt = null;
     }
   }

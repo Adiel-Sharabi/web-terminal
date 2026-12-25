@@ -91,8 +91,12 @@ each read as typed by the person. The worker also kept the wrapped text as the p
 
 The rule is in `lib/user-turn.js` (`unwrapPastes`). Only a tag pair with its own newlines and one id counts, so a sentence quoting
 the tag is left alone. web-terminal's own tags are read inside a turn that is ONE paste with nothing typed around it; the
-harness's wrappers are never pasted in, so pasted words that open like one stay the person's. `answerHook` (`server.js`)
-unwraps once for every hook reader; the transcript parser classifies the wrapped text and publishes the words.
+harness's wrappers are never pasted in, so pasted words that open like one stay the person's.
+
+**Who wrote it is judged from the WRAPPED text, never after unwrapping** (a second reading of bare words took a person's pasted
+wrapper for the harness's). A reader that judges again gets `readablePrompt` (the words only when they read as the same
+writer: `answerHook`, the usage ledger) or, for a parsed turn, `bodyOfTurn` (the parser's verdict wins: recap, mission
+control's question context). `unwrapPastes` alone is for showing or retyping.
 
 ## A prompt sent WHILE THE AGENT WORKS is not a `role:user` turn (#249)
 

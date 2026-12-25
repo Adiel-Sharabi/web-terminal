@@ -107,7 +107,7 @@ const { isWtHook } = require('./scripts/install-hooks');
 const supCases = require('./lib/supervisor-cases'); // #468 cases, verbs, cards
 const modelFlag = require('./lib/model-flag'); // #533 --model per task (one owner with the dispatcher's model)
 const { autoCommandOf } = require('./lib/auto-command'); // the launch command's limit: refused over it, never cut
-const { SUPERVISOR_PROMPT_TAG, unwrapPastes } = require('./lib/user-turn'); // #468 the dispatcher's first prompt
+const { SUPERVISOR_PROMPT_TAG, unwrapPastes, readablePrompt } = require('./lib/user-turn'); // #468 the dispatcher's first prompt
 const { createCirclingScanner } = require('./lib/circling'); // #468 R9
 const safePrompt = require('./lib/safe-prompt');
 const composerDraft = require('./lib/composer-draft'); // #479
@@ -3268,8 +3268,8 @@ async function answerHook(id, event, claudeSessionId, body, honoured) {
   if (honoured && event === 'PermissionRequest' && await allowUncheckedCommand(id, body)) return { ok: true, ...uncheckedCommand.ALLOW_OUTPUT };
   noteAgentSession(id, claudeSessionId); // #425 - lets a cost line name the session (only a validated id)
   // #296 - a long prompt arrives wrapped as a paste. Every reader below (the worker's replay, the card, the
-  // notices that look for their own tag) wants the words that were typed.
-  if (body && typeof body.prompt === 'string') body = { ...body, prompt: unwrapPastes(body.prompt) };
+  // notices that look for their own tag) gets the words, unless they would then read as someone else's.
+  if (body && typeof body.prompt === 'string') body = { ...body, prompt: readablePrompt(body.prompt) };
   // A blocked Stop is NOT a stop: Claude carries on, so the worker must not see it — it
   // would flip the dot to idle and fire an idle push mid-turn. The Stop that follows
   // (stop_hook_active) is never blocked, and is forwarded as usual.
