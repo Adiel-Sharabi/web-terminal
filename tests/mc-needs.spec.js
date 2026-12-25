@@ -11,7 +11,7 @@ const M = require('../lib/mc-subjects');
 const N = require('../lib/mc-needs');
 const { createMcState } = require('../lib/mc-state');
 const pj = require('../lib/projects');
-const { createPromptEpisodes } = require('../lib/mc-episodes');
+const { createPromptEpisodes, unreadServers } = require('../lib/mc-episodes');
 const { promptOf, PROMPT_BYTES_MAX } = require('../lib/safe-prompt');
 const { clearWait } = require('../lib/session-brief');
 
@@ -173,6 +173,18 @@ test.describe('#916 a prompt on a server that was not read', () => {
     const first = seen(episodes, [node(NOW - 10 * MIN)]);
     seen(episodes, [], ['beta']);
     expect(seen(episodes, [node(NOW - 2 * MIN)])).toBe(first);
+  });
+
+  test('which servers were not read: an offline peer, a peer that refused us, this machine\'s failed read', () => {
+    const servers = [
+      { name: 'me', url: null, online: true, needsAuth: false, sessionsRead: false },
+      { name: 'off', url: 'http://off', online: false, needsAuth: false },
+      { name: 'refused', url: 'http://refused', online: true, needsAuth: true },
+      { name: 'read', url: 'http://read', online: true, needsAuth: false },
+    ];
+    expect(unreadServers(servers)).toEqual(['me', 'off', 'refused']);
+    expect(unreadServers([{ name: 'me', url: null, online: true, sessionsRead: true }])).toEqual([]);
+    expect(unreadServers(undefined)).toEqual([]);
   });
 
   test('a prompt that ended is closed: the server was read and the session is not at it', () => {

@@ -340,6 +340,60 @@ test.describe('#908 the disk first, then the memory', () => {
     expect(again.ownRepaired()).toBe(false);
   });
 
+  test('a torn tail that cannot be cut at load is cut before the next write', () => {
+    const dir = mk('us-');
+    store(dir, 'Home').append([draft(1)]);
+    const file = path.join(dir, 'Home.jsonl');
+    fs.appendFileSync(file, '{"type":"sess');
+    const s = withFs('truncateSync', () => () => { throw fail('EBUSY'); }, () => store(dir, 'Home'));
+    s.append([draft(2)]);
+    const again = createUsageStore({ dir, origin: 'Home', now });
+    expect(again.head('Home'), 'the record written after the torn tail is still there').toBe(2);
+    expect(again.ownRepaired()).toBe(false);
+  });
+
+  test('a bad line that could not be kept aside at load is kept aside before it is cut', () => {
+    const dir = mk('us-');
+    store(dir, 'Home').append([draft(1)]);
+    const file = path.join(dir, 'Home.jsonl');
+    fs.appendFileSync(file, 'not json\n');
+    const whole = fs.readFileSync(file, 'utf8');
+    const s = withFs('copyFileSync', () => () => { throw fail('ENOSPC'); }, () => store(dir, 'Home'));
+    expect(fs.readFileSync(file, 'utf8'), 'not cut without its copy').toBe(whole);
+    s.append([draft(2)]);
+    const kept = fs.readdirSync(dir).filter((n) => n.startsWith('Home.jsonl.corrupt-'));
+    expect(kept).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dir, kept[0]), 'utf8')).toBe(whole);
+    expect(createUsageStore({ dir, origin: 'Home', now }).head('Home')).toBe(2);
+  });
+
+  test('another machine\'s unreadable file does not make every write read the whole ledger again', () => {
+    const dir = mk('us-');
+    store(dir, 'Home').append([draft(1)]);
+    store(dir, 'Office').append([draft(1)]);
+    const theirs = path.join(dir, 'Office.jsonl');
+    let reads = 0;
+    const locked = (real) => (p, ...rest) => { reads++; if (p === theirs) throw fail('EBUSY'); return real(p, ...rest); };
+    withFs('readFileSync', locked, () => {
+      const s = store(dir, 'Home');
+      reads = 0;
+      s.append([draft(2)]);
+      s.append([draft(3)]);
+    });
+    expect(reads).toBe(0);
+  });
+
+  test('this machine\'s name changed only in case: the file\'s spelling holds even while it cannot be read', () => {
+    const dir = mk('us-');
+    store(dir, 'Office').append([draft(1), draft(2)]);
+    const file = path.join(dir, 'Office.jsonl');
+    const locked = (real) => (p, ...rest) => { if (p === file) throw fail('EBUSY'); return real(p, ...rest); };
+    const s = withFs('readFileSync', locked, () => store(dir, 'office'));
+    expect(s.origin).toBe('Office');
+    s.append([draft(3)]);
+    expect(s.head('Office')).toBe(3);
+  });
+
   test('a file that cannot be read is not an empty one: nothing is written until it can', () => {
     const dir = mk('us-');
     store(dir, 'Home').append([draft(1), draft(2)]);

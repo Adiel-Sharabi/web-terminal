@@ -39,7 +39,9 @@ test.describe('cluster proxy: a peer that misbehaves', () => {
     peer.on('upgrade', (req, socket, head) => {
       setTimeout(() => wss.handleUpgrade(req, socket, head, (ws) => {
         peerState.sockets.push(ws);
-        ws.on('message', (m) => peerState.received.push(m.toString()));
+        /** What THIS link was sent: a real peer judges each new socket on its own. */
+        ws.got = [];
+        ws.on('message', (m) => { ws.got.push(m.toString()); peerState.received.push(m.toString()); });
         if (peerState.refuse) ws.close(1008, 'Unauthorized');
         else if (peerState.greet) ws.send('hello');
       }), peerState.upgradeDelayMs);
@@ -91,11 +93,19 @@ test.describe('cluster proxy: a peer that misbehaves', () => {
   const wsUrl = (server = encodeURIComponent(peerUrl)) =>
     `ws://127.0.0.1:${PORT}/cluster/${server}/ws/${crypto.randomUUID()}?token=${token}`;
 
-  /** A viewer socket with what it was sent, and how it ended. */
-  function viewer(url = wsUrl()) {
+  const MODE = JSON.stringify({ mode: 'active', browserId: 'spec-proxy-link' });
+  const RESIZE = JSON.stringify({ resize: { cols: 100, rows: 30 } });
+
+  /** A viewer socket with what it was sent, and how it ended. With `app` it sends what app.html
+   *  sends: `mode` and `resize` on open, and `resize` again whenever it is asked. */
+  function viewer(url = wsUrl(), { app = false } = {}) {
     const ws = new WebSocket(url, { perMessageDeflate: false });
     const seen = { frames: [], closeCode: null };
-    ws.on('message', (d) => seen.frames.push(d.toString()));
+    if (app) ws.on('open', () => { ws.send(MODE); ws.send(RESIZE); });
+    ws.on('message', (d) => {
+      seen.frames.push(d.toString());
+      if (app && d.toString().startsWith('{"requestResize"')) ws.send(RESIZE);
+    });
     ws.on('close', (code) => { seen.closeCode = code; });
     ws.on('error', () => {});
     return { ws, seen, opened: new Promise((r) => ws.once('open', r)) };
@@ -156,6 +166,21 @@ test.describe('cluster proxy: a peer that misbehaves', () => {
     v.ws.close();
   });
 
+  test('#914 a new link is put in the viewer\'s mode before what was typed reaches it', async () => {
+    // A real peer's socket starts in background mode and drops input until a `mode` frame, and
+    // app.html says `mode` only when it opens its own socket.
+    const v = viewer(wsUrl(), { app: true });
+    await expect.poll(() => v.seen.frames).toContain('hello');
+    await expect.poll(() => peerState.sockets[0].got[0]).toBe(MODE);
+    peerState.upgradeDelayMs = 500;
+    peerState.sockets[0].terminate();
+    await sleep(100);
+    v.ws.send('during');
+    const typedOrMode = () => ((peerState.sockets[1] || {}).got || []).filter((m) => m !== RESIZE);
+    await expect.poll(typedOrMode, { timeout: 8000 }).toEqual([MODE, 'during']);
+    v.ws.close();
+  });
+
   test('#914 a peer that says nothing still gets the input, after the proving wait', async () => {
     peerState.greet = false;
     const v = viewer();
@@ -167,7 +192,7 @@ test.describe('cluster proxy: a peer that misbehaves', () => {
 
   test('#914 a peer that closes at once reaches the retry limit, and the viewer is told what was lost', async () => {
     peerState.refuse = true;
-    const v = viewer();
+    const v = viewer(wsUrl(), { app: true });
     await v.opened;
     v.ws.send('typed-while-refused');
     // 10 retries with their backoff are about 37 s.
@@ -176,5 +201,6 @@ test.describe('cluster proxy: a peer that misbehaves', () => {
     const dropped = v.seen.frames.filter((f) => f.startsWith('{"inputDropped"')).map((f) => JSON.parse(f));
     expect(dropped).toEqual([{ inputDropped: true, bytes: 'typed-while-refused'.length, writes: 1, reason: 'peer-unreachable' }]);
     expect(peerState.received, 'nothing was written into a link being refused').toEqual([]);
+    expect(v.seen.frames.filter((f) => f.startsWith('{"requestResize"')), 'a refused link is never sized').toEqual([]);
   });
 });

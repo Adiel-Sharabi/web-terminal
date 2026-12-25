@@ -129,7 +129,7 @@ const mcSessionsHome = require('./lib/mc-sessions-home'); // #603 - the session 
 const mcBoard = require('./lib/mc-board'); // #567 - the work board: current work in columns, the next candidates per source
 const mcCandidates = require('./lib/mc-candidates'); // #567 - the board's candidate sources and their cache
 const mcBugHunter = require('./lib/mc-bughunter'); // #567 - the bug hunter's queue, read (never reimplemented)
-const { createPromptEpisodes } = require('./lib/mc-episodes'); // #506 - a prompt on screen keeps one card id
+const { createPromptEpisodes, unreadServers } = require('./lib/mc-episodes'); // #506 - a prompt on screen keeps one card id
 const mcAnalyst = require('./lib/mc-analyst'); // #511 - Ask, a read-only Analyst
 const mcBinding = require('./lib/mc-binding'); // #512 - a session bound to a project and subjects at birth
 const mcStart = require('./lib/mc-start'); // #512 - Start work: the request, the name and brief, the machine
@@ -7228,6 +7228,15 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
   // "everything you typed while it was down" a true sentence. Reset with the latch.
   let refusedWrites = 0;
   let refusedBytes = 0;
+  // #914 - the last `mode` frame the peer was sent. A new link is a new socket there, which starts
+  // in background mode and drops input; app.html says `mode` only when it opens its own.
+  let peerMode = null;
+
+  /** Every frame to the peer goes through here, so `peerMode` is what it was last told. */
+  function toPeer(ws, frame) {
+    if (reconnectBuffer.stateFrame(frame.msg) === 'mode') peerMode = frame;
+    try { ws.send(frame.msg, { binary: frame.isBinary }); } catch (e) {}
+  }
 
   function connectRemote() {
     // #415 - the token held NOW, not the one held when the browser connected: a renewal
@@ -7244,10 +7253,6 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
       const label = reconnectAttempts === 0 ? 'connected' : 'reconnected';
       console.log(`[${new Date().toISOString()}] ${logPfx}: ${label}`);
       provenTimer = setTimeout(() => prove(ws), PROVEN_MS);
-      // Ask the local client (browser) to re-send its resize dimensions so
-      // the remote PTY matches the client's terminal size after reconnect.
-      // Sending this to the remote would get it written to the PTY as input.
-      try { localWs.send(JSON.stringify({ requestResize: true })); } catch (e) {}
       startProxyPing();
     });
 
@@ -7285,15 +7290,18 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
     stopProving();
     proven = true;
     reconnectAttempts = 0;
-    // Flush buffered input
-    for (const b of buffered) {
-      try { ws.send(b.msg, { binary: b.isBinary }); } catch (e) {}
-    }
+    // The mode the last link was in comes first, then what was held, in the order it was sent.
+    if (peerMode) toPeer(ws, peerMode);
+    for (const b of buffered) toPeer(ws, b);
     buffered.length = 0;
     bufferedBytes = 0;
     bufferLatched = false;
     refusedWrites = 0;
     refusedBytes = 0;
+    // Ask the local client (browser) to re-send its resize dimensions so the remote PTY matches
+    // the client's terminal size after reconnect. Sending this to the remote would get it written
+    // to the PTY as input. Only for a proven link: a refused one would be answered into the buffer.
+    try { localWs.send(JSON.stringify({ requestResize: true })); } catch (e) {}
   }
 
   function stopProving() {
@@ -7339,9 +7347,11 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
       //
       // `writes` is what was LOST, not what was HELD: once the buffer latched, every
       // later write in the outage was refused into no array at all.
+      // #914 - the viewer's own `mode` / `resize` frames are not something a person typed.
+      const typed = buffered.filter((b) => !b.state);
       const loss = reconnectBuffer.giveUp({
-        count: buffered.length,
-        bytes: bufferedBytes,
+        count: typed.length,
+        bytes: typed.reduce((n, b) => n + b.size, 0),
         latched: bufferLatched,
         refusedCount: refusedWrites,
         refusedBytes,
@@ -7429,15 +7439,16 @@ app.ws('/cluster/:serverUrl/ws/:id', (localWs, req) => {
       if (str.startsWith('{"heartbeat":')) { localWs._wtAlive = true; return; }
     }
     if (proven && remoteWs.readyState === WebSocket.OPEN) {
-      try { remoteWs.send(msg, { binary: isBinary }); } catch (e) {}
+      toPeer(remoteWs, { msg, isBinary });
     } else {
       const size = Buffer.isBuffer(msg) ? msg.length : Buffer.byteLength(String(msg));
+      const own = reconnectBuffer.stateFrame(msg);
       const state = { count: buffered.length, bytes: bufferedBytes, latched: bufferLatched };
       const decision = reconnectBuffer.decide(state, size, { maxEntries: MAX_BUFFER_SIZE, maxBytes: MAX_BUFFER_BYTES });
       if (decision.admit) {
-        buffered.push({ msg, isBinary });
+        buffered.push({ msg, isBinary, size, state: own });
         bufferedBytes += size;
-      } else {
+      } else if (!own) {
         // #204 — TELL THE BROWSER. The remote link is what is down; `localWs` is open
         // the whole time, so this refusal has somewhere to go and had no excuse for
         // being silent. Same frame the direct path already sends for its cap refusal,
@@ -8065,9 +8076,7 @@ async function _computeMcView(reqUser) {
   mcState.touchBindings(usedBindings);
   // #506 - when each prompt on screen came up: its card's one id while it stays up.
   // #916 - a server whose session list was not read keeps the prompts it had: `sessions: []` is not "they ended".
-  const unread = (Array.isArray(cluster.servers) ? cluster.servers : [])
-    .filter((s) => (s.url ? !s.online || s.needsAuth : s.sessionsRead === false)).map((s) => s.name);
-  _mcPromptEpisodes.observe(nodes, now, unread);
+  _mcPromptEpisodes.observe(nodes, now, unreadServers(cluster.servers));
   // #603 - an item attached to a mission is read too, though no session reported it.
   const attachedKeys = Object.values(mcState.attached()).map((a) => a.key);
   const refs = [...new Set([...mcSubjects.trackerKeys(nodes), ...attachedKeys])].map((k) => trackerMeta.parseRef(k)).filter((r) => r && !r.unqualified);

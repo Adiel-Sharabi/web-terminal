@@ -394,6 +394,22 @@ test.describe('#906 a successor already in line for what it is handed', () => {
   });
 });
 
+test.describe('#906 two HELD leases of one name both stand after a hand-off', () => {
+  const from = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const to = 'eeeeeeee-0000-4000-8000-000000000005';
+
+  test('neither is ended: what each recorded stays the successor\'s', () => {
+    // A table from before #907: two spellings of one name, each held.
+    const a = grant(L.emptyState('t1'), { body: { resource: 'vm:X', holderSessionId: from } });
+    const second = ids();
+    const s = { ...a.state, leases: [...a.state.leases, { ...a.state.leases[0], id: second, resource: 'vm:x', holder: { ...a.state.leases[0].holder, sessionId: to } }] };
+    const r = L.transferHolder(s, 'self', from, to, T0 + SEC);
+    expect(r.state.leases.map((l) => [l.id, l.state, l.holder.sessionId])).toEqual([[a.lease.id, 'held', to], [second, 'held', to]]);
+    expect(L.lookup(r.state, second).lease, 'its ledger entry is not told it ended').toBeTruthy();
+    expect(r.state.released).toEqual([]);
+  });
+});
+
 test.describe('#907 a name is the same resource in any case', () => {
   const b = 'bbbbbbbb-0000-4000-8000-000000000002';
   const spelled = (resource, sid) => ({ body: { resource, ...(sid ? { holderSessionId: sid } : {}) } });
