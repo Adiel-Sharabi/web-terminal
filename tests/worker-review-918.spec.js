@@ -189,6 +189,12 @@ test.describe('#922 a rename during start-up', () => {
     await sleep(600);
     expect((await writes(id)).slice(-2)).toEqual(['/rename Second', '\r']);
     expect((await one(id)).composerUp).toBe(true); // #844 - nobody has used it
+    // Two at once: the second waits behind the first one's Enter, and both are still ours.
+    await rpc(c, 'renameSession', { id, name: 'A' });
+    await rpc(c, 'renameSession', { id, name: 'B' });
+    await sleep(1200);
+    expect((await writes(id)).slice(-4)).toEqual(['/rename A', '\r', '/rename B', '\r']);
+    expect((await one(id)).composerUp).toBe(true);
   });
 
   test('ready by a hook of a turn already running: never typed, then or at its end', async () => {
@@ -204,6 +210,7 @@ test.describe('#922 a rename during start-up', () => {
   test('ready only by the fallback: no composer was seen, so nothing is typed', async () => {
     const id = await starting({ WT_READY_FALLBACK_MS: '7000' });
     await expect.poll(async () => (await one(id)).agentReady, { timeout: 12000 }).toBe(true);
+    await rpc(c, 'renameSession', { id, name: 'After the fallback' }); // still nothing says Claude is there
     await sleep(200);
     expect(await renames(id)).toEqual([]);
   });

@@ -1368,7 +1368,7 @@ function _writeFrame(session, data) {
     // Read the line BEFORE the CR is written — the CR is what resets the tracker.
     const isCommand = session._submitLine ? session._submitLine.isCommand : false;
     // #922 - our own rename: it leaves the composer as untouched as it was (#844), and has no draft to give back.
-    const ownRename = data === session._renameFrame;
+    const ownRename = renameFrames.has(data);
     const composerUsed = session._composerUsed;
     let wrote = false;
     try { termWrite(session, split.cr); wrote = true; if (ownRename) session._composerUsed = composerUsed; } catch (e) { log(`submit CR failed: ${e.message}`); }
@@ -1872,11 +1872,15 @@ function typePendingRename(session) {
   if (name && session._ready && session._ready.markerSeen) typeRename(session, name);
 }
 
+const renameFrames = new WeakSet(); // the frames typeRename made, known again when their CR goes out
 function typeRename(session, name) {
   if (session.status !== 'idle' && session.status !== 'active') return;
+  // Ready by the fallback alone proves nothing: the agent may never have started.
+  if (!session.hookStatus && !(session._ready && session._ready.markerSeen)) return;
   // One frame ending in CR: queueInput sends the CR on its own, after the agent's gap. LF is not Enter.
-  session._renameFrame = Buffer.from(`/rename ${name}\r`, 'utf8');
-  try { queueInput(session, session._renameFrame); } catch (e) { log(`rename: write failed: ${e.message}`); }
+  const frame = Buffer.from(`/rename ${name}\r`, 'utf8');
+  renameFrames.add(frame);
+  try { queueInput(session, frame); } catch (e) { log(`rename: write failed: ${e.message}`); }
 }
 
 // The SAFETY NET. An agent that fired a hook is self-evidently up, whatever its
