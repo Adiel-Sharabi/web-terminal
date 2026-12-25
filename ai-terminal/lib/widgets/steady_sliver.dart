@@ -1,0 +1,124 @@
+// #961 - slivers that change height without moving what is under them, so nothing slips under the
+// person's finger. The scroll offset is corrected in the same layout ([SliverGeometry.scrollOffsetCorrection]),
+// so no frame is ever painted with the list moved.
+
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+
+/// A box in a [CustomScrollView] whose change of height does not move the slivers below it.
+///
+/// Default: only while the box is wholly above the view (a card scrolled past that opens again); in view,
+/// it grows and shrinks as any box does.
+///
+/// [SteadySliver.always]: in view too. What it grows by is scrolled away above; what it shrinks by is
+/// scrolled back, and the part that cannot be (the list is at its top) stays blank until [resetOn] changes.
+/// End the list with a [SteadySlackSliver], or a short list has no room to scroll what it grew by.
+class SteadySliver extends SingleChildRenderObjectWidget {
+  const SteadySliver({super.key, required Widget super.child})
+      : always = false,
+        resetOn = null;
+
+  const SteadySliver.always({super.key, required this.resetOn, required Widget super.child}) : always = true;
+
+  final bool always;
+
+  /// A new value takes the box's own height again, with no correction: the person asked for the change.
+  final Object? resetOn;
+
+  @override
+  RenderSteadySliver createRenderObject(BuildContext context) => RenderSteadySliver(always: always, resetOn: resetOn);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderSteadySliver renderObject) => renderObject
+    ..always = always
+    ..resetOn = resetOn;
+}
+
+class RenderSteadySliver extends RenderSliverSingleBoxAdapter {
+  RenderSteadySliver({required bool always, Object? resetOn})
+      : _always = always,
+        _resetOn = resetOn;
+
+  bool _always;
+  set always(bool v) {
+    if (v == _always) return;
+    _always = v;
+    markNeedsLayout();
+  }
+
+  Object? _resetOn;
+  set resetOn(Object? v) {
+    if (v == _resetOn) return;
+    _resetOn = v;
+    _childExtent = null;
+    markNeedsLayout();
+  }
+
+  /// The child's height at the last layout; null: none yet, or [resetOn] changed.
+  double? _childExtent;
+
+  /// The height taken in the list: the child's, and the blank it could not give back.
+  double _extent = 0;
+
+  /// The offset of the whole list, read from where this sliver sits in it.
+  double get _listOffset {
+    final c = constraints;
+    if (c.scrollOffset > 0) return c.precedingScrollExtent + c.scrollOffset;
+    return math.max(0, c.precedingScrollExtent - (c.viewportMainAxisExtent - c.remainingPaintExtent));
+  }
+
+  @override
+  void performLayout() {
+    final c = constraints;
+    child!.layout(c.asBoxConstraints(), parentUsesSize: true);
+    final now = child!.size.height;
+    final was = _childExtent;
+    _childExtent = now;
+    if (was == null) {
+      _extent = now;
+    } else if (now != was) {
+      final above = c.scrollOffset > 0 && c.scrollOffset >= _extent;
+      var by = now - _extent;
+      if (_always && !above) by = math.max(by, -_listOffset);
+      if (_always || above) {
+        _extent += by;
+        if (by != 0) {
+          geometry = SliverGeometry(scrollOffsetCorrection: by);
+          return;
+        }
+      } else {
+        _extent = now;
+      }
+    }
+    final painted = calculatePaintOffset(c, from: 0, to: _extent);
+    geometry = SliverGeometry(
+      scrollExtent: _extent,
+      paintExtent: painted,
+      cacheExtent: calculateCacheOffset(c, from: 0, to: _extent),
+      maxPaintExtent: _extent,
+      hitTestExtent: painted,
+      hasVisualOverflow: _extent > c.remainingPaintExtent || c.scrollOffset > 0,
+    );
+    setChildParentData(child!, c, geometry!);
+  }
+}
+
+/// The end of a list that holds [SteadySliver.always]: as much blank as keeps the current offset in range
+/// (none while the list fills the view), so a correction is never clamped away. Scrolling up uses it up.
+/// Needs clamping physics: a bounce past the end would be taken for the offset to keep.
+class SteadySlackSliver extends LeafRenderObjectWidget {
+  const SteadySlackSliver({super.key});
+
+  @override
+  RenderSteadySlackSliver createRenderObject(BuildContext context) => RenderSteadySlackSliver();
+}
+
+class RenderSteadySlackSliver extends RenderSliver {
+  @override
+  void performLayout() {
+    final extent = constraints.remainingPaintExtent;
+    geometry = SliverGeometry(scrollExtent: extent, paintExtent: extent, maxPaintExtent: extent);
+  }
+}
