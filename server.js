@@ -10173,7 +10173,7 @@ async function sessionsListRows() {
     // sharing an ANSWER, and the derivation here saw only a subset of the worker's
     // gates. `armed` now carries the worker's own autoResumeArmed instead.
     usageLimit: usageLimitFields(s.id, listMetrics[i], s),
-    // #65 — compaction in progress. Unlike apiError, this rides the poll (and
+    // #65 — compaction in progress. This rides the poll (and
     // the cluster merge) so a client opening/reconnecting mid-compaction still
     // sees the indicator, and the poll-seed agrees with the live 'compacting'
     // push instead of clearing it. Worker-owned (sessionSummary), live-pushed too.

@@ -48,7 +48,8 @@ test('both session lists say a session is in an API error, and that one is not',
         const r = await rowIn(path, failed);
         return r && r.apiError === true ? r : null;
       }, `the error on ${path}`);
-      expect(row.apiErrorText, path).toContain(line);
+      // The start only: a line split over two PTY chunks is kept cut short.
+      expect(row.apiErrorText, path).toContain('API Error');
       // Said, not left out: an absent field reads as "an older server" to the app.
       const other = await rowIn(path, fine);
       expect(other.apiError, path).toBe(false);

@@ -388,7 +388,7 @@ test.describe('#443 check-in - server', () => {
       expect(await hook(id, 'UserPromptSubmit', { session_id: conv, prompt: 'work', ...tp })).toBe(200);
       const typed = await ctx.post(`/api/sessions/${id}/answer`, { data: { frames: [{ keys: `echo ${line}\r`, delayMs: 0 }] } });
       expect(typed.status()).toBe(202);
-      // The public row does not carry the flag (the check-in reads the worker's own): wait for the output.
+      // Wait for the output itself, not for the row's flag: the check-in reads the worker's own.
       await until(async () => (await scrollback(id)).includes(line), 'the line in the terminal');
       // Claude's idle Notification (its 60 s idle_prompt): any other kind is dropped by the server.
       const idle = endWith === 'Notification' ? { notification_type: 'idle_prompt', message: 'Claude is waiting for your input' } : {};

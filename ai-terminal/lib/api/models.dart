@@ -218,7 +218,7 @@ class Session {
 
   /// Whether the session is in an unrecovered API error, as the list says it (#910).
   /// `null` = a server that does not say, which is not "no error": what the live
-  /// `/ws/notify` frames told stands then. Not cached for a cold launch.
+  /// `/ws/notify` frames told stands then.
   final bool? apiError;
 
   /// The error line, when [apiError] is true.

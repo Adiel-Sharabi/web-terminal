@@ -580,6 +580,9 @@ class SessionRepository {
       (_lastByServer[s.server.baseUrl] ??= <Session>[]).add(s);
     }
     final sorted = <Session>[...cached]..sort(compareSessions);
+    // Before the paint: the desktop alert takes its first list as what was already
+    // so, and an error that joined it on the next read would toast at every launch.
+    _seedApiErrors(sorted, 0);
     _current = sorted;
     if (!_sessions.isClosed) _sessions.add(sorted);
   }
@@ -802,8 +805,8 @@ class SessionRepository {
   }
 
   /// Seeds/refreshes [_compacting] from each session's own `compacting` /
-  /// `compactingSince` fields (#65) — unlike api-error, `/api/sessions` DOES
-  /// report this directly. Runs on every [refresh] so a session already
+  /// `compactingSince` fields (#65), which `/api/sessions`
+  /// reports directly. Runs on every [refresh] so a session already
   /// compacting when the app (re)connects — or whose live `/ws/notify` frame
   /// was missed — still shows the indicator; [_applyNotify] can still update
   /// the entry sooner, between polls.
@@ -974,6 +977,9 @@ class SessionRepository {
             'replaces': s.replaces,
             // #475: so a cold launch already keeps the dispatcher out of the list.
             'role': ?s.role,
+            // #910: so a cold launch knows which errors were already standing.
+            'apiError': ?s.apiError,
+            'apiErrorText': ?s.apiErrorText,
           },
       ]);
 
@@ -1016,6 +1022,8 @@ class SessionRepository {
               ? [for (final x in e['replaces'] as List) if (x is String && x.isNotEmpty) x]
               : const <String>[],
           role: e['role'] is String && (e['role'] as String).isNotEmpty ? e['role'] as String : null,
+          apiError: e['apiError'] is bool ? e['apiError'] as bool : null,
+          apiErrorText: e['apiErrorText']?.toString(),
         ));
       }
       return out;

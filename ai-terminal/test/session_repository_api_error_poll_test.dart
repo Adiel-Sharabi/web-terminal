@@ -49,6 +49,11 @@ Future<SessionRepository> _repo() async {
       {'name': _server.name, 'baseUrl': _server.baseUrl, 'bearerToken': _server.bearerToken},
     ]),
   });
+  return _again();
+}
+
+/// The same app started again: what the last run cached is still there.
+Future<SessionRepository> _again() async {
   final store = ServerStore.forTest();
   await store.init();
   return SessionRepository.forTest(store: store, clientFactory: _factory);
@@ -169,6 +174,32 @@ void main() {
     await repo.refresh();
 
     expect(repo.apiErrorFor('s1'), isNull);
+  });
+
+  // The desktop alert takes its first list as what was already so. An error the cold
+  // paint left out would arrive with the first read and toast at every launch.
+  test('an error already standing at the last run is there on the cold paint', () async {
+    final first = await _repo();
+    _rows = [_row('s1', apiError: true, text: 'API Error: 400'), _row('s2', apiError: false)];
+    await first.refresh();
+    final next = await _again();
+
+    await next.primeFromCache();
+
+    expect(next.apiErrorFor('s1')?.text, 'API Error: 400');
+    expect(next.apiErrorFor('s2'), isNull);
+  });
+
+  test('the cache does not bring back an error a live frame has cleared', () async {
+    final first = await _repo();
+    _rows = [_row('s1', apiError: true, text: 'API Error: 400')];
+    await first.refresh();
+    final next = await _again();
+    next.debugApplyNotify(_recovered('s1'));
+
+    await next.primeFromCache();
+
+    expect(next.apiErrorFor('s1'), isNull);
   });
 
   test('a row keeps "not said" apart from false', () {
