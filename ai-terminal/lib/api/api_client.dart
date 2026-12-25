@@ -1546,7 +1546,17 @@ WebSocketChannel connectWebSocket(
   Duration pingInterval = const Duration(seconds: 30),
 }) {
   final client = HttpClient();
-  final opening = WebSocket.connect(uri.toString(), customClient: client);
+  // In its own error zone: on a refused upgrade dart:io drops the future of detachSocket(), and
+  // under a test's mock client that one fails with nobody listening.
+  final handshake = Completer<WebSocket>();
+  runZonedGuarded(
+    () => WebSocket.connect(uri.toString(), customClient: client)
+        .then(handshake.complete, onError: handshake.completeError),
+    (error, stack) {
+      if (!handshake.isCompleted) handshake.completeError(error, stack);
+    },
+  );
+  final opening = handshake.future;
   Future<WebSocket> open() async {
     try {
       return (await opening.timeout(connectTimeout))..pingInterval = pingInterval;
@@ -1632,6 +1642,10 @@ enum InputDropReason {
 /// listener — is exactly the guessing this type exists to remove.
 typedef InputDrop = ({int length, InputDropReason reason});
 
+/// A write still waiting for a socket. [tag] is the sender's own note about it (#919): what to give
+/// back to the user if it never goes out.
+typedef BufferedWrite = ({String data, Object? tag});
+
 /// A live, self-healing connection to one session's `/ws/:id` terminal socket.
 ///
 /// Server text/binary frames are surfaced as UTF-8 strings on [output].
@@ -1691,7 +1705,7 @@ class TerminalConnection {
   // whole writes; a write that exceeds the cap ALL BY ITSELF (a big paste) is never one of
   // those evictable writes — see [_bufferInput] for why exempting it is not the same as
   // leaving the buffer unbounded.
-  final List<String> _inputWrites = <String>[];
+  final List<BufferedWrite> _inputWrites = <BufferedWrite>[];
   int _inputBufferLen = 0; // TOTAL bytes across every buffered write, oversized included
   // #193 review — a SEPARATE running sum, deliberately not reused from `_inputBufferLen`.
   // Once one write over `_inputBufferCap` is exempt and sitting in the buffer, TOTAL
@@ -1892,7 +1906,7 @@ class TerminalConnection {
   /// exactly. A write AT the ceiling is legal on both sides and must still go —
   /// over-refusing here would be the same class of silent loss in the other
   /// direction.
-  void sendInput(String data) {
+  void sendInput(String data, {Object? tag}) {
     if (_closed) return;
     if (data.length > _inputBufferHardCap) {
       if (!_inputDropped.isClosed) {
@@ -1906,8 +1920,21 @@ class TerminalConnection {
     if (_live && _socket != null) {
       _socket!.add(data);
     } else {
-      _bufferInput(data);
+      _bufferInput(data, tag);
     }
+  }
+
+  /// What is queued and has not reached a socket.
+  List<BufferedWrite> get pendingWrites => List.unmodifiable(_inputWrites);
+
+  /// Removes and returns [pendingWrites], for a caller about to [close] this connection: closing
+  /// does not send them, so whoever closes owns them now (#919).
+  List<BufferedWrite> takeUnsent() {
+    final unsent = List<BufferedWrite>.of(_inputWrites);
+    _inputWrites.clear();
+    _inputBufferLen = 0;
+    _ordinaryBufferLen = 0;
+    return unsent;
   }
 
   /// Requests a PTY resize to [cols]×[rows]. The size is remembered and
@@ -1954,10 +1981,10 @@ class TerminalConnection {
     // reconnect, so nothing to buffer here.
   }
 
-  void _bufferInput(String data) {
+  void _bufferInput(String data, Object? tag) {
     if (data.isEmpty) return;
     final ordinary = data.length <= _inputBufferCap;
-    _inputWrites.add(data); // buffer the write WHOLE — never split (#63)
+    _inputWrites.add((data: data, tag: tag)); // buffer the write WHOLE — never split (#63)
     _inputBufferLen += data.length;
     if (ordinary) _ordinaryBufferLen += data.length;
     // STAGE 1 — the ORDINARY cap, bounded against `_ordinaryBufferLen` (NOT
@@ -1978,11 +2005,11 @@ class TerminalConnection {
     // one buffered character is inconsequential in a way losing a paste is not.
     var i = 0;
     while (_ordinaryBufferLen > _inputBufferCap && i < _inputWrites.length) {
-      if (_inputWrites[i].length > _inputBufferCap) {
+      if (_inputWrites[i].data.length > _inputBufferCap) {
         i++; // not evictable at this stage — leave it and look at the next one
         continue;
       }
-      final removed = _inputWrites.removeAt(i); // shifts the next one into i
+      final removed = _inputWrites.removeAt(i).data; // shifts the next one into i
       _inputBufferLen -= removed.length;
       _ordinaryBufferLen -= removed.length;
     }
@@ -1993,7 +2020,7 @@ class TerminalConnection {
     // here IS reported: unlike a stray keystroke, this is a paste-sized loss, the exact
     // class of "input vanished with nothing to show for it" #193 is about.
     while (_inputBufferLen > _inputBufferHardCap && _inputWrites.length > 1) {
-      final evicted = _inputWrites.removeAt(0);
+      final evicted = _inputWrites.removeAt(0).data;
       _inputBufferLen -= evicted.length;
       if (evicted.length <= _inputBufferCap) _ordinaryBufferLen -= evicted.length;
       // #208 — THE ONE ORIGIN THAT IS NOT ABOUT SIZE. This write was a perfectly
@@ -2037,7 +2064,7 @@ class TerminalConnection {
     // already is. A throw still keeps the remainder buffered for the next flush,
     // same retry semantics as before.
     while (_inputWrites.isNotEmpty) {
-      final next = _inputWrites.first;
+      final next = _inputWrites.first.data;
       try {
         socket.add(next);
       } catch (_) {
