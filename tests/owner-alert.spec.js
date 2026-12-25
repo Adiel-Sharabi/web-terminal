@@ -224,6 +224,11 @@ test.describe.serial('#958 a cluster: the authority and a peer', () => {
     expect(await (await X.c.owner.post('/api/owner-alerts', { data: { owner: { id: 's', server: 'gamma', name: 'n', text: 't' }, night: true, quiet: false } })).json()).toMatchObject({ state: 'dropped' });
     await sleep(3000);
     expect((await drain()).slice(before)).toEqual([]);
+    // Held after the last summary: this server missed that night, so it is told, once.
+    expect(await (await X.c.owner.post('/api/owner-alerts', { data: { alert: { ...alert, key: 'relay|gamma|Missed', title: 'Missed: down' }, night: true, quiet: false, at: Date.now() } })).json()).toMatchObject({ state: 'held' });
+    await until(async () => (await drain()).length > before, 'its own notice');
+    await sleep(4000);
+    expect((await drain()).slice(before).length).toBe(1);
   });
 
   test('a night with nothing left to do ends in silence', async () => {

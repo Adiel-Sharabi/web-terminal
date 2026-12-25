@@ -1732,13 +1732,13 @@ function ownerAlertsState() {
     let j = null;
     try { j = JSON.parse(fs.readFileSync(OWNER_ALERTS_FILE, 'utf8')); } catch { /* absent or torn: nothing told yet */ }
     const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-    _ownerAlerts = { night: obj(j).night === true, seen: Object.fromEntries(Object.entries(obj(obj(j).seen)).filter(([, v]) => v && Number.isFinite(v.at))), recent: Array.isArray(obj(j).recent) ? j.recent.slice(0, ownerAlertLib.MAX_RECENT) : [] };
+    _ownerAlerts = { night: obj(j).night === true, toldAt: Number.isFinite(obj(j).toldAt) ? j.toldAt : 0, seen: Object.fromEntries(Object.entries(obj(obj(j).seen)).filter(([, v]) => v && Number.isFinite(v.at))), recent: Array.isArray(obj(j).recent) ? j.recent.slice(0, ownerAlertLib.MAX_RECENT) : [] };
   }
   return _ownerAlerts;
 }
 function noteOwnerAlert(a, state, seen = null) {
   const s = ownerAlertsState();
-  _ownerAlerts = { night: s.night === true, seen: seen || s.seen, recent: [{ at: Date.now(), server: a.server, title: a.title, state }, ...s.recent].slice(0, ownerAlertLib.MAX_RECENT) };
+  _ownerAlerts = { night: s.night === true, toldAt: s.toldAt, seen: seen || s.seen, recent: [{ at: Date.now(), server: a.server, title: a.title, state }, ...s.recent].slice(0, ownerAlertLib.MAX_RECENT) };
   saveOwnerAlerts();
 }
 function saveOwnerAlerts() {
@@ -1768,7 +1768,7 @@ async function alertHere(a, quietThere = false) {
 /** Handed to the authority: its answer, `{ none: true }` when it decides nothing (its supervisor is off, or it is older than #958), null when it cannot be reached. */
 async function tellHub(hub, body) {
   try {
-    const r = await reloginCallPeer({ url: hub.url }, 'POST', '/api/owner-alerts', { ...body, quiet: quietNow().quiet });
+    const r = await reloginCallPeer({ url: hub.url }, 'POST', '/api/owner-alerts', { ...body, quiet: isNight(quietNow()) }); // a one-off mute is set on every server, and is no night
     if (r.ok) return r.json;
     if (r.status !== 409 && r.status !== 404) return null;
     _hubNone = { url: hub.url, at: Date.now() };
@@ -1802,7 +1802,7 @@ async function flushToHub() {
       const night = e.night === true || isNight(quietNow());
       if (night && !e.night) saveHeldNotices(heldNotices().map((x) => (same(x) ? { ...x, night: true } : x)));
       const away = hub && !hub.self;
-      const r = away ? await tellHub(hub, { ...(e.kind === 'alert' ? { alert: e.alert } : { owner: e }), night }) : null;
+      const r = away ? await tellHub(hub, { ...(e.kind === 'alert' ? { alert: e.alert } : { owner: e }), night, at: e.at }) : null;
       if (r && !r.none && r.ok !== false) { saveHeldNotices(heldNotices().filter((x) => !same(x))); continue; }
       if (!away || (r && r.none)) { // nobody decides for the cluster: this server's own, by its own rules (flushQuietNotices)
         saveHeldNotices(heldNotices().map((x) => { if (!same(x)) return x; const { toHub: _t, ...own } = x; return own; }));
@@ -1842,7 +1842,8 @@ function flushQuietNotices() {
   if (hub && !hub.self && !quietNow().quiet && heldNotices().some((e) => e.night && !e.toHub)) { // held before this server knew who decides
     saveHeldNotices(heldNotices().filter((e) => !(e.night && !e.toHub && e.kind === 'ntfy')).map((e) => (e.night ? { ...e, toHub: true } : e)));
   }
-  const list = heldNotices().filter((e) => !e.toHub && !(hub && e.night));
+  // One about a session let through quiet hours was held by the mute alone: it goes out when that ends.
+  const list = heldNotices().filter((e) => !e.toHub && !(hub && e.night && !(e.kind === 'owner' && ignoresQuiet(e.id, e.server))));
   if (!list.length) return;
   const rest = heldNotices().filter((e) => !list.includes(e));
   const { send, keep } = quietNotices.release(list, { isHeld: noticeHeld, stillDue: noticeStillDue });
@@ -1866,8 +1867,12 @@ function flushQuietNotices() {
     const k = noticeCard(e);
     // It goes out now, so the supervisor's ladder must not say it again in the same minute.
     const step = k && _sup.ladder && _sup.ladder[`card|${k.id}`];
+    const said = step && { lastAt: step.lastAt, n: step.n };
     if (step) { step.lastAt = Date.now(); step.n += 1; }
-    ownerSend(e.id, e.server, e.name, e.text, { count: e.count, silent, request: k ? mcStartReq.pushData(k) : e.request });
+    ownerSend(e.id, e.server, e.name, e.text, { count: e.count, silent, request: k ? mcStartReq.pushData(k) : e.request }).then((ok) => {
+      if (ok === false && step) Object.assign(step, said); // not said after all
+      again(e)(ok);
+    });
   });
 }
 const _quietTicker = setInterval(quietFlush, process.env.WT_TEST === '1' ? 1000 : 30000);
@@ -11546,7 +11551,7 @@ function setNight(on) {
   _sup.night = on;
   if (!on) { _sup.wakeFrom = null; _sup.wakeTries = 0; }
   const s = ownerAlertsState();
-  if ((s.night === true) !== on) { _ownerAlerts = { ...s, night: on }; saveOwnerAlerts(); }
+  if ((s.night === true) !== on || !on) { _ownerAlerts = { ...s, night: on, ...(on ? {} : { toldAt: Date.now() }) }; saveOwnerAlerts(); }
 }
 async function supervisorAct(cfg, graph, verdicts, known) {
   supervisorSeed();
@@ -11637,7 +11642,7 @@ async function supervisorTellOwner(cfg, graph) {
   }
   if (wake) _sup.wakeTries = (_sup.wakeTries || 0) + 1;
   if (wake && !told && _sup.wakeTries < WAKE_TRIES) return; // it is owed until it is out
-  if (wake) held.done();
+  if (wake) { held.done(); setNight(false); }
   if (!quiet) { _sup.quietFrom = null; if (_sup.night) setNight(false); }
 }
 // --- #468 Supervisor phase 3: the dispatcher (L2), cases, verbs, recommendation cards -----
@@ -13791,7 +13796,8 @@ app.post('/api/owner-alerts', express.json({ limit: '16kb' }), async (req, res) 
   if (!hub || !hub.self) return res.status(409).json({ error: 'this server does not decide for the cluster' });
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   // Held through quiet hours over there and handed over after the summary is out (a machine that slept): not told beside it.
-  const late = b.night === true && b.quiet !== true && !quietNow().quiet && !nightOwed();
+  // One held AFTER the last summary (this server was off that night) is not late: it gets its own.
+  const late = b.night === true && b.quiet !== true && !quietNow().quiet && !nightOwed() && !(Number.isFinite(b.at) && b.at > ownerAlertsState().toldAt);
   const night = b.quiet === true || b.night === true;
   if (b.alert) {
     const a = ownerAlertLib.clean(b.alert);
