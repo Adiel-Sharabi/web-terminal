@@ -45,11 +45,26 @@ test.describe('#868 quiet hours: the mute and the hold list (pure)', () => {
     const a = { key: N.ownerKey({ id: 's1', server: 'alpha', request: { requestId: 'r1' } }), kind: 'owner', n: 1 };
     const b = { key: N.ownerKey({ id: 's1', server: 'alpha', request: { requestId: 'r2' } }), kind: 'owner' };
     const c = { key: N.ownerKey({ id: 's1', server: 'alpha', text: 'lost' }), kind: 'owner' };
-    expect(N.hold(N.hold(N.hold([], a), b), c).map((e) => e.key)).toEqual(['req|r1', 'req|r2', 'own|alpha|s1']);
+    expect(N.hold(N.hold(N.hold([], a), b), c).map((e) => e.key)).toEqual(['req|r1', 'req|r2', 'own|alpha|s1|lost']);
+    // Two different losses for one session in one night are both told.
+    expect(N.ownerKey({ id: 's1', server: 'alpha', text: 'lost' })).not.toBe(N.ownerKey({ id: 's1', server: 'alpha', text: 'also lost' }));
     expect(N.hold([a, b], { ...a, n: 2 })).toEqual([b, { ...a, n: 2 }]);
     expect(N.ownerKey({ id: null, server: 'alpha', text: 'x' })).not.toBe(N.ownerKey({ id: null, server: 'alpha', text: 'y' }));
     expect(N.parse(JSON.stringify([a, { key: 1 }, null, 'x']))).toEqual([a]);
     expect(N.parse('{ torn')).toEqual([]);
+  });
+
+  test('a held request is news only while nobody answered, put off or already said it', () => {
+    const news = (card, more = {}) => N.requestStillNews(card, { heldAt: NOON, ...more });
+    expect(news({})).toBe(true);
+    for (const card of [{ decision: 'gone' }, { closing: {} }, { sending: 1 }, { stopped: { at: NOON } }, { laterUntil: NOON - HOUR }]) {
+      expect(news(card), JSON.stringify(card)).toBe(false);
+    }
+    expect(news({}, { acting: true })).toBe(false);
+    expect(news({}, { expired: true })).toBe(false);
+    expect(news({}, { step: { lastAt: NOON + 1 } })).toBe(false); // the ladder spoke first
+    expect(news({}, { step: { lastAt: NOON - 1 } })).toBe(true);
+    expect(news({}, { step: { lastAt: null } })).toBe(true);
   });
 
   test('release sends what is free and still news, keeps what is held, drops the rest', () => {
@@ -70,8 +85,13 @@ test.describe('#868 quiet hours: the mute and the hold list (pure)', () => {
 test.describe.serial('#868 request pushes wait for quiet hours (one isolated authority)', () => {
   test.setTimeout(120000);
   /** @type {any} */ let X;
-  const sent = [];
-  const drain = async () => { sent.push(...(await (await X.c.owner.get('/api/push/ntfy-test-sink')).json()).items.filter((i) => i.kind === 'owner-wait')); return sent; };
+  const sent = [], all = [];
+  const drain = async () => {
+    const items = (await (await X.c.owner.get('/api/push/ntfy-test-sink')).json()).items;
+    all.push(...items);
+    sent.push(...items.filter((i) => i.kind === 'owner-wait'));
+    return sent;
+  };
   const pushesAbout = async (name) => (await drain()).filter((i) => JSON.stringify(i).includes(name)).length;
   const quiet = (on) => X.c.owner.post('/api/test/quiet', { data: { quiet: on } });
   const ask = async (to, text) => {
@@ -117,6 +137,20 @@ test.describe.serial('#868 request pushes wait for quiet hours (one isolated aut
     await until(async () => (await pushesAbout('w868-target')) === before + 2, 'sent once unmuted');
     await X.c.owner.patch(`/api/sessions/${X.to}/ignore-quiet-hours`, { data: { ignore: false } });
     await X.decide('owner', rid, { decision: 'dismiss' });
+  });
+
+  test('a status push of a session that ignores quiet hours waits for a mute too', async () => {
+    const id = await X.open('w868-muted-approval');
+    expect((await X.c.owner.patch(`/api/sessions/${id}/ignore-quiet-hours`, { data: { ignore: true } })).status()).toBe(200);
+    const approvals = async () => { await drain(); return all.filter((i) => i.kind === 'approval' && JSON.stringify(i).includes('w868-muted-approval')).length; };
+    expect((await X.c.owner.put('/api/quiet-hours', { data: { muteUntil: Date.now() + HOUR } })).status()).toBe(200);
+    await X.hook(id, { hook_event_name: 'UserPromptSubmit', session_id: 'c868-approval', prompt: 'work' });
+    await X.hook(id, { hook_event_name: 'Notification', session_id: 'c868-approval', message: 'Claude needs your permission to run a command' });
+    await until(async () => (await X.row(id)).status === 'waiting', 'the approval wait');
+    await sleep(2500);
+    expect(await approvals()).toBe(0);
+    expect((await X.c.owner.put('/api/quiet-hours', { data: { muteUntil: null } })).status()).toBe(200);
+    await until(async () => (await approvals()) === 1, 'sent once unmuted');
   });
 
   test('held while quiet - card and row say so - and sent once when quiet ends, even across a restart', async () => {

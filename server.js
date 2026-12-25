@@ -1564,7 +1564,7 @@ async function pushNotify(kind, { id, name, reason, force, clears, serverName } 
   // session is kept with the attention record it raised; quietFlush sends ONE push for
   // whatever is still unresolved when quiet hours end. The manual test push is never held.
   // #699: a session that ignores quiet hours is never held.
-  if (notifyPush.heldByQuiet(kind, { quiet: quietNow().quiet, force, ignore: getIgnoreQuiet(id) })) {
+  if (notifyPush.heldByQuiet(kind, { ...quietNow(), force, ignore: getIgnoreQuiet(id) })) {
     _quietHeld.set(id, { id, kind, name, reason, att: _nstate(id).lastAttention, at: Date.now() });
     return;
   }
@@ -1669,7 +1669,10 @@ function heldNotices() {
 }
 function saveHeldNotices(list) {
   _quietNotices = list;
-  try { fs.writeFileSync(QUIET_NOTICES_FILE, JSON.stringify(list)); } catch (e) { console.error('quiet-notices write failed:', e.message); }
+  try { // whole or not at all: a torn file reads back as an empty list
+    fs.writeFileSync(`${QUIET_NOTICES_FILE}.tmp`, JSON.stringify(list));
+    fs.renameSync(`${QUIET_NOTICES_FILE}.tmp`, QUIET_NOTICES_FILE);
+  } catch (e) { console.error('quiet-notices write failed:', e.message); }
 }
 /** Whether session [id] on [server] ignores quiet hours (#699): this server's own file, else the last scan. */
 function ignoresQuiet(id, server) {
@@ -1685,10 +1688,11 @@ function noticeCard(e) {
   casesLoad();
   return _disp.state.cards[id] || { decision: 'gone' };
 }
-/** A request answered, put off, under way or expired while it was held is no longer news. */
+/** Whether a held notice is still news (lib/quiet-notices.js requestStillNews); anything but a request always is. */
 function noticeStillDue(e) {
   const k = noticeCard(e);
-  return !k || (!k.decision && !k.closing && !k.sending && !_cardActing.has(k.id) && !mcStartReq.expired(k, Date.now()) && !(k.laterUntil > Date.now()));
+  return !k || quietNotices.requestStillNews(k, { acting: _cardActing.has(k.id), expired: mcStartReq.expired(k, Date.now()),
+    step: _sup.ladder && _sup.ladder[`card|${k.id}`], heldAt: e.at });
 }
 function holdNotice(entry) {
   saveHeldNotices(quietNotices.hold(heldNotices(), { ...entry, at: Date.now() }));

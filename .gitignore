@@ -124,6 +124,7 @@ maintenance.json
 maintenance.json.tmp
 quiet-notices.json
 quiet-notices.test.json
+quiet-notices*.json.tmp
 maintenance.test.json
 maintenance.test.json.tmp
 usage-freeze-state.json

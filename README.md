@@ -540,7 +540,8 @@ only on what can be undone, and only through the gated prompt of the session's o
   server's own held pushes that still wait). A summary of several carries `data.count` and the phone
   says "N sessions while it was quiet". Every other alert waits too (#868): a request's push, the account-switch and
   weekly-retrospective messages, the access-key and Claude-login notices, and the desktop app's own toasts. A request
-  still lapses an hour after it was filed, so one filed early in the night is not alerted in the morning.
+  still lapses an hour after it was filed, so one filed early in the night is not alerted in the morning. A held push
+  about a session's own state (approval, error, idle) is kept in memory only: a server reload while quiet drops it.
 - **Mute everything until a time (#868).** In the companion's Quiet hours screen: every alert waits until then, also
   for a session that ignores quiet hours (`PUT /api/quiet-hours {"muteUntil": <epoch ms>}`, at most 25 h ahead,
   `null` to unmute). Two scripts post to ntfy themselves and are not covered: the Duet bridge keeper and the usage
