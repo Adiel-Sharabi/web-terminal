@@ -21,7 +21,8 @@ test.describe.serial('#469 close-out, then close or mark ready', () => {
   test.setTimeout(120000);
   const TAG = '[web-terminal supervisor]';
   const ASK = `${TAG} Close-out: you reported done.`;
-  const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
+  // #626: a typed prompt is a bracketed paste, and bash redraws a pasted line: one send would count as two.
+  const LAUNCH = "bind 'set enable-active-region off'; printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
   const port = 18140 + Math.floor(Math.random() * 40);
   const url = `http://127.0.0.1:${port}`;
   const tok = crypto.randomBytes(32).toString('hex');

@@ -284,6 +284,27 @@ to show.
 ### Deployment consequence
 Anything touching `pty-worker.js` (including `lib/agents.js` fields the worker reads) needs a **COLD restart** — a hot `server.js`-only reload leaves the old worker running with the old behaviour. See "Deployment & Operations".
 
+## A kill does not wait for node-pty's exit (#669, measured 2026-12-25, node-pty 1.1.0, `useConptyDll`)
+
+`tests/mc-routes.spec.js` failed now and then in CI: a closed session was neither live nor closed. The worker dropped
+the session at once but sent `sessionExited` only from `term.onExit`, which node-pty fires when the console's output
+pipe closes. Time from `term.kill()` to `onExit`, for a plain `bash --login`:
+
+- never before ~3.15 s after SPAWN (the console waits out its startup query, #418), so a kill at 0.2 s takes ~3 s;
+- 60-80 ms once the shell is older than that (XPS); on a loaded Office up to 6 s;
+- **sometimes never**: on hosted runners 7 of ~650 kills had no exit in 20 s, all of shells ~3.3 s old. One runner's
+  job cleanup listed orphaned `OpenConsole` + `git` pairs, which suggests the first prompt's `git` keeps the console
+  open; that part is an inference. A `ping` or `node` child of a settled shell does NOT hold it (exit in 60-95 ms).
+
+So `endSession` (pty-worker.js) reports the end from the kill, once; a late `onExit` only stops timers again. Without
+it the closed record, the lease release and every other `sessionExited` step waited for an event that might not come.
+Not fixed here: such an orphaned console process stays until it ends by itself.
+
+So the end is reported while the process may still be going away (about 870 ms for Claude, the #191 table below), and
+it still prints: `processPtyOutput` ignores an ended session, or a late "API Error" would push an alert for a closed
+one. Its `SessionEnd` hook can likewise land after `sessionExited`; `server.js` may keep one small `_notifyState`
+entry for it until it restarts.
+
 ## A ConPTY `term.kill()` is ALREADY graceful — `/exit` buys nothing (#191)
 
 **Law, as `CLAUDE.md` stated it until 2026-10-26** — moved here verbatim when `CLAUDE.md` became a one-line-per-rule digest. Frozen history: the digest line in `CLAUDE.md` is the only current law.
@@ -904,6 +925,30 @@ Rule (`lib/handoff.js` beforeIdleCompaction, registry `contextBudget.idleCompact
 command or a Monitor, which a successor starts again from the brief. A child session, subagent,
 wake-up or cron job, a wait on the person, a menu and a cap still block, and a caller's own terms
 (#525 dispatcher) are not widened. The mid-turn class is #409's.
+
+## A session its hand-off left open is asked once more (#879)
+
+Seen 2026-12-24: three generations of one job side by side. Both old sessions had ended `kept` / `unsaved-work`
+only because a child session still ran; the children finished and nothing looked again. Counted that day in the
+hand-off logs since 2026-12-08: 42 runs ended `kept` for `unsaved-work` (Office 7, Home 15, ShoshanaNew 14, Help 4,
+Office-Tests 2) and 5 for `in-use`.
+
+The server cannot judge the reason itself (it is the agent's prose), so it asks the agent again, ONCE
+(`lib/handoff.js` recheckBlock, `server.js` recheckKept, on the automatic scan and only when that starts no run):
+- **When:** `recheckMin` (60) after `kept`, for `unsaved-work` and `still-busy`; no child session, no running work
+  (unreadable = no), no question for the owner, no viewer, no typing or draft, its agent alive, its successor (or the
+  one that replaced it) live, and every safety gate of handoffCandidate. `in-use` is never asked: a person worked there.
+- **How:** the run goes back to `closing` with `recheckAt`. The state is an old one on purpose: every reader (the
+  companion, the lease transfer, the check-in and close gates) already treats it right. Until a verdict NEWER than
+  `recheckAt` arrives, closeDecision waits, so neither the old "no" nor a still-busy run's old "yes" is taken as the
+  answer. Then the ordinary close rules decide.
+- **Ends:** a yes closes it when its turn is over and every one of those facts, read again, still holds (`recheckClose`);
+  anything a person typed there after the question keeps it (`in-use`), since the brief is long written and only that
+  session knows it. A no, or no answer in `wrapTimeoutMs`, is `kept` for good: closing it is the owner's call (#763).
+- **Children** are this machine's, those opened by a session it replaced included (`hasChildren`). One on another
+  machine is not seen, so the question names that case and the agent answers for it.
+- The log (`handoff-log.jsonl`) marks its ending `recheck: true` (`closed` or `kept`).
+- Cost: one turn on a session idle an hour (its cache has expired), at most once per kept session.
 
 ## Ask at 2 h idle, not 1 h; routine sessions start on Sonnet (#685)
 

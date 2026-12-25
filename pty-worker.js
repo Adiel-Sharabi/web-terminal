@@ -36,7 +36,7 @@ const blockingPrompt = require('./lib/blocking-prompt');
 const capSample = require('./lib/cap-sample');
 
 const WORKER_STARTED_AT = Date.now();
-const WORKER_VERSION = '0.12.0'; // 0.12.0: a rename keeps the conversation id the session's own hook gave (it took the newest in the folder, another session's when two share it). 0.11.0: a permission is answered only by the agent that asked (#833); the summary says whether the composer was seen (`composerUp`, #844). 0.10.0: usage freeze (lib/usage-freeze.js) - while the freeze file is present the worker types nothing that restarts spending: the 5h auto-resume `continue` is deferred (re-armed, never consumed), the API-error continue / compact and the compact replay are skipped. 0.9.0: #406 - the ping reply carries `pid` and `startedAt`, so the restart hold (lib/maintenance.js) can tell a new worker from the old one. 0.8.0: #316 - a Claude session whose composer is covered by a panel or menu (/status, /usage, /model, /config, Agent View) publishes `inMenu` (lib/menu-state.js, by the ORDER of the composer marker and a panel footer in the PTY stream). 0.7.0: #179 — a client submit that produces no agent activity within the provider's submitConfirm window is reported as `submitUnconfirmed`, so a prompt swallowed by a TUI that was not at its composer stops vanishing silently. Prior 0.6.2: a session restored from a scrollback that ends mid-alt-screen (Claude killed while in /tui fullscreen, so ?1049l never arrived) gets a corrective ?1049l appended, instead of stranding xterm in the alt buffer showing a frozen frame over a live shell. Prior 0.6.1: the submit gap is measured against the wire, not the frame.
+const WORKER_VERSION = '0.12.1'; // 0.12.1: a killed session is reported ended by the kill itself, not when its console closes (#669). 0.12.0: a rename keeps the conversation id the session's own hook gave (it took the newest in the folder, another session's when two share it). 0.11.0: a permission is answered only by the agent that asked (#833); the summary says whether the composer was seen (`composerUp`, #844). 0.10.0: usage freeze (lib/usage-freeze.js) - while the freeze file is present the worker types nothing that restarts spending: the 5h auto-resume `continue` is deferred (re-armed, never consumed), the API-error continue / compact and the compact replay are skipped. 0.9.0: #406 - the ping reply carries `pid` and `startedAt`, so the restart hold (lib/maintenance.js) can tell a new worker from the old one. 0.8.0: #316 - a Claude session whose composer is covered by a panel or menu (/status, /usage, /model, /config, Agent View) publishes `inMenu` (lib/menu-state.js, by the ORDER of the composer marker and a panel footer in the PTY stream). 0.7.0: #179 — a client submit that produces no agent activity within the provider's submitConfirm window is reported as `submitUnconfirmed`, so a prompt swallowed by a TUI that was not at its composer stops vanishing silently. Prior 0.6.2: a session restored from a scrollback that ends mid-alt-screen (Claude killed while in /tui fullscreen, so ?1049l never arrived) gets a corrective ?1049l appended, instead of stranding xterm in the alt buffer showing a frozen frame over a live shell. Prior 0.6.1: the submit gap is measured against the wire, not the frame.
 
 // --- Optional latency instrumentation (opt-in via WT_LATENCY_DEBUG=1) -----
 const _LATENCY_DEBUG = process.env.WT_LATENCY_DEBUG === '1';
@@ -715,6 +715,36 @@ function broadcastEvent(event, params) {
   for (const conn of attachedConnections) {
     try { conn.send(frame); } catch {}
   }
+}
+
+/** A session is over: stop its timers, forget it, and tell the server. The ONE place that reports
+ *  `sessionExited`, called by a kill at once and by the shell's own exit. #669 - a kill cannot leave it to
+ *  term.onExit: node-pty fires that only when the console's output pipe closes, ~3 s after spawn at the
+ *  earliest and sometimes never (about 1% of kills on the CI runners, docs/findings/agents-codex.md). The
+ *  timers are stopped on every call (a late chunk may have armed one); the rest happens once. */
+function endSession(id, session) {
+  for (const t of ['idleTimer', '_autoContinueTimer', '_compactReplayTimer', '_submitTimer', '_readyFallback', '_readySettleTimer', '_compactingFallbackTimer', '_blockAnswerTimer']) {
+    if (session[t]) { clearTimeout(session[t]); session[t] = null; }
+  }
+  session._compactReplay = null;
+  cancelSubmitWatch(session); // #179 — a dead PTY cannot confirm anything
+  cancelAutoResume(session); // #69 — same reasoning, a dead PTY has nothing to resume
+  session._inputQueue = null; // a withheld CR dies with its PTY
+  if (session._ended) return;
+  session._ended = true;
+  if (session.autoCommand && /\bclaude\b/i.test(session.autoCommand)) {
+    // #23: at exit, only attribute a conversation this session provably owns.
+    const claudeId = session.claudeSessionId || ownClaudeSessionId(session);
+    if (claudeId) {
+      session.claudeSessionId = claudeId;
+      const names = loadClaudeSessionNames();
+      if (!names[claudeId]) { names[claudeId] = session.name; saveClaudeSessionNames(names); }
+    }
+  }
+  sessions.delete(id);
+  deleteScrollback(id);
+  saveSessionConfigs();
+  broadcastEvent('sessionExited', { id, claudeSessionId: session.claudeSessionId });
 }
 
 // --- API-error detection + auto-continue (see constants block up top) ------
@@ -1413,6 +1443,9 @@ function cancelSubmitWatch(session) {
 // Per-chunk PTY output processing — shared by the real term.onData handler and
 // the test-only __testInjectOutput RPC so both exercise the same path.
 function processPtyOutput(session, buf) {
+  // #669: a killed shell still prints after its end was reported; a sniff of that would raise an
+  // alert (API error, usage limit) for a closed session that nothing is left to retract.
+  if (session._ended) return;
   // Track bracketed-paste mode so we can re-assert it on re-attach.
   const bp = scanBracketedPaste(buf);
   if (bp !== null) session.bracketedPaste = bp;
@@ -2447,29 +2480,7 @@ function createSession(id, cwd, name, autoCommand, savedScrollback, claudeSessio
 
   term.onExit(() => {
     log(`session ${id} shell exited`);
-    // Drop any pending API-error recovery timers so they don't fire at a dead PTY.
-    if (session._autoContinueTimer) { clearTimeout(session._autoContinueTimer); session._autoContinueTimer = null; }
-    if (session._compactReplayTimer) { clearTimeout(session._compactReplayTimer); session._compactReplayTimer = null; }
-    session._compactReplay = null;
-    if (session._submitTimer) { clearTimeout(session._submitTimer); session._submitTimer = null; }
-    if (session._readyFallback) { clearTimeout(session._readyFallback); session._readyFallback = null; }
-    if (session._readySettleTimer) { clearTimeout(session._readySettleTimer); session._readySettleTimer = null; }
-    cancelSubmitWatch(session); // #179 — a dead PTY cannot confirm anything
-    cancelAutoResume(session); // #69 — same reasoning, a dead PTY has nothing to resume
-    session._inputQueue = null; // a withheld CR dies with its PTY
-    if (session.autoCommand && /\bclaude\b/i.test(session.autoCommand)) {
-      // #23: at exit, only attribute a conversation this session provably owns.
-      const claudeId = session.claudeSessionId || ownClaudeSessionId(session);
-      if (claudeId) {
-        session.claudeSessionId = claudeId;
-        const names = loadClaudeSessionNames();
-        if (!names[claudeId]) { names[claudeId] = session.name; saveClaudeSessionNames(names); }
-      }
-    }
-    sessions.delete(id);
-    deleteScrollback(id);
-    saveSessionConfigs();
-    broadcastEvent('sessionExited', { id, claudeSessionId: session.claudeSessionId });
+    endSession(id, session);
   });
 
   // Track write from server.js (force client count reset) — not needed here;
@@ -2911,21 +2922,9 @@ const rpcHandlers = {
     const id = requireUuid(params.id);
     const session = sessions.get(id);
     if (!session) return { ok: true }; // already gone
-    if (session.idleTimer) clearTimeout(session.idleTimer);
-    if (session._submitTimer) { clearTimeout(session._submitTimer); session._submitTimer = null; }
-    if (session._readyFallback) { clearTimeout(session._readyFallback); session._readyFallback = null; }
-    if (session._readySettleTimer) { clearTimeout(session._readySettleTimer); session._readySettleTimer = null; }
-    session._inputQueue = null; // a withheld CR dies with its PTY
-    cancelSubmitWatch(session); // #179
-    cancelAutoResume(session); // #69
     try { session.term.kill(); } catch {}
-    // Eagerly remove from the map so immediate follow-up RPCs see it as gone
-    // (matches legacy server.js behavior). The onExit handler still fires later
-    // for cleanup (delete scrollback, save configs, broadcast event) but it's
-    // idempotent via sessions.delete.
-    sessions.delete(id);
-    deleteScrollback(id);
-    saveSessionConfigs();
+    // Ended here, not when onExit fires (#669): that comes seconds later, or never.
+    endSession(id, session);
     return { ok: true };
   },
 

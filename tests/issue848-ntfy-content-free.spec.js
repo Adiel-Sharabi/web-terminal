@@ -5,6 +5,7 @@
 // wait causes, the reminder included (the path a fix to the four filing calls alone would have missed).
 const { test, expect } = require('@playwright/test');
 const np = require('../lib/notify-push');
+const { REQUEST_CLASSES } = require('../lib/mc-start-request');
 const { alertDecision } = require('../lib/claude-relogin-cluster');
 const { bootRig } = require('./mc-request-rig');
 const { until, sleep } = require('./supervisor-rig');
@@ -57,6 +58,18 @@ test.describe('#848 the words', () => {
     expect(JSON.stringify(off.message)).not.toContain(CANARY);
     expect(alertDecision({ machines, now: 2000 }).message.message).toContain(CANARY);
   });
+});
+
+// #784: a restart request was added to the classes and to neither list of words, so its alert named no request at all.
+test('#784 every request class has its own words, on ntfy and in the companion', () => {
+  const dart = require('fs').readFileSync(require('path').join(__dirname, '..', 'ai-terminal', 'lib', 'services', 'notification_service.dart'), 'utf8');
+  const body = dart.slice(dart.indexOf('static String? requestBody('), dart.indexOf('_ => null', dart.indexOf('static String? requestBody(')));
+  const said = Object.values(REQUEST_CLASSES).map((c) => {
+    expect(body, `requestBody in the companion: ${c.ask}`).toContain(`'${c.ask}' => '`);
+    return np.plainWords('owner-wait', { ask: c.ask });
+  });
+  expect(said).not.toContain(np.plainWords('owner-wait'));
+  expect(new Set(said).size).toBe(said.length);
 });
 
 // A kind the server sends with no words of its own would read as the vague default when content is off.
