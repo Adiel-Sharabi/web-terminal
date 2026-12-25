@@ -233,7 +233,7 @@ test.describe('Mobile compose input bar', () => {
     await context.close();
   });
 
-  test('#774: with focus reporting on, the compose bar taking focus from the terminal sends ONE focus-out report and no input', async ({ browser }) => {
+  test('#774: with focus reporting on, the compose bar taking focus from the terminal sends a focus-out report and no input', async ({ browser }) => {
     // The mechanism behind a CI-only failure of the test above: xterm answers a focus change
     // with ESC[O (or ESC[I) once the program asked for it (?1004), and the page forwards it
     // like any other xterm output. Pinned here so it is a stated fact, not a surprise.
@@ -241,18 +241,23 @@ test.describe('Mobile compose input bar', () => {
     await armFocusReports(page);
     await resetSends(page);
     await page.locator('#composeInput').focus();
-    expect(JSON.stringify(await drainRaw(page))).toBe('["\\u001b[O"]');
+    const frames = await drainRaw(page);
+    expect(frames.join('')).toContain(`${String.fromCharCode(0x1b)}[O`);
+    expect(JSON.stringify(inputFrames(frames))).toBe('[]');
     await context.close();
   });
 
   test('#854: a shell that asks for focus reports LATE does not add input to a submit', async ({ browser }) => {
-    // What CI hit: `?1004h` arriving after the first drain. xterm reports at once, with no focus
+    // What CI most likely hit: `?1004h` arriving after the first drain. xterm reports at once, with no focus
     // change at all, so arming the mode early (armFocusReports) does not prevent it.
     const { context, page } = await openMobile(browser);
     const askForReports = () => page.evaluate(() => { term.write(String.fromCharCode(0x1b) + '[?1004h'); });
     await resetSends(page);
     await askForReports();
-    expect(JSON.stringify(await drainRaw(page)), 'the report is really sent').toBe('["\\u001b[O"]');
+    // At least one, not exactly one: the shell's own request may still be on its way (#854 itself).
+    const reports = await drainRaw(page);
+    expect(reports.join(''), 'the report is really sent').toContain(`${String.fromCharCode(0x1b)}[O`);
+    expect(JSON.stringify(inputFrames(reports))).toBe('[]');
 
     await page.locator('#composeInput').fill('hello');
     await askForReports();

@@ -110,7 +110,7 @@ async function startReader(s) {
   return {
     /** Wait until exactly [want] has arrived. The wait ends when bytes STOP coming, not at a total
      *  time: on a PC at 100% CPU a ConPTY passes 1 KB blocks seconds apart and loses none, so a total
-     *  would measure the load. Lengths first: a diff of 256 KB says nothing. */
+     *  would measure the load (the test's own timeout is only the backstop). Lengths first: a diff of 256 KB says nothing. */
     async got(want, what) {
       let size = -1;
       for (let grewAt = Date.now(); size < want.length && Date.now() - grewAt < STALLED_MS; await sleep(100)) {
@@ -147,7 +147,9 @@ test.describe('#201 the WS input caps', () => {
       //
       // The whole frame INCLUDING its last CR, which `splitTrailingCr` writes separately:
       // "arrived minus its submit CR" is this codebase's typed-but-not-submitted bug (#55).
-      await reader.got(payload, 'the frame over the old cap');
+      // The marker behind it says nothing followed: the frame arrived once.
+      s.ws.send('END');
+      await reader.got(`${payload}END`, 'the frame over the old cap');
       expect(s.notices(), 'a legal frame must not be refused').toEqual([]);
       expect(s.ws.readyState).toBe(WebSocket.OPEN);
     } finally {
@@ -185,7 +187,8 @@ test.describe('#201 the WS input caps', () => {
       const atCap = padTo(WS_INPUT_MAX);
       expect(atCap.length).toBe(WS_INPUT_MAX);
       s.ws.send(atCap);
-      await reader.got(`END${atCap}`, 'the frame at the cap');
+      s.ws.send('END');
+      await reader.got(`END${atCap}END`, 'the frame at the cap');
       expect(s.notices(), 'a frame exactly AT the cap is legal').toEqual([]);
     } finally {
       try { s?.ws.close(); } catch {}
@@ -195,7 +198,7 @@ test.describe('#201 the WS input caps', () => {
   });
 
   test('maxPayload is configured: past it the TRANSPORT closes with 1009, no app notice', async () => {
-    test.setTimeout(420000);
+    test.setTimeout(120000);
     const ctx = await authCtx();
     let s;
     try {

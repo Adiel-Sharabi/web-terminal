@@ -484,7 +484,7 @@ test.describe('account auto-switch end to end (#483)', () => {
     } finally {
       await ctx.dispose();
       await srv.stop();
-      fs.rmSync(rig.dir, { recursive: true, force: true });
+      await removeRigDir(rig.dir);
     }
   });
 
@@ -520,7 +520,7 @@ test.describe('account auto-switch end to end (#483)', () => {
     } finally {
       await ctx.dispose();
       await srv.stop();
-      fs.rmSync(rig.dir, { recursive: true, force: true });
+      await removeRigDir(rig.dir);
     }
   });
 
@@ -546,7 +546,7 @@ test.describe('account auto-switch end to end (#483)', () => {
     } finally {
       await ctx.dispose();
       await srv.stop();
-      fs.rmSync(rig.dir, { recursive: true, force: true });
+      await removeRigDir(rig.dir);
     }
   });
   // #490 review - a login changed OUTSIDE this server (a /login, the CLI): the readings so far
@@ -573,7 +573,7 @@ test.describe('account auto-switch end to end (#483)', () => {
     } finally {
       await ctx.dispose();
       await srv.stop();
-      fs.rmSync(rig.dir, { recursive: true, force: true });
+      await removeRigDir(rig.dir);
     }
   });
 
@@ -612,7 +612,7 @@ test.describe('account auto-switch end to end (#483)', () => {
     } finally {
       await ctx.dispose();
       await srv.stop();
-      fs.rmSync(rig.dir, { recursive: true, force: true });
+      await removeRigDir(rig.dir);
     }
   });
 });

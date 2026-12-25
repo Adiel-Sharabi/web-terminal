@@ -25,9 +25,10 @@ async function until(fn, what, ms = 30000) {
  * Remove a rig's folder once its server has stopped (#842). `stop()` waits for the server process
  * only: a shell of a session it hosted can still be going down, and Windows refuses to remove a
  * folder that is a live process's cwd. So wait for the release, for a bounded time: a folder still
- * held after that is a leaked process, and that fails with the real error.
+ * held after that is a leaked process, and that fails with the real error. The time leaves room in
+ * the 30 s an afterAll hook gets (a describe's test.setTimeout does not reach it).
  */
-async function removeRigDir(dir, ms = 20000) {
+async function removeRigDir(dir, ms = 15000) {
   const end = Date.now() + ms;
   for (;;) {
     try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch (e) {
