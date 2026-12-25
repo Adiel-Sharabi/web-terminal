@@ -1017,6 +1017,11 @@ class ApiClient {
     });
   }
 
+  /// #930 - takes [fcmToken] off the server's push list (`DELETE /api/push/devices/:token`).
+  Future<void> unregisterDevice(String fcmToken) async {
+    await _send('DELETE', '/api/push/devices/${Uri.encodeComponent(fcmToken)}');
+  }
+
   /// #814 - asks for the signed Claude-logins link (`POST
   /// /api/claude-account/relogin/link`, #797) and returns until when the renewal it is
   /// for waits (null: not said). The token is dropped: the link works only on the PC it

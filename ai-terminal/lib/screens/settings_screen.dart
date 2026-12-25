@@ -31,6 +31,7 @@ import '../api/api_client.dart';
 import '../api/models.dart';
 import '../services/launch_settings.dart';
 import '../services/pin_started_settings.dart';
+import '../services/push_service.dart';
 import '../services/server_store.dart';
 import '../services/speech_service.dart';
 import '../services/token_renewal.dart';
@@ -50,14 +51,21 @@ const String kTermFontSizeKey = 'wt.termFontSize';
 typedef ProbeFn = Future<ServerInfo> Function(ServerConfig config);
 
 class SettingsScreen extends StatelessWidget {
-  SettingsScreen({super.key, ServerStore? store, ProbeFn? probe, TokenRenewal? renewal})
-    : _store = store ?? ServerStore.instance,
+  SettingsScreen({
+    super.key,
+    ServerStore? store,
+    ProbeFn? probe,
+    TokenRenewal? renewal,
+    Future<void> Function(ServerConfig)? onRemoved,
+  }) : _onRemoved = onRemoved ?? PushService.serverRemoved,
+      _store = store ?? ServerStore.instance,
       _probe = probe ?? (store ?? ServerStore.instance).probe,
       _renewal = renewal ?? TokenRenewal.shared(store ?? ServerStore.instance);
 
   final ServerStore _store;
   final TokenRenewal _renewal;
   final ProbeFn _probe;
+  final Future<void> Function(ServerConfig) _onRemoved;
 
   @override
   Widget build(BuildContext context) => UiScreen(name: 'settings', child: _buildUiScreen(context));
@@ -220,6 +228,7 @@ class SettingsScreen extends StatelessWidget {
     );
     if (confirmed == true) {
       await _store.remove(server);
+      unawaited(_onRemoved(server)); // #930
     }
   }
 
