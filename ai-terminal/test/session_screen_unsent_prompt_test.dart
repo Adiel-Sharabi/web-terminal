@@ -125,6 +125,9 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(s);
     }
     await _settle(tester);
+    // This repository has no server, so the refresh on resume read the session as gone. Back it comes.
+    SessionRepository.instance.debugSetSessions([_session('old')]);
+    await _settle(tester);
     expect(_buffered(tester), isEmpty, reason: 'handed back, so not also sent');
     await close(tester);
   });

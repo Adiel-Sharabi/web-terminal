@@ -2218,6 +2218,7 @@ class _SessionScreenState extends State<SessionScreen>
     // setState(_showDisconnectBanner) 3s later on a stay-window that never
     // unmounts, over state built for a session that is gone.
     _disconnectDebounce?.cancel();
+    _attachAttempt++; // #927: nor may one still downloading connect to it
     // The socket is attached to a session that no longer exists. Closed HERE
     // rather than left to dispose(), which is what SessionExit.stay needs: a
     // detached window never unmounts, so its connection would otherwise keep
@@ -2281,6 +2282,9 @@ class _SessionScreenState extends State<SessionScreen>
     }
   }
 
+  /// Numbers each [_attach]: only the newest one goes on past an `await` (#927).
+  int _attachAttempt = 0;
+
   /// (Re)loads scrollback and opens a fresh terminal connection. Called on
   /// first attach and every time the app resumes from the background — the
   /// server owns replay, this just re-syncs the view (spec: "reopening
@@ -2315,6 +2319,8 @@ class _SessionScreenState extends State<SessionScreen>
   Future<void> _attach() async {
     final session = _session;
     if (session == null) return;
+    final attempt = ++_attachAttempt;
+    bool overtaken() => !mounted || attempt != _attachAttempt;
     final api = _api ?? ApiClient(session.server);
     _api = api;
     _attachedToken = api.server.bearerToken;
@@ -2344,14 +2350,14 @@ class _SessionScreenState extends State<SessionScreen>
       // scrolled up AT ALL (reported 2026-08-16). One cheap probe for `total`,
       // then the tail.
       final head = await api.scrollback(session.id, limit: 1);
-      if (!mounted) return;
+      if (overtaken()) return;
       final replayFrom = scrollbackTailOffset(head.total, kScrollbackReplayBytes);
       final chunk = await api.scrollback(
         session.id,
         offset: replayFrom,
         limit: kScrollbackReplayBytes,
       );
-      if (!mounted) return;
+      if (overtaken()) return;
       // #127 — remember where the loaded window starts, so the background
       // deepening below knows what "older" means. The text matters as much as
       // the offset: it is the anchor the next step cuts its slice at (#167).
@@ -2374,7 +2380,7 @@ class _SessionScreenState extends State<SessionScreen>
     } catch (_) {
       // best effort — live output still arrives once the socket connects
     }
-    if (!mounted) return;
+    if (overtaken()) return;
     // #127 — from here the history deepens on its own, behind the live view.
     _scheduleDeepen();
 
@@ -2382,6 +2388,7 @@ class _SessionScreenState extends State<SessionScreen>
     await _connectedSub?.cancel();
     await _reconnectedSub?.cancel();
     await _inputDroppedSub?.cancel();
+    if (overtaken()) return;
     // #919: what is still queued goes out on the next socket, as it would have on a reconnect of
     // this one. Not after a takeover: that was handed back when it happened.
     final old = _connection;
@@ -4465,6 +4472,7 @@ class _SessionScreenState extends State<SessionScreen>
         }
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
+        _attachAttempt++; // #927: an attempt still downloading must not connect from the background
         _outputSub?.cancel();
         _connectedSub?.cancel();
         _reconnectedSub?.cancel();
