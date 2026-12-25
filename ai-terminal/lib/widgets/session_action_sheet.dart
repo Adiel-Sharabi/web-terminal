@@ -624,12 +624,17 @@ class _SessionActionsSheet extends StatelessWidget {
   }
 
   Future<void> _fork(BuildContext context) async {
+    // #949 - a slow fork answers after anything may have opened over the sheet.
+    final sheet = ModalRoute.of(context);
     try {
       final forked = await createFork(api, session);
       if (forked == null) return;
       // Recorded, not refreshed-and-awaited: the fork's screen opens before any list has it.
       SessionRepository.instance.noteCreated(forked);
-      if (context.mounted) Navigator.pop(context);
+      // Close THIS sheet only, never whatever is on top.
+      if (context.mounted && sheet != null && sheet.isActive) {
+        sheet.isCurrent ? Navigator.pop(context) : Navigator.of(context).removeRoute(sheet);
+      }
       onForked?.call(forked);
     } catch (e) {
       if (context.mounted) {

@@ -95,6 +95,46 @@ void main() {
     expect(find.text('open'), findsOneWidget, reason: 'and nothing under it was popped');
   });
 
+  testWidgets('the sheet: a fork that answers late closes the sheet, not what was opened over it', (tester) async {
+    final slow = _SlowServer();
+    final forked = <Session>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => showSessionActionsSheet(
+                context,
+                _session('d'),
+                onChanged: () {},
+                onForked: forked.add,
+                canClearWait: false,
+                canMove: false,
+                api: slow.client(),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fork session'));
+    await tester.pump();
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    slow.answer(0);
+    await tester.pumpAndSettle();
+    expect(forked, hasLength(1));
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Forking...'), findsNothing);
+    expect(find.text('Fork session'), findsNothing, reason: 'the sheet is gone');
+  });
+
   test('createFork: one in flight per session, another session is not held, and it frees on failure', () async {
     final slow = _SlowServer();
     final api = slow.client();

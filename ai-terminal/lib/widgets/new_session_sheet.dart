@@ -214,6 +214,8 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
   // switch without clobbering a manual edit.
   bool _cwdEdited = false;
   bool _commandEdited = false;
+  String _lastCwd = '';
+  String _lastCommand = '';
   bool _settingProgrammatically = false;
 
   // #252 - a failed defaults fetch is NOT "this server has no defaults". The two were
@@ -251,13 +253,16 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
   @override
   void initState() {
     super.initState();
+    // #948 - a controller also reports a caret move, and a tap is not an edit.
     _cwd.addListener(() {
-      if (_settingProgrammatically) return;
-      _cwdEdited = true;
+      if (_cwd.text == _lastCwd) return;
+      _lastCwd = _cwd.text;
+      if (!_settingProgrammatically) _cwdEdited = true;
     });
     _command.addListener(() {
-      if (_settingProgrammatically) return;
-      _commandEdited = true;
+      if (_command.text == _lastCommand) return;
+      _lastCommand = _command.text;
+      if (!_settingProgrammatically) _commandEdited = true;
     });
     _cwdFocus.addListener(() {
       if (mounted) setState(() => _showSuggestions = _cwdFocus.hasFocus);

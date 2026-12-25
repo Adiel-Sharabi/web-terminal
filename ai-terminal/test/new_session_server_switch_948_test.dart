@@ -98,6 +98,20 @@ void main() {
     expect(_field(tester, 'Command (optional)'), 'beta-cmd');
   });
 
+  testWidgets('a field only tapped, not typed in, is not the person\'s', (tester) async {
+    await _open(tester, {});
+    for (final label in ['Command (optional)', 'Working directory']) {
+      await tester.tap(find.ancestor(of: find.text(label), matching: find.byType(TextField)));
+      await tester.pumpAndSettle();
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+
+    await _switchToBeta(tester);
+    expect(_field(tester, 'Working directory'), '/beta/');
+    expect(_field(tester, 'Command (optional)'), 'beta-cmd');
+  });
+
   testWidgets('what the person typed survives the switch', (tester) async {
     await _open(tester, {});
     await tester.enterText(
