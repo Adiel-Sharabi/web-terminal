@@ -24,7 +24,8 @@ class SteadySliver extends SingleChildRenderObjectWidget {
 
   final bool always;
 
-  /// A new value takes the box's own height again, with no correction: the person asked for the change.
+  /// A new value (the person asked for a change) drops the blank kept and what is scrolled away of it. A new
+  /// width does too.
   final Object? resetOn;
 
   @override
@@ -50,11 +51,14 @@ class RenderSteadySliver extends RenderSliverSingleBoxAdapter {
   set resetOn(Object? v) {
     if (v == _resetOn) return;
     _resetOn = v;
-    _childExtent = null;
+    _reset = true;
     markNeedsLayout();
   }
 
-  /// The child's height at the last layout; null: none yet, or [resetOn] changed.
+  bool _reset = false;
+  double? _width;
+
+  /// The child's height at the last layout; null: none yet.
   double? _childExtent;
 
   /// The height taken in the list: the child's, and the blank it could not give back.
@@ -73,9 +77,19 @@ class RenderSteadySliver extends RenderSliverSingleBoxAdapter {
     child!.layout(c.asBoxConstraints(), parentUsesSize: true);
     final now = child!.size.height;
     final was = _childExtent;
+    final reset = _always && (_reset || _width != c.crossAxisExtent);
     _childExtent = now;
+    _width = c.crossAxisExtent;
+    _reset = false;
     if (was == null) {
       _extent = now;
+    } else if (reset) {
+      final by = math.max(math.min(0.0, now - _extent), -_listOffset);
+      _extent = now;
+      if (by != 0) {
+        geometry = SliverGeometry(scrollOffsetCorrection: by);
+        return;
+      }
     } else if (now != was) {
       final above = c.scrollOffset > 0 && c.scrollOffset >= _extent;
       var by = now - _extent;
@@ -105,18 +119,37 @@ class RenderSteadySliver extends RenderSliverSingleBoxAdapter {
 
 /// The end of a list that holds [SteadySliver.always]: as much blank as keeps the current offset in range
 /// (none while the list fills the view), so a correction is never clamped away. Scrolling up uses it up.
+/// Never more than half the view, and none at a new [resetOn] (what the list holds was replaced): a list
+/// that became much shorter must not leave the person on an empty page.
 /// Needs clamping physics: a bounce past the end would be taken for the offset to keep.
 class SteadySlackSliver extends LeafRenderObjectWidget {
-  const SteadySlackSliver({super.key});
+  const SteadySlackSliver({super.key, required this.resetOn});
+
+  final Object? resetOn;
 
   @override
-  RenderSteadySlackSliver createRenderObject(BuildContext context) => RenderSteadySlackSliver();
+  RenderSteadySlackSliver createRenderObject(BuildContext context) => RenderSteadySlackSliver(resetOn);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderSteadySlackSliver renderObject) => renderObject.resetOn = resetOn;
 }
 
 class RenderSteadySlackSliver extends RenderSliver {
+  RenderSteadySlackSliver(this._resetOn);
+
+  Object? _resetOn;
+  bool _reset = false;
+  set resetOn(Object? v) {
+    if (v == _resetOn) return;
+    _resetOn = v;
+    _reset = true;
+    markNeedsLayout();
+  }
+
   @override
   void performLayout() {
-    final extent = constraints.remainingPaintExtent;
+    final extent = _reset ? 0.0 : math.min(constraints.remainingPaintExtent, constraints.viewportMainAxisExtent / 2);
+    _reset = false;
     geometry = SliverGeometry(scrollExtent: extent, paintExtent: extent, maxPaintExtent: extent);
   }
 }

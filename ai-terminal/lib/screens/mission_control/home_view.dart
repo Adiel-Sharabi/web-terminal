@@ -33,6 +33,7 @@ import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/format_utils.dart';
 import '../../widgets/steady_sliver.dart';
 import '../../widgets/timed_snack_bar.dart';
 import '../../services/mc_sessions_actions.dart';
@@ -292,6 +293,8 @@ class McHomeViewState extends State<McHomeView> {
           Positioned.fill(
             child: RefreshIndicator(
               onRefresh: () => mcRefreshNow(widget.feed, widget.missions),
+              // #961 - a warning that came scrolled the header away: one pull still refreshes.
+              triggerMode: _warned ? RefreshIndicatorTriggerMode.anywhere : RefreshIndicatorTriggerMode.onEdge,
               child: CustomScrollView(
                 key: const ValueKey('mc-home-list'),
                 // Clamping: what [SteadySlackSliver] needs.
@@ -346,7 +349,7 @@ class McHomeViewState extends State<McHomeView> {
                       _rest(context, live, liveHome),
                     ]),
                   ),
-                  const SteadySlackSliver(),
+                  SteadySlackSliver(resetOn: (widget.feed.seenEpoch, _dismissed, _query)),
                 ],
               ),
             ),
@@ -373,6 +376,13 @@ class McHomeViewState extends State<McHomeView> {
   /// line, not for a banner that would come and go above the cards at every start.
   bool get _rereading => widget.feed.message != null && !widget.feed.askFailed;
 
+  /// #961 - a warning stands above the cards: what is shown is old, or a machine did not answer.
+  bool get _warned =>
+      widget.feed.askFailed ||
+      widget.feed.homeMessage != null ||
+      widget.feed.supervisorMessage != null ||
+      widget.feed.freshness.isNotEmpty;
+
   String? _pillLabel(McHome? latest) => mcHoldPillLabel(_hold.fresh(latest), _hold.done(latest));
 
   /// #649 - the cards that arrived or left since the screen last took the latest: one tap shows them.
@@ -387,7 +397,10 @@ class McHomeViewState extends State<McHomeView> {
       child: ActionChip(
         key: const ValueKey('mc-home-latest'),
         elevation: 4,
-        avatar: const Icon(Icons.arrow_upward, size: 16),
+        // #961 - the pill may float over a warning that came: it carries the sign itself.
+        avatar: _warned
+            ? const Icon(Icons.warning_amber_rounded, key: ValueKey('mc-home-latest-warned'), size: 16, color: AppColors.caution)
+            : const Icon(Icons.arrow_upward, size: 16),
         backgroundColor: asks ? AppColors.cautionContainer : null,
         label: Text(asks ? 'A request waits for your approval - show it' : '$label - show the latest'),
         tooltip: 'The list holds still while you answer; this shows what changed',
@@ -405,7 +418,7 @@ class McHomeViewState extends State<McHomeView> {
     final rows = sent.now?.rows.length ?? 0;
     final stuck = sent.now?.counts.stuck ?? 0;
     final parts = [
-      if (_rereading) 'Reading the latest',
+      if (_rereading) 'Saved ${relativeTime((widget.feed.homeReceivedAt ?? widget.feed.receivedAt ?? DateTime.now()).millisecondsSinceEpoch)}, reading the latest',
       if (owed > 0) '$owed waiting on you',
       if (rows > 0) '$rows in progress',
       if (stuck > 0) '$stuck stuck',

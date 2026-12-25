@@ -124,7 +124,7 @@ void main() {
     // What Mission Control does when it opens.
     feed.active = true;
     await tester.pumpAndSettle();
-    expect(find.textContaining('Reading the latest'), findsOneWidget, reason: 'the saved list says it is being re-read');
+    expect(find.textContaining('Saved 5m ago, reading the latest'), findsOneWidget, reason: 'the saved list says how old it is');
     final before = [top(tester, '1'), top(tester, '2')];
     gate!.complete();
     await tester.pumpAndSettle();
@@ -200,6 +200,7 @@ void main() {
 
   testWidgets('the slack at the end is no room to scroll into, and scrolling up uses it up', (tester) async {
     var notice = 0.0;
+    var reset = 0;
     late StateSetter set;
     await tester.pumpWidget(MaterialApp(
       home: StatefulBuilder(builder: (context, s) {
@@ -209,9 +210,9 @@ void main() {
           physics: const AlwaysScrollableScrollPhysics(parent: ClampingScrollPhysics()),
           slivers: [
             const SliverToBoxAdapter(child: SizedBox(height: 60)),
-            SteadySliver.always(resetOn: 0, child: SizedBox(height: notice)),
+            SteadySliver.always(resetOn: reset, child: SizedBox(height: notice)),
             const SliverToBoxAdapter(child: SizedBox(key: ValueKey('card'), height: 100)),
-            const SteadySlackSliver(),
+            SteadySlackSliver(resetOn: reset),
           ],
         );
       }),
@@ -236,5 +237,71 @@ void main() {
     set(() => notice = 30);
     await tester.pump();
     expect((card(), pos.pixels), (100, 0));
+    // The person closes it: the place goes too.
+    set(() {
+      notice = 0;
+      reset++;
+    });
+    await tester.pump();
+    expect((card(), pos.pixels), (60, 0));
+    // Closed while it had scrolled the header away: the header is back and nothing moved.
+    set(() => notice = 40);
+    await tester.pump();
+    expect((card(), pos.pixels), (60, 40));
+    set(() {
+      notice = 0;
+      reset++;
+    });
+    await tester.pump();
+    expect((card(), pos.pixels), (60, 0));
+  });
+
+  testWidgets('the latest asked for while scrolled down: a much shorter list is never an empty page', (tester) async {
+    home = _homeOf([for (var i = 1; i <= 12; i++) _ask('$i')]);
+    await pump(tester);
+    await read(tester);
+    await tester.drag(key('mc-home-list'), const Offset(0, -1500));
+    await tester.pumpAndSettle();
+    expect(offset(tester), greaterThan(1000));
+    home = _homeOf([_ask('20')]);
+    await read(tester);
+    await tester.tap(key('mc-home-latest'));
+    await tester.pumpAndSettle();
+    final pos = tester.state<ScrollableState>(find.descendant(of: key('mc-home-list'), matching: find.byType(Scrollable)).first).position;
+    final end = tester.getBottomLeft(find.byKey(const ValueKey('mc-home-rest'), skipOffstage: false)).dy;
+    expect(end, greaterThan(pos.pixels == 0 ? 0 : 700), reason: 'the end of the list is at the end of the view');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a warning that comes: the pill carries it, and one pull refreshes', (tester) async {
+    final cards = [for (var i = 1; i <= 6; i++) _ask('$i')];
+    home = _homeOf(cards);
+    await pump(tester);
+    await read(tester);
+    home = _homeOf([...cards.skip(1), _ask('9')], betaOk: false);
+    await read(tester);
+    expect(offset(tester), greaterThan(0));
+    expect(key('mc-home-latest-warned'), findsOneWidget);
+    final epoch = feed.seenEpoch;
+    await tester.drag(key('mc-home-list'), const Offset(0, 500));
+    await tester.pumpAndSettle();
+    expect(feed.seenEpoch, epoch + 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a tag a poll adds to a card in view moves no card below', (tester) async {
+    Map<String, dynamic> long(String n) => {..._ask(n), 'title': 'A heading that fills the whole line of a phone'};
+    home = _homeOf([long('1'), long('2')]);
+    await pump(tester);
+    await read(tester);
+    final at = top(tester, '2');
+    home = _homeOf([
+      {...long('1'), 'maybeAnswered': true, 'answeredIn': {'sessionId': 'x', 'name': 'another session'}},
+      long('2'),
+    ]);
+    await read(tester);
+    expect(key('mc-card-maybe-answered'), findsOneWidget);
+    expect(top(tester, '2'), at);
+    await tester.pumpWidget(const SizedBox());
   });
 }

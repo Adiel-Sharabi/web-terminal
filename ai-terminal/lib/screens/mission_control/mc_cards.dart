@@ -48,7 +48,11 @@ class McStaleBanner extends StatelessWidget {
         child: Row(children: [
           const Icon(Icons.warning_amber_rounded, color: AppColors.caution, size: 18),
           const SizedBox(width: 8),
-          Expanded(child: Text('$message$when', style: Theme.of(context).textTheme.bodySmall)),
+          // #961 - two lines, what fits above the cards without moving them; a tap says it whole.
+          Expanded(
+              child: InkWell(
+                  onTap: () => showTimedSnackBar(context, '$message$when'),
+                  child: Text('$message$when', maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall))),
         ]),
       ),
     );
@@ -851,21 +855,21 @@ class _McAnswerCardState extends State<McAnswerCard> {
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (roomy)
                 Expanded(
-                  child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    // #961 - one line, the tag beside the heading: on a line of its own it would push down
-                    // every card below, the moment the server drops this one.
-                    if ((heading.isNotEmpty && asked != heading) || held != null)
-                      Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
-                        if (heading.isNotEmpty && asked != heading)
-                          Flexible(
-                              child: Padding(
-                                  padding: tagHigh,
-                                  child: Text(heading, key: const ValueKey('mc-card-ref'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted))),
-                        ?held,
-                      ]),
+                  // #961 - one line, whatever a poll adds to it: a tag on a line of its own would push down
+                  // every card below, under the person's finger.
+                  child: Row(spacing: 6, children: [
+                    if (heading.isNotEmpty && asked != heading)
+                      Flexible(
+                          flex: 3,
+                          child: Padding(
+                              padding: tagHigh,
+                              child: Text(heading, key: const ValueKey('mc-card-ref'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted))),
+                    if (held != null) Flexible(flex: 2, child: held),
                     if (c.maybeAnswered && !gone)
-                      McTag(c.answeredIn?.name == null ? 'may be answered' : 'may be answered in "${c.answeredIn!.name}"',
-                          muted: true, key: const ValueKey('mc-card-maybe-answered')),
+                      Flexible(
+                          flex: 2,
+                          child: McTag(c.answeredIn?.name == null ? 'may be answered' : 'may be answered in "${c.answeredIn!.name}"',
+                              muted: true, key: const ValueKey('mc-card-maybe-answered'))),
                     if (why.severity != null) McTag('severity ${why.severity}', color: AppColors.caution),
                   ]),
                 )
@@ -1276,7 +1280,7 @@ class McTag extends StatelessWidget {
         border: Border.all(color: c.withValues(alpha: 0.6)),
         borderRadius: BorderRadius.circular(4),
       ),
-      child: Text(text, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: c)),
+      child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: c)),
     );
   }
 }
