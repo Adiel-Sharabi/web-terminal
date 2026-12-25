@@ -81,6 +81,19 @@ Codex or an older page, is its own reply). Measured 2026-11-26 over the 40 newes
 rare case is not cut in half. Never join the text of different messages: an earlier progress note
 ("Let me look at that") is not part of the reply. Rules: `lib/recap.js` `fullReplyText`.
 
+## A long prompt is recorded inside paste tags (#296, measured 2026-12-25)
+
+Claude Code wraps a pasted prompt as `\n\n<pasted_content id="9c21">\nBODY\n</pasted_content id="9c21">\n`. Measured over 168 local
+records (2.1.316 to 2.1.358: `role:user` turns and `queued_command` attachments), and on 2.1.358 the `UserPromptSubmit` hook's
+`prompt` carries the same wrapper (1391 characters sent bracketed, 1449 received). Our worker brackets every body over 512
+bytes (#213), so this is every long prompt, including the ones web-terminal types itself: 146 of the 168 were hand-off prompts,
+each read as typed by the person. The worker also kept the wrapped text as the prompt to replay after an API-error `/compact`.
+
+The rule is in `lib/user-turn.js` (`unwrapPastes`). Only a tag pair with its own newlines and one id counts, so a sentence quoting
+the tag is left alone. web-terminal's own tags are read inside a turn that is ONE paste with nothing typed around it; the
+harness's wrappers are never pasted in, so pasted words that open like one stay the person's. `answerHook` (`server.js`)
+unwraps once for every hook reader; the transcript parser classifies the wrapped text and publishes the words.
+
 ## A prompt sent WHILE THE AGENT WORKS is not a `role:user` turn (#249)
 
 **Law, as `CLAUDE.md` stated it until 2026-10-26** — moved here verbatim when `CLAUDE.md` became a one-line-per-rule digest. Frozen history: the digest line in `CLAUDE.md` is the only current law.
