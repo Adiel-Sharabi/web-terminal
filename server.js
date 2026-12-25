@@ -4576,7 +4576,7 @@ function deliverNotice(n, rows) {
       console.log(`[maintenance] ${id}: ${n.what}`);
       // An agent with no composer marker cannot be checked: typed is all there is to know.
       const checkable = agentsLib.readinessMarker(row.agent) !== null;
-      n.set(checkable ? maintLib.noteNoticeTyped(n.get(), id, Date.now()) : maintLib.settleNotice(n.get(), id));
+      n.set(checkable ? maintLib.noteNoticeTyped(n.get(), id, Date.now(), row.pid) : maintLib.settleNotice(n.get(), id));
     } else if (step === 'drop') {
       if (row) console.log(`[maintenance] ${id}: ${n.what}: given up, ${(n.get().sent || {})[id] ? 'no turn was seen to start' : 'it never came to its composer'}`);
       n.set(maintLib.settleNotice(n.get(), id));
@@ -4593,7 +4593,8 @@ async function checkNotice(n) {
     const out = await workerClient.rpc('getScrollback', { id, limit: NOTICE_TAIL_BYTES }).then((r) => (r && r.data) || '', () => null);
     const row = await workerClient.rpc('getSession', { id }).then(maintRowOf, () => null);
     if (out === null || !row || !due(id, row)) continue; // gone, cancelled or taken meanwhile
-    const enter = maintLib.canSendEnter(row) && composerHolds(out, n.prompt(n.get().reason), agentsLib.readinessMarker(row.agent))
+    // The Enter starts a turn, so a usage freeze holds it (read after the awaits).
+    const enter = !usageFrozen() && maintLib.canSendEnter(row) && composerHolds(out, n.prompt(n.get().reason), agentsLib.readinessMarker(row.agent))
       && !noticeHeld(id) && typeEnter(id);
     n.set(maintLib.noteNoticeChecked(n.get(), id, Date.now(), enter));
     if (enter) console.log(`[maintenance] ${id}: ${n.what}, but it was still in the input line; sent the Enter again (${n.get().sent[id].enters})`);
@@ -10399,7 +10400,9 @@ app.delete('/api/maintenance', (req, res) => {
   if (had) console.log(`[maintenance] restart hold cancelled (${_maint.hold.reason})`);
   // No hold: nothing to cancel, and the notices still owed (called off, back) are kept.
   if (had) {
-    _maint = { hold: null, back: null, off: maintLib.backList(_maint.hold, Date.now()) };
+    // A "back" notice still owed (typed, not yet taken) stays owed, unless "called off" replaces it.
+    const off = maintLib.backList(_maint.hold, Date.now());
+    _maint = { hold: null, back: (off ? off.pending : []).reduce((l, id) => maintLib.settleNotice(l, id), _maint.back), off };
     saveMaint();
   }
   maintTick();

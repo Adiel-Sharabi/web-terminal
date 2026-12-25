@@ -296,6 +296,11 @@ test.describe('usage freeze - server', () => {
     await until(async () => (await scrollback(busy)).includes('freeze on this machine is lifted'), 'the lifted notice');
     // Told while IDLE: nothing to carry on with, so no "carry on" (it would start work).
     expect(await scrollback(agent)).not.toContain('freeze on this machine is lifted');
+    // #864 - typed is not taken: owed until the agent's own report carries the freeze tag.
+    const lifting = async () => (await (await ctx.get('/api/usage-freeze')).json()).lifting;
+    expect(await lifting()).toBe(1);
+    expect(await hook(busy, 'UserPromptSubmit', { session_id: busyConv, prompt: `${TAG} The usage freeze on this machine is lifted` })).toBe(200);
+    await until(async () => (await lifting()) === 0, 'the lifted notice to be taken');
     await make(`freeze-after-${Date.now()}`, {});
     expect((await (await ctx.get('/api/version')).json()).usageFreeze).toBeNull();
   });

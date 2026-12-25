@@ -468,6 +468,9 @@ LAST marker is the box (`lib/composer-holds.js`); every doubt reads as "not held
 **Rule** (`lib/maintenance.js` `noticeStep`): owed until the `UserPromptSubmit` with its tag; looked at after 10 s, then
 every 10 s; the Enter alone when the text is seen in the box, 3 at most, 15 minutes at most. `composerUp` cannot gate
 it: typing the notice ends it (#844). Applies to the back, called-off and freeze-lifted notices, which share the code.
+The typed record carries the process id: in a new process (another restart, a worker crash) the notice is typed again,
+never Entered on the old process's scrollback. A usage freeze holds the Enter (it starts a turn), and cancelling a later
+hold keeps a "back" notice still owed.
 An agent that declares no composer marker cannot be checked: typed is all that is known, as before.
 `server.js` only: a hot reload.
 **Not covered:** a session where someone typed on top of the notice is left alone (a draft, #479).

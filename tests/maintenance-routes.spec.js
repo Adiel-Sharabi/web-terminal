@@ -271,6 +271,42 @@ test.describe('#359 restart hold - server', () => {
     await taken(agent);
   });
 
+  test('#864 no Enter over what a person typed after the notice', async () => {
+    const { agent, screen } = await toldButNotTaken('maint-back-draft', '');
+    const cookie = (await ctx.storageState()).cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+    const ws = new (require('ws'))(`${BASE.replace('http', 'ws')}/ws/${agent}`, { headers: { Cookie: cookie } });
+    await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
+    ws.send(JSON.stringify({ mode: 'active', browserId: 'maint-draft' }));
+    ws.send('mywords');
+    await until(async () => (await screen()).includes('mywords'), 'the typed words to show');
+    await new Promise((r) => setTimeout(r, 17000)); // past the first check (10 s) and a tick
+    ws.close();
+    expect(await screen()).not.toMatch(/second-line\[(?!\$b)/); // the launch line itself shows second-line[$b]
+    expect((await status()).back).toMatchObject({ pending: 1 });
+    await taken(agent);
+  });
+
+  test('#864 no Enter while the usage is frozen: it would start a turn', async () => {
+    const { agent, screen } = await toldButNotTaken('maint-back-frozen', '');
+    try {
+      expect((await ctx.post('/api/usage-freeze', { data: { reason: 'maint spec' } })).status()).toBe(200);
+      await new Promise((r) => setTimeout(r, 17000)); // past the first check (10 s) and a tick
+      expect(await screen()).not.toMatch(/second-line\[(?!\$b)/); // the launch line itself shows second-line[$b]
+      expect((await status()).back).toMatchObject({ pending: 1 });
+    } finally { await ctx.delete('/api/usage-freeze'); } // a freeze left on refuses every later session
+    await taken(agent);
+  });
+
+  test('#864 cancelling a later hold keeps a "back" notice still owed', async () => {
+    const shell = await make(`maint-back-cancel-${Date.now()}`, { autoCommand: '' }); // never typed into: it stays owed
+    const hold = { reason: 'later hold', startedAt: Date.now(), bootAt: null, sessions: {} };
+    const back = { reason: 'earlier restart', since: Date.now(), pending: [shell] };
+    expect((await ctx.post('/api/test/maintenance-state', { data: { hold, back } })).status()).toBe(200);
+    expect((await (await ctx.delete('/api/maintenance')).json()).cancelled).toBe(true);
+    expect((await status()).back).toMatchObject({ pending: 1 });
+    await ctx.post('/api/test/maintenance-state', { data: {} });
+  });
+
   test('#844 a restored session someone entered a line into, with no hook since, is not typed into', async () => {
     const agent = await make(`maint-back-used-${Date.now()}`, { agent: 'claude', autoCommand: LAUNCH });
     await until(async () => (await rowOf(agent))?.agentReady === true, 'the agent to be ready');

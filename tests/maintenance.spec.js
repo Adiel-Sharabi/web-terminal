@@ -360,6 +360,15 @@ test.describe('restart hold (#359)', () => {
     expect(M.noticeStep(looked, 'a', row, late)).toBe('drop');
   });
 
+  test('#864 a notice typed into a process that is gone is typed again, never Entered', () => {
+    const l = M.noteNoticeTyped({ reason: 'r', since: T0, pending: ['a'] }, 'a', T0, 100);
+    const t = T0 + M.NOTICE_CHECK_MS;
+    expect(M.noticeStep(l, 'a', agentRow({ pid: 100 }), t)).toBe('check');
+    expect(M.noticeStep(l, 'a', agentRow({ pid: 200 }), t)).toBe('type');
+    // Not yet typeable in the new process: waiting, not looking at the old one's box.
+    expect(M.noticeStep(l, 'a', agentRow({ pid: 200, status: 'working' }), t)).toBe('wait');
+  });
+
   test('#864 only the main agent\'s submit carrying the tag settles a typed notice', () => {
     const l = M.noteNoticeTyped({ reason: 'r', since: T0, pending: ['a', 'b'] }, 'a', T0);
     const say = (id, event, body) => M.noteNoticeHook(l, '[web-terminal restart]', id, event, body);
