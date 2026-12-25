@@ -9,6 +9,7 @@ import 'package:ai_terminal/services/mc_card_life.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/request_popup.dart';
 import 'package:ai_terminal/widgets/request_popup_host.dart';
+import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -131,12 +132,21 @@ String _text(WidgetTester tester, String key) =>
     tester.widgetList<Text>(find.descendant(of: _key(key), matching: find.byType(Text), matchRoot: true)).map((t) => t.data ?? '').join(' ');
 
 /// The pop-up over a screen with a text field and a button of its own, as main.dart puts it over the app.
-Future<({McFeed feed, RequestPopup popup, FocusNode focus, List<String> app})> _pump(WidgetTester tester, _Server server, {RequestPopup? popup, McFeed? feed}) async {
+/// Back as main.dart answers it: registered before the app's navigator, so asked first.
+class _AppBack with WidgetsBindingObserver {
+  _AppBack(this.popup);
+  final RequestPopup popup;
+  @override
+  Future<bool> didPopRoute() async => popup.closeForBack();
+}
+
+Future<({McFeed feed, RequestPopup popup, FocusNode focus, List<String> app})> _pump(WidgetTester tester, _Server server, {RequestPopup? popup, McFeed? feed, ThemeData? theme}) async {
   final f = feed ?? server.feed();
   final p = popup ?? RequestPopup();
   final focus = FocusNode();
   final app = <String>[];
   await tester.pumpWidget(MaterialApp(
+    theme: theme,
     builder: (context, child) => RequestPopupHost(popup: p, child: child!),
     home: Scaffold(
       body: Align(
@@ -532,6 +542,29 @@ void main() {
     expect(h.popup.closeForBack(), isFalse);
     expect(server.posts, isEmpty);
   });
+
+  // #849 - a swipe is not handlePopRoute: a page that takes the gesture is popped instead of asking the app.
+  testWidgets('a swipe Back closes the pop-up, not the page under it', (tester) async {
+    final server = _Server([_request()]);
+    final popup = RequestPopup();
+    final back = _AppBack(popup);
+    tester.binding.addObserver(back);
+    addTearDown(() => tester.binding.removeObserver(back));
+    await _pump(tester, server, popup: popup, theme: AppTheme.dark);
+    Navigator.of(tester.element(find.byKey(const ValueKey('app-field'))))
+        .push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('a page'))));
+    await tester.pumpAndSettle();
+    await _arm(tester);
+    Future<void> send(String method, [Map<String, Object>? event]) => tester.binding.defaultBinaryMessenger
+        .handlePlatformMessage('flutter/backgesture', const StandardMethodCodec().encodeMethodCall(MethodCall(method, event)), (_) {});
+    await send('startBackGesture', {'touchOffset': <double>[5, 300], 'progress': 0.0, 'swipeEdge': 0});
+    await tester.pump();
+    await send('commitBackGesture');
+    await tester.pumpAndSettle();
+    expect(_key('req-popup'), findsNothing);
+    expect(find.text('a page'), findsOneWidget);
+    expect(server.posts, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('a small phone at twice the text size keeps every button on screen', (tester) async {
     tester.view.physicalSize = const Size(360, 640);

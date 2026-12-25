@@ -12,7 +12,8 @@ const fs = require('fs');
 const { test, expect, request: pwRequest } = require('@playwright/test');
 const { BASE, authCtx, readHookToken } = require('./test-helpers');
 
-const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
+// #626: a typed prompt is a bracketed paste, and bash redraws a pasted line: one send would count as two.
+const LAUNCH = "bind 'set enable-active-region off'; printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
 const TAG = '[web-terminal restart]';
 
 async function hook(id, event, body = {}) {

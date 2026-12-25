@@ -13,7 +13,8 @@ const { BASE, AUTH, authCtx, noAuthCtx, readHookToken } = require('./test-helper
 const CFG_FILE = process.env.WT_CONFIG_FILE || path.join(__dirname, '..', 'config.test.json');
 const TAG = '[web-terminal supervisor]';
 // A launch that draws Claude's composer and its settle answer (#147/#404), so the session is ready.
-const LAUNCH = "printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
+// #626: a typed prompt is a bracketed paste, and bash redraws a pasted line: one send would count as two.
+const LAUNCH = "bind 'set enable-active-region off'; printf '\\xe2\\x9d\\xaf\\xc2\\xa0 ready\\n\\x1b[>0q'; echo claude";
 const ACTION = { on: 'you', kind: 'action', what: 'try on-duty on the new build', steps: ['Install the build', 'Start a shift'], where: 'phone' };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
