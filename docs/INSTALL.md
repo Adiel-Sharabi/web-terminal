@@ -72,7 +72,8 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `-Port` | 7681 | HTTP port |
+| `-InstallDir` | C:\tools\web-terminal | Where to install: a new or empty folder |
+| `-Port` | 7681 | HTTP port. One install per machine: a second one would share the worker's pipe |
 | `-User` | admin | Login username |
 | `-Password` | admin | Login password |
 | `-Shell` | Git Bash | Shell executable |
@@ -101,6 +102,8 @@ npm install --production
 ```
 
 ## Uninstall
+
+For an install made with `install.ps1`; pass the same `-InstallDir` and `-Port`. It stops only that install's own processes.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall

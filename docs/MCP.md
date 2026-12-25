@@ -104,7 +104,7 @@ So this process cannot start a session, and its own word that the owner agreed c
   `wt_wait` polls the server every 15 s itself and costs the agent ONE call.
 - **Nothing that spends.** It sends GETs to the routes `lib/wt-mcp-tools.js` `ALLOWED_GETS` lists
   (never `/digest`, which starts a model run on a GET) and six POSTs, the start REQUEST,
-  the message REQUEST, the close REQUEST, the Azure DevOps REQUEST and the hot-restart REQUEST (`ALLOWED_POSTS`), which start, type, close, write and restart nothing until the owner approves them, and `wt_usage`'s numbers.
+  the message REQUEST, the close REQUEST, the Azure DevOps REQUEST and the hot-restart REQUEST (`ALLOWED_POSTS`), which do nothing until the owner approves them, except what the owner put in `mc.withoutApprove` (never an Azure DevOps change), and `wt_usage`'s numbers.
 
 ## The groups: what needs whom (#763)
 

@@ -8,7 +8,7 @@
 # USE THIS INSTEAD OF cold-restart.ps1 WHENEVER NOTHING WORKER-SIDE CHANGED. A cold
 # restart kills every live PTY on the box; doing that to ship a server-only change costs
 # the user every running session for no reason. Check first:
-#     git diff --name-only <running-tag>..HEAD | grep -E 'pty-worker|^lib/'
+#     git diff --name-only <running-tag>..HEAD | grep -E '^(monitor|pty-worker)\.js|^lib/|^package'
 # Anything there (including a lib/agents.js field the worker reads) means COLD, not hot —
 # a hot reload would leave the OLD worker running and the fix would look like it failed.
 #

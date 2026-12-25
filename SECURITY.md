@@ -63,11 +63,13 @@ reasonable time to patch before public disclosure.
   firewall / Tailscale gateway is not a supported deployment.
 - API bearer tokens expire after 90 days. Session cookies are HMAC-
   signed and server-side expiry is enforced at 90 days.
-- The endpoints agents call without a login (hooks, reports, hand-offs)
-  need the per-install token in `.hook-token` (generated at the first
-  start, chmod 0600 on unix). One exception: the two hook routes
-  (`/api/hook`, `/api/session/:id/hook`) accept a request made directly
-  on this machine without it; one that came through a proxy such as
-  `tailscale serve` still needs the token.
+- Agents' reports, close-outs, hand-offs and work-item reads need the
+  per-install token in `.hook-token` (generated at the first start, chmod
+  0600 on unix). The two hook routes (`/api/hook`,
+  `/api/session/:id/hook`) take that token or a request made directly on
+  this machine. `/api/claude-status`, `/api/codex-session` and
+  `/api/relay/*` take no token and answer only requests made directly on
+  this machine. A request that came through a proxy such as
+  `tailscale serve` never counts as local.
 
 Thank you for helping keep web-terminal users safe.

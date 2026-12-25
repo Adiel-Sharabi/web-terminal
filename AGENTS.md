@@ -141,8 +141,8 @@ git diff --name-only <old-hash>..HEAD | grep -E '^(monitor|pty-worker)\.js|^lib/
   `server.js`; the worker keeps every PTY alive and the new web layer reattaches over
   IPC. Browsers reconnect and replay scrollback on their own.
 - **Non-empty → cold restart required**, but confirm it: for a `lib/` change, does
-  `monitor.js` or `pty-worker.js` actually `require` the changed module, and did a field it
-  reads move? If not, hot is still correct.
+  `monitor.js` or `pty-worker.js` load the changed module, directly or through another
+  `lib/` module, and did a field it reads move? If not, hot is still correct.
 
 **Always ask the user before a cold restart.** "Deploy the latest" does not authorise
 destroying their running sessions.

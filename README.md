@@ -1279,8 +1279,8 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
 - **Start requests (#739):** an agent that must not start sessions itself (the Duet bridge) can ASK for a start: the request is checked as Start work checks it and becomes a "Start a session" card on Mission Control's Now, with a push. The task can be full instructions (up to 5,000 characters): the card shows how it begins and opens the rest, and what does not fit the launch command is typed as the session's first prompt once its agent is ready. Nothing starts until you approve it there; the caller that asked can never approve its own request, and an unanswered request expires after an hour. Contract: `docs/mission-control.md` "Start requests".
 - **Message requests (#756):** the same for a message to a running session: the agent asks, the "Send a message" card shows the session and the whole text, and nothing is typed until you approve it (or send your own words instead). A session that is working refuses it, and the card waits. Contract: `docs/mission-control.md` "Message requests".
 - **Lines of work (#523):** a project runs several lines of work side by side (a bug hunt, health
-  checks, a feature, a release cut), and Mission Control shows each line apart, on its project's page
-  (tap one for its own page; the Lines tab was dropped in 2026-11, #561), with its stage bar, what needs you, its sessions and machines; the project is
+  checks, a feature, a release cut), and Mission Control keeps each line apart: tap a line's name under
+  **Not running** (folded, last on Now) for its page (the Lines tab was dropped in 2026-11, #561), with its stage bar, what needs you, its sessions and machines; the project is
   a label on the line. A work item's line, first match wins: your **Move to line...** (stored on the
   authority), the line its session reported (optional report field `line`) or was started for
   (Start work asks), or that of the orchestrator that started it; then the project's rules in

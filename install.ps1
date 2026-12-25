@@ -24,6 +24,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# One absolute form: git's quoting breaks on a trailing backslash, and -Uninstall matches command lines with it.
+$InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir).TrimEnd('\')
 $TaskName = "WebTerminal-$Port"  # the name register-task.ps1 gives it
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -36,6 +38,7 @@ if (-not $FilesOnly -and -not $isAdmin) {
 # writes to stderr (git and npm report progress there) into a fatal error, so stderr is not redirected in it.
 function Invoke-Program([string]$What, [scriptblock]$Command) {
     $ErrorActionPreference = "Continue"
+    $global:LASTEXITCODE = $null  # a command that is not found must not read as the last success
     & $Command 2>&1 | ForEach-Object { Write-Host "  $_" }
     if ($LASTEXITCODE -ne 0) {
         Write-Host "ERROR: $What failed (exit code $LASTEXITCODE)." -ForegroundColor Red
@@ -43,28 +46,39 @@ function Invoke-Program([string]$What, [scriptblock]$Command) {
     }
 }
 
+# The worker and the web of THIS install: monitor.js starts both by full path.
+function Get-InstalledChildren {
+    Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object {
+        $line = $_.CommandLine
+        $line -and (@("server.js", "pty-worker.js") | Where-Object { $line.IndexOf("$InstallDir\$_", [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    }
+}
+
 # --- Uninstall ---
 if ($Uninstall) {
-    Write-Host "Uninstalling Web Terminal..." -ForegroundColor Yellow
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    # Stop this install's server on this port. The monitor first, or it would start the others again.
-    $listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($listener) {
-        $web = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
-        $script = Join-Path $InstallDir "server.js"
-        if ($web -and $web.CommandLine -and $web.CommandLine.IndexOf($script, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-            $monitor = Get-CimInstance Win32_Process -Filter "ProcessId=$($web.ParentProcessId)" | Where-Object { $_.CommandLine -like '*monitor.js*' }
-            $stop = @($web.ProcessId)
-            if ($monitor) {
-                $stop = @($monitor.ProcessId) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($monitor.ProcessId)" | ForEach-Object { $_.ProcessId })
-            }
-            Stop-Process -Id $stop -Force -ErrorAction SilentlyContinue
-        } else {
-            Write-Host "[WARN] Port $Port is used by something that is not $script; left running." -ForegroundColor Yellow
-        }
+    Write-Host "Uninstalling Web Terminal from $InstallDir ..." -ForegroundColor Yellow
+    # The task and the tailnet address are named by port alone, so another install may own them: only ours go.
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    $ours = [bool]($task -and @($task.Actions | Where-Object { "$($_.WorkingDirectory)".TrimEnd('\') -eq $InstallDir }).Count)
+    if ($ours) {
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    } elseif ($task) {
+        Write-Host "[WARN] Task '$TaskName' belongs to another folder; left as it is." -ForegroundColor Yellow
     }
-    if (-not $SkipTailscale) {
-        tailscale serve --https=443 off 2>$null
+
+    # The monitor first, or it would start the others again. It has no path on its command line, so it is known as
+    # the children's parent - and only one that started before them: Windows reuses the ids of dead processes.
+    $children = @(Get-InstalledChildren)
+    foreach ($child in $children) {
+        Get-CimInstance Win32_Process -Filter "ProcessId=$($child.ParentProcessId)" |
+            Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -match '(^|[\\/"\s])monitor\.js' -and $_.CreationDate -le $child.CreationDate } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    }
+    Get-InstalledChildren | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    if (-not $children.Count) { Write-Host "No running server of this install was found." }
+
+    if (-not $SkipTailscale -and ($ours -or $children.Count) -and (Get-Command tailscale -ErrorAction SilentlyContinue)) {
+        & { $ErrorActionPreference = "Continue"; tailscale serve --https=443 off 2>&1 | Out-Null }
     }
     Write-Host "Done. Files left in $InstallDir (delete manually if needed)." -ForegroundColor Green
     exit 0
@@ -88,6 +102,12 @@ if (-not (Test-Path $Shell)) {
 }
 Write-Host "[OK] Git Bash found" -ForegroundColor Green
 
+# npm would replace files a running server holds, and a second monitor would fight the first over the port.
+if (-not $FilesOnly -and (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)) {
+    Write-Host "ERROR: something already answers on port $Port. To update a running install use git pull and scripts\cold-restart.ps1; to replace it, run -Uninstall first." -ForegroundColor Red
+    exit 1
+}
+
 # --- Install ---
 Write-Host "`nInstalling to $InstallDir ..." -ForegroundColor Cyan
 
@@ -105,6 +125,7 @@ if (Test-Path "$InstallDir\.git") {
         Invoke-Program "git clone" { git clone --quiet $scriptDir $InstallDir }
         $origin = git -C $scriptDir config --get remote.origin.url
         if (-not $origin) { $origin = $repoUrl }
+        $origin = $origin -replace '^(https?://)[^/@]*@', '$1'  # never copy a token kept in the url
         Invoke-Program "git remote" { git -C $InstallDir remote set-url origin $origin }
     } else {
         Invoke-Program "git clone" { git clone --quiet $repoUrl $InstallDir }
