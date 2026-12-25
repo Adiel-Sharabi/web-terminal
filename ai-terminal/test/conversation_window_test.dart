@@ -221,6 +221,83 @@ void main() {
     expect(turn(20), findsNothing);
   });
 
+  // A screen short enough to scroll, so the top of the list asks for the older page.
+  Future<void> toTop(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(800, 600);
+    await tester.pump(const Duration(milliseconds: 500));
+    final pos = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    pos.jumpTo(pos.maxScrollExtent);
+    pos.jumpTo(0);
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Future<void> all(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(800, 60000);
+    await tester.pump();
+    await tester.pump();
+  }
+
+  testWidgets('#950: an older page on its way when a gap replaces the turns is dropped, and paging goes on',
+      (tester) async {
+    final t = _Transcript(120);
+    await show(tester, t);
+    t.hold = Completer<void>();
+    t.asked.clear();
+    await toTop(tester);
+    expect(t.asked, ['70/50']);
+    final late = t.hold!;
+    t.hold = null;
+    t.add(300);
+    await show(tester, t);
+    late.complete();
+    await all(tester);
+    holds(170, 420);
+    expect(turn(69), findsNothing, reason: 'that page belonged to the thrown-away turns');
+
+    t.asked.clear();
+    await toTop(tester);
+    expect(t.asked, ['170/50']);
+    await all(tester);
+    holds(120, 420);
+  });
+
+  testWidgets('#950: a transcript that shrank to one page drops the older page on its way, and asks for no more',
+      (tester) async {
+    final t = _Transcript(120);
+    await show(tester, t);
+    t.hold = Completer<void>();
+    await toTop(tester);
+    final late = t.hold!;
+    t.hold = null;
+    t.turns.removeRange(10, t.turns.length);
+    await show(tester, t);
+    late.complete();
+    await all(tester);
+    holds(0, 10);
+    expect(turn(20), findsNothing);
+
+    t.asked.clear();
+    await toTop(tester);
+    expect(t.asked, isEmpty);
+  });
+
+  testWidgets('#950: a subagent left running in a turn older than the newest page is not pinned', (tester) async {
+    const task = ToolUse(
+        name: 'Task',
+        inputPreview: 'p',
+        id: 't1',
+        subagent: SubagentTrace(agentType: 'Explore', description: 'do it', running: true));
+    final t = _Transcript(40);
+    t.turns[0] = _turn(0, tools: const [task]);
+    await show(tester, t);
+    expect(find.byTooltip('Explore — do it'), findsOneWidget);
+    t.add(20);
+    await show(tester, t);
+    holds(1, 60);
+    expect(find.byTooltip('Explore — do it'), findsNothing);
+  });
+
   group('#951', () {
     Future<void> send(WidgetTester tester, String text) async {
       prompts.add(text);
