@@ -130,8 +130,11 @@ class SupervisorScreen extends StatefulWidget {
 
 class _SupervisorScreenState extends State<SupervisorScreen> {
   SupervisorFind? _find;
-  bool _asking = false;
+  Future<void>? _asking;
   Timer? _timer;
+
+  /// Switch changes that landed: an answer asked before one is older than it (#952).
+  int _changes = 0;
 
   /// A switch whose POST is out: `pause`, or `autonomy:<class>`.
   final Set<String> _sending = <String>{};
@@ -153,17 +156,26 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
     super.dispose();
   }
 
-  Future<void> _refresh() async {
-    if (_asking) return;
-    _asking = true;
+  /// Asks once: a caller while one is out gets that one.
+  Future<void> _refresh() => _asking ??= _ask().whenComplete(() => _asking = null);
+
+  /// After a switch landed: let the running ask finish, then ask again.
+  Future<void> _refreshAfterChange() async {
+    _changes++;
+    final running = _asking;
+    if (running != null) await running;
+    if (mounted) await _refresh();
+  }
+
+  Future<void> _ask() async {
     _timer?.cancel();
+    final changes = _changes;
     try {
       final find = await askSupervisor(_servers, _client);
-      if (!mounted) return;
+      if (!mounted || changes != _changes) return;
       SupervisorFeed.instance.publish(find); // the Supervisor entry reads the same answer
       setState(() => _find = find);
     } finally {
-      _asking = false;
       if (mounted) {
         _timer = Timer(journalRefreshPeriod(_find?.state?.everyMs, widget.refreshFloor), () => unawaited(_refresh()));
       }
@@ -197,7 +209,7 @@ class _SupervisorScreenState extends State<SupervisorScreen> {
     setState(() => _sending.add(key));
     try {
       await call(_client(authority));
-      await _refresh();
+      await _refreshAfterChange();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(

@@ -23,6 +23,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
@@ -52,6 +53,9 @@ import 'app_bottom_sheet.dart';
 
 /// Turns per page — matches the server's default.
 const int _kPageSize = 50;
+
+/// One fetch back over a gap between what is held and the newest page: the server's page cap.
+const int _kGapPageSize = 200;
 
 /// How close to an edge (in pixels) counts as "there" for pin-to-bottom and
 /// load-older-on-scroll-to-top detection.
@@ -348,6 +352,55 @@ bool echoMatchesTurns(String echoText, Iterable<TranscriptTurn> turns) {
   return false;
 }
 
+/// #950 - whether two served turns are the same transcript line. Turns have no id, and a
+/// tool's result, a subagent's `running` and the server's verdict can change, so those are
+/// left out.
+bool sameTranscriptLine(TranscriptTurn a, TranscriptTurn b) {
+  if (a.role != b.role || a.ts != b.ts || a.text != b.text) return false;
+  if (a.toolUses.length != b.toolUses.length) return false;
+  for (var i = 0; i < a.toolUses.length; i++) {
+    final x = a.toolUses[i], y = b.toolUses[i];
+    if (x.id != y.id || x.name != y.name || x.inputPreview != y.inputPreview) return false;
+  }
+  return true;
+}
+
+/// #950 - [held] brought up to date with [run], a slice that reaches the transcript's end, or
+/// null when they share no turn (more arrived than the slice holds). The result starts where
+/// [held] did, so the older-page cursor held with it stays right.
+List<TranscriptTurn>? joinNewestTurns(List<TranscriptTurn> held, List<TranscriptTurn> run) {
+  if (held.isEmpty) return null;
+  bool shared(int h, int r, int n) {
+    for (var i = 0; i < n; i++) {
+      if (!sameTranscriptLine(held[h + i], run[r + i])) return false;
+    }
+    return true;
+  }
+
+  // [run] starts inside [held]: the longest overlap first.
+  for (var k = math.max(0, held.length - run.length); k < held.length; k++) {
+    if (!shared(k, 0, held.length - k)) continue;
+    return [
+      ...held.sublist(0, k),
+      for (var i = 0; i < run.length; i++)
+        k + i < held.length && _lostResult(held[k + i], run[i]) ? held[k + i] : run[i],
+    ];
+  }
+  // [run] reaches further back than [held].
+  for (var j = 1; j <= run.length - held.length; j++) {
+    if (shared(0, j, held.length)) return run.sublist(j);
+  }
+  return null;
+}
+
+/// A page that stops between a tool call and its result serves the call without it.
+bool _lostResult(TranscriptTurn held, TranscriptTurn served) {
+  for (var i = 0; i < served.toolUses.length; i++) {
+    if (served.toolUses[i].result == null && held.toolUses[i].result != null) return true;
+  }
+  return false;
+}
+
 class ConversationView extends StatefulWidget {
   const ConversationView({
     super.key,
@@ -445,6 +498,14 @@ class _ConversationViewState extends State<ConversationView> {
   bool _hasMoreOlder = false;
   bool _loadingInitial = true;
   bool _loadingOlder = false;
+
+  /// One refresh at a time, so an older answer never lands over a newer one; a caller during
+  /// one gets another run after it.
+  bool _refreshing = false;
+  bool _refreshAgain = false;
+
+  /// Bumped when the held turns are thrown away: an answer asked before that is dropped.
+  int _generation = 0;
   String? _error;
   bool _pinnedToBottom = true;
   bool _showNewPill = false;
@@ -563,6 +624,7 @@ class _ConversationViewState extends State<ConversationView> {
     // The result was a chat lens showing yesterday's conversation next to a live
     // terminal. Comparing old vs new (never against a constant) keeps this firing only
     // on a real change, including null->id for a server too old to send the field.
+    if (oldWidget.session.id != widget.session.id) _pendingEchoes.clear();
     if (oldWidget.session.id != widget.session.id ||
         oldWidget.session.claudeSessionId != widget.session.claudeSessionId ||
         oldWidget.session.agentSessionId != widget.session.agentSessionId ||
@@ -603,22 +665,25 @@ class _ConversationViewState extends State<ConversationView> {
     super.dispose();
   }
 
-  /// Adds an optimistic echo for a just-submitted prompt (#31), unless the
-  /// transcript already shows it (a fast round-trip).
+  /// Takes back one echo: the newest with these words (#919).
   void _removeEcho(String text) {
-    final norm = normEcho(text.trim());
-    setState(() => _pendingEchoes.removeWhere((e) => normEcho(e.text) == norm));
+    final norm = normEcho(text);
+    final i = _pendingEchoes.lastIndexWhere((e) => normEcho(e.text) == norm);
+    if (i >= 0) setState(() => _pendingEchoes.removeAt(i));
   }
 
+  /// Adds an optimistic echo for a just-submitted prompt (#31). #951: the same words earlier
+  /// in the conversation, or in another pending echo, are a different prompt.
   void _addEcho(String text) {
     final t = text.trim();
     if (t.isEmpty) return;
-    final norm = normEcho(t);
-    final already = echoMatchesTurns(t, _turns) ||
-        _pendingEchoes.any((e) => normEcho(e.text) == norm);
-    if (already) return;
+    DateTime? newest;
+    for (final turn in _turns) {
+      final ts = _turnTime(turn);
+      if (ts != null && (newest == null || ts.isAfter(newest))) newest = ts;
+    }
     setState(() {
-      _pendingEchoes.add(_PendingEcho(t, DateTime.now().millisecondsSinceEpoch));
+      _pendingEchoes.add(_PendingEcho(t, DateTime.now().millisecondsSinceEpoch, newest));
       // Submitting re-pins: you sent this, so you want to watch it land — and
       // without it `_mayFollow` would swallow the scroll for a reader who had
       // paged up before typing, leaving their own prompt off-screen.
@@ -626,6 +691,19 @@ class _ConversationViewState extends State<ConversationView> {
       _showNewPill = false;
     });
     _scrollToBottom();
+  }
+
+  static DateTime? _turnTime(TranscriptTurn t) => t.ts == null ? null : DateTime.tryParse(t.ts!);
+
+  /// The turn that accounts for [echo]: its words, written after it was sent.
+  TranscriptTurn? _landed(_PendingEcho echo) {
+    final key = normEcho(echo.text);
+    for (final turn in _turns) {
+      if (turnMatchKey(turn) != key) continue;
+      final ts = _turnTime(turn);
+      if (ts == null || echo.after == null || ts.isAfter(echo.after!)) return turn;
+    }
+    return null;
   }
 
   /// Drops echoes once their real turn lands (dedupe) or after a safety timeout
@@ -638,17 +716,30 @@ class _ConversationViewState extends State<ConversationView> {
       status: widget.session.status,
       compacting: widget.session.compacting,
     );
-    _pendingEchoes.removeWhere(
-      (e) => shouldDropEcho(
-        matchedInTranscript: echoMatchesTurns(e.text, _turns),
-        timeoutRuns: idle,
-        ageMs: now - e.at,
-      ),
-    );
+    // Oldest first: a turn accounts for one echo, so later ones with the same words
+    // must be answered by a later turn.
+    for (var i = 0; i < _pendingEchoes.length;) {
+      final e = _pendingEchoes[i];
+      final turn = _landed(e);
+      if (!shouldDropEcho(matchedInTranscript: turn != null, timeoutRuns: idle, ageMs: now - e.at)) {
+        i++;
+        continue;
+      }
+      _pendingEchoes.removeAt(i);
+      final ts = turn == null ? null : _turnTime(turn);
+      if (ts == null) continue;
+      for (final later in _pendingEchoes.skip(i)) {
+        if (normEcho(later.text) == normEcho(e.text) && (later.after == null || ts.isAfter(later.after!))) {
+          later.after = ts;
+        }
+      }
+    }
   }
 
   void _resetAndReload() {
+    _generation++;
     setState(() {
+      _loadingOlder = false;
       _turns = const [];
       _oldestCursor = null;
       _hasMoreOlder = false;
@@ -675,9 +766,10 @@ class _ConversationViewState extends State<ConversationView> {
       _loadingInitial = true;
       _error = null;
     });
+    final generation = _generation;
     try {
       final page = await _fetch(widget.session.id, limit: _kPageSize);
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _turns = page.messages;
         _taskList = page.taskList;
@@ -687,8 +779,9 @@ class _ConversationViewState extends State<ConversationView> {
         _reconcileEchoes();
       });
       _scrollToBottom(jump: true);
+      if (_refreshAgain) unawaited(_refreshLastPage());
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       if (e is ApiException && e.status == 404) {
         // The caller (SessionScreen) is expected to stop building this
         // widget in response — but don't leave it stuck showing an
@@ -707,13 +800,14 @@ class _ConversationViewState extends State<ConversationView> {
   Future<void> _loadOlder() async {
     if (_loadingOlder || !_hasMoreOlder) return;
     setState(() => _loadingOlder = true);
+    final generation = _generation;
     try {
       final page = await _fetch(
         widget.session.id,
         before: _oldestCursor,
         limit: _kPageSize,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       final hadClients = _scrollController.hasClients;
       final oldExtent = hadClients
           ? _scrollController.position.maxScrollExtent
@@ -765,56 +859,86 @@ class _ConversationViewState extends State<ConversationView> {
       }
     } catch (_) {
       // Best-effort — scrolling again naturally retries via the listener.
-      if (mounted) setState(() => _loadingOlder = false);
+      if (mounted && generation == _generation) setState(() => _loadingOlder = false);
     }
   }
 
-  /// Refetches the last page and reconciles it into `_turns` — the simplest
-  /// robust merge given turns have no ids. Skips the rebuild entirely when
+  /// Refetches the last page and reconciles it into `_turns`. Skips the rebuild when
   /// nothing changed.
-  ///
-  /// Two cases, keyed off the page's `hasMore`:
-  ///  * `!hasMore` — this page IS the whole transcript (no older turns beyond
-  ///    it), so it's authoritative: replace `_turns` wholesale. This is what
-  ///    reflects a /clear or /compact that reset or shrank the transcript; an
-  ///    append-only merge can only grow and would leave the stale pre-clear
-  ///    prefix (and an empty fresh transcript) showing forever (#35). In normal
-  ///    small-transcript streaming this already resolved to a full replace, so
-  ///    it's no behaviour change there — only the shrink/reset case is fixed.
-  ///  * `hasMore` — older turns remain that we're not refetching, so keep the
-  ///    prefix we already hold and swap in just the refreshed trailing window
-  ///    (the common "grows while working" fast path; the cheap tail-only
-  ///    comparison avoids rebuilding a large held transcript every poll).
   Future<void> _refreshLastPage() async {
+    if (_refreshing || _loadingInitial) {
+      _refreshAgain = true;
+      return;
+    }
+    _refreshing = true;
+    try {
+      do {
+        _refreshAgain = false;
+        await _refreshOnce();
+      } while (mounted && _refreshAgain && !_loadingInitial);
+    } finally {
+      _refreshing = false;
+    }
+  }
+
+  /// Two cases, keyed off the page's `hasMore`:
+  ///  * `!hasMore` — this page IS the whole transcript, so it replaces what is held: a
+  ///    /clear or /compact that shrank it must not leave the old turns showing (#35).
+  ///  * `hasMore` — the newest page is a window that slides as turns arrive, so it is
+  ///    joined on by the turns the two share, never by count (#950). Sharing none, more
+  ///    arrived than one page holds: one bigger fetch back, and failing a join, what was
+  ///    fetched replaces the held turns. Never a silent hole.
+  Future<void> _refreshOnce() async {
+    final generation = _generation;
     final TranscriptPage page;
     try {
       page = await _fetch(widget.session.id, limit: _kPageSize);
     } catch (_) {
       return; // best-effort background refresh
     }
-    if (!mounted) return;
+    if (!mounted || generation != _generation) return;
     // #73 — BEFORE the turn-merge early-returns. A task's status can move without the
     // transcript's trailing window changing shape, and every one of the paths below
     // returns early when the turns compare equal; folding this in after them would make
     // the panel update only when the conversation happened to grow.
     _applyTaskList(page.taskList);
-    final freshTail = page.messages;
+    var run = page.messages;
 
     if (!page.hasMore) {
-      if (_turnListEquals(_turns, freshTail)) return;
-      _applyRefreshedTurns(freshTail);
+      if (_hasMoreOlder) {
+        _generation++; // an older page on its way is for a list that had more
+        setState(() {
+          _oldestCursor = null;
+          _hasMoreOlder = false;
+          _loadingOlder = false;
+        });
+      }
+      if (!_turnListEquals(_turns, run)) _applyRefreshedTurns(run);
       return;
     }
 
-    if (freshTail.isEmpty) return;
-    final existingTail = _turns.length >= freshTail.length
-        ? _turns.sublist(_turns.length - freshTail.length)
-        : _turns;
-    if (_turnListEquals(existingTail, freshTail)) return;
-    final keepCount = _turns.length > freshTail.length
-        ? _turns.length - freshTail.length
-        : 0;
-    _applyRefreshedTurns([..._turns.sublist(0, keepCount), ...freshTail]);
+    if (run.isEmpty) return;
+    var joined = joinNewestTurns(_turns, run);
+    if (joined == null) {
+      TranscriptPage? older;
+      for (var attempt = 0; attempt < 2 && older == null && _turns.isNotEmpty && page.cursor != null; attempt++) {
+        try {
+          older = await _fetch(widget.session.id, before: page.cursor, limit: _kGapPageSize);
+        } catch (_) {}
+        if (!mounted || generation != _generation) return;
+      }
+      if (older != null) run = [...older.messages, ...run];
+      joined = joinNewestTurns(_turns, run);
+      if (joined == null) {
+        _generation++;
+        _loadingOlder = false;
+        _oldestCursor = older != null ? older.cursor : page.cursor;
+        _hasMoreOlder = older != null ? older.hasMore : true;
+        _applyRefreshedTurns(run);
+        return;
+      }
+    }
+    if (!_turnListEquals(_turns, joined)) _applyRefreshedTurns(joined);
   }
 
   /// Commits a refreshed task list, rebuilding only when something actually moved.
@@ -1117,7 +1241,10 @@ class _ConversationViewState extends State<ConversationView> {
     }
     // #212: the strip pins what is RUNNING. `collectSubagents` stays the complete
     // list — a finished subagent still renders its inline card in the transcript.
-    final subagents = pinnedSubagents(collectSubagents(_turns));
+    // From the newest page's worth only: a turn older than that is no longer refreshed, so
+    // its `running` may be stale for good.
+    final subagents = pinnedSubagents(collectSubagents(
+        _turns.sublist(math.max(0, _turns.length - _kPageSize))));
     // #74: the badges live in the session's meta bar now (so a terminal-lens
     // session gets them too); publish the estimate only this lens can compute.
     _publishDerivedCtx();
@@ -1410,9 +1537,13 @@ MarkdownStyleSheet markdownStyle(
 /// in the transcript yet (#31). [at] is epoch-ms, used only to age out an echo
 /// that never matched a real turn.
 class _PendingEcho {
-  _PendingEcho(this.text, this.at);
+  _PendingEcho(this.text, this.at, this.after);
   final String text;
   final int at;
+
+  /// #951 - only a turn written after this accounts for the echo: the newest time held when
+  /// it was sent. Null (nothing held yet) lets any turn.
+  DateTime? after;
 }
 
 /// Renders a queued/pending user prompt (#31): the same "pop" user-bubble
@@ -3190,6 +3321,12 @@ class _SubagentCardState extends State<_SubagentCard> {
       }
     } catch (_) {
       if (!mounted) return;
+      // #953 - with activity on screen, one failed poll is nothing to say: keep it
+      // and let the next tick ask again.
+      if (_page != null) {
+        setState(() => _loading = false);
+        return;
+      }
       setState(() {
         _error = 'Could not load subagent activity.';
         _loading = false;

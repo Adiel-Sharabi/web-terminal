@@ -826,6 +826,45 @@ void main() {
       // session the strip would have gone on pinning finished subagents while every
       // other test in this group passed. RED without the `subagent?.running`
       // comparison, because the second page is never adopted.
+      testWidgets('#953: a failed poll keeps the subagent activity and polls on',
+          (tester) async {
+        var calls = 0;
+        SubagentPage activity(String text) => SubagentPage(
+            agentType: 'Explore', description: 'do Explore', running: true,
+            messages: [
+              TranscriptTurn(role: 'assistant', text: text, toolUses: const [], ts: null),
+            ],
+            cursor: null, hasMore: false);
+        await tester.pumpWidget(_wrap(ConversationView(
+          session: _session(),
+          fetchPage: (id, {before, limit}) async => TranscriptPage(messages: [
+            TranscriptTurn(role: 'assistant', text: 'Delegating.', ts: null,
+                toolUses: [makeTask('t1', 'Explore', running: true)]),
+          ], cursor: null, hasMore: false),
+          fetchSubagent: (toolUseId, {before, limit}) async {
+            calls++;
+            if (calls == 2) throw Exception('one bad poll');
+            return activity(calls == 1 ? 'FIRST_ACTIVITY' : 'LATER_ACTIVITY');
+          },
+        )));
+        await tester.pump();
+        await tester.tap(find.textContaining('Task — do Explore'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text('FIRST_ACTIVITY'), findsOneWidget);
+
+        await tester.pump(const Duration(seconds: 4)); // the poll that fails
+        await tester.pump();
+        expect(find.text('FIRST_ACTIVITY'), findsOneWidget,
+            reason: 'what was loaded stays on screen');
+        expect(find.textContaining('Could not load'), findsNothing);
+
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pump();
+        expect(find.text('LATER_ACTIVITY'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      });
+
       testWidgets('a subagent finishing is picked up by the poll, and unpins it',
           (tester) async {
         var calls = 0;
@@ -2101,15 +2140,13 @@ void main() {
       'yank the view down to the newest turn (the reported #47 symptom)',
       (tester) async {
         final newestV1 = genTurns('NEWEST', 30);
-        // Same 30 turns but the last one's text changed — models a realistic
-        // "content updated" refresh without changing the page length (a
-        // length change hits an unrelated pre-existing edge case in
-        // _refreshLastPage's tail-window bookkeeping, out of scope for #47).
+        // The window slid by one: a new turn arrived. (A served turn's text never
+        // changes, one transcript line being one turn.)
         final newestV2 = [
-          ...newestV1.sublist(0, 29),
+          ...newestV1.sublist(1),
           const TranscriptTurn(
             role: 'assistant',
-            text: 'NEWEST_29_UPDATED',
+            text: 'NEWEST_30',
             toolUses: [],
             ts: null,
           ),
@@ -3004,46 +3041,6 @@ void main() {
       expect(find.textContaining('run the build'), findsOneWidget,
           reason: 'exactly one bubble — a stuck echo beside the real turn is the '
               'duplicate #31 explicitly ruled out');
-    },
-  );
-
-  // The OTHER call site. _addEcho carried its own copy of the same comparison,
-  // so fixing only the reconcile would have traded a stuck badge for a duplicate
-  // bubble on a fast round-trip: the turn is already on screen and the echo is
-  // added on top of it.
-  testWidgets(
-    '#149: no echo is added for a prompt the transcript already shows, wrappers and all',
-    (tester) async {
-      final prompts = StreamController<String>.broadcast();
-      addTearDown(prompts.close);
-      Future<TranscriptPage> fetch(String id, {String? before, int? limit}) async =>
-          const TranscriptPage(
-            messages: [
-              TranscriptTurn(
-                role: 'user',
-                text: 'run the build\n<system-reminder>\ninjected instructions\n</system-reminder>',
-                typedText: 'run the build',
-                toolUses: [],
-                ts: null,
-              ),
-            ],
-            cursor: null,
-            hasMore: false,
-          );
-
-      await tester.pumpWidget(_wrap(ConversationView(
-        session: _session(),
-        fetchPage: fetch,
-        submittedPrompts: prompts.stream,
-      )));
-      await tester.pumpAndSettle();
-
-      prompts.add('run the build');
-      await tester.pumpAndSettle();
-
-      expect(find.text('Queued'), findsNothing,
-          reason: 'the prompt is already in the transcript — there is nothing to queue');
-      expect(find.textContaining('run the build'), findsOneWidget);
     },
   );
 

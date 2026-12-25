@@ -3,6 +3,7 @@
 // the autonomy switches and the decisions feed against a faked cluster (Home a peer naming
 // Office, Office the authority). Pause and the switches POST to the authority; Talk to it
 // opens the dispatcher's session; how it is reached (split pane, pushed on a phone).
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:ai_terminal/api/api_client.dart';
@@ -87,6 +88,7 @@ void main() {
   late Map<String, Object> answers;
   late List<Map<String, dynamic>> posted;
   late List<Session> opened;
+  Completer<void>? holdState; // set = the authority answers late
 
   ApiClient client(ServerConfig sv) => ApiClient(sv, httpClient: MockClient((req) async {
         asked.add('${sv.name} ${req.method} ${req.url.path}');
@@ -95,7 +97,9 @@ void main() {
           posted.add({'server': sv.name, 'path': req.url.path, ...b});
           return _json(req.url.path.endsWith('/pause') ? {'paused': b['paused']} : {'class': b['class'], 'mode': b['mode']});
         }
-        final body = answers[sv.baseUrl];
+        final body = answers[sv.baseUrl]; // what the server knew when it was asked
+        final hold = sv.baseUrl == _office.baseUrl ? holdState : null;
+        if (hold != null) await hold.future;
         return body == null ? _json({'error': 'not found'}, 404) : _json(body);
       }));
 
@@ -106,6 +110,7 @@ void main() {
     asked = [];
     posted = [];
     opened = [];
+    holdState = null;
     final now = DateTime.now().millisecondsSinceEpoch;
     answers = {
       _home.baseUrl: {'role': 'peer', 'authority': {'name': 'office'}},
@@ -222,6 +227,27 @@ void main() {
     expect(find.byKey(const ValueKey('supervisor-undo-1')), findsNothing);
     // The answer is shared: the session list's Supervisor entry reads the same one.
     expect(SupervisorFeed.instance.find?.found, isTrue);
+    await done(tester);
+  });
+
+  testWidgets('#952: a switch is not undone by a refresh that was already running', (tester) async {
+    await pump(tester);
+    holdState = Completer<void>();
+    await tester.tap(find.byKey(const ValueKey('supervisor-refresh'))); // asked while still running
+    await tester.pump();
+    answers[_office.baseUrl] = _state(DateTime.now().millisecondsSinceEpoch, paused: true);
+    await tester.tap(find.byKey(const ValueKey('supervisor-pause'))); // the POST goes out and lands
+    await tester.pump();
+    await tester.pump();
+    expect(posted.single['paused'], true);
+    final late = holdState!;
+    holdState = null;
+    late.complete(); // now the older answer arrives
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
+    expect(find.byKey(const ValueKey('supervisor-resume')), findsOneWidget);
+    expect(asked.where((a) => a == 'Office GET /api/supervisor/state').length, 3, reason: 'asked again after the change');
     await done(tester);
   });
 
