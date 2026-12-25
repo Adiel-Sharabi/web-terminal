@@ -68,15 +68,18 @@ test.describe('quiet-hours REST + ignore flag', () => {
     }
   });
 
-  test('per-session ignoreQuietHours: default false, PATCH persists, shows in the list, bad value 400', async () => {
+  // #958 - quiet hours have no exceptions unless config says so; with it on, tests/quiet-notices.spec.js drives the flag.
+  test('per-session ignoreQuietHours: default false, turning it on is refused in words, bad value 400', async () => {
     const ctx = await authCtx();
     const created = (await (await ctx.post('/api/sessions', { data: { name: 'Ignore Quiet' } })).json()).id;
     try {
       expect((await (await ctx.get(`/api/sessions/${created}/ignore-quiet-hours`)).json()).ignore).toBe(false);
       let r = await ctx.patch(`/api/sessions/${created}/ignore-quiet-hours`, { data: { ignore: true } });
-      expect((await r.json()).ignore).toBe(true);
+      expect(r.status()).toBe(409);
+      expect((await r.json()).error).toContain('no exceptions');
       const list = await (await ctx.get('/api/sessions')).json();
-      expect(list.find((s) => s.id === created).ignoreQuietHours).toBe(true);
+      expect(list.find((s) => s.id === created).ignoreQuietHours).toBe(false);
+      expect((await ctx.patch(`/api/sessions/${created}/ignore-quiet-hours`, { data: { ignore: false } })).status()).toBe(200);
       r = await ctx.patch(`/api/sessions/${created}/ignore-quiet-hours`, { data: { ignore: 'yes' } });
       expect(r.status()).toBe(400);
     } finally {

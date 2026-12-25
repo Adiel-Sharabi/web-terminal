@@ -114,6 +114,7 @@ if (process.env.WT_SPAWNED_SESSIONS_FILE) reset(process.env.WT_SPAWNED_SESSIONS_
 // run tries to create.
 if (process.env.WT_MAINTENANCE_FILE) reset(process.env.WT_MAINTENANCE_FILE, '#359');
 if (process.env.WT_QUIET_NOTICES_FILE) reset(process.env.WT_QUIET_NOTICES_FILE, '#868');
+if (process.env.WT_OWNER_ALERTS_FILE) reset(process.env.WT_OWNER_ALERTS_FILE, '#958');
 // Usage freeze - a freeze an interrupted run left on would refuse every session the next run creates.
 if (process.env.WT_USAGE_FREEZE_FILE) reset(process.env.WT_USAGE_FREEZE_FILE, 'usage-freeze');
 if (process.env.WT_USAGE_FREEZE_STATE_FILE) reset(process.env.WT_USAGE_FREEZE_STATE_FILE, 'usage-freeze');

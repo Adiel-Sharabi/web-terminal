@@ -542,17 +542,24 @@ only on what can be undone, and only through the gated prompt of the session's o
 - **Quiet hours.** Nights (`22:00-08:00`), **Shabbat and every Yom Tov** (Israeli calendar) by
   Jerusalem times, from 1 h before candle-lighting (40 min before sunset) to 1 h after tzeit (8.5°),
   computed on the server with no outside service. Owner-wait, approval, API-error, auto-resume and
-  idle pushes are **held, never dropped**, each only when the session's level lets that kind through;
-  when quiet hours end, ONE push replaces them (the supervisor's "N things wait on you", and each
-  server's own held pushes that still wait). A summary of several carries `data.count` and the phone
-  says "N sessions while it was quiet". Every other alert waits too (#868): a request's push, the account-switch and
+  idle pushes are **held**, each only when the session's level lets that kind through; when quiet hours end the
+  whole cluster sends at most **ONE** push, the supervisor's "N things wait on you", and only if something still does
+  (#958): an approval or question still open, a request, an alert that still stands. What was answered, finished or
+  recovered meanwhile is not told. If the server that runs the supervisor is down then, nothing is sent and the
+  dashboard has it. Without a cluster authority each server sends its own summary; one of several carries `data.count`. Every other alert waits too (#868): a request's push, the account-switch and
   weekly-retrospective messages, the access-key and Claude-login notices, and the desktop app's own toasts. A request
-  still lapses an hour after it was filed, so one filed early in the night is not alerted in the morning. A held push
-  about a session's own state (approval, error, idle) is kept in memory only: a server reload while quiet drops it.
+  still lapses an hour after it was filed, so one filed early in the night is not alerted in the morning.
+- **One gate for every other sender (#958).** A script that alerts the owner posts to its own machine instead of to ntfy:
+  `POST http://127.0.0.1:7681/ntfy-gate/<topic>` (or `/ntfy-gate` with ntfy's JSON form), the same request ntfy takes, from
+  this machine only. The gate asks the quiet hours: a routine report (priority 3 or lower, or good news) is dropped while
+  quiet, the rest is held for the one push after. Header `X-Needs-Owner: <words>` marks a quiet report that does need
+  the owner. Point every sender that reads the config block at it with
+  `claudeAccountAutoSwitch.ntfy.server: "http://127.0.0.1:7681/ntfy-gate"`. One server decides for the cluster (`leases.authority`), so
+  one event is one alert: "every Claude account is at its limit" is told once, not by each machine. If the quiet rule
+  cannot be read, alerts are held. `GET /api/owner-alerts` lists what passed and what waits.
 - **Mute everything until a time (#868).** In the companion's Quiet hours screen: every alert waits until then, also
   for a session that ignores quiet hours (`PUT /api/quiet-hours {"muteUntil": <epoch ms>}`, at most 25 h ahead,
-  `null` to unmute). Two scripts post to ntfy themselves and are not covered: the Duet bridge keeper and the usage
-  monitor's freeze alert.
+  `null` to unmute).
 - **Notification control (#699).** Each session's push level is Off / Questions (`important`: approvals,
   questions, API errors, auto-resume, and the supervisor's "Waiting on you" push) / Finished (`finished`:
   only the task-done push; one shared table, `LEVEL_KINDS` in `lib/notify-push.js`, mirrored in
@@ -561,7 +568,7 @@ only on what can be undone, and only through the gated prompt of the session's o
   on/off, night start-end, Shabbat and Yom Tov), saved on every server through `GET/PUT /api/quiet-hours`
   (`supervisor.quietHours`; behind auth, refused untouched if `config.json` will not parse). A session
   can **ignore quiet hours** (`PATCH /api/sessions/:id/ignore-quiet-hours`, `ignoreQuietHours` on the
-  session list): its pushes are not held. Held pushes still become one summary when quiet hours end.
+  session list) only where config `supervisor.quietHours.sessionExceptions` is true; by default nothing is let through (#958).
 - **Stale notifications leave the phone, seen or not (#748).** A notification is retracted once what it
   reported is over: "finished" when the session runs again, an approval once answered, an API error once
   recovered, "auto-resumed" when that turn ends (one rule, `statusEndsAttention` in `lib/notify-push.js`),
@@ -575,7 +582,7 @@ only on what can be undone, and only through the gated prompt of the session's o
 - Config `supervisor`: `wake` (false: plan and log only), `ownerPush`, `remindEveryMin`, `pushAfterMin`, `pushGapMin`,
   `actionsPerHour` (default 4 per session), `resolveEveryMin` (default 2), `ado`, and
   `quietHours` (`enabled`, `nights`, `timeZone`, `holyDays`, `latitude`, `longitude`, `candleMin`,
-  `tzeitDeg`, `marginMin`; `false` switches them off).
+  `tzeitDeg`, `marginMin`, `sessionExceptions`; `false` switches them off).
 - **A push needs a transport:** `push.provider` (`fcm` with `push.fcm.serviceAccountPath`, or ntfy).
   With none configured, the supervisor decides and logs, and nothing reaches the phone.
 

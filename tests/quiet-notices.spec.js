@@ -102,7 +102,7 @@ test.describe.serial('#868 request pushes wait for quiet hours (one isolated aut
   const card = async (rid) => (await X.cardOf(rid));
 
   test.beforeAll(async () => {
-    X = await bootRig('c868', 18920, { env: { WT_NTFY_TEST: '1' } });
+    X = await bootRig('c868', 18920, { env: { WT_NTFY_TEST: '1' }, config: { supervisor: { closeout: { askAfterMin: 1440, closeAfterMin: 10000, closingMin: 1440 }, quietHours: { sessionExceptions: true } } } }); // #958: exceptions are opt-in
     X.from = await X.open('w868-asker', { agent: false });
     X.to = await X.open('w868-target', { agent: false });
     await X.inScan(X.from, X.to);
@@ -182,5 +182,5 @@ test('#868 only the senders that ask the quiet rule publish to the owner', () =>
   }
   // pushNotify and ownerSend are behind their own gates; the rest skip the run while quiet, or are the hold's release.
   expect([...callers.deliverPush].sort()).toEqual(['flushSessionPushes', 'ownerSend', 'pushNotify', 'scopedTokenNotices', 'reloginNotify'].sort());
-  expect([...callers.postNtfy].sort()).toEqual(['deliverPush', 'flushQuietNotices', 'ownerNtfy', 'reloginDailyCheck'].sort());
+  expect([...callers.postNtfy].sort()).toEqual(['alertHere', 'deliverPush', 'flushQuietNotices', 'ownerNtfy', 'reloginDailyCheck'].sort());
 });
