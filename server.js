@@ -8350,7 +8350,7 @@ app.get('/api/mc/sessions', async (req, res) => {
     if (v.error) return res.status(500).json({ error: v.error });
     const parts = await mcEffortsParts(v, reqUser);
     res.json(mcSessionsHome.buildSessionsHome({ efforts: parts.efforts, subjects: v.subjects, metaByKey: v.metaByKey || {},
-      attached: mcState.attached(), now: Date.now() }));
+      attached: mcState.attached(), nodes: v.nodes, now: Date.now() }));
   } catch (e) {
     console.error(`[mc] sessions: ${e.message}`);
     res.status(500).json({ error: 'could not read the cluster sessions' });
@@ -8378,7 +8378,7 @@ app.post('/api/mc/sessions/:id/attach', express.json({ limit: '4kb' }), async (r
     if (v.error) return res.status(500).json({ error: v.error });
     const efforts = await mcEffortsFor(v, reqUser);
     if (!(efforts.efforts || []).some((e) => e.id === id)) return res.status(404).json({ error: 'no running mission is led by that session' });
-    if (!mcState.setAttached(id, item)) return res.status(500).json({ error: 'the attachment could not be saved' });
+    if (!mcSessionsHome.attach(mcState, id, item, v.nodes)) return res.status(500).json({ error: 'the attachment could not be saved' });
     _mcViewCache.clear();
     res.json({ id, item, generatedAt: Date.now() });
   } catch (e) {

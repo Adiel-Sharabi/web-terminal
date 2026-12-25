@@ -293,7 +293,8 @@ Its id names the wait: a reported wait (wait, decision) by its `at` (the agent's
 new card); a prompt on screen by when it came up (`lib/mc-episodes.js`: an episode opens the first
 time a view sees the session at a prompt, at its last activity then, holds while every view sees it
 at the same kind of prompt in the same turn - redraws and hooks do not move it - and closes the first
-time a view sees it anywhere else, so the next prompt is a new card; kept in memory on the
+time a view sees it anywhere else, so the next prompt is a new card (a server whose session list was
+not read says nothing: its prompts keep their episodes until it is read again, #916); kept in memory on the
 authority, so a restart opens new ones and a parked card comes back once; two prompts with no view
 computed between them read as one). `askedAt` = when this wait was FIRST reported (`wait.since`, #661: a re-report of the same
 wait - on, kind, what, decision question - keeps the card's id and age; `wait.at` is the latest report and is all an older
@@ -1245,7 +1246,8 @@ Row  = { id, name, server, machines, state, single, status, doing, verdict, star
 - **`waitsYou`** names the session of the row's oldest owed card and its generation (`depth`: 0 the lead, 1 a child,
   2 a grandchild). `waitingCount` counts the real debts (`owesAnswer`); a maybe-answered card is listed after them.
 - **The tracker item.** `item` is the one the person attached (`POST /api/mc/sessions/:id/attach {ref}`, `{ref: null}`
-  detaches; `:id` must lead a running mission, `ref` must be `ado:N` or `owner/repo#N`), kept in `lib/mc-state.js`
+  detaches; `:id` must lead a running mission, `ref` must be `ado:N` or `owner/repo#N`; it follows the lead through hand-offs,
+  `spawn.replaces`, and a detach clears the older sessions' one too, #917), kept in `lib/mc-state.js`
   `attached` for 90 days, and its tracker details are read like a reported item's. Without one, `suggest` offers the
   first tracker item the lead itself reported (one Attach click). Open counts still cover the items the mission's
   sessions report; counting every item UNDER an attached Feature/Epic (ones no session touched) needs a tracker
