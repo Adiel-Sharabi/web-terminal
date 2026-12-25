@@ -163,6 +163,27 @@ test.describe('#506 Answer now: which waits, ranked by what they block', () => {
   });
 });
 
+test.describe('#916 a prompt on a server that was not read', () => {
+  const PID = 'away-0000-4000-8000-000000000001';
+  const node = (lastActivity) => ({ id: PID, server: 'beta', waitingFor: 'question', turnAt: NOW - 20 * MIN, lastActivity });
+  const seen = (episodes, nodes, unread) => { episodes.observe(nodes, NOW, unread); return nodes[0] && nodes[0].promptSince; };
+
+  test('keeps its card: the same prompt has the same name when the server is back', () => {
+    const episodes = createPromptEpisodes();
+    const first = seen(episodes, [node(NOW - 10 * MIN)]);
+    seen(episodes, [], ['beta']);
+    expect(seen(episodes, [node(NOW - 2 * MIN)])).toBe(first);
+  });
+
+  test('a prompt that ended is closed: the server was read and the session is not at it', () => {
+    const episodes = createPromptEpisodes();
+    const first = seen(episodes, [node(NOW - 10 * MIN)]);
+    seen(episodes, [], ['gamma']); // another server is away: this one's answer still counts
+    expect(seen(episodes, [node(NOW - 2 * MIN)])).toBe(NOW - 2 * MIN);
+    expect(first).toBe(NOW - 10 * MIN);
+  });
+});
+
 test.describe('#506 the park message and the to-do actions', () => {
   test('the park message is one fixed line under 512 bytes with the tag, names the item, and checks the wait it answers', () => {
     const card = { kind: 'wait', ref: 'acme/widgets#42', askedAt: NOW - MIN };

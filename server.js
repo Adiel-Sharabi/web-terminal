@@ -8064,7 +8064,10 @@ async function _computeMcView(reqUser) {
   const nodes = mcBinding.applyBindings(mcSubjects.sessionNodes({ rows, closed, now }), mcState.bindings(), usedBindings);
   mcState.touchBindings(usedBindings);
   // #506 - when each prompt on screen came up: its card's one id while it stays up.
-  _mcPromptEpisodes.observe(nodes, now);
+  // #916 - a server whose session list was not read keeps the prompts it had: `sessions: []` is not "they ended".
+  const unread = (Array.isArray(cluster.servers) ? cluster.servers : [])
+    .filter((s) => (s.url ? !s.online || s.needsAuth : s.sessionsRead === false)).map((s) => s.name);
+  _mcPromptEpisodes.observe(nodes, now, unread);
   // #603 - an item attached to a mission is read too, though no session reported it.
   const attachedKeys = Object.values(mcState.attached()).map((a) => a.key);
   const refs = [...new Set([...mcSubjects.trackerKeys(nodes), ...attachedKeys])].map((k) => trackerMeta.parseRef(k)).filter((r) => r && !r.unqualified);
