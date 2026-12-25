@@ -37,9 +37,7 @@ class SteadySliver extends SingleChildRenderObjectWidget {
 }
 
 class RenderSteadySliver extends RenderSliverSingleBoxAdapter {
-  RenderSteadySliver({required bool always, Object? resetOn})
-      : _always = always,
-        _resetOn = resetOn;
+  RenderSteadySliver({required this._always, this._resetOn});
 
   bool _always;
   set always(bool v) {

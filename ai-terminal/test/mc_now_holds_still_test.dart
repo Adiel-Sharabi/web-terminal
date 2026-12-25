@@ -1,5 +1,6 @@
 // #961 - Now never moves a card under the person's finger: not when the first read after opening comes back,
 // not when a notice above the cards comes or goes, not when a card scrolled past changes its height.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -55,19 +56,27 @@ Map<String, dynamic> _now() {
 void main() {
   late Map<String, dynamic> home;
   late McFeed feed;
+
+  /// When set, the server answers only once it completes (a read still out).
+  Completer<void>? gate;
   Finder key(String k) => find.byKey(ValueKey(k));
-  Finder box(String n) => key('mc-home-cardbox-Home|s$n|ask:$n');
+  // A card scrolled out of view is still there.
+  Finder box(String n) => find.byKey(ValueKey('mc-home-cardbox-Home|s$n|ask:$n'), skipOffstage: false);
   double top(WidgetTester t, String n) => t.getTopLeft(box(n)).dy;
   double offset(WidgetTester t) => t.state<ScrollableState>(find.descendant(of: key('mc-home-list'), matching: find.byType(Scrollable)).first).position.pixels;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    gate = null;
     feed = McFeed(
       servers: () => const [_a],
-      client: (sv) => ApiClient(sv, httpClient: MockClient((req) async => switch (req.url.path) {
-            '/api/mc/home' => http.Response(jsonEncode(home), 200),
-            '/api/mc/now' => http.Response(jsonEncode(_now()), 200),
-            _ => http.Response('{"error":"Not found"}', 404),
+      client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
+            await gate?.future;
+            return switch (req.url.path) {
+              '/api/mc/home' => http.Response(jsonEncode(home), 200),
+              '/api/mc/now' => http.Response(jsonEncode(_now()), 200),
+              _ => http.Response('{"error":"Not found"}', 404),
+            };
           })),
     );
   });
@@ -110,23 +119,15 @@ void main() {
       }),
     });
     home = _homeOf([_ask('3'), _ask('2')]);
-    double? painted;
-    void look() {
-      if (feed.home != null) painted ??= feed.home!.order.length.toDouble();
-    }
-
-    feed.addListener(look);
+    gate = Completer<void>();
     await pump(tester);
     // What Mission Control does when it opens.
     feed.active = true;
-    var before = <double>[];
-    for (var i = 0; i < 40; i++) {
-      await tester.pump(const Duration(milliseconds: 5));
-      if (before.isEmpty && box('2').evaluate().isNotEmpty) {
-        before = [top(tester, '1'), top(tester, '2')];
-      }
-    }
-    expect(before, isNotEmpty);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Reading the latest'), findsOneWidget, reason: 'the saved list says it is being re-read');
+    final before = [top(tester, '1'), top(tester, '2')];
+    gate!.complete();
+    await tester.pumpAndSettle();
     expect(feed.message, isNull, reason: 'the live read is in');
     expect(box('3'), findsNothing, reason: 'the new card waits');
     expect([top(tester, '1'), top(tester, '2')], before);
