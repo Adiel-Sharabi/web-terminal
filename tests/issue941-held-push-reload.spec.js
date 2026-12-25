@@ -39,6 +39,7 @@ test.describe('#941 held pushes on disk (pure)', () => {
     expect(holds('apierror', { status: 'idle', apiError: false })).toBe(false);
     expect(holds('autoresume', { status: 'working' })).toBe(true);
     expect(holds('autoresume', { status: 'idle' })).toBe(false);
+    expect(holds('autoresume', { status: 'active' })).toBe(false); // restored by a cold restart
     expect(holds('approval', undefined)).toBe(false); // the session is gone
   });
 });
@@ -126,6 +127,10 @@ test.describe('#941 a reload while quiet', () => {
     await sayToWorker('hookEvent', { id: ids.away, event: 'UserPromptSubmit', prompt: 'yes' });
     await boot('after', '1');
     expect((await (await ctx.get(`/api/sessions/${ids.kept}/attention`)).json()).kind).toBe('approval');
+    // Still quiet, and the one answered while down no longer says it needs approval.
+    const cleared = async (id) => (await (await ctx.get(`/api/sessions/${id}/attention`)).json()).cleared;
+    await until(async () => (await cleared(ids.away)) === true, 'the answered record to read cleared');
+    expect(await cleared(ids.kept)).toBe(false);
     await hook(ids.late, 'UserPromptSubmit', { prompt: 'yes' }); // a clear reaches a restored one
     await until(async () => !onDisk().includes(ids.late), 'the answered push to leave the file');
     expect(await approvals(ids.kept)).toEqual([]);

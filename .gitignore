@@ -55,6 +55,7 @@ sessions.test.json
 notify-prefs.json
 ignore-quiet-prefs.json
 quiet-held.json
+quiet-held.json.tmp
 quiet-held.test.json
 
 # Per-session favorites/pin ranks (#60 — the server-side SSOT for the pinned group)

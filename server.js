@@ -1642,24 +1642,36 @@ const _quietHeld = new Map(); // id -> { id, kind, name, reason, att, at, restor
 const QUIET_HELD_FILE = process.env.WT_QUIET_HELD_FILE || path.join(__dirname, 'quiet-held.json');
 function saveHeld() { quietHeldLib.save(QUIET_HELD_FILE, [..._quietHeld.values()]); }
 function dropHeld(id) { if (_quietHeld.delete(id)) saveHeld(); }
+// #941 - one read back from disk saw no status events while this server was down: the worker says
+// whether it still stands, and one that does not is over, record and all. False = no answer yet.
+async function settleRestored() {
+  if (![..._quietHeld.values()].some((h) => h.restored)) return true;
+  let live;
+  try { live = new Map((await workerClient.rpc('listSessions')).sessions.map((s) => [s.id, s])); }
+  catch { return false; }
+  for (const h of [..._quietHeld.values()]) {
+    if (!h.restored) continue;
+    delete h.restored; // from here its status events reach this server like any other
+    if (quietHeldLib.stillHolds(h, live.get(h.id))) continue;
+    h.att.cleared = true;
+    _quietHeld.delete(h.id);
+    if (!live.has(h.id)) _notifyState.delete(h.id);
+  }
+  saveHeld();
+  return true;
+}
 let _quietFlushing = false;
 // Quiet hours over: one push for what is still unresolved (its attention record is the one
 // the held push raised, and it is not cleared). Nothing left -> nothing sent.
 async function quietFlush() {
   if (_quietFlushing || !_quietHeld.size || quietNow().quiet) return;
-  // #941 - one read back from disk saw no status events while this server was down: the worker
-  // says whether it still stands. No answer from the worker keeps them all for the next tick.
-  let live = null;
-  if ([..._quietHeld.values()].some((h) => h.restored)) {
-    _quietFlushing = true;
-    try { live = new Map((await workerClient.rpc('listSessions')).sessions.map((s) => [s.id, s])); }
-    catch { return; }
-    finally { _quietFlushing = false; }
-    if (quietNow().quiet) return;
-  }
+  // #941 - no answer from the worker keeps them all for the next tick.
+  _quietFlushing = true;
+  const settled = await settleRestored().finally(() => { _quietFlushing = false; });
+  if (!settled || quietNow().quiet) return;
   const items = [..._quietHeld.values()].filter((h) => {
     const a = _nstate(h.id).lastAttention;
-    return a && a === h.att && !a.cleared && (!h.restored || quietHeldLib.stillHolds(h, live.get(h.id)));
+    return a && a === h.att && !a.cleared;
   });
   _quietHeld.clear();
   saveHeld();
@@ -11300,6 +11312,7 @@ function ownerPush(id, server, name, text, { count = undefined, silent = false, 
   } else if (local) {
     click = sessionClickUrl(id);
     _nstate(id).lastAttention = notifyPush.makeAttention('owner-wait', { reason: text, name });
+    dropHeld(id); // #941
   } else {
     const peer = getClusterConfig().find((x) => x && x.name === server && x.url);
     click = peer ? `${String(peer.url).replace(/\/+$/, '')}/app/${encodeURIComponent(id)}` : undefined;
@@ -15178,6 +15191,7 @@ const HOST = process.env.WT_HOST || config.host || '127.0.0.1';
   try {
     await workerClient.connect(WORKER_PIPE_PATH, { maxAttempts: 60, delayMs: 200 });
     console.log(`Connected to pty-worker at ${WORKER_PIPE_PATH}`);
+    settleRestored(); // #941 - catches its own failure; quietFlush asks again
   } catch (e) {
     console.error(`FATAL: could not connect to pty-worker: ${e.message}`);
     process.exit(1);

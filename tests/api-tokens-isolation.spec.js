@@ -221,6 +221,20 @@ test.describe('#240/#272 the start-of-run reset is wired, guarded and refuses pr
     }
   });
 
+  test('#941: pointed at the production held-push file it REFUSES, file intact', () => {
+    const dir = scratch();
+    try {
+      const fake = path.join(dir, 'quiet-held.json');
+      fs.writeFileSync(fake, '[]');
+      const r = runReset({ WT_TEST: '1', WT_RESET_ROOT: dir, WT_API_TOKENS_FILE: path.join(dir, 'tokens.test.json'), WT_QUIET_HELD_FILE: fake });
+      expect(r.status, r.stderr).not.toBe(0);
+      expect(r.stderr).toContain('REFUSED');
+      expect(fs.readFileSync(fake, 'utf8')).toBe('[]');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('WT_RESET_ROOT never NARROWS the refusal: the checkout store stays refused', () => {
     // A COPY of the script in <scratch>/co/scripts/, so <scratch>/co plays the checkout
     // and its api-tokens.json is a fake. The real checkout is never involved.
