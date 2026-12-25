@@ -28,6 +28,6 @@ const ask = process.argv[2] === 'ask';
   })
   : postFromStdin('wt-handoff', 'handoff-report', (j) => {
     console.log(`hand-off verdict received (${j.canClose ? 'can close' : 'will be kept open'}). `
-      + 'A fresh session is starting from your brief; this session needs nothing more.');
+      + (j.recheck ? 'This session needs nothing more.' : 'A fresh session is starting from your brief; this session needs nothing more.'));
   })
 ).then((c) => process.exit(c));

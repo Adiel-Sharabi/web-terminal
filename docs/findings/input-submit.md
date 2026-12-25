@@ -601,6 +601,40 @@ stayed 0/5); ready lagged the composer by 286–333 ms; `verify-handoff.js` PASS
 "any hook forces ready" net did not reopen the window; if it ever starts arriving before the
 query, it will.
 
+### The CR gap is on the writing side: a busy reader keeps the Enter as a newline (#626)
+
+**Seen in production (2026-12-06, Home, claude 2.1.337):** a hand-off successor passed both #404
+stages (composer, then the query 196 ms later), the prompt (under `bracketAbove`) was typed about
+a second or two after that, and no turn started. Its PTY bytes show the words in the composer
+**with an empty line under them**, drawn in one frame: the CR had become a newline. So readiness
+was not early in the #404 sense. Claude was still busy starting and had not read the text when
+the CR was written. What kept it busy was not measured (an update check was on screen later).
+
+**Reproduced** (`scripts/rig/probe-stalled-cr.js`, 2.1.337, an idle settled Claude suspended while
+text, `submit.gapMs`, CR are written, then resumed; verdict from the transcript):
+
+| | reading | stalled | stalled, bracketed paste |
+|---|---|---|---|
+| turn started | 3/3 | 0/3 (and 0/2 more) | 3/3 |
+
+In the two extra stalled trials a typed `Z` then Enter recorded `... \nZ`: the lost CR is a newline.
+
+**Re-measured on 2.1.358 (2026-12-24), before shipping:** reading 3/3; stalled 0/3; stalled, bracketed 7/7 (99, 345
+and 473 bytes, none recorded inside `<pasted_content>`). With the text typed the moment the session read as ready
+(`startup-*`, what a hand-off does): stalled 0/3, stalled and bracketed 4/4. By then the fleet had about 20
+`successor-not-up` failures since 2026-12-08; the two still on screen both showed the whole prompt with an empty line
+under it. Reports that a bare Enter did not wake some of them were not reproduced: in the probe the next Enter
+submits.
+
+**Fix:** every prompt the SERVER types goes as a bracketed paste at any length, for an agent that
+declares `bracketAbove` (`typedPromptFrame`, `lib/submit-frames.js`). The recorded turn is the
+same text, with no paste wrapper (checked at 336, 500, 512 and 700 bytes; a 1500-byte paste IS
+recorded inside `<pasted_content>` tags, and anything over `bracketAbove` was bracketed before
+this change too). A line starting with `/` stays plain. `server.js` only: a hot reload.
+**Still exposed:** a person's submit and the worker's own writes (`continue`, `/compact`) under
+`bracketAbove`; keys such as `y`, `1` and slash commands must not be bracketed unmeasured, and a
+person's lost submit is reported by #179.
+
 ### The marker is `❯` + U+00A0, and the bare caret was a real bug (#190)
 
 **Law, as `CLAUDE.md` stated it until 2026-10-26** — moved here verbatim when `CLAUDE.md` became a one-line-per-rule digest. Frozen history: the digest line in `CLAUDE.md` is the only current law.

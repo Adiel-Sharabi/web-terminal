@@ -390,6 +390,97 @@ test.describe('wt_start over stdio (stub authority)', () => {
     expect(r.content[0].text).toContain('wt_start request=' + REQ);
     expect(posts()).toHaveLength(1);
   });
+
+  // #760: a hot reload keeps the server away for about 6 s: neither a wait in progress nor a check of an earlier request ends on it.
+  test('a run of failed status reads (as long as a hot reload) does not end the wait', async () => {
+    const was = state.http;
+    let fails = 0;
+    state.http = (req, body, json) => (req.url === '/api/mc/start-request/' + REQ && fails < 5 ? (fails++, json(502, {})) || true : was(req, body, json));
+    statuses.splice(0, 1, { id: REQ, server: 'Home', project: 'web-terminal', status: 'dismissed' });
+    spawnMcp();
+    const r = await mcp.call('wt_start', ASK);
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toMatch(/DISMISSED/);
+    expect(fails).toBe(5);
+    expect(posts()).toHaveLength(1);
+  });
+
+  test('request=<id> while the server is away (no answer at all) is read again; the filing POST never is', async () => {
+    const was = state.http;
+    let cut = 0;
+    state.http = (req, body, json) => {
+      if (cut < 3 && (req.method === 'POST' || req.url === '/api/mc/start-request/' + REQ)) { cut++; req.socket.destroy(); return true; }
+      return was(req, body, json);
+    };
+    spawnMcp();
+    const r = await mcp.call('wt_start', { request: REQ, waitSec: 0 });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toMatch(/WAITING/);
+    expect(cut).toBe(3);
+    cut = 0;
+    const filed = await mcp.call('wt_start', { ...ASK, waitSec: 0 });
+    expect(filed.isError).toBe(true);
+    expect(posts()).toHaveLength(1);
+  });
+
+  test('a server that stays away: the call gives up after its tries, with one plain error', async () => {
+    let n = 0;
+    state.http = (req) => { if (req.url !== '/api/mc/start-request/' + REQ) return false; n++; req.socket.destroy(); return true; };
+    spawnMcp();
+    const r = await mcp.call('wt_start', { request: REQ, waitSec: 0 });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain(`reading the status of start request ${REQ} failed`);
+    expect(r.content[0].text).toContain('Nothing was filed by this call');
+    expect(n).toBe(8);
+    expect(posts()).toHaveLength(0);
+  });
+
+  test('a read that has taken the whole grace time is not tried again', async () => {
+    let n = 0;
+    state.http = (req) => { if (req.url !== '/api/mc/start-request/' + REQ) return false; n++; setTimeout(() => req.socket.destroy(), 300); return true; };
+    spawnMcp({ WT_MCP_STATUS_GRACE_MS: '100' });
+    const r = await mcp.call('wt_start', { request: REQ, waitSec: 0 });
+    expect(r.isError).toBe(true);
+    expect(n).toBe(1);
+  });
+
+  test('a cancel while it waits for the next try: no answer and no further read', async () => {
+    let n = 0;
+    state.http = (req) => { if (req.url !== '/api/mc/start-request/' + REQ) return false; n++; req.socket.destroy(); return true; };
+    spawnMcp({ WT_MCP_START_POLL_MS: '1000' });
+    const { id } = mcp.ask('tools/call', { name: 'wt_start', arguments: { request: REQ, waitSec: 0 } });
+    await expect.poll(() => n).toBe(1);
+    mcp.write({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id } });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(n).toBe(1);
+    expect(mcp.seen.some((m) => m.id === id)).toBe(false);
+  });
+
+  test('a peer that answers 502 for itself while it restarts is asked again, then names the authority', async () => {
+    let n = 0;
+    state.http = (req, body, json) => {
+      if (req.url === '/api/mc/start-request/' + REQ) return (++n < 3 ? json(502, {}) : json(409, { role: 'peer', authority: { url: OFFICE } })) || true;
+      if (req.url === VIA + '/api/mc/start-request/' + REQ) return json(200, statuses[0]) || true;
+      return false;
+    };
+    spawnMcp();
+    const r = await mcp.call('wt_start', { request: REQ, waitSec: 0 });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toMatch(/WAITING/);
+  });
+
+  test('a 502 or 504 to the filing POST never says "NOT filed": the server behind the proxy may have taken it', async () => {
+    for (const code of [502, 504]) {
+      state.http = (req, body, json) => (req.method === 'POST' ? json(code, { error: 'peer timeout' }) || true : false);
+      spawnMcp();
+      const r = await mcp.call('wt_start', ASK);
+      expect(r.isError).toBe(true);
+      expect(r.content[0].text).toContain('may or may not have been filed');
+      expect(r.content[0].text).not.toContain('NOT filed');
+      mcp.child.kill();
+    }
+    expect(posts()).toHaveLength(2);
+  });
 });
 
 // #756: wt_send files ONE message request (POST) and polls it, as wt_start does; nothing here types into a session.
@@ -726,7 +817,7 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
     sa.local = () => [row(ID_A, 'working', 'working')];
     spawnRemote();
     const { id } = mcp.ask('tools/call', { name: 'wt_wait', arguments: { ids: [ID_A], timeoutSec: 60 } });
-    await new Promise((r) => setTimeout(r, 300));
+    await expect.poll(() => A.reqs.filter((q) => q.url === '/api/sessions').length).toBeGreaterThan(0);   // the wait is polling, however slowly the process started
     mcp.write({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'test' } });
     await new Promise((r) => setTimeout(r, 300));
     const polls = A.reqs.filter((q) => q.url === '/api/sessions').length;
@@ -931,6 +1022,7 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
 
   test('a status read is tried again on a 502 (502, 502, 200 -> the answer) and never on a refused token', async () => {
     let n = 0;
+    sb.hook = peerOf(A, 'Alpha');
     sa.hook = (req, body, json) => (req.url === `/api/mc/start-request/${REQ}` ? (++n < 3 ? json(502, { error: 'bad gateway' }) : json(200, STARTED)) || true : false);
     spawnRemote();
     const ok = await mcp.call('wt_start', { request: REQ });
@@ -944,6 +1036,18 @@ test.describe('wt-mcp remote mode over stdio (scoped stub doors)', () => {
     expect(refused.isError).toBe(true);
     expect(refused.content[0].text).toContain('the bridge token was refused by Alpha');
     expect(A.reqs).toHaveLength(1);
+  });
+
+  test('request=<id>: a first server that answers 502 is not taken for the authority; both away is read again', async () => {
+    let a = 0;
+    let b = 0;
+    sa.hook = (req, body, json) => (req.url === `/api/mc/start-request/${REQ}` ? (a++, json(502, {})) || true : false);
+    sb.hook = (req, body, json) => (req.url === `/api/mc/start-request/${REQ}` ? (++b < 3 ? json(502, {}) : json(200, STARTED)) || true : false);
+    spawnRemote();
+    const r = await mcp.call('wt_start', { request: REQ });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toContain('APPROVED and STARTED');
+    expect([a, b]).toEqual([3, 3]);
   });
 
   test('a status read that is refused after the request was filed says it WAS filed and how to check', async () => {

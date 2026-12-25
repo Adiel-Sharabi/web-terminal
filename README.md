@@ -352,6 +352,13 @@ cases, and dropped if another turn starts before the hand-off does. An asked han
 boundary and size gates, and a wait on itself holds it only for work a successor could not start again; every
 safety gate still applies. Claude only.
 
+**A session kept open is asked once more (#879).** The old session stays open when its verdict said something
+would be lost, often only because a child session was still running. An hour after that (`handoff.recheckMin`,
+default 60; 0 turns it off), once it is idle with no child session or background job left, web-terminal asks it
+once more whether it can close, and closes it on a yes. It is not asked while it holds a question for you, while
+its terminal is open somewhere, while text is unsent in it, after someone worked on in it, or when its successor
+is gone. A second no is final: closing it is then up to you.
+
 **Before Claude's idle compaction (#610).** Claude compacts a conversation of 200k tokens or more
 on its own once it has been idle 54-55 minutes (before its one-hour prompt cache expires), whatever
 it was waiting on: 62% of the fleet's compactions in Nov 26-Dec 7. So from 15 minutes before
@@ -939,6 +946,15 @@ status | save [label] | switch <label|email>`. Routes: `GET /api/claude-account`
 `POST /api/claude-account/switch` (`{"account": "<label or email>"}`),
 `POST /api/claude-account/save`; advertised as the `claude-account` capability. No response ever
 carries a token.
+
+**On macOS** the login is in the login keychain (item `Claude Code-credentials`), with
+`~/.claude/.credentials.json` only as Claude Code's fallback when there is no item. The account is
+shown and saved as elsewhere (saved copies are owner-only files). A **switch** works only while the
+whole item is small, about 2 KB: `security` takes no more on stdin, and a token is never put on a
+command line, where every user of the Mac could read it. A login with several MCP server sign-ins is
+larger, and the switch then says so and changes nothing; use `/login` there. Whether a running
+session follows a switch on macOS has not been verified. A login renewal and the Duet bridge's login
+are not supported there.
 
 **Switch automatically at the weekly limit** (opt-in, per machine) — set
 `"claudeAccountAutoSwitch": { "enabled": true, "ntfy": { "topic": "<your topic>" } }` in a machine's
