@@ -31,6 +31,7 @@ Session _session(String id) => Session(
 /// Holds every create open until [answer] completes it.
 class _SlowServer {
   final held = <Completer<http.Response>>[];
+  final renamed = <String>[];
 
   ApiClient client() => ApiClient(
         _server,
@@ -40,6 +41,7 @@ class _SlowServer {
             held.add(c);
             return c.future;
           }
+          if (req.method == 'PATCH') renamed.add('${req.url.path} ${req.body}');
           return Future.value(http.Response('{}', 200));
         }),
       );
@@ -95,7 +97,7 @@ void main() {
     expect(find.text('open'), findsOneWidget, reason: 'and nothing under it was popped');
   });
 
-  testWidgets('the sheet: a fork that answers late closes the sheet, not what was opened over it', (tester) async {
+  testWidgets('the sheet: a fork that answers late leaves a dialog opened meanwhile, which still works', (tester) async {
     final slow = _SlowServer();
     final forked = <Session>[];
     await tester.pumpWidget(
@@ -131,8 +133,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(forked, hasLength(1));
     expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.text('Forking...'), findsNothing);
-    expect(find.text('Fork session'), findsNothing, reason: 'the sheet is gone');
+
+    await tester.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'new name');
+    await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
+    await tester.pumpAndSettle();
+    expect(slow.renamed, ['/api/sessions/d {"name":"new name"}']);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Fork session'), findsNothing, reason: 'the rename closed the sheet');
+    expect(find.text('open'), findsOneWidget);
   });
 
   test('createFork: one in flight per session, another session is not held, and it frees on failure', () async {

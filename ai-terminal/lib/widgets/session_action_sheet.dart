@@ -631,10 +631,9 @@ class _SessionActionsSheet extends StatelessWidget {
       if (forked == null) return;
       // Recorded, not refreshed-and-awaited: the fork's screen opens before any list has it.
       SessionRepository.instance.noteCreated(forked);
-      // Close THIS sheet only, never whatever is on top.
-      if (context.mounted && sheet != null && sheet.isActive) {
-        sheet.isCurrent ? Navigator.pop(context) : Navigator.of(context).removeRoute(sheet);
-      }
+      // Close the sheet only while it is on top. Under a dialog it stays: that dialog's
+      // action still needs the sheet's context.
+      if (context.mounted && (sheet?.isCurrent ?? false)) Navigator.pop(context);
       onForked?.call(forked);
     } catch (e) {
       if (context.mounted) {
