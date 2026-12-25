@@ -123,6 +123,8 @@ if (process.env.WT_SCOPED_TOKENS_FILE) {
 }
 // #467 - the push device registry: a run starts with no devices but its own.
 if (process.env.WT_PUSH_DEVICES_FILE) reset(process.env.WT_PUSH_DEVICES_FILE, '#467');
+// #941 - a push held by an interrupted run is not sent by the next one.
+if (process.env.WT_QUIET_HELD_FILE) reset(process.env.WT_QUIET_HELD_FILE, '#941');
 // #502 - the tracker-details cache: a run starts from no cached work items.
 if (process.env.WT_MC_TRACKER_CACHE_FILE) reset(process.env.WT_MC_TRACKER_CACHE_FILE, '#502');
 // #505 - Mission Control's stage history: a run starts from none.

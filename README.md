@@ -545,7 +545,9 @@ only on what can be undone, and only through the gated prompt of the session's o
   idle pushes are **held, never dropped**, each only when the session's level lets that kind through;
   when quiet hours end, ONE push replaces them (the supervisor's "N things wait on you", and each
   server's own held pushes that still wait). A summary of several carries `data.count` and the phone
-  says "N sessions while it was quiet".
+  says "N sessions while it was quiet". A server's held pushes are kept in `quiet-held.json`
+  (gitignored), so a reload does not drop them; after one, each is sent only if its session still
+  waits, is still in error or is still finished.
 - **Notification control (#699).** Each session's push level is Off / Questions (`important`: approvals,
   questions, API errors, auto-resume, and the supervisor's "Waiting on you" push) / Finished (`finished`:
   only the task-done push; one shared table, `LEVEL_KINDS` in `lib/notify-push.js`, mirrored in

@@ -14,6 +14,7 @@ const { clusterFetch } = require('./lib/cluster-fetch');
 const { createSettledCache } = require('./lib/settled-cache');
 const { gzipJson } = require('./lib/json-gzip');
 const { createPeerReads } = require('./lib/peer-reads');
+const quietHeldLib = require('./lib/quiet-held');
 const { sanitizeReplay } = require('./lib/replay-sanitize');
 const { normalizeCwd } = require('./lib/cwd');
 const { createBackgroundScanner, notEnded: notEndedTasks, addChildWork, childVerdicts } = require('./lib/background-tasks');
@@ -1543,6 +1544,7 @@ async function pushNotify(kind, { id, name, reason, force, clears, serverName } 
   if (kind === 'clear') {
     const att = _notifyState.get(id)?.lastAttention; // never create state for a remote id
     if (att && (!clears || att.kind === clears)) att.cleared = true;
+    if (att && att.cleared && _quietHeld.get(id)?.att === att) dropHeld(id); // #941
     const away = _remoteAttention.get(id);
     if (away && (!clears || away.kind === clears)) away.cleared = true;
     // FCM: a real dismissal. No-op for ntfy (can't recall). fcmDispatch self-gates
@@ -1558,6 +1560,7 @@ async function pushNotify(kind, { id, name, reason, force, clears, serverName } 
   // its state queryable even though no push is sent. cleared flips true once the
   // state resolves (see the statusChanged / apiError handlers, G3).
   _nstate(id).lastAttention = notifyPush.makeAttention(kind, { reason, name });
+  dropHeld(id); // #941 - a push held for the record just replaced is never sent
   // Level gate: below-threshold / muted sessions record attention but send nothing.
   if (!force && !notifyPush.shouldPush(kind, getNotifyLevel(id))) return;
   // #467 - quiet hours (nights, Shabbat, Yom Tov): HELD, never dropped. The latest per
@@ -1566,6 +1569,7 @@ async function pushNotify(kind, { id, name, reason, force, clears, serverName } 
   // #699: a session that ignores quiet hours is never held.
   if (notifyPush.heldByQuiet(kind, { quiet: quietNow().quiet, force, ignore: getIgnoreQuiet(id) })) {
     _quietHeld.set(id, { id, kind, name, reason, att: _nstate(id).lastAttention, at: Date.now() });
+    saveHeld();
     return;
   }
   await deliverPush(kind, { id, name, reason });
@@ -1633,16 +1637,32 @@ function quietNow(now = Date.now()) {
   return quietLib.quietAt(now, quietLib.quietConfig(sup && typeof sup === 'object' ? sup.quietHours : undefined));
 }
 let _quietForced = null; // WT_TEST only: POST /api/test/quiet flips it
-const _quietHeld = new Map(); // id -> { id, kind, name, reason, att, at }
+const _quietHeld = new Map(); // id -> { id, kind, name, reason, att, at, restored? }
+// #941 - on disk too, so a reload of this server does not drop them (restored below _nstate).
+const QUIET_HELD_FILE = process.env.WT_QUIET_HELD_FILE || path.join(__dirname, 'quiet-held.json');
+function saveHeld() { quietHeldLib.save(QUIET_HELD_FILE, [..._quietHeld.values()]); }
+function dropHeld(id) { if (_quietHeld.delete(id)) saveHeld(); }
+let _quietFlushing = false;
 // Quiet hours over: one push for what is still unresolved (its attention record is the one
 // the held push raised, and it is not cleared). Nothing left -> nothing sent.
-function quietFlush() {
-  if (!_quietHeld.size || quietNow().quiet) return;
+async function quietFlush() {
+  if (_quietFlushing || !_quietHeld.size || quietNow().quiet) return;
+  // #941 - one read back from disk saw no status events while this server was down: the worker
+  // says whether it still stands. No answer from the worker keeps them all for the next tick.
+  let live = null;
+  if ([..._quietHeld.values()].some((h) => h.restored)) {
+    _quietFlushing = true;
+    try { live = new Map((await workerClient.rpc('listSessions')).sessions.map((s) => [s.id, s])); }
+    catch { return; }
+    finally { _quietFlushing = false; }
+    if (quietNow().quiet) return;
+  }
   const items = [..._quietHeld.values()].filter((h) => {
     const a = _nstate(h.id).lastAttention;
-    return a && a === h.att && !a.cleared;
+    return a && a === h.att && !a.cleared && (!h.restored || quietHeldLib.stillHolds(h, live.get(h.id)));
   });
   _quietHeld.clear();
+  saveHeld();
   const sum = notifyPush.heldSummary(items);
   if (!sum) return;
   deliverPush(sum.kind, { id: sum.id, name: sum.name, reason: sum.reason, count: sum.count })
@@ -1665,6 +1685,12 @@ const _NOTIFY_APIERR_MS = process.env.WT_NOTIFY_FAST ? 200 : 25000;
 const _NOTIFY_APPROVAL_DEBOUNCE_MS = 60000;
 const _NOTIFY_APIERR_COOLDOWN_MS = 300000;
 function _nstate(id) { let s = _notifyState.get(id); if (!s) { s = {}; _notifyState.set(id, s); } return s; }
+// #941 - what was held when this server last stopped. Each gets its attention record back, so a
+// later clear still reaches it and the phone can still read its words.
+for (const h of quietHeldLib.load(QUIET_HELD_FILE)) {
+  _nstate(h.id).lastAttention = h.att;
+  _quietHeld.set(h.id, { ...h, restored: true });
+}
 
 workerClient.on('statusChanged', ({ id, status, notifyType, notifyMsg }) => {
   if (id && status) noteComposerStatus(id, status); // #479 - noteComposerInput reads it
@@ -1860,6 +1886,7 @@ workerClient.on('sessionExited', ({ id, claudeSessionId }) => {
   // #748: a closed session's notification is stale whatever it said - retract it, unguarded.
   if (nst && nst.lastAttention && !nst.lastAttention.cleared) pushNotify('clear', { id });
   if (nst) { if (nst.idleTimer) clearTimeout(nst.idleTimer); if (nst.apiErrTimer) clearTimeout(nst.apiErrTimer); _notifyState.delete(id); }
+  dropHeld(id); // #941
   unwatchPendingQuestion(id); // #423 (function declaration, hoisted)
   pruneNotifyPref(id);
   pruneIgnoreQuiet(id);

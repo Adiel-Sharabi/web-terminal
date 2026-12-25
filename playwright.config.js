@@ -90,6 +90,8 @@ process.env.WT_SESSIONS_JOURNAL_FILE = path.join(__dirname, 'sessions-journal.te
 // #467 - the push device registry: the suite's registrations never land in production's
 // push-devices.json, where a real push would fan out to them; reset per run.
 process.env.WT_PUSH_DEVICES_FILE = path.join(__dirname, 'push-devices.test.json');
+// #941 - the pushes held for quiet hours: a spec's held push never lands in production's file.
+process.env.WT_QUIET_HELD_FILE = path.join(__dirname, 'quiet-held.test.json');
 // #529 - the fleet usage ledger: its files, the persisted Claude-session map and the fixture ~/.claude tree a spec
 // fills all live under this checkout and are reset per run; the suite never reads or writes the machine's real ones.
 process.env.WT_FLEET_USAGE_DIR = path.join(__dirname, 'usage-ledger.test');

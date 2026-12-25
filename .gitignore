@@ -54,6 +54,8 @@ sessions.test.json
 # Per-session push notification levels (ntfy)
 notify-prefs.json
 ignore-quiet-prefs.json
+quiet-held.json
+quiet-held.test.json
 
 # Per-session favorites/pin ranks (#60 — the server-side SSOT for the pinned group)
 favorites.json
