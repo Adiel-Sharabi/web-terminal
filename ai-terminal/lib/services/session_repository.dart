@@ -872,6 +872,13 @@ class SessionRepository {
       _serverNeedsAuth[server.baseUrl] = false;
       _serverFailStreak[server.baseUrl] = 0;
       _lastByServer[server.baseUrl] = list;
+      // #909 - an acknowledgement covers ONE wait. The frame that announces the next one
+      // reaches no socket while the app is in the background, so the wait's end, which every
+      // list reports, is what forgets it.
+      _dismissedAttention.removeAll([
+        for (final s in list)
+          if (_attentionRank(s.status) > 1) s.id,
+      ]);
       // A list asked for after a create was recorded has had its chance to carry it.
       _created[server.baseUrl]?.removeWhere((_, c) => !c.at.isAfter(startedAt));
     } catch (e) {

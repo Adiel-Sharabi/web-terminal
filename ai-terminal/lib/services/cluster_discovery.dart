@@ -20,7 +20,9 @@
 /// **Failure is not removal.** A server that is unreachable contributes nothing
 /// to this round, and a round that learned nothing at all makes no changes —
 /// otherwise every flaky network moment would delete the user's whole list. Only
-/// a peer that a reachable server actively stopped advertising is dropped.
+/// a peer that a reachable server actively stopped advertising is dropped. And a
+/// server that ITSELF answered is dropped only once every other one answered too
+/// (#928): no server lists itself, so the only one that lists it may be the one down.
 library;
 
 import 'dart:async';
@@ -94,12 +96,12 @@ class ClusterDiscovery {
 
       // Peers advertised by any server we could actually reach this round.
       final advertised = <String, ClusterPeer>{};
-      var reachedAny = false;
+      final answered = <String>{};
 
       for (final server in known) {
         try {
           final peers = await _build(server).listClusterServers();
-          reachedAny = true;
+          answered.add(_norm(server.baseUrl));
           for (final p in peers) {
             final url = _norm(p.url);
             if (url.isEmpty) continue;
@@ -116,7 +118,7 @@ class ClusterDiscovery {
 
       // Nothing was reachable -> this round knows nothing. Do NOT let that be
       // read as "the cluster is empty", which would wipe every discovered entry.
-      if (!reachedAny) return false;
+      if (answered.isEmpty) return false;
 
       final discovered = <ServerConfig>[];
 
@@ -220,6 +222,14 @@ class ClusterDiscovery {
           bearerToken: token,
           origin: ServerOrigin.cluster,
         ));
+      }
+
+      // #928: an entry that answered but that nobody listed. A server does not list itself, so
+      // while any other one is silent we cannot tell that it left the cluster.
+      for (final entry in byUrl.entries) {
+        if (advertised.containsKey(entry.key) || !answered.contains(entry.key)) continue;
+        if (byUrl.keys.every(answered.contains)) continue;
+        if (entry.value.origin == ServerOrigin.cluster) discovered.add(entry.value);
       }
 
       return await _store.syncDiscovered(discovered, startedFrom: known);

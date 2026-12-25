@@ -283,6 +283,48 @@ void main() {
           'from-office');
     });
 
+    // #928: nothing lists a server but ANOTHER one, so when that other one is down the entry that
+    // answered looked like it had left the cluster - and the only reachable server was deleted.
+    const cloud = ServerConfig(
+        name: 'Cloud', baseUrl: 'http://cloud:7681', bearerToken: 'c', origin: ServerOrigin.cluster);
+    const peerOfCloud = ClusterPeer(name: 'Home', url: 'http://home:7681', hasToken: true);
+
+    Future<ServerStore> round(List<ServerConfig> held, Map<String, List<ClusterPeer>> peers) async {
+      final st = await _store(held);
+      await ClusterDiscovery(
+        store: st,
+        clientBuilder: (s) => _FakeClient(s, peers, const {}, <String>[]),
+      ).refresh();
+      return st;
+    }
+
+    test('#928 a cluster server that answered stays while another has not answered', () async {
+      final st = await round([_home, cloud], {
+        'http://cloud:7681': const [peerOfCloud],
+      });
+      expect(st.servers.map((s) => s.baseUrl), ['http://home:7681', 'http://cloud:7681']);
+    });
+
+    test('#928 it is dropped once every other server answered without listing it', () async {
+      final st = await round([_home, cloud], {
+        'http://home:7681': const <ClusterPeer>[],
+        'http://cloud:7681': const [peerOfCloud],
+      });
+      expect(st.servers.map((s) => s.baseUrl), ['http://home:7681']);
+    });
+
+    test('#928 a server that did NOT answer and is listed by nobody is still dropped', () async {
+      // Home sleeps, so not every server answered: that must not keep a decommissioned box.
+      final st = await round([
+        _home,
+        cloud,
+        cloud.copyWith(name: 'Gone', baseUrl: 'http://gone:7681'),
+      ], {
+        'http://cloud:7681': const [peerOfCloud],
+      });
+      expect(st.servers.map((s) => s.baseUrl), ['http://home:7681', 'http://cloud:7681']);
+    });
+
     test('an empty list of known servers does nothing at all', () async {
       final st = await _store(const []);
       final disco = ClusterDiscovery(

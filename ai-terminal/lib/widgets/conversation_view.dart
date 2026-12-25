@@ -356,6 +356,7 @@ class ConversationView extends StatefulWidget {
     this.fetchPage,
     this.fetchSubagent,
     this.submittedPrompts,
+    this.retractedPrompts,
     this.onSubmitToSession,
     this.derivedCtxSink,
     this.selectionSink,
@@ -415,6 +416,9 @@ class ConversationView extends StatefulWidget {
   /// real transcript turn arrives.
   final Stream<String>? submittedPrompts;
 
+  /// Echoes to take back: their prompt never left the device (#919).
+  final Stream<String>? retractedPrompts;
+
   /// Submits an explicit prompt to the SESSION (the main agent's PTY) via the same
   /// path the compose bar uses. Lets the subagent drill-in sheet offer a "message
   /// session" input, mirroring what the terminal lens allows while a subagent runs —
@@ -450,6 +454,7 @@ class _ConversationViewState extends State<ConversationView> {
   /// Optimistic user-prompt echoes not yet reflected in the transcript (#31).
   final List<_PendingEcho> _pendingEchoes = <_PendingEcho>[];
   StreamSubscription<String>? _promptSub;
+  StreamSubscription<String>? _retractSub;
 
   Future<TranscriptPage> _defaultFetch(
     String sessionId, {
@@ -475,6 +480,7 @@ class _ConversationViewState extends State<ConversationView> {
     super.initState();
     _scrollController.addListener(_onScroll);
     _promptSub = widget.submittedPrompts?.listen(_addEcho);
+    _retractSub = widget.retractedPrompts?.listen(_removeEcho);
     _loadInitial();
     _setPolling(_shouldLivePoll(widget.session));
   }
@@ -588,6 +594,7 @@ class _ConversationViewState extends State<ConversationView> {
   void dispose() {
     _pollTimer?.cancel();
     _promptSub?.cancel();
+    _retractSub?.cancel();
     for (final t in _scrollTimers) {
       t.cancel();
     }
@@ -598,6 +605,11 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// Adds an optimistic echo for a just-submitted prompt (#31), unless the
   /// transcript already shows it (a fast round-trip).
+  void _removeEcho(String text) {
+    final norm = normEcho(text.trim());
+    setState(() => _pendingEchoes.removeWhere((e) => normEcho(e.text) == norm));
+  }
+
   void _addEcho(String text) {
     final t = text.trim();
     if (t.isEmpty) return;

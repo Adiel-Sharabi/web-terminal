@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/models.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _server =
@@ -70,13 +71,35 @@ class _FakeSocket implements TerminalSocket {
 
 Future<void> pump([int ms = 8]) => Future<void>.delayed(Duration(milliseconds: ms));
 
+/// #384: every test here runs on a fake clock that [pump] and the connection's own
+/// timers share. "In the offline window" and "after the reconnect" are then exact,
+/// however loaded the machine is.
+void fakeTest(String description, Future<void> Function() body) {
+  test(description, () {
+    fakeAsync((clock) {
+      var done = false;
+      (Object, StackTrace)? failed;
+      body().then((_) => done = true,
+          onError: (Object e, StackTrace s) => failed = (e, s));
+      // No test here needs a minute: one that does is waiting on something that
+      // never comes.
+      for (var ms = 0; !done && failed == null && ms < 60000; ms++) {
+        clock.elapse(const Duration(milliseconds: 1));
+      }
+      final f = failed;
+      if (f != null) Error.throwWithStackTrace(f.$1, f.$2);
+      expect(done, isTrue, reason: 'the test body never finished');
+    });
+  });
+}
+
 const _fastBackoff = [Duration(milliseconds: 5)];
 // Slow enough that a short pump lands in the offline window before reconnect.
 const _slowBackoff = [Duration(milliseconds: 80)];
 
 void main() {
   group('TerminalConnection heartbeat', () {
-    test('sends {"heartbeat":true} while connected', () async {
+    fakeTest('sends {"heartbeat":true} while connected', () async {
       final sock = _FakeSocket();
       final conn = TerminalConnection(
         _server,
@@ -92,7 +115,7 @@ void main() {
   });
 
   group('TerminalConnection connected semantics', () {
-    test('first connect emits true, no reconnected event', () async {
+    fakeTest('first connect emits true, no reconnected event', () async {
       final sock = _FakeSocket();
       final conn = TerminalConnection(_server, 's',
           socketFactory: (_) => sock, reconnectBackoff: _fastBackoff);
@@ -106,7 +129,7 @@ void main() {
       conn.close();
     });
 
-    test('quick reconnect after a drop: no false, reconnected fires once',
+    fakeTest('quick reconnect after a drop: no false, reconnected fires once',
         () async {
       final s1 = _FakeSocket();
       final s2 = _FakeSocket();
@@ -129,7 +152,7 @@ void main() {
       conn.close();
     });
 
-    test('failed reconnect emits false, later success emits true+reconnected',
+    fakeTest('failed reconnect emits false, later success emits true+reconnected',
         () async {
       final seq = [_FakeSocket(), _FakeSocket(failReady: true), _FakeSocket()];
       var i = 0;
@@ -155,7 +178,7 @@ void main() {
   });
 
   group('TerminalConnection input buffering + state replay', () {
-    test('buffers offline input and replays mode/resize on reconnect',
+    fakeTest('buffers offline input and replays mode/resize on reconnect',
         () async {
       final s1 = _FakeSocket();
       final s2 = _FakeSocket();
@@ -186,7 +209,7 @@ void main() {
     // offline buffer truncated it to fit an 8KB cap (`substring(0, room)`), so the agent got
     // a half-prompt with the tail silently missing — the exact reported symptom. A single
     // submit is now flushed intact however long it is; the cap only bounds ACCUMULATION.
-    test('a single long offline submit is flushed WHOLE, never truncated (#63)',
+    fakeTest('a single long offline submit is flushed WHOLE, never truncated (#63)',
         () async {
       final s1 = _FakeSocket();
       final s2 = _FakeSocket();
@@ -211,7 +234,7 @@ void main() {
     // The cap still does its job: it bounds ACCUMULATED offline input so a sustained outage
     // can't grow the buffer without limit. It evicts whole OLDEST writes (never cutting a
     // write), and always keeps the newest submit — the thing the user just did.
-    test('bounds accumulation by evicting whole oldest writes, keeping the newest',
+    fakeTest('bounds accumulation by evicting whole oldest writes, keeping the newest',
         () async {
       final s1 = _FakeSocket();
       final s2 = _FakeSocket();
@@ -273,7 +296,7 @@ void main() {
     // everything typed AFTER it. Both are wrong. The correct behaviour, now asserted, is
     // that the paste AND the later keystroke both survive — a paste in the buffer must
     // not poison ordinary accumulation around it.
-    test('a big paste COEXISTS with a later, smaller write in the same outage (#193)',
+    fakeTest('a big paste COEXISTS with a later, smaller write in the same outage (#193)',
         () async {
       final s1 = _FakeSocket();
       final s2 = _FakeSocket();
@@ -308,7 +331,7 @@ void main() {
     // past it, eviction is plain oldest-first with no exemption, and each write lost
     // that way is reported on [inputDropped] — the same channel the server's 64KB WS
     // cap uses — so this loss is visible too, never silent.
-    test('a hard ceiling bounds MANY large pastes in one outage; oldest lost, and reported (#193)',
+    fakeTest('a hard ceiling bounds MANY large pastes in one outage; oldest lost, and reported (#193)',
         () async {
       final s1 = _FakeSocket();
       final s2 = _FakeSocket();
@@ -371,7 +394,7 @@ void main() {
     // that NO frame is ever a join of two, and the tighter the stand-in cap the sooner
     // a reintroduced join trips it. Matching the real number would make the same
     // regression need four times the input to show up.
-    test('MULTIPLE large offline writes are flushed as SEPARATE frames, never joined into one (#193)',
+    fakeTest('MULTIPLE large offline writes are flushed as SEPARATE frames, never joined into one (#193)',
         () async {
       final s1 = _FakeSocket();
       final s2 = _FakeSocket(maxFrameBytes: 65536); // deliberately the OLD, tighter cap
@@ -408,7 +431,7 @@ void main() {
     // the user's prompt with it: no error, no retry, nothing left to resend. A dropped
     // whole write is exactly the shape of "my long prompt arrived with the beginning
     // missing", so the buffer must survive a failed flush.
-    test('a flush whose write FAILS keeps the input buffered for the next one',
+    fakeTest('a flush whose write FAILS keeps the input buffered for the next one',
         () async {
       final s1 = _FakeSocket();
       final s2 = _FakeSocket(failAdd: true); // reconnects, but the write throws
@@ -452,7 +475,7 @@ void main() {
   group('#204 a write over the app cap is refused locally, not handed to the wire', () {
     const cap = 256 * 1024; // server.js WS_INPUT_MAX / _inputBufferHardCap
 
-    test('a LIVE oversized write is reported and never reaches the socket', () async {
+    fakeTest('a LIVE oversized write is reported and never reaches the socket', () async {
       final s1 = _FakeSocket();
       final conn = TerminalConnection(_server, 's', socketFactory: (_) => s1);
       final dropped = <InputDrop>[];
@@ -474,7 +497,7 @@ void main() {
       conn.close();
     });
 
-    test('an OFFLINE oversized write is refused too, not left in the buffer', () async {
+    fakeTest('an OFFLINE oversized write is refused too, not left in the buffer', () async {
       // The check sits in sendInput BEFORE the live/buffered branch, which is what
       // makes this true. `_bufferInput`'s stage-2 eviction stops at
       // `_inputWrites.length > 1`, so a lone write past the whole ceiling used to
@@ -514,7 +537,7 @@ void main() {
       conn.close();
     });
 
-    test('a write AT the cap still goes — live and buffered', () async {
+    fakeTest('a write AT the cap still goes — live and buffered', () async {
       // The guard against the fix becoming an over-refusal. The server compares
       // `msg.length > WS_INPUT_MAX`, so a write of exactly the cap is legal there;
       // refusing it here would be the same silent loss in the other direction, and it
@@ -559,7 +582,7 @@ void main() {
   // desktop is watching renders desktop-width output, torn, until some unrelated
   // relayout happens to fire a resize. The size must be stated in the HANDSHAKE.
   group('#59 the connection states its size on connect', () {
-    test('a connection opened with a size sends resize in the connect handshake',
+    fakeTest('a connection opened with a size sends resize in the connect handshake',
         () async {
       final s1 = _FakeSocket();
       final conn = TerminalConnection(_server, 's',
@@ -575,7 +598,7 @@ void main() {
       conn.close();
     });
 
-    test('with no size, the handshake states none (nothing to invent)', () async {
+    fakeTest('with no size, the handshake states none (nothing to invent)', () async {
       final s1 = _FakeSocket();
       final conn = TerminalConnection(_server, 's', socketFactory: (_) => s1);
       await pump();
@@ -584,7 +607,7 @@ void main() {
       conn.close();
     });
 
-    test('a seeded connection can answer the proxy\'s requestResize immediately',
+    fakeTest('a seeded connection can answer the proxy\'s requestResize immediately',
         () async {
       // The cluster proxy asks the client to re-state its size whenever the REMOTE
       // socket connects (server.js: `localWs.send({requestResize:true})`), precisely
@@ -608,7 +631,7 @@ void main() {
       conn.close();
     });
 
-    test('an UNSEEDED connection cannot answer requestResize — the #59 bug', () async {
+    fakeTest('an UNSEEDED connection cannot answer requestResize — the #59 bug', () async {
       final s1 = _FakeSocket();
       final conn = TerminalConnection(_server, 's', socketFactory: (_) => s1);
       await pump();
@@ -622,7 +645,7 @@ void main() {
       conn.close();
     });
 
-    test('the seeded size is replayed on reconnect', () async {
+    fakeTest('the seeded size is replayed on reconnect', () async {
       final s1 = _FakeSocket();
       final s2 = _FakeSocket();
       var i = 0;
@@ -640,7 +663,7 @@ void main() {
       conn.close();
     });
 
-    test('a real resize supersedes the seed', () async {
+    fakeTest('a real resize supersedes the seed', () async {
       final s1 = _FakeSocket();
       final s2 = _FakeSocket();
       var i = 0;
@@ -664,7 +687,7 @@ void main() {
   });
 
   group('TerminalConnection control frames', () {
-    test('filters heartbeat/requestResize; forwards real output', () async {
+    fakeTest('filters heartbeat/requestResize; forwards real output', () async {
       final s1 = _FakeSocket();
       final conn =
           TerminalConnection(_server, 's', socketFactory: (_) => s1);
@@ -683,7 +706,7 @@ void main() {
       conn.close();
     });
 
-    test('sessionTaken stops reconnect, emits false, is not forwarded',
+    fakeTest('sessionTaken stops reconnect, emits false, is not forwarded',
         () async {
       final s1 = _FakeSocket();
       var calls = 0;
@@ -713,7 +736,7 @@ void main() {
     // server-side log only; nothing told the client. It now echoes a bare
     // `{"inputDropped":true,"bytes":N}` frame back on this same socket, and the byte
     // count must reach a listener rather than being written to the terminal as text.
-    test('inputDropped is parsed off the wire, forwarded on its own stream, '
+    fakeTest('inputDropped is parsed off the wire, forwarded on its own stream, '
         'and never reaches output', () async {
       final s1 = _FakeSocket();
       final conn = TerminalConnection(_server, 's', socketFactory: (_) => s1);
@@ -736,7 +759,7 @@ void main() {
   });
 
   group('TerminalConnection backoff', () {
-    test('keeps retrying a failing connect', () async {
+    fakeTest('keeps retrying a failing connect', () async {
       var calls = 0;
       final conn = TerminalConnection(_server, 's', socketFactory: (_) {
         calls++;
