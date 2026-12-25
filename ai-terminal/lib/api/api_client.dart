@@ -1988,10 +1988,10 @@ class TerminalConnection {
 
   void _bufferInput(String data, Object? tag) {
     if (data.isEmpty) return;
-    final ordinary = data.length <= _inputBufferCap;
-    _inputWrites.add((data: data, tag: tag)); // buffer the write WHOLE — never split (#63)
+    final write = (data: data, tag: tag);
+    _inputWrites.add(write); // buffer the write WHOLE — never split (#63)
     _inputBufferLen += data.length;
-    if (ordinary) _ordinaryBufferLen += data.length;
+    if (_isOrdinary(write)) _ordinaryBufferLen += data.length;
     // STAGE 1 — the ORDINARY cap, bounded against `_ordinaryBufferLen` (NOT
     // `_inputBufferLen` — see that field's doc for the regression comparing against
     // total caused). Stay bounded by dropping whole OLDEST writes that fit within
@@ -2010,7 +2010,7 @@ class TerminalConnection {
     // one buffered character is inconsequential in a way losing a paste is not.
     var i = 0;
     while (_ordinaryBufferLen > _inputBufferCap && i < _inputWrites.length) {
-      if (_inputWrites[i].data.length > _inputBufferCap) {
+      if (!_isOrdinary(_inputWrites[i])) {
         i++; // not evictable at this stage — leave it and look at the next one
         continue;
       }
@@ -2025,9 +2025,10 @@ class TerminalConnection {
     // here IS reported: unlike a stray keystroke, this is a paste-sized loss, the exact
     // class of "input vanished with nothing to show for it" #193 is about.
     while (_inputBufferLen > _inputBufferHardCap && _inputWrites.length > 1) {
-      final evicted = _inputWrites.removeAt(0).data;
+      final dropped = _inputWrites.removeAt(0);
+      final evicted = dropped.data;
       _inputBufferLen -= evicted.length;
-      if (evicted.length <= _inputBufferCap) _ordinaryBufferLen -= evicted.length;
+      if (_isOrdinary(dropped)) _ordinaryBufferLen -= evicted.length;
       // #208 — THE ONE ORIGIN THAT IS NOT ABOUT SIZE. This write was a perfectly
       // legal length; it is being given up because a sustained outage overflowed the
       // buffer holding it. Reporting it as "too large" — which is what a stream
@@ -2042,6 +2043,10 @@ class TerminalConnection {
       }
     }
   }
+
+  /// What stage 1 may drop without saying so: small, and nobody is waiting to hear about it. A
+  /// tagged write has an owner who must get it back (#919).
+  static bool _isOrdinary(BufferedWrite w) => w.tag == null && w.data.length <= _inputBufferCap;
 
   void _flushInput() {
     if (_inputWrites.isEmpty) return;
@@ -2075,9 +2080,9 @@ class TerminalConnection {
       } catch (_) {
         return; // this write, and everything behind it, stay buffered for the retry
       }
-      _inputWrites.removeAt(0);
+      final sent = _inputWrites.removeAt(0);
       _inputBufferLen -= next.length;
-      if (next.length <= _inputBufferCap) _ordinaryBufferLen -= next.length;
+      if (_isOrdinary(sent)) _ordinaryBufferLen -= next.length;
     }
   }
 

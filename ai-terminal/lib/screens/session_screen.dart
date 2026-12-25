@@ -917,13 +917,24 @@ List<Map<String, String>> decodeStagedAttachments(String? raw) {
 /// the removable chip, and the server [path] delivered to Claude on submit.
 /// A prompt put on the wire, as the user would need it back (#919).
 class _SentPrompt {
-  const _SentPrompt(this.text, this.attachments, this.echo);
+  const _SentPrompt(this.text, this.attachments, this.echo, {this.liveChars = 0});
 
   final String text;
   final List<_ComposeAttachment> attachments;
 
   /// The optimistic Chat echo registered for it, if any.
   final String? echo;
+
+  /// #921 - how much of it the session's line may already hold, typed live.
+  final int liveChars;
+}
+
+/// #921 - a write that types or erases a live '/' line. If it never reaches a socket, the session's
+/// line may still hold up to [chars] characters of it.
+class _LiveWrite {
+  const _LiveWrite(this.chars);
+
+  final int chars;
 }
 
 class _ComposeAttachment {
@@ -1476,6 +1487,8 @@ class _SessionScreenState extends State<SessionScreen>
   // parity). Defaults to `isDesktop` (see _loadPersisted), persisted per session.
   bool _rawMode = false;
   bool _composeLive = false; // true while a '/'-prefixed line is streaming live
+  int _liveHigh = 0; // #921 - the longest the current live line has been in the session
+  int _owedErase = 0; // #921 - DELs the next connection sends first: the session still holds that much
   String _composeLiveSent =
       ''; // chars already streamed to the terminal for the live line
   // The two transient pins that hold the Terminal lens (#130). Inputs to
@@ -2413,7 +2426,12 @@ class _SessionScreenState extends State<SessionScreen>
     // Declared once — the connection remembers and replays this (and resize)
     // itself on every reconnect; no need to re-call it reactively.
     connection.setMode('active');
-    if (unsent.isNotEmpty) _finishTerminalComposing(); // #283
+    if (_owedErase > 0 || unsent.isNotEmpty) _finishTerminalComposing(); // #283
+    // #921 — first, so whatever follows lands on a line without the old copy.
+    if (_owedErase > 0) {
+      connection.sendInput(_dels(_owedErase), tag: _LiveWrite(_owedErase));
+      _owedErase = 0;
+    }
     for (final w in unsent) {
       connection.sendInput(w.data, tag: w.tag);
     }
@@ -2985,6 +3003,7 @@ class _SessionScreenState extends State<SessionScreen>
           slashStartsLiveStream(text)) {
         _composeLive = true;
         _composeLiveSent = '';
+        _liveHigh = 0;
         _liveTabbed = false;
         _lensPinLiveSlash = true;
         _liveCommandText = text;
@@ -3029,13 +3048,15 @@ class _SessionScreenState extends State<SessionScreen>
     val = composeLiveProjection(val);
     _liveCommandText = val; // #131 — '/st' becomes '/status' as it is typed
     final conn = _connection;
-    if (conn == null) return; // #921 — nowhere to type: do not count it as typed
+    // #921 — nowhere to type (a connection taken over never sends again): do not count it as typed
+    if (conn == null || conn.sessionTaken) return;
     final diff = _liveDiff(val);
     _composeLiveSent = val;
+    if (val.length > _liveHigh) _liveHigh = val.length;
     final out = diff.erase + diff.type;
     if (out.isNotEmpty) {
       _finishTerminalComposing();
-      conn.sendInput(out);
+      conn.sendInput(out, tag: _liveWrite());
       _scrollToBottom();
     }
   }
@@ -3054,6 +3075,8 @@ class _SessionScreenState extends State<SessionScreen>
 
   static String _dels(int count) => String.fromCharCodes(List.filled(count, 0x7f));
 
+  _LiveWrite _liveWrite() => _LiveWrite(_liveHigh + (_liveTabbed ? 64 : 0));
+
   /// #921 — a live '/' line is a second copy of the box, in the session's prompt. This takes it back
   /// and leaves live mode, so the box is the only copy. After a Tab the session's line is longer than
   /// what was typed, by how much is not knowable here, so up to a command name more is erased.
@@ -3061,7 +3084,7 @@ class _SessionScreenState extends State<SessionScreen>
     if (!_composeLive) return;
     _finishTerminalComposing(); // #283
     final count = _composeLiveSent.length + (_liveTabbed ? 64 : 0);
-    if (count > 0) _connection?.sendInput(_dels(count));
+    if (count > 0) _connection?.sendInput(_dels(count), tag: _liveWrite());
     _composeLive = false;
     _composeLiveSent = '';
     _liveTabbed = false;
@@ -3138,13 +3161,14 @@ class _SessionScreenState extends State<SessionScreen>
       // left it behind) in the same frame as the submit. DELs go apart: the worker pastes a long
       // body, and a pasted DEL deletes nothing.
       final owed = _liveDiff(composeLiveProjection(val));
-      if (owed.erase.isNotEmpty) conn.sendInput(owed.erase);
+      if (owed.erase.isNotEmpty) conn.sendInput(owed.erase, tag: _liveWrite());
       conn.sendInput(
         owed.type + buildLiveAttachmentSubmission(livePaths),
         tag: val.isEmpty && livePaths.isEmpty
             ? null
             : _SentPrompt(val, List.of(_attachments),
-                val.isEmpty ? null : liveAttachmentSubmissionText(val, livePaths)),
+                val.isEmpty ? null : liveAttachmentSubmissionText(val, livePaths),
+                liveChars: _liveWrite().chars),
       );
       _pushComposeHistory(val);
       // #131 — sent, so a TUI-only command keeps the Terminal lens it needs.
@@ -3234,10 +3258,28 @@ class _SessionScreenState extends State<SessionScreen>
     _scrollToBottom();
   }
 
-  List<_SentPrompt> _takeUnsentPrompts(TerminalConnection? conn) => [
-        for (final w in conn?.takeUnsent() ?? const <BufferedWrite>[])
-          if (w.tag case final _SentPrompt prompt) prompt,
-      ];
+  /// Empties [conn]'s buffer: the prompts in it, for the caller to hand back. #921: a live line in
+  /// it never arrived whole, so the session's line is owed an erase and the box is the only copy.
+  List<_SentPrompt> _takeUnsentPrompts(TerminalConnection? conn) {
+    final prompts = <_SentPrompt>[];
+    var held = 0;
+    for (final w in conn?.takeUnsent() ?? const <BufferedWrite>[]) {
+      switch (w.tag) {
+        case final _SentPrompt prompt:
+          prompts.add(prompt);
+          if (prompt.liveChars > held) held = prompt.liveChars;
+        case final _LiveWrite live:
+          if (live.chars > held) held = live.chars;
+      }
+    }
+    if (held > 0) {
+      if (held > _owedErase) _owedErase = held;
+      _composeLive = false;
+      _composeLiveSent = '';
+      _liveTabbed = false;
+    }
+    return prompts;
+  }
 
   /// The draft with the never-sent prompts ahead of it: nothing the user wrote is dropped.
   String _withUnsent(List<_SentPrompt> prompts) => [
@@ -4479,8 +4521,9 @@ class _SessionScreenState extends State<SessionScreen>
         _inputDroppedSub?.cancel();
         // #919: saved as the draft now, since the OS may kill a backgrounded app. #921: so the live
         // line comes out of the session, or the restored draft would be typed on top of it.
-        final unsent = _takeUnsentPrompts(_connection);
+        // Erase first: offline it only queues, and the take below turns it into a debt (_owedErase).
         _eraseLiveLine();
+        final unsent = _takeUnsentPrompts(_connection);
         unawaited(_saveDraft());
         _handBack(unsent, 'The connection was down');
         _connection?.close();

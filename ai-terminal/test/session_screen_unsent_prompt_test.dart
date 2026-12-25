@@ -19,7 +19,7 @@ import 'package:ai_terminal/services/session_selection.dart';
 import 'package:ai_terminal/util/session_draft.dart';
 import 'package:ai_terminal/widgets/compose_bar.dart';
 
-Session _session(String token) => Session(
+Session _session(String token, {int port = 1}) => Session(
   id: 'sess-1',
   name: 'my-project',
   cwd: r'C:\dev\my-project',
@@ -28,7 +28,7 @@ Session _session(String token) => Session(
   lastActivity: 0,
   notifyLevel: 'important',
   // A numeric-IP dead port: the socket never connects, so every send is buffered.
-  server: ServerConfig(name: 'Office', baseUrl: 'http://127.0.0.1:1', bearerToken: token),
+  server: ServerConfig(name: 'Office', baseUrl: 'http://127.0.0.1:$port', bearerToken: token),
   autoCommand: '',
 );
 
@@ -149,31 +149,138 @@ void main() {
   TerminalConnection conn(WidgetTester tester) =>
       (tester.state(find.byType(SessionScreen)) as dynamic).debugConnection as TerminalConnection;
 
-  testWidgets('leaving the screen takes the live line back out of the session', (tester) async {
-    await open(tester);
-    await tester.enterText(_box(), '/co');
-    await tester.pump();
-    expect(_buffered(tester), ['/co'], reason: 'the precondition: it streamed');
-    final old = conn(tester);
+  for (final leave in const [true, false]) {
+    testWidgets('${leave ? 'leaving the screen' : 'backgrounding'} takes the live line back out of the session',
+        (tester) async {
+      final before = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = before);
+      final received = <String>[];
+      late final HttpServer server;
+      await tester.runAsync(() async {
+        server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        server.listen((request) async {
+          if (WebSocketTransformer.isUpgradeRequest(request)) {
+            final socket = await WebSocketTransformer.upgrade(request);
+            socket.listen((m) {
+              if (!'$m'.startsWith('{')) received.add('$m');
+            });
+          } else {
+            request.response.statusCode = 404;
+            await request.response.close();
+          }
+        });
+      });
+      addTearDown(() => server.close(force: true));
 
-    await close(tester);
-    expect([for (final w in old.pendingWrites) w.data], [del(3)]);
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString(sessionDraftKey('sess-1')), '/co');
-  });
+      await tester.pumpWidget(MaterialApp(
+        home: SessionScreen(sessionId: 'sess-1', initialSession: _session('old', port: server.port)),
+      ));
+      // Real sockets: give them turns until the line arrives.
+      Future<void> until(int count) async {
+        for (var i = 0; i < 40 && received.length < count; i++) {
+          await _settle(tester);
+        }
+      }
 
-  testWidgets('backgrounding takes the live line back and keeps it in the box', (tester) async {
-    await open(tester);
-    await tester.enterText(_box(), '/co');
-    await tester.pump();
-    final old = conn(tester);
+      // A line written before there is a connection is not streamed: wait for one.
+      Object? connection() => (tester.state(find.byType(SessionScreen)) as dynamic).debugConnection as Object?;
+      for (var i = 0; i < 40 && connection() == null; i++) {
+        await _settle(tester);
+      }
+      await tester.enterText(_box(), '/co');
+      await tester.pump();
+      await until(1);
+      expect(received, ['/co'], reason: 'the precondition: it streamed');
 
+      if (leave) {
+        await tester.pumpWidget(const SizedBox());
+      } else {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      }
+      await until(2);
+      expect(received, ['/co', del(3)]);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(sessionDraftKey('sess-1')), '/co');
+      if (!leave) {
+        for (final state in const [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await _settle(tester);
+      }
+      await close(tester);
+      // A real socket closes a turn later and arms its own timer then: let both finish.
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 30));
+    });
+  }
+
+  Future<void> lockAndReturn(WidgetTester tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await _settle(tester);
-    expect([for (final w in old.pendingWrites) w.data], [del(3)]);
-    expect(_boxText(tester), '/co');
+    for (final s in const [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    await _settle(tester);
+    SessionRepository.instance.debugSetSessions([_session('old')]);
+    await _settle(tester);
+  }
+
+  Future<void> tapSend(WidgetTester tester) async {
+    await tester.tap(find.descendant(of: find.byType(ComposeBar), matching: find.byIcon(Icons.send)));
+    await tester.pump();
+  }
+
+  testWidgets('a live line locked away while offline is erased on the next connection, then sent once',
+      (tester) async {
+    await open(tester);
+    await tester.enterText(_box(), '/compact');
+    await tester.pump();
+
+    await lockAndReturn(tester);
+    expect(_boxText(tester), '/compact');
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString(sessionDraftKey('sess-1')), '/co');
+    expect(prefs.getString(sessionDraftKey('sess-1')), '/compact');
+    // The session may hold the line (it was typed before the drop): the new connection takes it back.
+    expect(_buffered(tester), [del(8)]);
+    await tapSend(tester);
+    expect(_buffered(tester), [del(8), '/compact\r']);
+    await close(tester);
+  });
+
+  testWidgets('a live line shortened while offline is erased for its longest', (tester) async {
+    await open(tester);
+    await tester.enterText(_box(), '/compact');
+    await tester.pump();
+    conn(tester).takeUnsent(); // as if it had reached the session before the drop
+    await tester.enterText(_box(), '/co');
+    await tester.pump();
+
+    await lockAndReturn(tester);
+    expect(_buffered(tester), [del(8)]);
+    await close(tester);
+  });
+
+  testWidgets('a live command sent while offline and handed back is erased before it is sent again',
+      (tester) async {
+    await open(tester);
+    await _send(tester, '/review');
+    expect(_boxText(tester), isEmpty);
+
+    await lockAndReturn(tester);
+    expect(_boxText(tester), '/review');
+    expect(_buffered(tester), [del(7)]);
+    await tapSend(tester);
+    expect(_buffered(tester), [del(7), '/review\r']);
+    await close(tester);
+  });
+
+  testWidgets('two large prompts queued offline are both still there', (tester) async {
+    await open(tester);
+    final one = 'a' * 5000, two = 'b' * 5000;
+    await _send(tester, one);
+    await _send(tester, two);
+    expect(_buffered(tester), hasLength(2));
     await close(tester);
   });
 

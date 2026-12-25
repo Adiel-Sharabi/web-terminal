@@ -21,7 +21,8 @@ class PushForget {
   static Future<void> _unregister(ServerConfig server, String fcmToken) async {
     final client = ApiClient(server);
     try {
-      await client.unregisterDevice(fcmToken);
+      // Short: registration at app start waits for this, and an offline server is tried again later.
+      await client.unregisterDevice(fcmToken).timeout(const Duration(seconds: 3));
     } finally {
       client.close();
     }

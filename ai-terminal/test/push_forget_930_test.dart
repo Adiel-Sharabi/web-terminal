@@ -1,4 +1,5 @@
 // #930: a server removed from the app is told to drop this phone, now or at a later start.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,6 +11,7 @@ import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/settings_screen.dart';
 import 'package:ai_terminal/services/push_forget.dart';
+import 'package:ai_terminal/services/push_service.dart';
 import 'package:ai_terminal/services/server_store.dart';
 
 const _home = ServerConfig(name: 'Home', baseUrl: 'http://100.1.1.1:7681', bearerToken: 't1');
@@ -100,5 +102,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.servers, isEmpty);
     expect(removed, [_home.baseUrl]);
+  });
+
+  test('a server removed and added back registers this phone again', () async {
+    const office = ServerConfig(name: 'Office', baseUrl: 'http://100.1.1.2:7681', bearerToken: 't2');
+    final changes = StreamController<List<ServerConfig>>(sync: true);
+    var registered = 0;
+    final sub = PushService.watchServers(changes.stream, const [_home, office], () => registered++);
+    addTearDown(() async {
+      await sub.cancel();
+      await changes.close();
+    });
+    changes.add(const [_home, office]);
+    changes.add(const [office]);
+    expect(registered, 0, reason: 'nothing gained: the first emission and a removal');
+    changes.add(const [office, _home]);
+    expect(registered, 1);
   });
 }

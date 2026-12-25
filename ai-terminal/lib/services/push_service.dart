@@ -23,6 +23,7 @@ import 'app_config.dart';
 import 'notification_service.dart';
 import 'push_forget.dart';
 import 'request_popup.dart';
+import 'server_store.dart';
 import 'session_repository.dart';
 
 /// Top-level FCM background handler. Runs in its own isolate when a data
@@ -45,6 +46,24 @@ class PushService {
 
   static bool _initialized = false;
   static String? _token;
+  static StreamSubscription<List<ServerConfig>>? _serversSub;
+
+  /// #930 - calls [register] when a server URL appears that was not in the list before: removing one
+  /// takes this phone off it, so adding it (back) has to put the phone on again.
+  @visibleForTesting
+  static StreamSubscription<List<ServerConfig>> watchServers(
+    Stream<List<ServerConfig>> changes,
+    Iterable<ServerConfig> known,
+    void Function() register,
+  ) {
+    var urls = {for (final s in known) s.baseUrl};
+    return changes.listen((servers) {
+      final now = {for (final s in servers) s.baseUrl};
+      final gained = now.difference(urls).isNotEmpty;
+      urls = now;
+      if (gained) register();
+    });
+  }
 
   /// Registers this device's FCM token with every configured server. Call it
   /// AFTER the server store has loaded (see [init]); a no-op when push is off
@@ -52,6 +71,11 @@ class PushService {
   static Future<void> registerCurrentToken() async {
     final token = _token;
     if (token == null) return;
+    _serversSub ??= watchServers(
+      ServerStore.instance.changes,
+      AppConfig.servers,
+      () => unawaited(registerCurrentToken()),
+    );
     // #930 - in this order: a removed address may be another name of a server still configured.
     await PushForget.run(token, configured: AppConfig.servers);
     await registerOnAllServers(token);
@@ -85,6 +109,7 @@ class PushService {
     _token = await messaging.getToken();
 
     messaging.onTokenRefresh.listen((t) {
+      _token = t; // #930 - the one a removed server must be told to drop
       unawaited(registerOnAllServers(t));
     });
 
