@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.163.1', [
+    'Now no longer jumps when you open it. The cards you see stay where they are; new and finished ones wait behind the "N new" button until you tap it or refresh. A notice that appears above the cards does not push them down either.',
+    'In a session, "Nothing is waiting on you" now closes by itself after a second.',
+  ]),
   WhatsNewEntry('1.163.0', [
     'In Settings > Quiet hours you can now "Mute everything until" a time you pick, on all your computers at once. It mutes sessions that ignore quiet hours too.',
     'In quiet hours or while muted, the desktop app raises no notifications. What still needs you when it ends is shown then; several at once become one. (It needs a newer server.)',

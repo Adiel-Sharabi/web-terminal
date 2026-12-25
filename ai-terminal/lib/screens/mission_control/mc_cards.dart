@@ -802,6 +802,8 @@ class _McAnswerCardState extends State<McAnswerCard> {
     final held = mcHeldTag(widget.state, c);
     final oldWords = widget.old?.askedWords;
     final roomy = widget.roomy;
+    // #961 - what a [McTag] adds around its text: the header is as high without a tag as with one.
+    const tagHigh = EdgeInsets.symmetric(vertical: 2);
     // #662 - the phone face, folded: the question, the reason line, the recommended option and Later.
     final folded = _phoneFace && !_open;
     // The question in full: on an opened card, and on a roomy one but the folded phone face.
@@ -856,7 +858,9 @@ class _McAnswerCardState extends State<McAnswerCard> {
                       Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
                         if (heading.isNotEmpty && asked != heading)
                           Flexible(
-                              child: Text(heading, key: const ValueKey('mc-card-ref'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted)),
+                              child: Padding(
+                                  padding: tagHigh,
+                                  child: Text(heading, key: const ValueKey('mc-card-ref'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted))),
                         ?held,
                       ]),
                     if (c.maybeAnswered && !gone)
@@ -882,7 +886,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
               ),
               if (age != null) ...[
                 const SizedBox(width: 8),
-                Text(age, key: const ValueKey('mc-card-age'), style: muted),
+                Padding(padding: roomy ? tagHigh : EdgeInsets.zero, child: Text(age, key: const ValueKey('mc-card-age'), style: muted)),
               ],
               if (c.sessionId != null) NotifyBell(compact: true, sessionId: c.sessionId!, serverName: c.server),
               if (_expandable && !roomy)
