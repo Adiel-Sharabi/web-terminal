@@ -6,7 +6,7 @@ const { test, expect } = require('@playwright/test');
 const { buildSafeEnv } = require('../lib/safe-env');
 
 const mac = { PATH: '/usr/bin', USER: 'someone', LOGNAME: 'someone', SHELL: '/bin/zsh', TMPDIR: '/tmp/x', HOME: '/Users/someone', SECRET_TOKEN: 's' };
-const win = { PATH: 'C:\\bin', USERPROFILE: 'C:\\Users\\someone', TEMP: 'C:\\t', USER: 'someone', SECRET_TOKEN: 's' };
+const win = { PATH: 'C:\\bin', USERPROFILE: 'C:\\home\\someone', TEMP: 'C:\\t', USER: 'someone', SECRET_TOKEN: 's' };
 
 test('off Windows the shell learns who the user is, and unset names are left out', () => {
   const e = buildSafeEnv({ env: mac, platform: 'darwin' });
@@ -18,7 +18,7 @@ test('off Windows the shell learns who the user is, and unset names are left out
 
 test('on Windows the list is the Windows one', () => {
   const e = buildSafeEnv({ env: win, platform: 'win32' });
-  expect(e).toMatchObject({ PATH: 'C:\\bin', USERPROFILE: 'C:\\Users\\someone', HOME: 'C:\\Users\\someone', TEMP: 'C:\\t', TERM: 'xterm-256color', LANG: 'en_US.UTF-8' });
+  expect(e).toMatchObject({ PATH: 'C:\\bin', USERPROFILE: 'C:\\home\\someone', HOME: 'C:\\home\\someone', TEMP: 'C:\\t', TERM: 'xterm-256color', LANG: 'en_US.UTF-8' });
   expect(e.USER).toBeUndefined();
   expect(e.SECRET_TOKEN).toBeUndefined();
   expect(Object.values(e)).not.toContain(undefined);
