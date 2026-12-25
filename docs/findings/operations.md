@@ -446,7 +446,10 @@ Measured on macOS 27.2 with Claude Code 2.1.358, on throwaway keychain items and
   `add-generic-password ... -w` prompted keeps **128 bytes**; `SecItemUpdate` from another Apple binary (osascript) writes
   any size but moves the item's partition list from `apple-tool:` to `apple:`, so `security` then asks for permission, and
   a later attribute change by `security` does not move it back.
-- Claude Code itself passes a larger item as an argument. We do not: the write is refused over one line (about 2 KB of JSON).
+- Claude Code itself passes a larger item as an argument. We do not by default: the write is refused over one line (about 2 KB
+  of JSON). **#960:** `"claudeLoginOnCommandLine": true` in that machine's `config.json` allows it there: another user of the
+  Mac can then read the tokens with `ps` while `security` runs. A login that fits still goes through stdin. Measured on a
+  throwaway item (27.2, 2026-12-25): arguments of 12.6 KB and 40 KB are stored whole, and a later `security -i` update works.
   The measured Mac's item was 6.3 KB, 5.6 KB of it MCP sign-in state.
 - `security` exit 44 = no such item. Every other failure is "could not tell" (bounded by 5 s, remembered 60 s for the polled status).
 - A RUNNING session following a switch: not verified on macOS (needs a second login there).

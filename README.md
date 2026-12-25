@@ -958,9 +958,10 @@ carries a token.
 **On macOS** the login is in the login keychain (item `Claude Code-credentials`), with
 `~/.claude/.credentials.json` only as Claude Code's fallback when there is no item. The account is
 shown and saved as elsewhere (saved copies are owner-only files). A **switch** works only while the
-whole item is small, about 2 KB: `security` takes no more on stdin, and a token is never put on a
-command line, where every user of the Mac could read it. A login with several MCP server sign-ins is
-larger, and the switch then says so and changes nothing; use `/login` there. Whether a running
+whole item is small, about 2 KB: `security` takes no more on stdin. A login with several MCP server
+sign-ins is larger, and the switch then says so and changes nothing; use `/login` there, or set
+`"claudeLoginOnCommandLine": true` in that Mac's `config.json`. That setting is off by default, because
+every user of the Mac can read the tokens (with `ps`) while the write runs. Whether a running
 session follows a switch on macOS has not been verified. A login renewal and the Duet bridge's login
 are not supported there.
 
