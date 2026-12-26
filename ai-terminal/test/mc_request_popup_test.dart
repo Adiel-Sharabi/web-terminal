@@ -895,6 +895,116 @@ void main() {
     expect(_text(tester, 'req-refusal'), contains('has changed'));
   });
 
+  testWidgets('#966 on a request to close, Close is the button that closes the session, and Hide puts the pop-up away', (tester) async {
+    final server = _Server([_close()]);
+    await _pump(tester, server);
+    await _arm(tester);
+    expect(_text(tester, 'req-approve'), 'Close');
+    expect(_text(tester, 'req-dismiss'), 'Keep it open');
+    expect(_text(tester, 'req-close'), 'Hide');
+    await tester.tap(find.widgetWithText(FilledButton, 'Close'));
+    await tester.pump();
+    expect(_text(tester, 'req-sending'), 'Answering: Close');
+    await _send(tester);
+    expect(server.posts.map((p) => '${p.$1} ${p.$2['decision']}'), ['r1 approve']);
+    expect(_key('req-popup'), findsNothing);
+  });
+
+  testWidgets('#966 a close that fails under the press says why once: no second alert, and quiet once hidden', (tester) async {
+    final popup = RequestPopup();
+    final told = <String>[];
+    popup.onArrived = (c) => told.add(c.id);
+    final server = _Server([_close()]);
+    server.decide = (_) async {
+      server.cards = [_stopped()];
+      return http.Response(jsonEncode({'closed': false, 'refused': 'draft', 'reason': 'Not closed: there is unsent text in its box.', 'stopped': true}), 409);
+    };
+    final h = await _pump(tester, server, popup: popup);
+    await _arm(tester);
+    await tester.tap(_key('req-approve'));
+    await _send(tester);
+    await _reread(tester, h.feed);
+    expect(find.textContaining('there is unsent text in its box.'), findsOneWidget);
+    expect(find.textContaining('Updated while you were looking'), findsNothing);
+    expect(told, ['sup-card:r1']);
+    await _arm(tester);
+    await tester.tap(_key('req-close'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 3; i++) {
+      await _reread(tester, h.feed);
+      expect(_key('req-popup'), findsNothing);
+    }
+    expect(told, ['sup-card:r1']);
+  });
+
+  testWidgets('#966 nothing on it changes while a finger is on it, and what is pressed is what was read', (tester) async {
+    final server = _Server([_stopped()]);
+    server.decide = (_) async => http.Response('{"closed":true}', 200);
+    final h = await _pump(tester, server);
+    await _arm(tester);
+    final finger = await tester.startGesture(tester.getCenter(_key('req-approve')));
+    server.cards = [_stopped(after: 9000, said: 'Not closed: a pull request is open.')];
+    await _reread(tester, h.feed);
+    expect(_text(tester, 'req-said'), 'Not closed: there is unsent text in its box.');
+    expect(_action(tester, 'req-approve'), isNotNull);
+    await finger.up();
+    await _send(tester);
+    expect(server.posts.single.$2, {'decision': 'approve', 'anyway': _at + 5000});
+  });
+
+  testWidgets('#966 a close approved here that comes back later, still on screen, is alerted like any other', (tester) async {
+    final popup = RequestPopup();
+    final told = <String>[];
+    popup.onArrived = (c) => told.add(c.id);
+    final server = _Server([_close()]);
+    server.decide = (_) async {
+      server.cards = [_closing()];
+      return http.Response(jsonEncode({'closed': false, 'closing': true, 'reason': _closingSaid}), 200);
+    };
+    final h = await _pump(tester, server, popup: popup);
+    await _arm(tester);
+    await tester.tap(_key('req-approve'));
+    await _send(tester);
+    await _reread(tester, h.feed);
+    expect(_text(tester, 'req-gone'), _closingSaid);
+    // Nobody pressed OK; minutes later the session says something is open.
+    server.cards = [_stopped()];
+    await _reread(tester, h.feed);
+    expect(_text(tester, 'req-said'), 'Not closed: there is unsent text in its box.');
+    expect(told, ['sup-card:r1', 'sup-card:r1']);
+  });
+
+  testWidgets('#966 an alert tapped with a finger on the pop-up: the card under it stays, and the tapped one shows when it lifts', (tester) async {
+    final server = _Server([_close()]);
+    final h = await _pump(tester, server);
+    await _arm(tester);
+    final finger = await tester.startGesture(tester.getCenter(_key('req-title')));
+    server.cards = [_close(), _request(id: 'r2', asker: 'Other')];
+    h.popup.openFromTap('r2');
+    await tester.pumpAndSettle();
+    expect(h.popup.gone, isNull);
+    expect(h.popup.card?.id, 'sup-card:r1');
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(h.popup.gone, isNull);
+    expect(h.popup.card?.id, 'sup-card:r2');
+  });
+
+  testWidgets('#966 a finger that only rested on it, or slid away, lets the change through', (tester) async {
+    final server = _Server([_stopped()]);
+    final h = await _pump(tester, server);
+    await _arm(tester);
+    final finger = await tester.startGesture(tester.getCenter(_key('req-title')));
+    server.cards = [_stopped(after: 9000, said: 'Not closed: a pull request is open.')];
+    await _reread(tester, h.feed);
+    expect(_text(tester, 'req-said'), 'Not closed: there is unsent text in its box.');
+    await finger.cancel();
+    await tester.pumpAndSettle();
+    expect(_text(tester, 'req-said'), 'Not closed: a pull request is open.');
+    expect(_action(tester, 'req-approve'), isNull, reason: 'new words: the buttons are dead for a second');
+    expect(server.posts, isEmpty);
+  });
+
   testWidgets('e. a changed reason disarms the buttons', (tester) async {
     final server = _Server([_stopped()]);
     final h = await _pump(tester, server);

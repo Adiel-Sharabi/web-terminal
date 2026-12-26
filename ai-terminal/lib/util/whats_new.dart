@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.163.2', [
+    'When Claude asks to close a session, the button that closes it now says Close, and one press is enough for a session that is done. The button that only puts the pop-up away says Hide. Before, that one said Close, so the request seemed to come back every time.',
+    'Close anyway always ends the session. If a close really fails, the pop-up says why once. It no longer changes while your finger is on it. (It needs a newer server.)',
+  ]),
   WhatsNewEntry('1.163.1', [
     'Now no longer jumps when you open it. The cards you see stay where they are; new and finished ones wait behind the "N new" button until you tap it or refresh. A notice that appears above the cards does not push them down either.',
     'In a session, "Nothing is waiting on you" now closes by itself after a second.',

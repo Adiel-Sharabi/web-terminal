@@ -63,6 +63,7 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    _popup.release();
     _stamp = null;
     _changed();
     unawaited(_popup.checkRequests());
@@ -126,7 +127,17 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: 440, maxHeight: math.max(0, box.maxHeight * 0.8 - 16)),
                 // A tap on it is not a tap "outside" the text field the person is typing in.
-                child: TextFieldTapRegion(child: ExcludeFocus(child: _card(context))),
+                child: TextFieldTapRegion(
+                  child: ExcludeFocus(
+                    // #966 - what is under a finger stands still until it lifts.
+                    child: Listener(
+                      onPointerDown: (_) => _popup.hold(true),
+                      onPointerUp: (_) => _popup.hold(false),
+                      onPointerCancel: (_) => _popup.hold(false),
+                      child: _card(context),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -215,7 +226,7 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
                           TextButton(key: const ValueKey('req-undo'), onPressed: _when(p.undo), child: const Text('Take it back')),
                       ]
                     : [
-                        TextButton(key: const ValueKey('req-close'), onPressed: _when(p.close), child: const Text('Close')),
+                        TextButton(key: const ValueKey('req-close'), onPressed: _when(p.close), child: const Text('Hide')), // #966 - never "Close": it closes no session
                         // Only what the server takes on this one.
                         if (r != null && r.decisions.contains('later') && r.later != null)
                           TextButton(key: const ValueKey('req-later'), onPressed: _when(() => unawaited(p.later())), child: const Text('Later')),

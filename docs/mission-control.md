@@ -796,16 +796,23 @@ A session closed on the owner's word: the start request's shape, for an agent th
   server re-checks `closeRefusal` at the kill, with the owner's word on it (`owner: {waive: [], turnAt}`: a viewer, a favorite mark and
   recent typing no longer keep it; unfinished work does). With no close-out yet, the session is ASKED at once, whoever has it open.
   - **What clears by itself is waited out** (`WAITS`): asked and not answered yet, finishing a turn, not in the last scan, its
-    machine unreachable, a restart hold, its usage limit. The card then says "Approved, closing" (journal event `closing`, so a
+    machine unreachable, a restart hold, an API error it recovers from. The card then says "Approved, closing" (journal event `closing`, so a
     restart keeps it), Approve answers 200 `{closed: false, closing: true}`, and every scan tries again (`mcClosings`). Dismiss
     ("Keep it open") takes the approval back, and the supervisor's own close leaves that session alone for a day (`keptOpen`).
   - **What is unfinished comes back once** (`close-stopped`), 409 when it shows at the press, the owner ladder's push when it shows later: what the
-    session says is open, unsent text, running work, an open child session, decisions it holds, a question on its screen, no answer in
-    `supervisor.closeout.closingMin` (15). The card says which, and offers "Close anyway" or "Keep it open". `anyway` is the `at` of
-    the reason the owner read (409 `changed` when another stands). It waives ONLY what was read (`waivedBy`), and only on the turn it
-    was read on: a session given new work since is `changed`, and a second reason (unsent text behind an open PR) comes back with its
-    own words. A service, a restart hold and a hand-off are never waived, and the same request gate runs
+    session says is open, unsent text begun after the request was filed, running work, an open child session, decisions it holds, a question
+    on its screen. The card says which, and offers "Close anyway" or "Keep it open". `anyway` is the `at` of
+    the reason the owner read (409 `changed` when another stands).
+  - **Close anyway always ends it (#966, the owner's rule, 2026-12-26).** It waives every reason an owner can waive (`ANYWAY`), a turn begun
+    since included, and the card says so. The gate names ONE reason at a time, so waiving only the one that was read brought the card back with the
+    next, press after press. What it cannot reach now (a restart hold, a machine that does not answer) is waited out (`closingAnyway`). A
+    service, a restart hold and a hand-off under way are never waived, and the same request gate runs
     first, so the asker never says it. A peer from before 1.197.0 does not know the owner's word: the card says to update it.
+  - **A session that reports done and cannot answer closes on the one press (#966, `unaskedWaive`):** text in its box, a menu, a startup
+    question, an exited agent, its usage limit, or no answer in `supervisor.closeout.closingMin` (15). The gate still checks everything else.
+    Unsent text goes with it only when it was there at filing (the card says it is not kept). Never with no Approve (`isAlone`).
+  - **In the app** the button that closes says Close, and the one that puts the pop-up away says Hide. A card that came back under the owner's own
+    press says why there, alerts nobody, and stays hidden once hidden; nothing on it changes while a finger is on it.
   - **A hand-off's leftover (#763).** A session whose hand-off ended `kept` (`lib/handed-off.js`: its successor came up, but its verdict said
     something would be lost) can never report done or answer a close-out, because nothing types into it again, so it could not be closed from
     a request at all, however long ago its work was taken over. It is judged by what is true NOW, not by what it said then (`handedOffRefusal`): its
