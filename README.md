@@ -535,7 +535,7 @@ only on what can be undone, and only through the gated prompt of the session's o
   the session at once; a summary of several opens Now.
 - **A request that waits for your Approve pops up (#829).** A start, a message, a close or an Azure DevOps change someone
   asked for opens over whatever screen the companion is on: who asks for what, the machine, the time left (an hour), with
-  Approve / Dismiss / Later (15 minutes) / Close. It takes no key from the terminal, and its buttons wake a second after it
+  Approve / Dismiss / Later (15 minutes) / Hide (on a request to close: Close / Keep it open). It takes no key from the terminal, and its buttons wake a second after it
   appears. Its phone notification is its own and says what is asked; tapping it opens the pop-up. On Now these cards come
   first. A desktop window that is not in front raises a toast. One Approve is enough: a message whose session is busy
   says "Approved, waiting to send" and goes by itself once the session can take it, for up to an hour.

@@ -8,10 +8,12 @@
 //    successful read may say it: a failed one keeps the request and says it could not be read;
 //  - an answer goes out through the one card lifecycle ([McFeed.lives]) and the one route
 //    ([McFeed.decideSupervisorCard]), so the card on Now and the pop-up can never send it twice;
-//  - Close is no decision: the request stays on Now and does not pop again on this device (kept across
+//  - Hide is no decision: the request stays on Now and does not pop again on this device (kept across
 //    restarts, forgotten once it expired). A tap on its alert shows it anyway;
 //  - "this request" on this device is its id AND the server's stamp ([requestKeyOf]): an approved close that
-//    comes back keeps its id and is news again. An approved close under way never pops up by itself.
+//    comes back keeps its id and is news again, but for one that came back under the person's own eyes: it says why
+//    right there, and once hidden it stays quiet. An approved close under way never pops up by itself;
+//  - nothing on it changes while a finger is on it (#966, [hold]): what is pressed is what was read.
 
 import 'dart:async';
 import 'dart:convert';
@@ -74,6 +76,12 @@ class RequestPopup extends ChangeNotifier {
 
   /// [McFeed.supervisorMark] of the read asked for by that tap; null until it is back.
   int? _wantedMark;
+
+  /// #966 - the fingers on the pop-up: what it shows stands still until the last one lifts.
+  int _fingers = 0;
+
+  /// A tapped alert was looked for meanwhile: looked for again then.
+  bool _lookAgain = false;
 
   /// The window's: its buttons are live. Android's Back is one of them.
   bool armed = false;
@@ -148,12 +156,40 @@ class RequestPopup extends ChangeNotifier {
     if (!identical(_feed, feed)) return;
     feed.removeListener(_sync);
     _feed = null;
+    _fingers = 0;
+    _lookAgain = false;
     _forget();
     scheduleMicrotask(_notify);
   }
 
   /// Reads the requests again now (a push, a resume).
   Future<void> checkRequests() => _feed?.checkRequests() ?? Future.value();
+
+  /// #966 - [down]: a finger landed on the pop-up, or lifted. Looks again once the tap it may have been is handled,
+  /// which is later in the same event.
+  void hold(bool down) {
+    if (down) {
+      _fingers++;
+      return;
+    }
+    scheduleMicrotask(() {
+      if (_fingers > 0) _fingers--;
+      if (_fingers == 0) _letGo();
+    });
+  }
+
+  /// No finger is on it any more, whatever was heard of them (the app was away meanwhile).
+  void release() {
+    _fingers = 0;
+    _letGo();
+  }
+
+  void _letGo() {
+    _sync();
+    if (!_lookAgain) return;
+    _lookAgain = false;
+    unawaited(_lookFor());
+  }
 
   /// Looks again without a read: a request on screen may have expired.
   void recheck() => _sync();
@@ -162,8 +198,8 @@ class RequestPopup extends ChangeNotifier {
 
   void approve() {
     // What this press waives is read now, not when the answer goes: it is what the person read.
-    final waive = _actionable?.proposal?.request?.waive;
-    _decide('approve', waive == null ? 'Approved' : 'Close anyway', waive == null ? 'Not approved' : 'Not closed', anyway: waive);
+    final r = _actionable?.proposal?.request;
+    if (r != null) _decide('approve', r.approveShown, r.approveFailed, anyway: r.waive);
   }
 
   void dismiss() => _decide('dismiss', 'Dismissed', 'Not dismissed');
@@ -185,7 +221,7 @@ class RequestPopup extends ChangeNotifier {
     if (c != null && life != null) _feed!.lives.undo(c, life.pick);
   }
 
-  /// Close (no decision), or OK under [gone].
+  /// Hide (no decision), or OK under [gone].
   void close() {
     final c = _card;
     if (c != null && _busy(c.id)) return;
@@ -276,6 +312,10 @@ class RequestPopup extends ChangeNotifier {
     final mark = feed.supervisorMark;
     await read;
     if (!identical(_feed, feed) || _wanted != id) return;
+    if (_fingers > 0) {
+      _lookAgain = true;
+      return;
+    }
     _wantedMark = mark;
     _sync();
     // Not there and not read: said, never a tap that does nothing. A later read still shows it.
@@ -290,7 +330,7 @@ class RequestPopup extends ChangeNotifier {
   void _sync() {
     final feed = _feed;
     // Nothing shows before the closed ones are read: one of them must not flash up.
-    if (feed == null || _closed == null || _disposed) return;
+    if (feed == null || _closed == null || _disposed || _fingers > 0) return;
     final all = feed.allRequests;
     McCard? live(String id) => all.where((c) => c.id == id).firstOrNull;
     final known = feed.requestsKnown && feed.message == null && feed.supervisorMessage == null;
@@ -359,9 +399,17 @@ class RequestPopup extends ChangeNotifier {
   }
 
   void _take(McCard fresh) {
-    if (requestStampOf(fresh) != requestStampOf(_card!)) _updated = true;
-    // A request that came back: what became of an answer to the one before it is not about this one.
-    if (requestKeyOf(fresh) != requestKeyOf(_card!)) _outcomes.remove(fresh.id);
+    if (requestKeyOf(fresh) != requestKeyOf(_card!)) {
+      // A request that came back: what became of an answer to the one before it is not about this one. It says why
+      // itself, on screen: no "updated" line, and no second alert when it is this person's own press that failed
+      // (#966). One that comes back later, or from another device, is alerted like any other.
+      final failed = _outcomes.remove(fresh.id);
+      final sending = _feed?.lives.of(fresh.id)?.state == McLife.sending;
+      _updated = false;
+      if (fresh.isOpenRequest && (sending || (failed != null && !failed.ok))) _announced.add(requestKeyOf(fresh));
+    } else if (requestStampOf(fresh) != requestStampOf(_card!)) {
+      _updated = true;
+    }
     _card = fresh;
   }
 
