@@ -1214,6 +1214,7 @@ test('#975 config: on only when enabled and valid; the invalid field is named on
   expect(svc.readCloudConfig({ ...CONFIG, enabled: 'true' })).toEqual({ enabled: false, invalid: null });
   const bad = [
     [{ model: 'so net' }, 'cloud.model'],
+    [{ model: '--print' }, 'cloud.model'], // #533: the shared model-name check - never a flag
     [{ environments: { Default: 'abc' } }, 'cloud.environments["Default"]'],
     [{ projects: undefined }, 'cloud.projects'],
     [{ projects: [{ name: 'a', repo: '../x' }] }, 'cloud.projects[0].repo'],
