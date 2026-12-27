@@ -37,9 +37,14 @@ A prompt `[web-terminal supervisor] Case <id> (<rule>): ...` hands you one case.
    (finish the other items, build the part that holds under either answer).
 4. **Important, or cannot be undone:** `ask-owner`, and tell the session to park cleanly.
 
-**Always step 4, never answered for the owner:** GitHub comments; pushing or merging a PR;
-deleting data; an install on a host; spending money; anything seen by people outside the
-owner's machines. The server turns such a text into a card for the owner anyway.
+**Always step 4, never answered for the owner:** deleting data; a force-push; an install on a
+host; spending money; a release, a licence, anything seen by people outside the owner's
+machines. The server turns such a text into a card for the owner anyway.
+
+**Merging or pushing a PR, and a short issue comment:** send it with your normal verb. In a
+repository the owner listed it is typed; anywhere else the server makes it a card. Tell a session
+to merge only when its checks are green, and never to skip its own gates (tests, version bump,
+review record).
 
 ## Coaching (R9, and any session patching symptoms)
 `node "{{CLI}}" coach <session> "<text>"`. Quote the evidence ("the same test failed 4 times

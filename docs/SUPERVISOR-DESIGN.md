@@ -216,12 +216,25 @@ not to wait for the morning.
      told to park cleanly.
 
   Always step 4, never answered for the owner:
-  - GitHub comments;
-  - pushing or merging a PR;
-  - deleting data;
+  - GitHub comments, and pushing or merging a PR, except in a repository the owner listed
+    (below);
+  - deleting data, and a force-push;
   - an install on a host;
   - spending money;
-  - anything outward-facing (seen by people outside the owner's machines).
+  - anything outward-facing (seen by people outside the owner's machines), a release and a
+    licence among them.
+
+  **The owner's switch (#979).** `supervisor.noCardRepos` in config.json lists GitHub
+  repositories (`owner/name`), EMPTY by default, written on each machine with
+  `scripts/wt-no-card-repos.js add|remove owner/name` (never over HTTP). The authority's list
+  decides. In a session whose OWN folder's `origin` is listed, "merge or push a PR" and "a GitHub
+  comment or issue" are typed with no card. The repository is asked of the server that owns the
+  session (`GET /api/sessions/:id/repo`), never taken from a name, a project label or the text.
+  It stays a card when there is any doubt: no repository, a peer that cannot say, a config.json
+  that cannot be read, any other reserved word beside the lifted one, a force-push, a skipped or
+  bypassed gate (`--admin`, `--no-verify`), Amadeus or ADO, another repository or people outside
+  named. Recommend mode still asks first. Each text let through is journalled with the rule that
+  allowed it and how to undo it. The request gate and what runs without Approve do not read it.
 - **A session going in circles (R9).** The dispatcher coaches it:
   - step back and restate the problem;
   - look at it from another angle (another layer, the data, the premise of the issue);
