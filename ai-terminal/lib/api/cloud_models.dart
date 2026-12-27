@@ -1,0 +1,196 @@
+// #975 - cloud sessions: Claude Code sessions on Anthropic's machines, as one server lists them
+// (`GET /api/cloud`). They are not terminal sessions and never become a [Session] row: no PTY,
+// no kill, no rename. Parsing is tolerant: a field this app does not understand never drops a list.
+
+import 'dart:math';
+
+import 'models.dart' show TranscriptTurn;
+
+/// Where a cloud session stands, as of its last read - never live.
+enum CloudState {
+  starting('Starting'),
+  running('Running'),
+  finished('Finished'),
+  unknown('Not known yet'),
+  failed('Not started');
+
+  const CloudState(this.label);
+
+  /// The word shown for it.
+  final String label;
+
+  /// A state this app does not know reads as [unknown].
+  static CloudState parse(Object? v) => values.firstWhere((s) => s.name == v, orElse: () => unknown);
+
+  /// Nothing more will change by itself.
+  bool get isOver => this == finished || this == failed;
+}
+
+String? _text(Object? v) => v is String && v.isNotEmpty ? v : null;
+int? _ms(Object? v) => v is num ? v.toInt() : null;
+
+class CloudSession {
+  const CloudSession({
+    required this.id,
+    required this.title,
+    required this.project,
+    required this.state,
+    this.environment,
+    this.createdAt,
+    this.url,
+    this.stateReason,
+    this.readAt,
+    this.prompt,
+  });
+
+  final String id;
+  final String title;
+  final String project;
+
+  /// The environment's name; null is the account's default.
+  final String? environment;
+  final int? createdAt;
+  final String? url;
+  final CloudState state;
+  final String? stateReason;
+
+  /// When [state] was last read (ms epoch), or null when it never was.
+  final int? readAt;
+
+  /// What it was to do - sent only for a start that failed, so the words are not lost with it.
+  final String? prompt;
+
+  /// Null for anything without an id: there is nothing that could be opened.
+  static CloudSession? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final id = _text(j['id']);
+    if (id == null) return null;
+    final project = _text(j['project']) ?? '';
+    return CloudSession(
+      id: id,
+      title: _text(j['title']) ?? (project.isEmpty ? 'Cloud session' : project),
+      project: project,
+      environment: _text(j['environment']),
+      createdAt: _ms(j['createdAt']),
+      url: _text(j['url']),
+      state: CloudState.parse(j['state']),
+      stateReason: _text(j['stateReason']),
+      readAt: _ms(j['readAt']),
+      prompt: _text(j['prompt']),
+    );
+  }
+}
+
+class CloudProject {
+  const CloudProject({required this.name, this.environment});
+
+  final String name;
+
+  /// The environment this project starts in, or null for the account's default.
+  final String? environment;
+}
+
+/// One server's answer to `GET /api/cloud`.
+class CloudListing {
+  const CloudListing({this.projects = const [], this.environments = const [], this.sessions = const []});
+
+  final List<CloudProject> projects;
+  final List<String> environments;
+  final List<CloudSession> sessions;
+
+  CloudListing copyWith({List<CloudSession>? sessions}) =>
+      CloudListing(projects: projects, environments: environments, sessions: sessions ?? this.sessions);
+
+  /// Null when the body is not a listing: that is a failure, never "no sessions".
+  static CloudListing? fromJson(Object? j) {
+    if (j is! Map || j['sessions'] is! List) return null;
+    final projects = j['projects'];
+    final environments = j['environments'];
+    return CloudListing(
+      projects: [
+        if (projects is List)
+          for (final p in projects)
+            if (p is Map && _text(p['name']) != null)
+              CloudProject(name: _text(p['name'])!, environment: _text(p['environment'])),
+      ],
+      environments: [
+        if (environments is List)
+          for (final e in environments)
+            if (_text(e) != null) _text(e)!,
+      ],
+      sessions: [
+        for (final s in j['sessions'] as List) ?CloudSession.fromJson(s),
+      ],
+    );
+  }
+}
+
+/// How a transcript is asked for.
+enum CloudRead {
+  /// From the server's last read, at once.
+  stored(null),
+
+  /// The person asked (or just opened it, or sent something): read the cloud now.
+  now('1'),
+
+  /// A timer asked. The server may answer from its store instead, when reads cost tokens.
+  auto('auto');
+
+  const CloudRead(this.refresh);
+
+  /// The `refresh` query value, or null to leave it out.
+  final String? refresh;
+}
+
+/// `GET /api/cloud/sessions/:id/transcript`: the turns, and the session as of that read.
+class CloudTranscript {
+  const CloudTranscript({required this.messages, this.session});
+
+  final List<TranscriptTurn> messages;
+  final CloudSession? session;
+
+  static CloudTranscript? fromJson(Object? j) {
+    if (j is! Map || j['messages'] is! List) return null;
+    return CloudTranscript(
+      messages: (j['messages'] as List)
+          .whereType<Map<String, dynamic>>()
+          .map(TranscriptTurn.fromJson)
+          .toList(growable: false),
+      session: CloudSession.fromJson(j['session']),
+    );
+  }
+}
+
+/// What one `POST .../message` came to.
+class CloudSendResult {
+  const CloudSendResult.sent(this.session) : ok = true, maybeSent = false, answered = true, error = null;
+
+  const CloudSendResult.failed(String this.error, {required this.maybeSent, required this.answered})
+      : ok = false,
+        session = null;
+
+  final bool ok;
+  final CloudSession? session;
+  final String? error;
+
+  /// The message may have reached the cloud session, so it is not to be offered again as unsent.
+  final bool maybeSent;
+
+  /// The server answered. False (no answer at all) means a repeat of the same text must carry
+  /// the same request id, so that it cannot be sent twice.
+  final bool answered;
+}
+
+/// Whether [url] is a claude.ai page - the only address "Open in claude.ai" will open.
+bool isClaudeAiUrl(String? url) {
+  if (url == null || !url.startsWith('https://claude.ai/')) return false;
+  final uri = Uri.tryParse(url);
+  return uri != null && uri.host == 'claude.ai' && uri.userInfo.isEmpty;
+}
+
+final Random _random = Random.secure();
+
+/// The id a start or a send carries, so that a repeat of it does nothing twice.
+String newCloudRequestId() => [
+      for (var i = 0; i < 16; i++) _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();

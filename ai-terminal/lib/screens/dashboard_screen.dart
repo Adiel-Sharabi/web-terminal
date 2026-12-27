@@ -24,8 +24,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/agent_catalog.dart';
 import '../api/api_client.dart';
+import '../api/cloud_models.dart';
 import '../api/models.dart';
 import '../services/app_config.dart';
+import '../services/cloud_feed.dart';
 import '../services/server_store.dart';
 import '../services/cluster_discovery.dart';
 import '../services/favorite_toggle.dart';
@@ -41,6 +43,7 @@ import '../util/open_supervisor.dart';
 import '../util/session_tree.dart';
 import '../widgets/app_version_label.dart';
 import '../widgets/attention_detail_sheet.dart';
+import '../widgets/cloud_row.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/favorites_group.dart';
 import '../widgets/new_session_sheet.dart';
@@ -55,6 +58,7 @@ import '../widgets/session_card.dart';
 import 'mission_control/session_cards_chip.dart' show McSessionCardsBadge;
 import '../widgets/session_family.dart';
 import '../widgets/status_dot.dart';
+import 'cloud_session_screen.dart';
 import 'journal_screen.dart';
 import 'supervisor_screen.dart' show supervisorStateLine;
 import 'session_screen.dart';
@@ -70,6 +74,12 @@ export '../services/favorite_toggle.dart'
     show favoriteToggleAllowed, canToggleFavorite, toggleSessionFavorite;
 
 const String _kAllServers = 'All';
+
+/// #975 - the machine filter's "Cloud" choice: a value no server name can be.
+const String _kCloudFilter = '\u0000cloud';
+
+/// #975 - the collapse-state key of the Cloud group.
+const String kCloudGroupKey = '__cloud__';
 
 /// The [SharedPreferences] key prefix for a group's persisted collapse state
 /// (`wt.collapsed.<key>`). Exposed for tests.
@@ -154,10 +164,24 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
   void _askSupervisor() =>
       unawaited(SupervisorFeed.instance.refresh(AppConfig.servers, ApiClient.new).catchError((Object _) {}));
 
+  /// #975 - cloud lists are read as often as the supervisor's state; the states behind them
+  /// are only checked every few minutes by the server.
+  Timer? _cloudTick;
+
+  List<ServerConfig> _cloudServers(List<ServerConfig> servers) => servers
+      .where((s) => SessionRepository.instance.supportsCloud(s.baseUrl))
+      .toList(growable: false);
+
+  void _onCloudChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     _supFirst?.cancel();
     _supTick?.cancel();
+    _cloudTick?.cancel();
+    CloudFeed.instance.removeListener(_onCloudChanged);
     super.dispose();
   }
 
@@ -166,6 +190,9 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
     super.initState();
     _supFirst = Timer(const Duration(seconds: 2), _askSupervisor);
     _supTick = Timer.periodic(const Duration(seconds: 30), (_) => _askSupervisor());
+    CloudFeed.instance.addListener(_onCloudChanged);
+    _cloudTick = Timer.periodic(const Duration(seconds: 30),
+        (_) => unawaited(CloudFeed.instance.refresh(_cloudServers(AppConfig.servers))));
     _loadCollapsed();
     _loadAgentCatalog();
     // #152 — restore the remembered resources view. With it off (the default)
@@ -255,6 +282,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
 
   List<Session> _filtered(List<Session> sessions) {
     if (_filter == _kAllServers) return sessions;
+    if (_filter == _kCloudFilter) return const <Session>[];
     return sessions
         .where((s) => s.server.name == _filter)
         .toList(growable: false);
@@ -319,6 +347,56 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
     );
   }
 
+  /// #975 - one row per cloud session, server by server, newest first; [query] as the title filter.
+  List<Widget> _cloudRows(List<ServerConfig> cloudServers, [String query = '']) {
+    final q = query.trim().toLowerCase();
+    final several = cloudServers.length > 1;
+    final rows = <Widget>[];
+    for (final server in cloudServers) {
+      final sessions = [...?CloudFeed.instance.listingFor(server.baseUrl)?.sessions]
+        ..sort((a, b) => (b.createdAt ?? 0).compareTo(a.createdAt ?? 0));
+      for (final s in sessions) {
+        if (q.isNotEmpty && !s.title.toLowerCase().contains(q)) continue;
+        rows.add(CloudRow(
+          key: ValueKey('cloud-${server.baseUrl}-${s.id}'),
+          session: s,
+          serverName: several ? server.name : null,
+          serverColor: colorFromHex(SessionRepository.instance.serverColor(server.baseUrl)),
+          onTap: () => _openCloud(server, s, showServer: several),
+        ));
+      }
+    }
+    return rows;
+  }
+
+  /// The Cloud group: its header, then what each server's list holds or why it could not be read.
+  List<Widget> _cloudGroup(List<ServerConfig> cloudServers) {
+    final rows = _cloudRows(cloudServers);
+    final collapsed = _isCollapsed(kCloudGroupKey);
+    final theme = Theme.of(context);
+    Widget note(String text) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding, vertical: 4),
+          child: Text(text, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        );
+    return [
+      CloudGroupHeader(count: rows.length, collapsed: collapsed, onToggle: () => _toggleCollapsed(kCloudGroupKey)),
+      if (!collapsed) ...[
+        for (final s in cloudServers)
+          if (CloudFeed.instance.errorFor(s.baseUrl) case final error?)
+            note(cloudServers.length > 1
+                ? 'Could not read the list of ${s.name}: $error'
+                : 'Could not read the list: $error'),
+        ...rows,
+        if (rows.isEmpty && cloudServers.every((s) => CloudFeed.instance.listingFor(s.baseUrl) != null))
+          note('No cloud sessions. Start one from the + button.'),
+      ],
+    ];
+  }
+
+  /// A full-screen route in the split view too: the pane selects terminal sessions only.
+  void _openCloud(ServerConfig server, CloudSession session, {required bool showServer}) =>
+      Navigator.of(context).push(cloudSessionRoute(server, session, showServer: showServer));
+
   Future<void> _createSession(List<ServerConfig> servers) async {
     if (servers.isEmpty) return;
     final defaultServer = servers.firstWhere(
@@ -330,6 +408,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
       servers: servers,
       initialServer: defaultServer,
       onCreated: _openSession,
+      startOnCloud: _filter == _kCloudFilter,
     );
   }
 
@@ -582,6 +661,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
             // for; discovery runs alongside and updates the list when it lands.
             onRefresh: () async {
               unawaited(ClusterDiscovery(store: ServerStore.instance).refresh());
+              unawaited(CloudFeed.instance.refresh(_cloudServers(servers)));
               await SessionRepository.instance.refresh();
             },
             child: StreamBuilder<List<Session>>(
@@ -630,6 +710,12 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                 // the all-down state off.
                 final downCount = offlineNames.length + needsAuthNames.length;
                 final allOffline = servers.isNotEmpty && downCount == servers.length;
+                // #975 - "Cloud" exists only while some server advertises it.
+                final cloudServers = _cloudServers(servers);
+                CloudFeed.instance.askNew(cloudServers);
+                if (_filter == _kCloudFilter && cloudServers.isEmpty) _filter = _kAllServers;
+                final showCloud =
+                    cloudServers.isNotEmpty && (_filter == _kAllServers || _filter == _kCloudFilter);
                 final visible = sessions == null ? null : _filtered(sessions);
                 // #374 - built over EVERY session, not the filtered ones: a
                 // parent on a server the chips hide is still a parent.
@@ -637,6 +723,8 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                 final matches = visible == null || _query.trim().isEmpty
                     ? null
                     : sessionsMatchingTitle(visible, _query);
+                final cloudMatches =
+                    matches != null && showCloud ? _cloudRows(cloudServers, _query) : const <Widget>[];
 
                 return CustomScrollView(
                   slivers: [
@@ -752,6 +840,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                         child: DashboardMachineFilter(
                           servers: servers,
                           value: _filter,
+                          showCloud: cloudServers.isNotEmpty,
                           onChanged: (v) => setState(() => _filter = v),
                         ),
                       ),
@@ -800,7 +889,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                               ),
                       )
                     else if (matches != null) ...[
-                      if (matches.isEmpty)
+                      if (matches.isEmpty && cloudMatches.isEmpty)
                         const SliverFillRemaining(
                           hasScrollBody: false,
                           child: EmptyState(
@@ -812,6 +901,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                       else
                         SliverList.list(children: [
                           for (final s in matches) _buildCard(context, s, favoriteRow: false, tree: tree),
+                          ...cloudMatches,
                           const SizedBox(height: 96),
                         ]),
                     ]
@@ -848,7 +938,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                           onReorder: _onReorderFavorites,
                         ),
                       ),
-                      if (visible!.isEmpty)
+                      if (visible!.isEmpty && !showCloud)
                         const SliverFillRemaining(
                           hasScrollBody: false,
                           child: EmptyState(
@@ -898,6 +988,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                               tree,
                             ),
                         ],
+                        if (showCloud) SliverList.list(children: _cloudGroup(cloudServers)),
                         const SliverToBoxAdapter(child: SizedBox(height: 96)),
                       ],
                     ],
@@ -1303,7 +1394,11 @@ class DashboardMachineFilter extends StatelessWidget {
     required this.servers,
     required this.value,
     required this.onChanged,
+    this.showCloud = false,
   });
+
+  /// #975 - adds the "Cloud" choice after the machines.
+  final bool showCloud;
 
   /// Widest a machine name may draw before it is ellipsised.
   static const double maxLabelWidth = 120;
@@ -1328,6 +1423,18 @@ class DashboardMachineFilter extends StatelessWidget {
         children: [
           for (var i = 0; i < labels.length; i++)
             _chip(labels[i], i == 0 ? null : servers[i - 1]),
+          if (showCloud)
+            ChoiceChip(
+              key: const ValueKey('cloud-filter-chip'),
+              label: const Text('Cloud'),
+              showCheckmark: false,
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+              selected: value == _kCloudFilter,
+              onSelected: (_) => onChanged(_kCloudFilter),
+            ),
         ],
       ),
     );

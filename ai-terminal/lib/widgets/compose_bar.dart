@@ -160,7 +160,11 @@ class ComposeBar extends StatelessWidget {
     this.onCommand,
     this.dictation,
     this.onDictate,
+    this.hint,
   });
+
+  /// The empty field's hint where there are no slash commands (#975); null keeps the usual one.
+  final String? hint;
 
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -398,7 +402,7 @@ class ComposeBar extends StatelessWidget {
                           // "starting" is a promise that it clears itself, which a
                           // recognised selector never does.
                           hintText: agentReady
-                              ? 'Message — / for commands'
+                              ? (hint ?? 'Message — / for commands')
                               : (blockedReason ??
                                     'Starting the agent — type now, send in a moment'),
                           hintStyle: TextStyle(

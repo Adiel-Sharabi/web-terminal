@@ -466,3 +466,38 @@ Detail that CLAUDE.md no longer carries; the operative rule stays there.
 - (under leases / restart hold / peer reads) Fan-out #715: "Node's `request.setTimeout` does not cover the connect; the short view caches count from arrival
 - (under tests) (every worker and listing re-requires `playwright.config.js`: a reset at module scope revoked a live run's tokens)
 - (under tests) the 10-session limit is soft since #421
+
+## Cloud sessions (#975, 2026-12-27)
+`lib/cloud-sessions.js` (rules), `lib/cloud-store.js` (disk), `lib/cloud-cli.js`, `lib/cloud-clone.js`, `lib/cloud-transcript.js`; routes `/api/cloud*`;
+store `cloud-sessions.json` (`WT_CLOUD_FILE`) with one file of messages per session in `cloud-sessions/`; gate
+`tests/cloud-sessions.spec.js`.
+
+**Measured on claude CLI 2.1.358** (re-probe after a CLI release):
+- **Start needs a TTY** (without one: exit 1, `--cloud requires an interactive terminal`). `--cloud=<prompt> --model <m> --settings
+  <file with {"remote":{"defaultEnvironmentId":...}}>`, cwd a clone whose remote is GitHub. In 7-9 s it prints `Created cloud
+  session: <title>`, `View: https://claude.ai/code/session_...`, `Resume with: claude --teleport session_...`, and exits 0.
+- A folder never seen shows **Trust this folder?** first: words placed with CHA, rows `No, exit` (highlighted) and `Yes, I trust
+  this folder`, no digits. Down, wait for the redraw, Enter. Answered only when the screen names our own clone.
+- With no GitHub access it asks **Upload this repository to Anthropic?**, with a consent that lasts (default row: don't start).
+  Never accepted: the pty is killed.
+- **Send needs no TTY:** text on stdin to `claude -p --cloud <id> --output-format json` → `{ok,session_id,url|error}`, about 2 s,
+  no wait for the reply.
+- **Read:** `claude -p "/cost" --teleport <id> --strict-mcp-config --setting-sources "" --output-format json`: 5-10 s,
+  `total_cost_usd` 0, `num_turns` 0. The conversation is `<projects root>/*/<the NEW local session_id>.jsonl` (deleted after
+  parsing). It may check out the session's branch in the clone, or warn that it could not. Just after a start it is empty.
+- The transcript **ends with injected lines**: from the isMeta user line `This session is being continued from another machine`
+  to the end, and before it, on an unfinished turn, a FAKE assistant line (`model: "<synthetic>"`, `No response requested.`).
+  Without stripping, a running session reads as finished.
+
+**Decisions.** A send loads project settings, so it runs in an empty folder, not in a clone. A read whose cost is not zero stops
+background reads until a restart, and the app's timer reads (`refresh=auto`) are then answered from the store; only
+the person's own `refresh=1` still reads. A failed session carries its `prompt`, so it can be sent again. A turn has
+ended on `end_turn`, `max_tokens`, `refusal`, `stop_sequence`, an API error line or the interrupt marker. Before a
+start the clone's stale `*.lock` files are removed; a read that is cut deletes the transcripts new in that clone's own
+project folder. The CLI's own git gets `core.hooksPath` pointed at an empty folder (`GIT_CONFIG_*`). The
+clones live outside this checkout (`~/.web-terminal/cloud-clones`), so this repo's `CLAUDE.md` is not above them; should the CLI
+still ask about external CLAUDE.md imports, Enter is pressed only on the refusing row.
+
+**Live run of this code** (2026-12-27, CLI 2.1.358): created in 15 s including the first clone; a prompt with quotes, `%`, `&`, `<`,
+a trailing backslash, a line break and Hebrew arrived unchanged; the first two reads (at 9 and 19 s) still found no conversation, the
+third found the finished turn; a follow-up over stdin was answered; no transcript was left. The imports question did not appear.

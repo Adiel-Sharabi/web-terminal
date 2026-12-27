@@ -1282,7 +1282,9 @@ test.describe('#769 one reader: nothing but the auth gate opens the scoped-token
     expect(server.split('scopedTokensLib.verify(').length - 1).toBe(1);
     const allow = new Set(['server.js', 'lib/scoped-tokens.js', 'scripts/wt-scoped-token.js', 'scripts/reset-test-run-files.js', 'playwright.config.js',
       'tests/supervisor-rig.js', 'tests/mc-request-rig.js', 'tests/wt-scoped-token.spec.js', 'tests/wt-scoped-token-renew.spec.js', 'tests/wt-scoped-token-requests.spec.js', 'tests/api-tokens-isolation.spec.js',
-      'tests/duet-bridge-cli.spec.js']);
+      'tests/duet-bridge-cli.spec.js',
+      // #975 mints one into its rig's store, to prove /api/cloud refuses it
+      'tests/cloud-sessions.spec.js']);
     const hits = walk(ROOT).map((f) => path.relative(ROOT, f).replace(/\\/g, '/')).filter((rel) => {
       if (allow.has(rel)) return false;
       // code only: a comment may NAME lib/scoped-tokens.js; nothing else may require it or read the store

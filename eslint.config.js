@@ -17,6 +17,8 @@ module.exports = [
       'test-results/**',
       'scrollback/**',
       'logs/**',
+      // #975 - clones of other repos, owned by lib/cloud-clone.js
+      'cloud-clones/**',
       'clipboard-images/**',
       'coverage/**',
       // Local scratch / one-off files not part of the shipped codebase
