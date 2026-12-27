@@ -658,11 +658,18 @@ across hand-offs. The #351 reaper and the check-in leave it alone. Its row carri
   and `spawn` arrive with phases 4 and 5) acts by default, because each can be undone; the owner
   flips one to recommend with `supervisor.autonomy.<class>` or `POST /api/supervisor/autonomy`. In
   recommend mode, and ALWAYS for a text asking for what only the owner decides (merging or pushing,
-  GitHub comments, deleting data, an install, spending money, anything outward-facing - matched
-  word by word and deliberately broad: a false positive costs only a card), the verb
+  GitHub comments, deleting data, an install, spending money, anything outward-facing, releases
+  and licences - matched word by word and deliberately broad: a false positive costs only a card;
+  merging, pushing and comments can be lifted per repository, below), the verb
   makes a **card** instead: `POST /api/supervisor/cards/:id {decision: approve|dismiss}` types it
   (through every gate) or drops it; each class's record (approved, dismissed, pending) is in
   `GET /api/supervisor/state` (`cases`, `cards`, `dispatcher`, `autonomy`).
+- **Repositories that need no card for a PR or a comment (#979).** `supervisor.noCardRepos`, empty
+  by default: run `node scripts/wt-no-card-repos.js add owner/name` (`remove`, or no argument to
+  show) on each machine; no restart. In a session whose own folder's GitHub `origin` is listed, the
+  supervisor's merge, push and short issue comment are typed, and journalled with how to undo them.
+  Only a plainly worded step goes through ("merge PR #12 once its checks are green"): any doubt
+  is still a card, and so is any word, flag or name outside that wording (design section 6a).
 - **Cards explain themselves (#498, design section 12a).** Each card carries a `title` ("The
   supervisor proposes: ..."), `does` (what Approve does, in plain words), `target` (its session's
   status, headline and work items) and `why` (recommend mode, or the owner-only word it
