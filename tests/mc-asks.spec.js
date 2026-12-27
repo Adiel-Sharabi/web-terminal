@@ -221,7 +221,7 @@ test.describe('#526 the dashboard hook note teaches `asks`', () => {
     expect(t).toContain('work around');
     // #977 - what it can work around it DECIDES and reports; an ask is only for what stays the owner's.
     expect(t).toContain('Decide what you can work around yourself');
-    expect(t).toContain('changes what customers use, deletes data or work, cannot be undone, or goes against an earlier decision');
+    expect(t).toContain('changes what customers use (a release, a licence, access they notice), spends money, deletes data or work, cannot be undone, or goes against an earlier decision');
     expect(t).not.toContain('Decisions the user must make that you can work around');
     expect(t).toContain('done');
     expect(t).toContain('maybeAnswered');
