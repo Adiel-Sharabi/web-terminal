@@ -17,7 +17,7 @@ class WhatsNewEntry {
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
   WhatsNewEntry('1.164.0', [
-    'The round button in Mission Control is now a + that opens New session, on every tab. Before, it opened Start work, a different form. Start work is still there where it starts from something you see: an idle item, a mission, a project page.',
+    'The round button in Mission Control is now a + that opens New session, on every tab. Before, it opened Start work, a different form. Start work is still there where it starts from something you see: an item that is not running, or a mission\'s +.',
   ]),
   WhatsNewEntry('1.163.2', [
     'When Claude asks to close a session, the button that closes it now says Close, and one press is enough for a session that is done. The button that only puts the pop-up away says Hide. Before, that one said Close, so the request seemed to come back every time.',

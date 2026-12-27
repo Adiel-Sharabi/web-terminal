@@ -572,7 +572,8 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   }
 
   /// #603, #970 - New session: the button on every tab, and the one under Now's missions. The sheet
-  /// offers "Part of" a mission for every row.
+  /// offers "Part of" a mission for every row while the missions are on screen: off it their list is not
+  /// read, and an old one would offer a mission that has closed.
   void _newSession() {
     final servers = _servers();
     if (servers.isEmpty) {
@@ -581,11 +582,12 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     }
     final served = _feed.servedBy;
     final initial = servers.firstWhere((s) => s.baseUrl == served?.baseUrl, orElse: () => servers.first);
+    final rows = _sessions.active ? _sessions.home?.rows : null;
     showNewSessionSheet(
       context,
       servers: servers,
       initialServer: initial,
-      missions: [for (final r in _sessions.home?.rows ?? const <McSessionRow>[]) NewSessionMission(id: r.id, name: r.label)],
+      missions: [for (final r in rows ?? const <McSessionRow>[]) NewSessionMission(id: r.id, name: r.label)],
       onCreated: (s) {
         _sessions.hurry();
         _openSession(s.id, initial: s);
