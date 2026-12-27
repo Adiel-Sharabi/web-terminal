@@ -134,7 +134,7 @@ class MissionControlHome extends StatefulWidget {
 
   /// Test seam: Browse's Sessions, given whether it is on screen. Defaults to [AdaptiveHome].
   @visibleForTesting
-  final Widget Function({required bool visible, required bool phone})? sessionsHomeBuilder;
+  final Widget Function({required bool visible})? sessionsHomeBuilder;
 
   /// Injectable for tests; defaults to an [McAnalyst] over [servers] that asks the
   /// feed's server first.
@@ -254,7 +254,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     }());
   }
 
-  /// #707 - the phone's Start work button hides while a list scrolls down.
+  /// #707 - the phone's New session button hides while a list scrolls down.
   final ValueNotifier<bool> _fabShown = ValueNotifier<bool>(true);
 
   void _openBoardSubject(String key) {
@@ -545,8 +545,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
           ),
       };
 
-  /// #512 - the one Start work entry point; [projectId] preselects a project.
-  void _startWork({String? projectId, List<String> subjectKeys = const [], McStartMission? mission}) =>
+  /// #512 - Start work, from something shown (an idle item, a mission, a project): [projectId] preselects it.
+  /// The button on every tab is [_newSession] (#970).
+  void _startWork({required String? projectId, List<String> subjectKeys = const [], McStartMission? mission}) =>
       showStartWorkSheet(context,
           feed: _feed,
           projectId: projectId,
@@ -570,7 +571,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         mission: McStartMission(id: e.id, name: e.name));
   }
 
-  /// #603 - New session from Now's missions: the sheet offers "Part of" a mission for every row.
+  /// #603, #970 - New session: the button on every tab, and the one under Now's missions. The sheet
+  /// offers "Part of" a mission for every row while the missions are on screen: off it their list is not
+  /// read, and an old one would offer a mission that has closed.
   void _newSession() {
     final servers = _servers();
     if (servers.isEmpty) {
@@ -579,11 +582,12 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     }
     final served = _feed.servedBy;
     final initial = servers.firstWhere((s) => s.baseUrl == served?.baseUrl, orElse: () => servers.first);
+    final rows = _sessions.active ? _sessions.home?.rows : null;
     showNewSessionSheet(
       context,
       servers: servers,
       initialServer: initial,
-      missions: [for (final r in _sessions.home?.rows ?? const <McSessionRow>[]) NewSessionMission(id: r.id, name: r.label)],
+      missions: [for (final r in rows ?? const <McSessionRow>[]) NewSessionMission(id: r.id, name: r.label)],
       onCreated: (s) {
         _sessions.hurry();
         _openSession(s.id, initial: s);
@@ -645,11 +649,9 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   /// #513 - Browse's Sessions: the session list (with its split pane on a wide window) under Browse's bar.
   /// Built once and then kept: hidden, it takes no keys, runs no animations and empties its pane (no
   /// session socket, keyboard hook or board poll behind another tab); its selection is kept.
-  Widget _sessionsHome({required bool visible, required bool wide}) {
+  Widget _sessionsHome({required bool visible}) {
     final home = (widget.sessionsHomeBuilder ??
-        ({required bool visible, required bool phone}) =>
-            // On a phone Start work floats where the list's own New session button would: that one sits above it.
-            AdaptiveHome(showPane: visible, newSessionLift: phone ? 72 : 0))(visible: visible, phone: !wide);
+        ({required bool visible}) => AdaptiveHome(showPane: visible))(visible: visible);
     return ExcludeFocus(
       excluding: !visible,
       child: TickerMode(
@@ -715,7 +717,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
         sizing: StackFit.expand,
         children: [
           named,
-          if (_sessionsBuilt) _sessionsHome(visible: sessionsShown, wide: wide) else const SizedBox.shrink(),
+          if (_sessionsBuilt) _sessionsHome(visible: sessionsShown) else const SizedBox.shrink(),
         ],
       );
       void select(int i) => setState(() {
@@ -731,15 +733,15 @@ class _MissionControlHomeState extends State<MissionControlHome> {
               key: const ValueKey('mc-rail'),
               selectedIndex: index,
               labelType: NavigationRailLabelType.all,
-              // #707 - Start work is one persistent button on every tab, Browse's Sessions (which has its
-              // own bar) too: starting work is half of supervising.
+              // #707, #970 - New session is one persistent button on every tab, Browse's Sessions (which
+              // has its own bar) too: starting work is half of supervising.
               leading: FloatingActionButton(
-                key: const ValueKey('mc-start-work'),
+                key: const ValueKey('mc-new-session'),
                 heroTag: null,
-                tooltip: 'Start work',
+                tooltip: 'New session',
                 elevation: 0,
-                onPressed: _startWork,
-                child: const Icon(Icons.play_arrow),
+                onPressed: _newSession,
+                child: const Icon(Icons.add),
               ),
               onDestinationSelected: select,
               destinations: [
@@ -758,9 +760,10 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       }
       return Scaffold(
         key: const ValueKey('mc-home-narrow'),
-        // #707 - one Start work button on every tab. It steps aside while a list scrolls down
-        // (so it never covers the last card's buttons) and returns on a scroll up.
-        floatingActionButton: ValueListenableBuilder<bool>(
+        // #707, #970 - one New session button on every tab. It steps aside while a list scrolls down
+        // (so it never covers the last card's buttons) and returns on a scroll up. Browse's Sessions
+        // has the list's own in the same corner: never two.
+        floatingActionButton: sessionsShown ? null : ValueListenableBuilder<bool>(
           valueListenable: _fabShown,
           builder: (_, shown, child) => ExcludeSemantics(
             excluding: !shown,
@@ -770,11 +773,11 @@ class _MissionControlHomeState extends State<MissionControlHome> {
             ),
           ),
           child: FloatingActionButton(
-            key: const ValueKey('mc-start-work'),
+            key: const ValueKey('mc-new-session'),
             heroTag: null,
-            tooltip: 'Start work',
-            onPressed: _startWork,
-            child: const Icon(Icons.play_arrow),
+            tooltip: 'New session',
+            onPressed: _newSession,
+            child: const Icon(Icons.add),
           ),
         ),
         body: NotificationListener<UserScrollNotification>(

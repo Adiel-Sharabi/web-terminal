@@ -106,16 +106,11 @@ class DashboardScreen extends StatefulWidget {
     this.onShowBoard,
     this.onShowJournal,
     this.onShowSupervisor,
-    this.newSessionLift = 0,
   });
 
   /// When set (split view), the Supervisor entry shows the Supervisor in the detail pane
   /// (#475) instead of pushing it as a full-screen route.
   final VoidCallback? onShowSupervisor;
-
-  /// #513: how far the New session button sits above its usual place: inside Mission Control on a
-  /// phone, Start work floats in the same corner.
-  final double newSessionLift;
 
   /// In the wide-screen split view, the id of the session shown in the detail
   /// pane — its row is highlighted. `null` in normal (phone) mode.
@@ -912,15 +907,12 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
             ),
           );
           }),
-          floatingActionButton: Padding(
-            padding: EdgeInsets.only(bottom: widget.newSessionLift),
-            child: FloatingActionButton(
-              key: const ValueKey('dashboard-new-session'),
-              heroTag: null,
-              tooltip: 'New session',
-              onPressed: () => _createSession(servers),
-              child: const Icon(Icons.add),
-            ),
+          floatingActionButton: FloatingActionButton(
+            key: const ValueKey('dashboard-new-session'),
+            heroTag: null,
+            tooltip: 'New session',
+            onPressed: () => _createSession(servers),
+            child: const Icon(Icons.add),
           ),
         );
       },
