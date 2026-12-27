@@ -229,11 +229,14 @@ not to wait for the morning.
   `scripts/wt-no-card-repos.js add|remove owner/name` (never over HTTP). The authority's list
   decides. In a session whose OWN folder's `origin` is listed, "merge or push a PR" and "a GitHub
   comment or issue" are typed with no card. The repository is asked of the server that owns the
-  session (`GET /api/sessions/:id/repo`), never taken from a name, a project label or the text.
+  session (`GET /api/sessions/:id/repo`), never taken from a name, a project label or the text;
+  a fetch and a push URL that differ name no repository.
   It stays a card when there is any doubt: no repository, a peer that cannot say, a config.json
-  that cannot be read, any other reserved word beside the lifted one, a force-push, a skipped or
-  bypassed gate (`--admin`, `--no-verify`), Amadeus or ADO, another repository or people outside
-  named. Recommend mode still asks first. Each text let through is journalled with the rule that
+  that cannot be read, any other reserved word beside the lifted one, or wording that is not
+  plain. **Plain** means every word of the text (and of an answer's undo, which is typed with it)
+  is in `PLAIN_WORDS` (`lib/supervisor-cases.js`), or is a number, a branch or a name of that
+  repository. So a force-push, a flag, a skipped gate, a tag, a person, a product or another
+  repository is a card without anyone having listed it. Recommend mode still asks first. Each text let through is journalled with the rule that
   allowed it and how to undo it. The request gate and what runs without Approve do not read it.
 - **A session going in circles (R9).** The dispatcher coaches it:
   - step back and restate the problem;

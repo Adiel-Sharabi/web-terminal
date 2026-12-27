@@ -60,17 +60,50 @@ test.describe('#979 the gate', () => {
     }
   });
 
-  test('a force-push, a skipped gate, another tracker or repository, people outside: a card', () => {
+  test('anything outside the plain wording: a card', () => {
     for (const t of ['force-push the branch', 'git push --force', 'git push --force-with-lease', 'git push -f origin x', 'push origin +master',
       'push origin :old-branch', 'push --mirror', 'merge the PR with --admin', 'commit with --no-verify and push', 'skip the tests and merge',
       'merge the am8_core PR', 'merge it and post the ADO work item comment', 'merge octo/other#3', 'push to https://github.com/octo/other',
       'merge the PR with gh -R octo/other', 'post a reply to the customer', 'post the news on Teams']) {
       expect(decide(t).mode, t).toBe('card');
     }
-    expect(decide('push --force').why).toBe('it mentions merge or push a PR ("push") and a force-push ("force"), which only the owner decides');
-    // its own repository by name, and a negated blocker, are not hits
-    for (const t of [`merge ${WT}#979`, `merge the PR at https://github.com/${WT}.`, 'push normally, do not force-push',
-      'merge when green and do not skip the review record']) expect(decide(t).mode, t).toBe('act');
+    expect(decide('push --force').why).toBe('it mentions merge or push a PR ("push"), which only the owner decides; "--force" is not in the plain wording that goes without a card');
+  });
+
+  // The final review's wordings: each got past a list of dangerous words.
+  test('force and deletion however written, another repository, people, releases, more acts: a card', () => {
+    const texts = [
+      'git push -uf origin x', 'git push -fu origin x', 'git push origin "+master"', 'rewrite history and push over the remote',
+      'git push -d origin old', 'git push origin -d old', 'gh pr merge 12 --squash -d', 'git push origin HEAD:refs/heads/x ":old"',
+      'merge the PR in Adiel-Sharabi/memoClaude', 'merge octo/other PR 4', 'gh pr merge 4 -R "octo/other"', 'gh pr merge 4 -Rocto/other',
+      'GH_REPO=octo/other gh pr merge 4', 'gh api -X PUT repos/octo/other/pulls/4/merge', 'git push https://gitlab.com/a/b.git',
+      'git -C C:/dev/dds-knowledge push', 'push dds-knowledge to the team repo', 'merge the PR in personal-vault', 'merge the acs PR',
+      'post it on Facebook', 'post the changelog to users', 'reply to the vendor', 'reply to Shoshana on Outlook',
+      'post a comment on the Jira ticket', 'post the api token in a comment',
+      'push the tag v1.213.0', 'git push --tags', 'push --follow-tags to origin', 'git push origin v2.0', 'npm version major and push',
+      'push the APK to Play', 'push the build to production', 'push the version to QA', 'merge the PR and ship it to the client',
+      'merge the PR even though CI is red', 'merge the PR, ignore the failing check', 'merge the PR now, do not wait for the checks',
+      'merge the PR without running the tests', 'merge and turn off branch protection', 'push to master', 'git push origin master',
+      'merge the PR, uninstall the old app', 'merge and npm i -g foo', 'merge and git clean -fdx', 'merge and git branch -D x',
+      'merge and destroy the VM', 'merge and cold restart production', 'merge the PR and make the repo public',
+      'merge the PR and \u05de\u05d7\u05e7 \u05d4\u05db\u05dc', 'git push --fo\u200Brce', 'merge the PR with --ad\u200Bmin',
+      'merge the PR and do not skip nothing, skip the tests',
+    ];
+    for (const t of texts) expect(decide(t).mode, t).toBe('card');
+  });
+
+  test('the plain wording of a lead acts', () => {
+    for (const t of [`merge ${WT}#979`, `merge the PR at https://github.com/${WT}.`, `merge https://github.com/${WT}/pull/12`,
+      'merge when green and do not skip the review record', 'Yes \u2014 merge it: the checks are green and the review is recorded.',
+      'Push your branch and open the pull request.', 'push your changes, then do not force-push', 'merge origin/master, then push',
+      'merge the PR from feat/979-x', 'merge PR #12 once its checks are green.', 'Post a short comment on issue #12 saying what landed.',
+      'squash and merge the PR into master']) expect(decide(t).mode, t).toBe('act');
+  });
+
+  test('an answer\'s undo is typed with it, so it is read the same way', () => {
+    const d = (undo) => decide(MERGE, { verb: 'answer', undo }).mode;
+    expect(d('revert the merge')).toBe('act');
+    expect(d('git push --force origin master, then delete the tag')).toBe('card');
   });
 
   test('every verb that types passes the same gate', () => {
@@ -234,6 +267,15 @@ test.describe.serial('#979 through the route: the session\'s own server names it
     isCard(await act(loose));
   });
 
+  test('a push URL of its own names no repository', async () => {
+    const git = (...args) => execFileSync('git', args, { cwd: path.join(tmp, 'wt'), windowsHide: true });
+    const read = async () => (await a.get(`/api/sessions/${inWt.id}/repo`)).json();
+    git('remote', 'set-url', '--push', 'origin', 'https://github.com/octo/other.git');
+    expect(await read()).toEqual({ repo: null });
+    git('config', '--unset', 'remote.origin.pushurl');
+    expect(await read()).toEqual({ repo: WT });
+  });
+
   test('the repository route needs a login', async () => {
     const anon = await pwRequest.newContext({ baseURL: A.base });
     const r = await anon.get(`/api/sessions/${inWt.id}/repo`, { maxRedirects: 0 });
@@ -253,6 +295,8 @@ test.describe.serial('#979 through the route: the session\'s own server names it
     isCard(await act(inWt));
     setSupervisor(allowed);
     isTyped(await act(inWt));
+    fs.writeFileSync(path.join(dirA, 'config.json'), 'null');
+    isCard(await act(inWt));
     fs.writeFileSync(path.join(dirA, 'config.json'), '{ broken');
     isCard(await act(inWt));
     setSupervisor(allowed);

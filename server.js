@@ -11934,13 +11934,18 @@ function supNodeByRef(ref) {
  *  allows nothing (liveConfig would keep the last list it could parse). */
 function supNoCardRepos() {
   const r = readConfigResult();
-  return r.ok ? supCases.noCardRepos(r.config.supervisor) : [];
+  return r.ok && r.config ? supCases.noCardRepos(r.config.supervisor) : [];
 }
-/** #979 - the GitHub repository of one of THIS server's sessions, from its folder's `origin`, or null. */
+/** #979 - the GitHub repository of one of THIS server's sessions, from its folder's `origin`, or null.
+ *  Fetch and push must name the same one: a push URL of its own sends the push elsewhere. */
 async function sessionRepo(id) {
   try {
     const s = await workerClient.rpc('getSession', { id });
-    return s && s.cwd ? supCases.repoIdOf(await execGit(['-C', s.cwd, 'remote', 'get-url', 'origin'], { timeoutMs: 3000 })) : null;
+    if (!s || !s.cwd) return null;
+    const urls = async (...flags) => String(await execGit(['-C', s.cwd, 'remote', 'get-url', ...flags, 'origin'], { timeoutMs: 3000 }) || '').trim().split('\n');
+    const [from, to] = await Promise.all([urls(), urls('--push', '--all')]);
+    const repo = supCases.repoIdOf(from[0]);
+    return repo && to.every((u) => supCases.repoIdOf(u) === repo) ? repo : null;
   } catch { return null; }
 }
 app.get('/api/sessions/:id/repo', async (req, res) => {
@@ -12120,6 +12125,8 @@ app.post('/api/supervisor/act', express.json({ limit: '16kb' }), async (req, res
   if (!(d.delivered || d.uncertain)) {
     const drop = (arr) => { const i = arr ? arr.lastIndexOf(now) : -1; if (i >= 0) arr.splice(i, 1); };
     drop(_disp.verbs); drop(_sup.acts[n.id]);
+    // #979 - a peer that failed may have typed it all the same: what needed no card is on record.
+    if (d.mayHaveLanded && dec.allowed) supervisorLog({ event: 'verb', verb: b.verb, cls: dec.cls, id: n.id, server: n.server, text: dec.text, outcome: 'may-have-landed', allowed: dec.allowed });
     return res.status(409).json({ delivered: false, refused: d.why });
   }
   take();

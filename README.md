@@ -646,8 +646,8 @@ across hand-offs. The #351 reaper and the check-in leave it alone. Its row carri
   by default: run `node scripts/wt-no-card-repos.js add owner/name` (`remove`, or no argument to
   show) on each machine; no restart. In a session whose own folder's GitHub `origin` is listed, the
   supervisor's merge, push and short issue comment are typed, and journalled with how to undo them.
-  Anything in doubt is still a card: no repository, another reserved word, a force-push, a skipped
-  gate, Amadeus or another repository named (design section 6a).
+  Only a plainly worded step goes through ("merge PR #12 once its checks are green"): any doubt
+  is still a card, and so is any word, flag or name outside that wording (design section 6a).
 - **Cards explain themselves (#498, design section 12a).** Each card carries a `title` ("The
   supervisor proposes: ..."), `does` (what Approve does, in plain words), `target` (its session's
   status, headline and work items) and `why` (recommend mode, or the owner-only word it

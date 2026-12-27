@@ -44,7 +44,10 @@ machines. The server turns such a text into a card for the owner anyway.
 **Merging or pushing a PR, and a short issue comment:** send it with your normal verb. In a
 repository the owner listed it is typed; anywhere else the server makes it a card. Tell a session
 to merge only when its checks are green, and never to skip its own gates (tests, version bump,
-review record).
+review record). Write only that step, in plain words (`Merge PR #12 once its checks are green.`
+`Push your branch and open the pull request.` `Post a short comment on issue #12 saying what
+landed.`): any other word, flag or name makes it a card. An answer's `--undo` is read the same way
+(`revert the merge`, `edit that comment`).
 
 ## Coaching (R9, and any session patching symptoms)
 `node "{{CLI}}" coach <session> "<text>"`. Quote the evidence ("the same test failed 4 times
