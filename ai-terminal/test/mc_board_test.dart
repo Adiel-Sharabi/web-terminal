@@ -567,7 +567,7 @@ void main() {
         home: MissionControlHome(
           feed: mc,
           clientFactory: server.client,
-          sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
+          sessionsHomeBuilder: ({required bool visible}) => const Scaffold(body: Text('the sessions list')),
         ),
       ));
       await tester.pump();

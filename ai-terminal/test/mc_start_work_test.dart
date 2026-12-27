@@ -6,7 +6,7 @@
 //   * Start posts the ticked subjects plus the typed refs (or a hunt with no list) to
 //     `POST /api/mc/start` on the authority, then opens the new session;
 //   * a refusal is shown with the server's reason and opens nothing;
-//   * the button is on the Now bar and on a project's page.
+//   * its button is on a project's page; the button on every tab opens New session instead (#970).
 import 'dart:convert';
 import 'dart:io';
 
@@ -313,7 +313,7 @@ void main() {
     });
   });
 
-  testWidgets('the Start work button is on Now and opens the sheet', (tester) async {
+  testWidgets('#970 the button on Now opens New session, not Start work', (tester) async {
     await _size(tester, const Size(1400, 1000));
     final auth = _Authority();
     final feed = auth.feed();
@@ -323,14 +323,16 @@ void main() {
     ));
     await feed.refresh();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('mc-start-work')));
+    await tester.tap(find.byKey(const ValueKey('mc-new-session')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('mc-start-sheet')), findsOneWidget);
+    expect(find.byType(DropdownButtonFormField<ServerConfig>), findsOneWidget, reason: 'the New session sheet');
+    expect(find.byKey(const ValueKey('mc-start-sheet')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
     feed.dispose();
   });
 
   for (final wide in [true, false]) {
-    testWidgets('#707 Start work is reachable from every tab (${wide ? 'rail button' : 'FAB'}) and opens the sheet', (tester) async {
+    testWidgets('#707, #970 New session is reachable from every tab (${wide ? 'rail button' : 'FAB'})', (tester) async {
       await _size(tester, wide ? const Size(1400, 1000) : const Size(500, 1000));
       final auth = _Authority();
       final feed = auth.feed();
@@ -340,7 +342,7 @@ void main() {
         home: MissionControlHome(
             feed: feed,
             servers: () => const [_a],
-            sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list'))),
+            sessionsHomeBuilder: ({required bool visible}) => const Scaffold(body: Text('the sessions list'))),
       ));
       await feed.refresh();
       await tester.pumpAndSettle();
@@ -349,13 +351,23 @@ void main() {
       for (final t in tabs) {
         await tester.tap(find.descendant(of: find.byKey(ValueKey(wide ? 'mc-rail' : 'mc-bottom-bar')), matching: find.text(t.label)));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('mc-start-work')), findsOneWidget, reason: 'on ${t.name}');
-        await tester.tap(find.byKey(const ValueKey('mc-start-work')));
+        expect(find.byKey(const ValueKey('mc-new-session')), findsOneWidget, reason: 'on ${t.name}');
+        await tester.tap(find.byKey(const ValueKey('mc-new-session')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('mc-start-sheet')), findsOneWidget, reason: 'on ${t.name}');
-        Navigator.of(tester.element(find.byKey(const ValueKey('mc-start-sheet')))).pop();
+        final sheet = find.byType(DropdownButtonFormField<ServerConfig>);
+        expect(sheet, findsOneWidget, reason: 'on ${t.name}');
+        expect(find.byKey(const ValueKey('mc-start-sheet')), findsNothing);
+        Navigator.of(tester.element(sheet)).pop();
         await tester.pumpAndSettle();
       }
+      // The phone's Browse > Sessions has the list's own button in that corner: never two.
+      await tester.tap(find.descendant(of: find.byKey(ValueKey(wide ? 'mc-rail' : 'mc-bottom-bar')), matching: find.text(McTab.browse.label)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('mc-browse-sessions')));
+      await tester.pumpAndSettle();
+      expect(find.text('the sessions list'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mc-new-session')), wide ? findsOneWidget : findsNothing);
+      await tester.pumpWidget(const SizedBox());
       feed.dispose();
     });
   }
@@ -370,7 +382,7 @@ void main() {
     ));
     await feed.refresh();
     await tester.pumpAndSettle();
-    double scale() => tester.widget<AnimatedScale>(find.ancestor(of: find.byKey(const ValueKey('mc-start-work')), matching: find.byType(AnimatedScale))).scale;
+    double scale() => tester.widget<AnimatedScale>(find.ancestor(of: find.byKey(const ValueKey('mc-new-session')), matching: find.byType(AnimatedScale))).scale;
     expect(scale(), 1);
     final list = find.byType(Scrollable).first;
     await tester.drag(list, const Offset(0, -150));
