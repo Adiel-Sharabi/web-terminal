@@ -7,14 +7,17 @@ import 'package:flutter/material.dart';
 import '../theme/status_colors.dart';
 
 class StatusDot extends StatelessWidget {
-  const StatusDot({super.key, required this.status, this.size = 10});
+  const StatusDot({super.key, required this.status, this.size = 10, this.color});
 
   final SessionStatus status;
   final double size;
 
+  /// Replaces the status's own colour, for a state no session has (#975).
+  final Color? color;
+
   @override
   Widget build(BuildContext context) {
-    final color = StatusColor.forStatus(status);
+    final color = this.color ?? StatusColor.forStatus(status);
     final dot = Container(
       width: size,
       height: size,

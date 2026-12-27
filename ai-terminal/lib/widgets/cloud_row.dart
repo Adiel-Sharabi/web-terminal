@@ -1,0 +1,130 @@
+// #975 - a cloud session in the session list: the group's header and one row. A row is not a
+// terminal session: it has no menu, no kill, no rename - a tap opens its conversation.
+
+import 'package:flutter/material.dart';
+
+import '../api/cloud_models.dart';
+import '../theme/app_theme.dart';
+import '../theme/status_colors.dart';
+import 'machine_stripe.dart';
+import 'server_badge.dart';
+import 'status_dot.dart';
+
+/// When the state was read. A clock reading, not "2m ago": it stays true between polls.
+String cloudAsOf(int? readAt, {DateTime? now}) {
+  if (readAt == null) return 'not read yet';
+  final t = DateTime.fromMillisecondsSinceEpoch(readAt);
+  final today = now ?? DateTime.now();
+  String pad(int n) => n.toString().padLeft(2, '0');
+  final time = '${pad(t.hour)}:${pad(t.minute)}';
+  return t.year == today.year && t.month == today.month && t.day == today.day
+      ? 'as of $time'
+      : 'as of ${t.year}-${pad(t.month)}-${pad(t.day)} $time';
+}
+
+Widget cloudStateDot(CloudState state) => switch (state) {
+      CloudState.starting || CloudState.running => const StatusDot(status: SessionStatus.working),
+      CloudState.finished => const StatusDot(status: SessionStatus.idle),
+      CloudState.unknown => const StatusDot(status: SessionStatus.idle, color: AppColors.onSurfaceVariant),
+      CloudState.failed => const StatusDot(status: SessionStatus.idle, color: StatusColor.apiError),
+    };
+
+class CloudGroupHeader extends StatelessWidget {
+  const CloudGroupHeader({super.key, required this.count, required this.collapsed, required this.onToggle});
+
+  final int count;
+  final bool collapsed;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final style = theme.textTheme.labelSmall?.copyWith(color: muted);
+    return InkWell(
+      onTap: onToggle,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(AppSpacing.screenPadding, 12, AppSpacing.screenPadding, 4),
+        child: Row(
+          children: [
+            Icon(Icons.cloud_outlined, size: 14, color: muted),
+            const SizedBox(width: 8),
+            Text('CLOUD', style: style?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 0.08)),
+            const Spacer(),
+            Text('$count', style: style),
+            Icon(collapsed ? Icons.chevron_right : Icons.expand_more, size: 18, color: muted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class CloudRow extends StatelessWidget {
+  const CloudRow({super.key, required this.session, required this.onTap, this.serverName, this.serverColor});
+
+  final CloudSession session;
+  final VoidCallback onTap;
+
+  /// Which server's list it is from; null while only one has a cloud list.
+  final String? serverName;
+  final Color? serverColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding, vertical: 4),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(AppShape.medium),
+        border: Border.all(color: AppColors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: MachineStripe(
+        color: serverName == null ? null : serverColor,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.listRowHorizontal,
+              vertical: AppSpacing.listRowVertical,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    cloudStateDot(session.state),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(session.title,
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium),
+                    ),
+                    if (serverName != null) ...[
+                      const SizedBox(width: 8),
+                      ServerBadge(name: serverName!, color: serverColor),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Padding(
+                  padding: const EdgeInsets.only(left: 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${session.project} · ${session.environment ?? 'Account default'}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+                      Text('${session.state.label} · ${cloudAsOf(session.readAt)}', style: muted),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

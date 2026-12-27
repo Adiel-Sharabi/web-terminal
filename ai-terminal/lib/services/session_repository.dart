@@ -157,6 +157,9 @@ class SessionRepository {
   /// Per-server `leases` capability (#428), from the same call.
   final Map<String, bool> _leasesSupported = <String, bool>{};
 
+  /// Per-server `cloud-sessions` capability (#975), from the same call.
+  final Map<String, bool> _cloudSupported = <String, bool>{};
+
   /// Per-server `session-handoff` capability (#340), from the same call.
   final Map<String, bool> _handoffSupported = <String, bool>{};
 
@@ -371,6 +374,13 @@ class SessionRepository {
 
   /// Whether the server at [baseUrl] answers `GET /api/leases` (#412; shown by #428).
   bool supportsLeases(String baseUrl) => _leasesSupported[baseUrl] ?? false;
+
+  /// Whether the server at [baseUrl] lists and starts cloud sessions (#975).
+  bool supportsCloud(String baseUrl) => _cloudSupported[baseUrl] ?? false;
+
+  /// Test-only: marks the server at [baseUrl] as advertising `cloud-sessions`.
+  @visibleForTesting
+  void debugSetCloudSupported(String baseUrl, bool supported) => _cloudSupported[baseUrl] = supported;
 
   /// Whether the server at [baseUrl] can hand a session off to a fresh one (#340).
   bool supportsHandoff(String baseUrl) => _handoffSupported[baseUrl] ?? false;
@@ -707,6 +717,7 @@ class SessionRepository {
     _machineSupported.remove(baseUrl);
     _claudeAccountSupported.remove(baseUrl);
     _leasesSupported.remove(baseUrl);
+    _cloudSupported.remove(baseUrl);
     _handoffSupported.remove(baseUrl);
   }
 
@@ -1207,6 +1218,7 @@ class SessionRepository {
       _machineSupported[server.baseUrl] = info.has('machine-profile');
       _claudeAccountSupported[server.baseUrl] = info.has('claude-account');
       _leasesSupported[server.baseUrl] = info.has('leases');
+      _cloudSupported[server.baseUrl] = info.has('cloud-sessions');
       _handoffSupported[server.baseUrl] = info.has('session-handoff');
       _parentSupported[server.baseUrl] = info.has('session-parent');
       _mcSessionsSupported[server.baseUrl] = info.has('mc-sessions');

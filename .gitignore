@@ -151,6 +151,14 @@ lease-records.json
 lease-records.json.tmp
 lease-records.test.json
 lease-records.test.json.tmp
+# #975 - cloud sessions: the store (with cached conversations), its temp and test copies, and the clones it owns.
+cloud-sessions.json
+cloud-sessions.json.tmp*
+/cloud-sessions/
+cloud-sessions.test.json
+cloud-sessions.test.json.tmp*
+/cloud-sessions.test/
+cloud-clones/
 # #502 - Mission Control tracker-details cache (and the suite's copy)
 mc-tracker-cache.json
 mc-tracker-cache.json.tmp

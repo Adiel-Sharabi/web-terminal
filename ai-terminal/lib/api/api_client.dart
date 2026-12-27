@@ -15,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../services/ui_events.dart';
+import 'cloud_models.dart';
 import 'mc_ask_models.dart';
 import 'mc_models.dart';
 import 'models.dart';
@@ -396,6 +397,65 @@ class ApiClient {
       return null;
     }
   }
+
+  // --- #975 cloud sessions (only for a server that advertises `cloud-sessions`) ---
+
+  /// This server's cloud projects, environments and sessions (`GET /api/cloud`).
+  Future<CloudListing> cloud() async {
+    final listing = CloudListing.fromJson(_decode(await _send('GET', '/api/cloud')));
+    if (listing == null) throw const ApiException(0, malformedMessage);
+    return listing;
+  }
+
+  /// Starts a cloud session (`POST /api/cloud/sessions`). The same [requestId] again answers
+  /// with the session the first one made, so a retry never starts two.
+  Future<CloudSession> cloudStart({
+    required String project,
+    required String prompt,
+    required String requestId,
+    String? environment,
+  }) async {
+    final res = await _send('POST', '/api/cloud/sessions',
+        body: {'project': project, 'prompt': prompt, 'environment': ?environment, 'requestId': requestId},
+        timeout: const Duration(seconds: 30));
+    final session = CloudSession.fromJson(_asMap(_decode(res))['session']);
+    if (session == null) throw const ApiException(0, malformedMessage);
+    return session;
+  }
+
+  /// Sends a message into a cloud session. Never throws: a failure says whether the message may
+  /// have gone anyway. No answer, a garbled one or a server error without `maybeSent: false`
+  /// all read as "may have".
+  Future<CloudSendResult> cloudSend(String id, {required String text, required String requestId}) async {
+    try {
+      final res = await _send('POST', '/api/cloud/sessions/${Uri.encodeComponent(id)}/message',
+          body: {'text': text, 'requestId': requestId},
+          timeout: const Duration(seconds: 60),
+          alsoAccept: const {502});
+      final body = _asMap(_decode(res));
+      if (res.statusCode != 502 && body['ok'] == true) return CloudSendResult.sent(CloudSession.fromJson(body['session']));
+      final error = body['error'];
+      return CloudSendResult.failed(error is String && error.isNotEmpty ? error : 'the server could not send it',
+          maybeSent: body['maybeSent'] != false, answered: true);
+    } on ApiException catch (e) {
+      // 4xx: refused before anything was sent.
+      return CloudSendResult.failed(e.message, maybeSent: e.isTransport || e.status >= 500, answered: !e.isTransport);
+    }
+  }
+
+  /// The conversation of a cloud session; [read] says whether to read the cloud for it, which
+  /// takes several seconds.
+  Future<CloudTranscript> cloudTranscript(String id, {CloudRead read = CloudRead.stored}) async {
+    final refresh = read.refresh;
+    final res = await _send('GET', '/api/cloud/sessions/${Uri.encodeComponent(id)}/transcript',
+        query: refresh == null ? null : {'refresh': refresh}, timeout: const Duration(seconds: 60));
+    final transcript = CloudTranscript.fromJson(_decode(res));
+    if (transcript == null) throw const ApiException(0, malformedMessage);
+    return transcript;
+  }
+
+  /// Takes a cloud session off this server's list. It stays in the owner's claude.ai.
+  Future<void> cloudRemove(String id) => _send('DELETE', '/api/cloud/sessions/${Uri.encodeComponent(id)}');
 
   /// Every cluster resource lease: who holds each one and who waits (`GET /api/leases`,
   /// #412), for the board's Leases section (#428). Only for a server that advertises

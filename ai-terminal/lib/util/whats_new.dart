@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.165.0', [
+    'New: Claude sessions that run in the cloud. The session list has a Cloud group, and in New session you can pick "Cloud" as the server, choose a project and write what to do.',
+    'A cloud session opens as a chat. You can send it messages, open it in claude.ai, or remove it from the list here. Its state is checked every few minutes, so it shows the time it was last read. (It needs a newer server with cloud sessions turned on.)',
+  ]),
   WhatsNewEntry('1.164.0', [
     'The round button in Mission Control is now a + that opens New session, on every tab. Before, it opened Start work, a different form. Start work is still there where it starts from something you see: an item that is not running, or a mission\'s +.',
   ]),

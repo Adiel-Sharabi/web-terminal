@@ -80,6 +80,28 @@ A long-lived session a keeper recreates and nobody attends (the Duet bridge) can
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
 that filters out the parts nobody wants spoken.
 
+**Cloud sessions (#975)** — the server can start a Claude cloud session (claude.ai/code) on a repo you configure, send it
+a message and read its conversation, for the companion's server list. Off by default. It needs the `claude` CLI signed in on
+the server, `git`, and GitHub connected at claude.ai/code (the server never accepts the offer to upload a repository instead).
+In `config.json`:
+
+```json
+"cloud": {
+  "enabled": true,
+  "model": "sonnet",
+  "environments": { "Default": "env_<id>" },
+  "projects": [{ "name": "app", "repo": "owner/repo", "environment": "Default" }]
+}
+```
+
+`model`, `environment` and `cloneRoot` (where the server keeps its own throwaway clones; default: `.web-terminal/cloud-clones/`
+in the home folder) are optional. An invalid field switches the feature off and the log names it. A usage freeze refuses start and send. A session that failed to
+start keeps its `prompt`, so it can be sent again.
+Routes, all behind your login (a scoped token is refused): `GET /api/cloud`, `POST /api/cloud/sessions`,
+`POST /api/cloud/sessions/:id/message`, `GET /api/cloud/sessions/:id/transcript?refresh=1` (`refresh=auto` for a timer: it never reads once a read costs tokens), `DELETE /api/cloud/sessions/:id`
+(forgets it here; the cloud session stays). Environment ids are never sent to a client. Details:
+[docs/findings/operations.md](docs/findings/operations.md).
+
 **MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session nine tools to
 list, read and wait on the sessions of every cluster machine, and to *ask* the owner to start a
 session, post one message to a session, close one or change an Azure DevOps work item (nothing runs until the owner approves on the phone),
