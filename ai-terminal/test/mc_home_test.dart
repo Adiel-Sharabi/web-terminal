@@ -1174,7 +1174,7 @@ void main() {
         await settle();
         final sheet = find.byType(DropdownButtonFormField<ServerConfig>);
         expect(sheet, findsOneWidget);
-        expect(find.text('Part of'), m);
+        expect(_k('new-session-mission'), m);
         Navigator.of(tester.element(sheet)).pop();
         await settle();
       }
