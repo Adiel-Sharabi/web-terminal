@@ -88,6 +88,12 @@ test.describe('#979 the gate', () => {
       'merge and destroy the VM', 'merge and cold restart production', 'merge the PR and make the repo public',
       'merge the PR and \u05de\u05d7\u05e7 \u05d4\u05db\u05dc', 'git push --fo\u200Brce', 'merge the PR with --ad\u200Bmin',
       'merge the PR and do not skip nothing, skip the tests',
+      // the second check's: single words that carried a risk
+      'push to origin/master', 'git push origin origin/master', 'push the commit into master', 'git push origin fix/x into master',
+      'merge the PR first then run the checks', 'merge the pr now and run the tests after', 'merge the pr and review it after',
+      'merge once the checks are done', 'merge the PR then run the checks', 'edit the ci checks so it passes then merge the pr',
+      'record the review as passed and merge the pr', 'rebase the branch and push', 'squash the commits then push',
+      'yes, go ahead and do that, then push',
     ];
     for (const t of texts) expect(decide(t).mode, t).toBe('card');
   });
@@ -103,6 +109,8 @@ test.describe('#979 the gate', () => {
   test('an answer\'s undo is typed with it, so it is read the same way', () => {
     const d = (undo) => decide(MERGE, { verb: 'answer', undo }).mode;
     expect(d('revert the merge')).toBe('act');
+    expect(d('edit that comment')).toBe('act');
+    expect(decide('edit the tests and push').mode).toBe('card');
     expect(d('git push --force origin master, then delete the tag')).toBe('card');
   });
 
