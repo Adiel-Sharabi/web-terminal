@@ -351,6 +351,12 @@ void main() {
       for (final t in tabs) {
         await tester.tap(find.descendant(of: find.byKey(ValueKey(wide ? 'mc-rail' : 'mc-bottom-bar')), matching: find.text(t.label)));
         await tester.pumpAndSettle();
+        // The phone's Browse opens on Sessions, whose list has its own button in that corner: never two.
+        if (!wide && t == McTab.browse) {
+          expect(find.text('the sessions list'), findsOneWidget);
+          expect(find.byKey(const ValueKey('mc-new-session')), findsNothing);
+          continue;
+        }
         expect(find.byKey(const ValueKey('mc-new-session')), findsOneWidget, reason: 'on ${t.name}');
         await tester.tap(find.byKey(const ValueKey('mc-new-session')));
         await tester.pumpAndSettle();
@@ -360,13 +366,6 @@ void main() {
         Navigator.of(tester.element(sheet)).pop();
         await tester.pumpAndSettle();
       }
-      // The phone's Browse > Sessions has the list's own button in that corner: never two.
-      await tester.tap(find.descendant(of: find.byKey(ValueKey(wide ? 'mc-rail' : 'mc-bottom-bar')), matching: find.text(McTab.browse.label)));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('mc-browse-sessions')));
-      await tester.pumpAndSettle();
-      expect(find.text('the sessions list'), findsOneWidget);
-      expect(find.byKey(const ValueKey('mc-new-session')), wide ? findsOneWidget : findsNothing);
       await tester.pumpWidget(const SizedBox());
       feed.dispose();
     });
