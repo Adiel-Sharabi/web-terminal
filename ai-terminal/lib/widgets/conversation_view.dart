@@ -34,6 +34,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../api/agent_catalog.dart';
 import '../api/api_client.dart';
 import '../api/models.dart';
+import '../services/app_foreground.dart';
 import '../services/session_repository.dart';
 import '../theme/app_theme.dart';
 import '../theme/pulse_clock.dart';
@@ -653,7 +654,9 @@ class _ConversationViewState extends State<ConversationView> {
     _pollTimer = enabled
         ? Timer.periodic(
             const Duration(seconds: 4),
-            (_) => unawaited(_refreshLastPage()),
+            (_) {
+              if (appOnScreen) unawaited(_refreshLastPage()); // #1009
+            },
           )
         : null;
   }
@@ -3149,7 +3152,9 @@ class _SubagentCardState extends State<_SubagentCard> {
 
   void _maybePoll() {
     if (_expanded && _running && _poll == null) {
-      _poll = Timer.periodic(const Duration(seconds: 4), (_) => _load());
+      _poll = Timer.periodic(const Duration(seconds: 4), (_) {
+        if (appOnScreen) _load(); // #1009
+      });
     }
   }
 
