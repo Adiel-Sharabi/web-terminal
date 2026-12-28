@@ -63,6 +63,11 @@ class McPeerException extends ApiException {
   McPeerException(this.authority) : super(409, 'Mission Control is served by ${authority.label}');
 }
 
+/// #1003 - the server cannot say whether claude.ai archived the session or not.
+class MaybeArchivedException extends ApiException {
+  const MaybeArchivedException(String message) : super(502, message);
+}
+
 /// A file name that can actually ride an HTTP header value.
 ///
 /// **This is not tidiness — a raw name FAILS THE WHOLE ATTACH.** `dart:io`'s
@@ -442,12 +447,16 @@ class ApiClient {
       final res = await _send('POST', '/api/cloud/sessions/${Uri.encodeComponent(id)}/message',
           body: {'text': text, 'requestId': requestId},
           timeout: const Duration(seconds: 60),
-          alsoAccept: const {502});
+          alsoAccept: const {409, 502});
       final body = _asMap(_decode(res));
-      if (res.statusCode != 502 && body['ok'] == true) return CloudSendResult.sent(CloudSession.fromJson(body['session']));
+      if (res.statusCode < 300 && body['ok'] == true) return CloudSendResult.sent(CloudSession.fromJson(body['session']));
       final error = body['error'];
+      // 409 is a refusal before anything was sent, as every 4xx is; its body says why.
+      final refused = res.statusCode == 409;
       return CloudSendResult.failed(error is String && error.isNotEmpty ? error : 'the server could not send it',
-          maybeSent: body['maybeSent'] != false, answered: true);
+          maybeSent: !refused && body['maybeSent'] != false,
+          answered: true,
+          archived: refused && body['reason'] == 'archived');
     } on ApiException catch (e) {
       // 4xx: refused before anything was sent.
       return CloudSendResult.failed(e.message, maybeSent: e.isTransport || e.status >= 500, answered: !e.isTransport);
@@ -468,6 +477,32 @@ class ApiClient {
 
   /// Takes a cloud session off this server's list. It stays in the owner's claude.ai.
   Future<void> cloudRemove(String id) => _send('DELETE', '/api/cloud/sessions/${Uri.encodeComponent(id)}');
+
+  /// Archives a cloud session at claude.ai (#1003; only for a server that advertises `cloud-archive`).
+  /// Returns once that is confirmed, also when it already was. Throws [MaybeArchivedException] when the
+  /// server cannot tell.
+  Future<void> cloudArchive(String id) async {
+    final res = await _send('POST', '/api/cloud/sessions/${Uri.encodeComponent(id)}/archive',
+        timeout: const Duration(seconds: 60), alsoAccept: const {502});
+    final body = _asMap(_decode(res));
+    if (res.statusCode < 300 && body['ok'] == true) return;
+    final error = body['error'];
+    final why = error is String && error.isNotEmpty ? error : 'the server could not archive it';
+    if (body['maybeArchived'] == true) throw MaybeArchivedException(why);
+    throw ApiException(res.statusCode < 300 ? 0 : res.statusCode, why);
+  }
+
+  /// The sessions this server keeps off its list because claude.ai archived them (#1003). Only
+  /// those marked archived: an older server ignores the query and answers its whole list.
+  Future<List<CloudSession>> cloudArchived() async {
+    final res = await _send('GET', '/api/cloud', query: {'archived': '1'});
+    final list = _asMap(_decode(res))['sessions'];
+    if (list is! List) throw const ApiException(0, malformedMessage);
+    return [
+      for (final j in list)
+        if (CloudSession.fromJson(j) case final session? when session.archived) session,
+    ];
+  }
 
   /// Every cluster resource lease: who holds each one and who waits (`GET /api/leases`,
   /// #412), for the board's Leases section (#428). Only for a server that advertises

@@ -160,6 +160,9 @@ class SessionRepository {
   /// Per-server `cloud-sessions` capability (#975), from the same call.
   final Map<String, bool> _cloudSupported = <String, bool>{};
 
+  /// Per-server `cloud-archive` capability (#1003).
+  final Map<String, bool> _cloudArchiveSupported = <String, bool>{};
+
   /// Per-server `session-handoff` capability (#340), from the same call.
   final Map<String, bool> _handoffSupported = <String, bool>{};
 
@@ -381,6 +384,13 @@ class SessionRepository {
   /// Test-only: marks the server at [baseUrl] as advertising `cloud-sessions`.
   @visibleForTesting
   void debugSetCloudSupported(String baseUrl, bool supported) => _cloudSupported[baseUrl] = supported;
+
+  /// Whether the server at [baseUrl] can archive a cloud session at claude.ai (#1003).
+  bool supportsCloudArchive(String baseUrl) => _cloudArchiveSupported[baseUrl] ?? false;
+
+  /// Test-only: marks the server at [baseUrl] as advertising `cloud-archive`.
+  @visibleForTesting
+  void debugSetCloudArchiveSupported(String baseUrl, bool supported) => _cloudArchiveSupported[baseUrl] = supported;
 
   /// Whether the server at [baseUrl] can hand a session off to a fresh one (#340).
   bool supportsHandoff(String baseUrl) => _handoffSupported[baseUrl] ?? false;
@@ -718,6 +728,7 @@ class SessionRepository {
     _claudeAccountSupported.remove(baseUrl);
     _leasesSupported.remove(baseUrl);
     _cloudSupported.remove(baseUrl);
+    _cloudArchiveSupported.remove(baseUrl);
     _handoffSupported.remove(baseUrl);
   }
 
@@ -1214,6 +1225,7 @@ class SessionRepository {
       _claudeAccountSupported[server.baseUrl] = info.has('claude-account');
       _leasesSupported[server.baseUrl] = info.has('leases');
       _cloudSupported[server.baseUrl] = info.has('cloud-sessions');
+      _cloudArchiveSupported[server.baseUrl] = info.has('cloud-archive');
       _handoffSupported[server.baseUrl] = info.has('session-handoff');
       _parentSupported[server.baseUrl] = info.has('session-parent');
       _mcSessionsSupported[server.baseUrl] = info.has('mc-sessions');

@@ -21,6 +21,7 @@ import '../services/session_repository.dart';
 import '../services/ui_events.dart';
 import '../theme/app_theme.dart';
 import '../util/session_draft.dart';
+import '../widgets/cloud_remove.dart';
 import '../widgets/cloud_row.dart';
 import '../widgets/cloud_start_form.dart';
 import '../widgets/cloud_waiting_card.dart';
@@ -43,6 +44,16 @@ const Duration kCloudStartingEvery = Duration(seconds: 5);
 
 /// While the server reads the conversation: it is only asked whether that read is done.
 const Duration kCloudReadingEvery = Duration(seconds: 5);
+
+/// Where the words typed for the session [id] are kept.
+String cloudDraftKey(String id) => sessionDraftKey('cloud_$id');
+
+/// The words kept for a removed session, and the doubt about them.
+Future<void> forgetCloudDraft(String id) async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.remove(cloudDraftKey(id));
+  await prefs.remove('${cloudDraftKey(id)}_doubt');
+}
 
 Route<void> cloudSessionRoute(ServerConfig server, CloudSession session, {bool showServer = false}) =>
     MaterialPageRoute<void>(builder: (_) => CloudSessionScreen(server: server, session: session, showServer: showServer));
@@ -102,6 +113,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
   final _inputFocus = FocusNode(debugLabel: 'cloud-compose');
   final _sentPrompts = StreamController<String>.broadcast();
   bool _sending = false;
+  bool _removing = false;
   String? _notice;
 
   /// The words of a send that failed and are not back in the box, to copy.
@@ -111,7 +123,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
   /// may not know that they went.
   ({String text, String id, String baseUrl, String sessionId})? _unanswered;
 
-  String get _draftKey => sessionDraftKey('cloud_${widget.session.id}');
+  String get _draftKey => cloudDraftKey(widget.session.id);
 
   /// Words that may or may not have gone, left behind by a screen that was closed: `[text]`, or
   /// `[text, request id, server address, session id there]` when the server never answered (an older app
@@ -360,7 +372,8 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
             : 'It may have been sent (${result.error}). Check the conversation before sending it again.';
         _unsent = text;
       } else {
-        _notice = 'Not sent: ${result.error}';
+        _notice = result.archived ? 'Not sent: it is archived at claude.ai.' : 'Not sent: ${result.error}';
+        if (result.archived) _session = _session.asArchived();
         if (_input.text.isEmpty) {
           _input.text = text;
         } else {
@@ -368,6 +381,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
         }
       }
     });
+    if (result.archived) _feed.put(server, _session);
     if (result.ok) {
       _sentPrompts.add(text);
       if (result.session != null) _feed.put(server, result.session!);
@@ -432,38 +446,34 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     final title = name?.trim();
     if (title == null || title.isEmpty || title == old || !mounted) return;
     final refused = await _feed.mark(_servers, _session, title: title, opened: _opened);
-    if (refused != null && mounted) {
+    if (!mounted) return;
+    if (refused != null) {
       showTimedSnackBar(context, 'Could not rename it on ${refused.server}: ${refused.why}');
+    } else if (_session.archived) {
+      // No list holds an archived one (#1003), so the new name comes with a read.
+      await _read(CloudRead.stored);
     }
   }
 
   Future<void> _remove() async {
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Remove from this list?'),
-        content: const Text('It stays in your claude.ai list; it is only taken off the list here.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(
-            key: const ValueKey('cloud-remove-confirm'),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
-    );
-    if (yes != true || !mounted) return;
-    try {
-      await _api.cloudRemove(_id);
-    } on ApiException catch (e) {
-      if (mounted) showTimedSnackBar(context, 'Could not remove it: ${e.message}');
-      return;
+    final newer = SessionRepository.instance.supportsCloudArchive(_at.baseUrl);
+    final choice = await askCloudRemove(context, _session, newer: newer);
+    if (choice == null || !mounted) return;
+    setState(() => _removing = true);
+    final done = await removeCloudSession(
+        api: _api, feed: _feed, id: _id, session: _session, archive: choice.archive, newer: newer);
+    if (done.problem == null) unawaited(forgetCloudDraft(widget.session.id));
+    if (!mounted) return;
+    setState(() {
+      _removing = false;
+      if (done.archived) _session = _session.asArchived();
+    });
+    final problem = done.problem;
+    if (problem == null) {
+      Navigator.of(context).pop();
+    } else {
+      showTimedSnackBar(context, problem);
     }
-    _feed.remove(_session);
-    unawaited(_storeDraft(''));
-    unawaited(_forgetDoubt());
-    if (mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -531,7 +541,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
             key: const ValueKey('cloud-remove'),
             tooltip: 'Remove from this list',
             // The server refuses while it is being created.
-            onPressed: _session.state == CloudState.starting ? null : _remove,
+            onPressed: _session.state == CloudState.starting || _removing ? null : _remove,
             icon: const Icon(Icons.delete_outline),
           ),
         ],
@@ -560,7 +570,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
               ),
             ),
             if (!_gone && _session.state != CloudState.failed) ...[
-              if (_sending) const LinearProgressIndicator(),
+              if (_sending || _removing) const LinearProgressIndicator(),
               ComposeBar(
                 controller: _input,
                 focusNode: _inputFocus,
@@ -628,6 +638,8 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
               ),
             ],
           ),
+          if (_session.archived)
+            Text('Archived at claude.ai', key: const ValueKey('cloud-archived'), style: muted),
           if (reason != null)
             Text(reason,
                 key: const ValueKey('cloud-reason'),

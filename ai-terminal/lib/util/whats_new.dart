@@ -16,6 +16,11 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.169.0', [
+    'In the Cloud list, sessions that finished more than a day ago are now in a closed "Finished" group. A starred one is still in Favorites, and the search finds them all.',
+    'A cloud session that was archived at claude.ai now leaves the list. It is kept under "Archived" at the bottom of the Cloud list, where you can open or remove it.',
+    'Removing a cloud session can also archive it at claude.ai: tick the box when asked. (The archive parts need a newer server.)',
+  ]),
   WhatsNewEntry('1.168.0', [
     'A cloud session can be starred, and it then shows in Favorites with your other sessions, where you can drag it into place.',
     'A cloud session can be renamed: open it and tap the pencil at the top. The new name is used here only, not on claude.ai. (Both need a newer server.)',

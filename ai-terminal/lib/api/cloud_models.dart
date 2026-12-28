@@ -117,6 +117,7 @@ class CloudSession {
     this.favorite,
     this.favoriteRank,
     this.favoriteAt,
+    this.archived = false,
   });
 
   final String id;
@@ -135,6 +136,9 @@ class CloudSession {
 
   /// When it was last starred, unstarred or moved (ms epoch); null when never.
   final int? favoriteAt;
+
+  /// Archived at claude.ai (#1003): kept, but on no list. False from an older server.
+  final bool archived;
   final String project;
 
   /// The environment's name; null is the account's default.
@@ -190,7 +194,12 @@ class CloudSession {
   /// This session starred at [rank] as of [at]: what a drag shows until the server answers.
   CloudSession starredAt(int rank, int at) => _marked(title, titleAt, true, rank, at);
 
-  CloudSession _marked(String title, int? titleAt, bool? favorite, int? favoriteRank, int? favoriteAt) => CloudSession(
+  /// This session known to be archived at claude.ai, before a server's answer says so.
+  CloudSession asArchived() => _marked(title, titleAt, favorite, favoriteRank, favoriteAt, archived: true);
+
+  CloudSession _marked(String title, int? titleAt, bool? favorite, int? favoriteRank, int? favoriteAt,
+          {bool? archived}) =>
+      CloudSession(
         id: id,
         title: title,
         project: project,
@@ -209,6 +218,7 @@ class CloudSession {
         favorite: favorite,
         favoriteRank: favoriteRank,
         favoriteAt: favoriteAt,
+        archived: archived ?? this.archived,
       );
 
   /// Null for anything without an id: there is nothing that could be opened.
@@ -237,6 +247,7 @@ class CloudSession {
       favorite: j['favorite'] is bool ? j['favorite'] as bool : null,
       favoriteRank: _ms(j['favoriteRank']),
       favoriteAt: _ms(j['favoriteAt']),
+      archived: j['archived'] == true,
     );
   }
 }
@@ -250,10 +261,28 @@ class CloudProject {
   final String? environment;
 }
 
+/// A session a server keeps but does not list, because claude.ai archived it (#1003).
+class CloudArchivedMark {
+  const CloudArchivedMark({required this.id, this.url, this.at});
+
+  final String id;
+  final String? url;
+
+  /// When "archived" was last confirmed (ms epoch).
+  final int? at;
+
+  /// Is [session], from any server's list, the one this names?
+  bool covers(CloudSession session) => id == session.id || (url != null && url == session.url);
+}
+
 /// One server's answer to `GET /api/cloud`.
 class CloudListing {
   const CloudListing(
-      {this.projects = const [], this.environments = const [], this.sessions = const [], this.removed = const {}});
+      {this.projects = const [],
+      this.environments = const [],
+      this.sessions = const [],
+      this.removed = const {},
+      this.archived = const []});
 
   final List<CloudProject> projects;
   final List<String> environments;
@@ -262,8 +291,16 @@ class CloudListing {
   /// Ids taken off this server's list. Another server that was down meanwhile may still list them (#988).
   final Set<String> removed;
 
-  CloudListing copyWith({List<CloudSession>? sessions, Set<String>? removed}) => CloudListing(
-      projects: projects, environments: environments, sessions: sessions ?? this.sessions, removed: removed ?? this.removed);
+  /// The archived ones (#1003), none of them in [sessions]. Empty from an older server.
+  final List<CloudArchivedMark> archived;
+
+  CloudListing copyWith({List<CloudSession>? sessions, Set<String>? removed, List<CloudArchivedMark>? archived}) =>
+      CloudListing(
+          projects: projects,
+          environments: environments,
+          sessions: sessions ?? this.sessions,
+          removed: removed ?? this.removed,
+          archived: archived ?? this.archived);
 
   /// Null when the body is not a listing: that is a failure, never "no sessions".
   static CloudListing? fromJson(Object? j) {
@@ -289,6 +326,12 @@ class CloudListing {
         if (j['removed'] case final List removed)
           for (final id in removed) ?_text(id),
       },
+      archived: [
+        if (j['archived'] case final List archived)
+          for (final a in archived)
+            if (a is Map && _text(a['id']) != null)
+              CloudArchivedMark(id: _text(a['id'])!, url: _text(a['url']), at: _ms(a['at'])),
+      ],
     );
   }
 }
@@ -339,11 +382,19 @@ class CloudTranscript {
 
 /// What one `POST .../message` came to.
 class CloudSendResult {
-  const CloudSendResult.sent(this.session) : ok = true, maybeSent = false, answered = true, error = null;
+  const CloudSendResult.sent(this.session)
+      : ok = true,
+        maybeSent = false,
+        answered = true,
+        error = null,
+        archived = false;
 
-  const CloudSendResult.failed(String this.error, {required this.maybeSent, required this.answered})
+  const CloudSendResult.failed(String this.error, {required this.maybeSent, required this.answered, this.archived = false})
       : ok = false,
         session = null;
+
+  /// Refused because claude.ai archived the session (#1003).
+  final bool archived;
 
   final bool ok;
   final CloudSession? session;
