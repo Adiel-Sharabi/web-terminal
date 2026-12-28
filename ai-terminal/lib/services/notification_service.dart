@@ -15,7 +15,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:ui' show Color;
+import 'dart:ui' show Color, DartPluginRegistrant;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
@@ -24,16 +24,24 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
+import '../util/notif_answer.dart';
 import '../util/notif_ledger.dart';
+import 'notification_answer.dart';
 import 'server_store.dart';
 
-/// Top-level background handler for notification taps that arrive while the app
-/// is killed. Routing is the UI layer's job (via
-/// [NotificationService.initialTapSessionId]); this exists only so the plugin
-/// has a valid background entry-point.
+/// Top-level background handler for a notification button that does not open the app: the answer
+/// buttons of a waiting question (#1026). Runs in its own isolate, with the app closed too.
+/// (A tap that opens the app is read from the launch payload, [NotificationService.initialTap].)
 @pragma('vm:entry-point')
-void notificationTapBackground(NotificationResponse response) {
-  // Intentionally minimal — the launch payload is read on next app start.
+Future<void> notificationTapBackground(NotificationResponse response) async {
+  DartPluginRegistrant.ensureInitialized();
+  await NotificationService.init();
+  try {
+    await NotificationAnswer.press(response);
+  } finally {
+    // The broadcast stays alive until this is said, so the send is not frozen halfway.
+    await NotificationService.pressDone(response);
+  }
 }
 
 /// #823 - the id of the "Notify level" button on a phone notification.
@@ -244,7 +252,8 @@ class NotificationService {
     final info = kind == 'clear' || kServerKinds.contains(kind) || sessionId.isEmpty || origin.isEmpty || _requestOf(data) != null
         ? Future<AttentionInfo?>.value()
         : _read(origin, sessionId);
-    final next = _pushQueue.then((_) => _showFromPush(data, info));
+    final question = _mayAsk(data) ? _question(origin, sessionId) : Future<PendingQuestion?>.value();
+    final next = _pushQueue.then((_) => _showFromPush(data, info, question));
     _pushQueue = next.catchError((_) {});
     return next;
   }
@@ -284,7 +293,42 @@ class NotificationService {
     }
   }
 
-  static Future<void> _showFromPush(Map<String, String> data, Future<AttentionInfo?> words) async {
+  /// #1026 - whether the push may be about a question a button can answer: one session's
+  /// approval or "waits on you", from a server that can be asked. Not a summary, not a request.
+  static bool _mayAsk(Map<String, String> data) {
+    final kind = data['kind'];
+    return (kind == 'approval' || kind == 'owner-wait') &&
+        (data['sessionId'] ?? '').isNotEmpty &&
+        (data['origin'] ?? '').isNotEmpty &&
+        (int.tryParse(data['count'] ?? '') ?? 1) <= 1 &&
+        _requestOf(data) == null &&
+        requestBody(data['ask'], null) == null;
+  }
+
+  /// #1026 - reads the question a session waits on from the server at `origin`.
+  @visibleForTesting
+  static Future<PendingQuestion?> Function(String origin, String sessionId) readQuestion = _readQuestion;
+
+  static Future<PendingQuestion?> _readQuestion(String origin, String sessionId) async {
+    final server = await ServerStore.storedServer(origin);
+    if (server == null) return null;
+    final client = ApiClient(server);
+    try {
+      return await client.pendingQuestion(sessionId);
+    } finally {
+      client.close();
+    }
+  }
+
+  static Future<PendingQuestion?> _question(String origin, String sessionId) async {
+    try {
+      return await readQuestion(origin, sessionId).timeout(kWordsWait);
+    } catch (_) {
+      return null; // no answer: shown without buttons, on time
+    }
+  }
+
+  static Future<void> _showFromPush(Map<String, String> data, Future<AttentionInfo?> words, Future<PendingQuestion?> question) async {
     try {
       final kind = data['kind'] ?? '';
       final sessionId = data['sessionId'] ?? '';
@@ -327,33 +371,126 @@ class NotificationService {
       final count = int.tryParse(data['count'] ?? '');
       if (isOver(kind, info, count: count)) return;
       final cached = await _lookupName(sessionId);
-      final (:title, :body) = wordsFor(kind,
+      // #1026 - a question a button can answer says itself and its options, from the one object
+      // the buttons are made of. One already answered from here gets no buttons again.
+      final asked = await question;
+      var offer = asked != null && answerableFromNotification(asked) ? asked : null;
+      final ref = offer == null ? null : AnswerRef.of(data['origin']!, offer);
+      if (ref != null && await NotificationAnswer.isTaken(ref.markKey(sessionId))) offer = null;
+      var (:title, :body) = wordsFor(kind,
           name: cached ?? info?.name, serverName: serverName, info: info, count: count, asked: (data['origin'] ?? '').isNotEmpty, ask: data['ask']);
+      if (offer != null) {
+        title = titleFor(cached ?? info?.name, serverName);
+        body = answerBody(offer.questions.single);
+      }
 
-      await _plugin.show(
-        id: id,
+      await showSession(
+        kind: kind,
+        sessionId: sessionId,
+        serverName: serverName,
         title: title,
         body: body,
-        notificationDetails: NotificationDetails(
-          android: AndroidNotificationDetails(
-            spec.channelId,
-            spec.channelName,
-            importance: spec.importance,
-            priority: spec.priority,
-            tag: tag,
-            groupKey: 'wt_group_$serverName',
-            silent: data['silent'] == '1', // #830 - one sound for a batch
-            autoCancel: true,
-            actions: actionsFor(count: count),
-            styleInformation: BigTextStyleInformation(body),
-          ),
-        ),
-        payload: payloadFor(kind, sessionId, serverName, count: count, request: kind == 'owner-wait' && requestBody(data['ask'], null) != null),
+        count: count,
+        silent: data['silent'] == '1', // #830 - one sound for a batch
+        request: kind == 'owner-wait' && requestBody(data['ask'], null) != null,
+        question: offer?.questions.single,
+        answer: offer == null ? null : ref,
       );
       await _withLedger((l) => l.shown(sessionId, kind, ts, count: count));
     } catch (_) {
       // A malformed/partial push must never crash the background isolate.
     }
+  }
+
+  /// Posts into [sessionId]'s notification: a push, or (#1026) the next page of a question's
+  /// buttons. With [question] and [answer] it carries the answer buttons.
+  static Future<void> showSession({
+    required String kind,
+    required String sessionId,
+    required String serverName,
+    required String title,
+    required String body,
+    int? count,
+    bool silent = false,
+    bool request = false,
+    PendingQuestionItem? question,
+    AnswerRef? answer,
+    int? timeoutAfter,
+  }) async {
+    final spec = _specFor(kind) ?? _specFor('owner-wait')!;
+    final key = notifKey(sessionId);
+    await _plugin.show(
+      id: key.id,
+      title: title,
+      body: body,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          spec.channelId,
+          spec.channelName,
+          importance: spec.importance,
+          priority: spec.priority,
+          tag: key.tag,
+          groupKey: 'wt_group_$serverName',
+          silent: silent,
+          autoCancel: true,
+          timeoutAfter: timeoutAfter,
+          actions: actionsFor(count: count, answers: question == null || answer == null ? const [] : answerButtons(question, answer.page)),
+          styleInformation: BigTextStyleInformation(body),
+        ),
+      ),
+      payload: payloadFor(kind, sessionId, serverName, count: count, request: request, answer: answer),
+    );
+  }
+
+  /// #1026 - what became of a button press: its own notification, so neither a clear nor the
+  /// session's next alert erases it. Silent; its tap opens the session.
+  static Future<void> showAnswerNotice({
+    required String kind,
+    required String sessionId,
+    required String serverName,
+    required String body,
+    int? timeoutAfter,
+  }) async {
+    final spec = _specFor('owner-wait')!;
+    final key = notifKey('answer-$sessionId');
+    final title = titleFor(await _lookupName(sessionId), serverName);
+    await _plugin.show(
+      id: key.id,
+      title: title,
+      body: body,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          spec.channelId,
+          spec.channelName,
+          importance: spec.importance,
+          priority: spec.priority,
+          tag: key.tag,
+          silent: true,
+          autoCancel: true,
+          timeoutAfter: timeoutAfter,
+          styleInformation: BigTextStyleInformation(body),
+        ),
+      ),
+      payload: payloadFor(kind, sessionId, serverName),
+    );
+  }
+
+  /// The title of a session's notification: the session and its machine, or the machine alone.
+  static String titleFor(String? name, String serverName) {
+    final server = serverName.isEmpty ? 'Web Terminal' : serverName;
+    return name == null || name.isEmpty ? server : '$name · $server';
+  }
+
+  /// #1026 - the name this phone last saw for [sessionId], or null.
+  static Future<String?> cachedName(String sessionId) => _lookupName(sessionId);
+
+  /// #1026 - tells Android the press is handled, so its broadcast may end.
+  static Future<void> pressDone(NotificationResponse response) async {
+    final id = response.id, action = response.actionId;
+    if (id == null || action == null) return;
+    try {
+      await _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.actionHandled(id, action);
+    } catch (_) {/* the receiver ends by itself */}
   }
 
   /// #829 - a push about a request waiting for approval: its own notification (no other push of
@@ -495,10 +632,13 @@ class NotificationService {
 
   /// #823 - the buttons of a phone notification. A held summary ([count] > 1) is
   /// about many sessions, so it has none. The notification stays after a press: what
-  /// it reports is still unread.
+  /// it reports is still unread. #1026 - [answers] come first (a press answers without opening
+  /// the app, and needs the phone unlocked); "Notify level" only when there is room for it.
   @visibleForTesting
-  static List<AndroidNotificationAction> actionsFor({int? count}) => [
-        if (count == null || count <= 1)
+  static List<AndroidNotificationAction> actionsFor({int? count, List<AnswerButton> answers = const []}) => [
+        for (final b in answers)
+          AndroidNotificationAction(b.id, b.title, cancelNotification: false, authenticationRequired: b.answers),
+        if ((count == null || count <= 1) && answers.length < kMaxNotificationActions)
           const AndroidNotificationAction(kNotifyLevelActionId, 'Notify level',
               showsUserInterface: true, cancelNotification: false),
       ];
@@ -556,8 +696,7 @@ class NotificationService {
       'approval' => (info?.asked ?? '').isNotEmpty ? info!.asked! : reason,
       _ => reason,
     };
-    final named = name != null && name.isNotEmpty;
-    if (text.isNotEmpty) return (title: named ? '$name · $server' : server, body: text);
+    if (text.isNotEmpty) return (title: titleFor(name, serverName), body: text);
     // #763 - a request says what is asked by itself, without its server's words.
     final request = kind == 'owner-wait' ? requestBody(ask, name) : null;
     if (request != null) return (title: server, body: request);
@@ -763,7 +902,8 @@ class NotificationService {
   /// The payload a notification of [kind] carries, which [tapFromPayload] reads back on
   /// a tap: the kind decides where the tap goes (#492).
   @visibleForTesting
-  static String payloadFor(String kind, String sessionId, String serverName, {int? count, String? requestId, bool request = false}) =>
+  static String payloadFor(String kind, String sessionId, String serverName,
+          {int? count, String? requestId, bool request = false, AnswerRef? answer}) =>
       jsonEncode({
         'kind': kind,
         'sessionId': sessionId,
@@ -771,6 +911,7 @@ class NotificationService {
         if (count != null && count > 1) 'count': count,
         'requestId': ?requestId,
         if (request) 'request': true,
+        if (answer != null) 'answer': answer.toJson(),
       });
 
   /// Whether an alert is older than its clear. An unreadable ledger is "not stale": a
