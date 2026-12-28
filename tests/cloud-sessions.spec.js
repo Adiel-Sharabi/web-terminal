@@ -2035,7 +2035,7 @@ test.describe('#991: a cloud session that waits for the user', () => {
     const mode = { fail: false, gate: null };
     const alert = async (a) => {
       told.push(a);
-      const failed = mode.fail;
+      const failed = mode.fail || (mode.failOver && a.over);
       if (mode.gate) await mode.gate;
       return { ok: !failed };
     };
@@ -2187,7 +2187,7 @@ test.describe('#991: a cloud session that waits for the user', () => {
     expect(r.one(id)).toMatchObject({ state: 'waiting' });
   });
 
-  test('background reads go on while it waits, slower when nothing moves, and stop after a day', async () => {
+  test('background reads go on while it waits, slower when nothing moves, for 7 days', async () => {
     const r = alerting({ background: true });
     r.state.conversation = asking;
     await r.started();
@@ -2198,6 +2198,11 @@ test.describe('#991: a cloud session that waits for the user', () => {
     await run(60);
     expect(at).toEqual([1, 3, 8, 13, 18, 48]);
     await run(24 * 60);
+    at.length = 0;
+    await run(120); // a day of silence is normal for a wait
+    expect(at).toHaveLength(4);
+    expect(at.slice(1).map((m, i) => m - at[i])).toEqual([30, 30, 30]);
+    await run(6 * 24 * 60);
     at.length = 0;
     await run(120);
     expect(at).toEqual([]);
@@ -2337,6 +2342,101 @@ test.describe('#991: a cloud session that waits for the user', () => {
     expect(r.told[1].key).toBe(r.told[0].key);
   });
 
+  test('cut by a restart while it was told, and answered meanwhile: it is still taken back', async () => {
+    const dir = tmp('cutover');
+    const r = alerting({ dir });
+    const id = await r.started();
+    r.mode.gate = new Promise(() => {});
+    await r.read(id, asking);
+    r.service.shutdown();
+    const again = alerting({ dir, clock: r.clock, told: r.told });
+    await again.read(id, [...asking, result('q1', 'Apple')]);
+    expect(brief(r.told).map((a) => a[1])).toEqual([false, true]);
+  });
+
+  test('cut by a restart, and telling it again fails: the take-back is still owed', async () => {
+    const dir = tmp('cutfail');
+    const r = alerting({ dir });
+    const id = await r.started();
+    r.mode.gate = new Promise(() => {});
+    await r.read(id, asking);
+    r.service.shutdown();
+    const again = alerting({ dir, clock: r.clock, told: r.told });
+    again.mode.fail = true;
+    await again.read(id, asking);
+    again.mode.fail = false;
+    await again.read(id, [...asking, result('q1', 'Apple')]);
+    expect(brief(r.told).map((a) => a[1])).toEqual([false, false, true]);
+  });
+
+  test('a take-back that did not go out is kept and tried again, also after a restart and by the timer', async () => {
+    const dir = tmp('over');
+    const r = alerting({ dir });
+    const id = await r.started();
+    await r.read(id, asking);
+    r.mode.failOver = true;
+    const answered = [...asking, result('q1', 'Apple'), reply('noted', 'end_turn', { id: 'm2' })];
+    await r.read(id, answered);
+    await r.read(id, answered);
+    expect(brief(r.told).map((a) => a[1])).toEqual([false, true, true]);
+    r.service.shutdown();
+    const again = alerting({ dir, clock: r.clock, told: r.told });
+    r.clock.advance(svc.BG_EVERY_MS);
+    await Promise.all(again.service.tick()); // the session is finished: nothing reads it
+    await flush();
+    expect(r.told).toHaveLength(4);
+    expect(r.told[3]).toMatchObject({ key: r.told[0].key, over: true });
+    r.clock.advance(svc.BG_EVERY_MS);
+    again.service.tick();
+    await flush();
+    expect(r.told, 'ok: not sent again').toHaveLength(4);
+    expect(again.stored(id)).not.toHaveProperty('overs');
+  });
+
+  test('reads failing for a day: not claimed to wait, taken back, and back again without a second alert', async () => {
+    const r = alerting();
+    const id = await r.started();
+    await r.read(id, asking);
+    r.state.onRead = () => ({ err: 'offline', code: 1 });
+    r.clock.advance(svc.BG_STOP_MS - 60 * MIN);
+    await r.refresh(id);
+    await flush();
+    expect(r.one(id)).toMatchObject({ state: 'waiting' });
+    r.clock.advance(60 * MIN);
+    await r.refresh(id);
+    await flush();
+    expect(r.one(id)).toMatchObject({ state: 'unknown', waiting: null, readError: 'offline' });
+    expect(brief(r.told).map((a) => a[1])).toEqual([false, true]);
+    r.state.onRead = null;
+    await r.read(id, asking);
+    expect(r.one(id)).toMatchObject({ state: 'waiting', waiting: QUESTION });
+    expect(r.told).toHaveLength(2);
+  });
+
+  test('a newer copy from an older peer that calls it ended ends the wait', async () => {
+    const p = pair();
+    const id = await p.A.started();
+    p.A.state.conversation = asking;
+    await p.A.refresh(id);
+    await p.B.service.sync();
+    expect(p.B.one(id)).toMatchObject({ state: 'waiting' });
+    p.clock.advance(MIN);
+    await p.A.refresh(id);
+    p.link.A = (pathname, body) => {
+      if (!pathname.endsWith('/transcript')) for (const x of body.sessions) { delete x.waiting; x.ended = true; }
+      return body;
+    };
+    await p.B.service.sync();
+    expect(p.B.one(id)).toMatchObject({ state: 'finished', waiting: null });
+  });
+
+  test('a cap never leaves half a surrogate pair', () => {
+    const face = String.fromCodePoint(0x1f600);
+    const label = `${'x'.repeat(198)}${face}tail`;
+    const got = conv.readWaiting({ kind: 'question', id: 'q1', questions: [{ question: 'q', options: [{ label }] }] });
+    expect(got.questions[0].options[0].label).toBe(`${'x'.repeat(198)}${String.fromCodePoint(0x2026)}`);
+  });
+
   test('a removed session takes its alert back', async () => {
     const r = alerting();
     const id = await r.started();
@@ -2395,18 +2495,56 @@ test.describe('#991: a cloud session that waits for the user', () => {
   });
 });
 
-for (const quiet of [false, true]) {
-  test(`#991 a real server tells a waiting session through the owner-alert gate, and takes it back (${quiet ? 'quiet hours' : 'by day'})`, async () => {
+test('#991 a server with nowhere to send the alert says no-topic once', async () => {
+  test.setTimeout(90000);
+  const g = remote();
+  const dir = tmp('notopic');
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    ntfy: { topic: 'made-up-topic', server: 'http://relay.invalid' }, cloud: { enabled: true, projects: [{ name: 'one', repo: 'acme/one' }] },
+  }));
+  const port = await new Promise((resolve) => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const server = await startServer(dir, port, 'notopic', {
+    WT_CLOUD_COMMAND: JSON.stringify([process.execPath, FAKE]), FAKE_CLOUD_DIR: dir, WT_NTFY_TEST: '1',
+    WT_CLOUD_PROJECTS_DIR: path.join(dir, 'projects'), WT_CLOUD_REMOTE_BASE: g.base,
+    WT_USAGE_FREEZE_FILE: path.join(dir, 'freeze.json'), WT_USAGE_FREEZE_STATE_FILE: path.join(dir, 'freeze-state.json'),
+  });
+  const anon = await pwRequest.newContext({ baseURL: server.base });
+  let auth = null;
+  try {
+    const login = await anon.post('/login', { form: { user: 'testuser', password: 'testpass:colon' }, maxRedirects: 0 });
+    auth = await pwRequest.newContext({ baseURL: server.base, extraHTTPHeaders: { Cookie: login.headers()['set-cookie'].split(';')[0] } });
+    fs.writeFileSync(path.join(dir, 'ask.flag'), '');
+    const { session } = await (await auth.post('/api/cloud/sessions', { data: { project: 'one', prompt: 'first prompt', requestId: 's-1' } })).json();
+    await expect.poll(async () => (await (await auth.get('/api/cloud')).json()).sessions[0].url, { timeout: 30000 }).not.toBeNull();
+    const url = `/api/cloud/sessions/${session.id}/transcript?refresh=1`;
+    const said = () => server.log().split('alert not sent: no-topic').length - 1;
+    expect((await (await auth.get(url)).json()).session).toMatchObject({ state: 'waiting' });
+    await expect.poll(said, { timeout: 10000 }).toBe(1);
+    await new Promise((r) => setTimeout(r, svc.REFRESH_FRESH_MS + 1000));
+    await auth.get(url); // told again, and refused again
+    expect(said()).toBe(1);
+  } finally {
+    if (auth) await auth.dispose();
+    await anon.dispose();
+    await server.stop();
+  }
+});
+
+for (const [quiet, block] of [[false, 'alerts'], [true, 'alerts'], [false, 'main block at our gate']]) {
+  test(`#991 a real server tells a waiting session through the owner-alert gate, and takes it back (${quiet ? 'quiet hours' : 'by day'}, ${block})`, async () => {
     test.setTimeout(90000);
     const g = remote();
     const dir = tmp('waitsrv');
-    const config = (extra) => fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
-      claudeAccountAutoSwitch: { ntfy: { topic: 'made-up-topic', ...extra } }, cloud: { enabled: true, projects: [{ name: 'one', repo: 'acme/one' }] },
-    }));
-    config();
     const port = await new Promise((resolve) => {
       const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
     });
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+      ...(block === 'alerts' ? { claudeAccountAutoSwitch: { ntfy: { topic: 'made-up-topic' } } }
+        : { ntfy: { topic: 'made-up-topic', server: `http://127.0.0.1:${port}/ntfy-gate` } }),
+      cloud: { enabled: true, projects: [{ name: 'one', repo: 'acme/one' }] },
+    }));
     const server = await startServer(dir, port, 'waiting', {
       WT_CLOUD_COMMAND: JSON.stringify([process.execPath, FAKE]), FAKE_CLOUD_DIR: dir, WT_NTFY_TEST: '1', WT_QUIET_FORCE: quiet ? '1' : '0',
       WT_CLOUD_PROJECTS_DIR: path.join(dir, 'projects'), WT_CLOUD_REMOTE_BASE: g.base,
@@ -2428,7 +2566,6 @@ for (const quiet of [false, true]) {
       const recent = async () => (await gate()).recent.map((a) => [a.title, a.state]);
       await expect.poll(recent, { timeout: 10000 }).toEqual([['Fake title', quiet ? 'held' : 'sent']]);
       expect((await gate()).held.map((h) => h.title)).toEqual(quiet ? ['Fake title'] : []);
-      config({ includeContent: false }); // #848 - from here on no words of the session leave
       fs.writeFileSync(path.join(dir, 'answered.flag'), '');
       await new Promise((r) => setTimeout(r, svc.REFRESH_FRESH_MS + 1000));
       expect((await (await auth.get(url)).json()).session.waiting).toBeNull();

@@ -31,13 +31,21 @@ const Duration kCloudRunningStale = Duration(minutes: 10);
 List<String> cloudStateWords(CloudSession session, {DateTime? now}) {
   final at = session.readAt;
   final time = now ?? DateTime.now();
-  if (session.state == CloudState.running &&
-      at != null &&
-      time.difference(DateTime.fromMillisecondsSinceEpoch(at)) > kCloudRunningStale) {
-    return ['Last read ${cloudClock(at, now: time)}'];
-  }
+  if (cloudRunningIsStale(session, now: time)) return ['Last read ${cloudClock(at!, now: time)}'];
   return [session.stateLabel, cloudAsOf(at, now: time)];
 }
+
+/// A "Running" too old to be stated as current; never true without a read.
+bool cloudRunningIsStale(CloudSession session, {DateTime? now}) {
+  final at = session.readAt;
+  return session.state == CloudState.running &&
+      at != null &&
+      (now ?? DateTime.now()).difference(DateTime.fromMillisecondsSinceEpoch(at)) > kCloudRunningStale;
+}
+
+/// The session's dot: a stale "Running" is muted, like a state not known.
+Widget cloudSessionDot(CloudSession session, {DateTime? now}) =>
+    cloudStateDot(cloudRunningIsStale(session, now: now) ? CloudState.unknown : session.state);
 
 Widget cloudStateDot(CloudState state) => switch (state) {
       CloudState.starting || CloudState.running => const StatusDot(status: SessionStatus.working),
@@ -111,7 +119,7 @@ class CloudRow extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  cloudStateDot(session.state),
+                  cloudSessionDot(session),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(session.title,

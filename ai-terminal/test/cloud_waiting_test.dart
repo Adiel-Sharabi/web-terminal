@@ -170,6 +170,8 @@ void main() {
       await row(tester, _parse(state: 'running', readAt: old));
       expect(find.textContaining('Last read '), findsOneWidget);
       expect(find.textContaining('Running'), findsNothing);
+      final dot = tester.widget<StatusDot>(find.byType(StatusDot));
+      expect((dot.status, dot.color), (SessionStatus.idle, AppColors.onSurfaceVariant));
       await tester.pumpWidget(const SizedBox());
     });
   });
@@ -280,6 +282,8 @@ void main() {
       expect(header, startsWith('Last read '));
       expect(header, endsWith('· demo · Default · via Home'));
       expect(header, isNot(contains('Running')));
+      final dot = tester.widget<StatusDot>(find.byType(StatusDot));
+      expect((dot.status, dot.color), (SessionStatus.idle, AppColors.onSurfaceVariant));
       await close(tester);
     });
   });

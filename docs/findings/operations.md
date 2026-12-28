@@ -540,11 +540,15 @@ third found the finished turn; a follow-up over stdin was answered; no transcrip
 - **Rules.** Open calls are every `tool_use` of the last assistant message; a real result, a later message id, a prompt or an interrupt
   closes one, a queued message or a system line does not. A question is an open `AskUserQuestion`, read from the raw line. A possible
   approval is an open `mcp__` call at least 3 minutes old, never a built-in (a shell command or an agent runs that long); it is only ever
-  worded "may be waiting". `waiting` wins over a pending message and over finished/running; a failed read keeps it.
+  worded "may be waiting". `waiting` wins over a pending message and over finished/running; a failed read keeps it, until
+  reads have failed and the last good one is 24 h old: then it shows `unknown` and the alert is taken back (a later good read
+  brings the wait back, with no second alert for that call).
 - **One alert per call**, through `ownerAlert` with the key `cloud|<session id>|<call id>`, so two servers holding the session tell it
-  once (without a cluster authority each tells its own). It is taken back under the same key when the wait ends or the session is removed.
-  The topic is the alerts block's (`claudeAccountAutoSwitch.ntfy`, else `ntfy` when that is on ntfy.sh); `includeContent: false` sends no
-  title and no tool name. No app (FCM) push.
-- **Reads come sooner:** 1 and then 2 minutes after a start or a message, then 5/30. An early read that finds nothing is not counted toward
+  once (without a cluster authority each tells its own). It is taken back under the same key when the wait ends or the session is removed,
+  in fixed words (two servers may differ in `includeContent`); the take-back is saved until the call says ok, also across a restart
+  (a removed session: tried once). The topic is the alerts block's (`claudeAccountAutoSwitch.ntfy`, else `ntfy` when that is on
+  ntfy.sh or our own gate; neither logs `no-topic` once); `includeContent: false` sends no title and no tool name. No app (FCM) push.
+- **Reads come sooner:** 1 and then 2 minutes after a start or a message, then 5/30. A waiting session is read for 7 days after
+  its last change (running: 24 h), and its alert is one for as long. An early read that finds nothing is not counted toward
   the slowing, nor is one that sees a connector call too young to judge. Peers carry `waiting` and take it only with a newer read; a peer
-  that does not send the field changes nothing.
+  that does not send the field changes nothing, except that a newer read it calls ended clears the wait.

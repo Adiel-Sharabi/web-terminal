@@ -545,7 +545,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
         children: [
           Row(
             children: [
-              cloudStateDot(_session.state),
+              cloudSessionDot(_session),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

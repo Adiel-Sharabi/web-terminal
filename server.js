@@ -13180,18 +13180,25 @@ function cloudProjectsRoots() {
   return [own && path.join(own, 'projects'), getClaudeProjectsDir()].filter(Boolean);
 }
 // #991 - a cloud session waits for the owner: one alert for the whole cluster (ownerAlert; the key names the cloud
-// session and the call), taken back when the wait ends (`over`: good news under the same key).
+// session and the call), taken back when the wait ends (`over`: good news under the same key). The take-back says
+// the same words everywhere: two servers that differ in includeContent must not tell it twice.
+let _cloudNoTopicSaid = false;
 function cloudAlert({ key, title, message, url, over }) {
   const alerts = (liveConfig('claudeAccountAutoSwitch', null) || {}).ntfy; // where every alert that is no session push goes
   const main = liveConfig('ntfy', null);
   // ownerAlert sends to that block's relay, else ntfy.sh: a topic of a relay of its own is never sent there.
-  const cfg = notifyPush.ntfyTarget(alerts) ? alerts : (notifyPush.ntfyTarget(main) || {}).server === NTFY_UPSTREAM ? main : null;
-  if (!cfg) return { ok: false, state: 'no-topic' };
+  const mainServer = (notifyPush.ntfyTarget(main) || {}).server; // our own gate counts: behind it is ntfy.sh, as in postNtfy
+  const cfg = notifyPush.ntfyTarget(alerts) ? alerts : mainServer === NTFY_UPSTREAM || ownerAlertLib.isGateUrl(mainServer) ? main : null;
+  if (!cfg) {
+    if (!_cloudNoTopicSaid) console.log('[cloud] alert not sent: no-topic (set claudeAccountAutoSwitch.ntfy.topic)');
+    _cloudNoTopicSaid = true;
+    return { ok: false, state: 'no-topic' };
+  }
   const content = ntfyIncludeContent() && notifyPush.includesContent(cfg); // #848 - a title is the first line of a prompt
   return ownerAlert({
-    kind: 'cloud-waiting', key, topic: notifyPush.ntfyTarget(cfg).topic, server: getServerName(), dedupeMs: 7 * 24 * 60 * 60 * 1000,
+    kind: 'cloud-waiting', key, topic: notifyPush.ntfyTarget(cfg).topic, server: getServerName(), dedupeMs: cloudSessionsLib.WAIT_STOP_MS,
     priority: over ? 2 : 4, tags: [over ? 'white_check_mark' : 'hourglass'], routine: over, good: over, sameText: over,
-    title: content ? title : 'Cloud session', message: content ? message : over ? 'no longer waiting' : 'waits for you',
+    title: content && !over ? title : 'Cloud session', message: over ? 'no longer waiting' : content ? message : 'waits for you',
     ...(content ? { click: url } : {}),
   });
 }
