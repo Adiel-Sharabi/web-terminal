@@ -736,8 +736,13 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
             // In the wide shape the lead-up is beside the options, not
             // above them, so it is not part of this subtraction at all.
             final tabs = questions.length > 1 ? kTabStripH : 0.0;
-            final fixed = kHeaderH +
-                kFooterH +
+            // Large text grows the header and the footer past their measured
+            // heights, and the card's border takes two more: without both, a
+            // full card overflowed its own column.
+            final textScale = math.max(
+                1.0, MediaQuery.textScalerOf(context).scale(14) / 14);
+            final chrome = (kHeaderH + kFooterH) * textScale + 2;
+            final fixed = chrome +
                 tabs +
                 (_keysShown && widget.onKey != null && !_textEntryActive
                     ? kKeysRowH
@@ -765,7 +770,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
             // The lead-up's own column runs the full height between the
             // header and the footer, so it needs no share of `shared`.
             final ctxColumnH =
-                (cardMax - kHeaderH - kFooterH - kCtxChrome)
+                (cardMax - chrome - kCtxChrome)
                     .clamp(kCtxMinUseful, 4000.0);
             // Dropping the lead-up while a text field has focus buys room
             // back from a SOFT keyboard. That is a platform fact, not a
