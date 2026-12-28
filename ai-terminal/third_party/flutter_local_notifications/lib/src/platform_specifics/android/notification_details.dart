@@ -58,7 +58,12 @@ class AndroidNotificationAction {
     this.cancelNotification = true,
     this.semanticAction = SemanticAction.none,
     this.invisible = false,
+    this.authenticationRequired = false, // WEB-TERMINAL PATCH (#1026)
   });
+
+  /// WEB-TERMINAL PATCH (#1026): the press needs the phone unlocked. Android 12+ asks for
+  /// the unlock; below it the action is not shown at all.
+  final bool authenticationRequired;
 
   /// This ID will be sent back in the action handler defined in
   /// [FlutterLocalNotificationsPlugin].

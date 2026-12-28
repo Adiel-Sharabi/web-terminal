@@ -124,6 +124,13 @@ class MethodChannelFlutterLocalNotificationsPlugin
 /// Android implementation of the local notifications plugin.
 class AndroidFlutterLocalNotificationsPlugin
     extends MethodChannelFlutterLocalNotificationsPlugin {
+  /// WEB-TERMINAL PATCH (#1026): the background handler is done with the press of
+  /// [actionId] on notification [id], so its broadcast may end.
+  Future<void> actionHandled(int id, String actionId) => _channel.invokeMethod(
+        'actionHandled',
+        <String, Object>{'id': id, 'actionId': actionId},
+      );
+
   /// Registers this implementation as the plugin instance.
   static void registerWith() {
     FlutterLocalNotificationsPlatform.instance =

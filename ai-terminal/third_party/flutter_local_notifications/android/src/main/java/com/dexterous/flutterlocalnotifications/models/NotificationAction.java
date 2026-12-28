@@ -96,6 +96,8 @@ public class NotificationAction implements Serializable {
   @Nullable public final Boolean allowGeneratedReplies;
   @Nullable public final Integer semanticAction;
   @Nullable public final Boolean invisible;
+  // WEB-TERMINAL PATCH (#1026)
+  @Nullable public final Boolean authenticationRequired;
   @Nullable public final IconSource iconSource;
   // actionInputs is annotated as nullable as the Flutter API use to allow this to be nullable
   // before null-safety was added in
@@ -122,6 +124,8 @@ public class NotificationAction implements Serializable {
     allowGeneratedReplies = (Boolean) arguments.get(ALLOW_GENERATED_REPLIES);
     semanticAction = (Integer) arguments.get(SEMANTIC_ACTION);
     invisible = (Boolean) arguments.get(INVISIBLE);
+    // WEB-TERMINAL PATCH (#1026)
+    authenticationRequired = (Boolean) arguments.get("authenticationRequired");
 
     Integer iconSourceIndex = (Integer) arguments.get(ICON_SOURCE);
     if (iconSourceIndex != null) {

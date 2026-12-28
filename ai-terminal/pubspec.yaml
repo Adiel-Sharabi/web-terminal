@@ -67,6 +67,10 @@ dependencies:
 dependency_overrides:
   xterm:
     path: third_party/xterm
+  # #1026: 22.0.1 plus the unlock a notification button asks for. Grep
+  # `WEB-TERMINAL PATCH (#1026)` before re-vendoring.
+  flutter_local_notifications:
+    path: third_party/flutter_local_notifications
 
 dev_dependencies:
   flutter_test:

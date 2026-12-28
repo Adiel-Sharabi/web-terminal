@@ -1,8 +1,11 @@
 package com.dexterous.flutterlocalnotifications;
 
+import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.Keep;
@@ -13,6 +16,7 @@ import androidx.core.app.NotificationManagerCompat;
 import com.dexterous.flutterlocalnotifications.isolate.IsolatePreferences;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -33,6 +37,12 @@ public class ActionBroadcastReceiver extends BroadcastReceiver {
   @Nullable private static FlutterEngine engine;
   IsolatePreferences preferences;
 
+  // WEB-TERMINAL PATCH (#1026): set on the intent of a button that needs the phone unlocked.
+  static final String AUTHENTICATION_REQUIRED = "authenticationRequired";
+  // WEB-TERMINAL PATCH (#1026): how long a press keeps the process awake when Dart never says it is done.
+  private static final long HOLD_MS = 9000;
+  private static final Map<String, PendingResult> held = new HashMap<>();
+
   @VisibleForTesting
   ActionBroadcastReceiver(IsolatePreferences preferences) {
     this.preferences = preferences;
@@ -44,6 +54,13 @@ public class ActionBroadcastReceiver extends BroadcastReceiver {
   @Override
   public void onReceive(Context context, Intent intent) {
     if (!ACTION_TAPPED.equalsIgnoreCase(intent.getAction())) {
+      return;
+    }
+
+    // WEB-TERMINAL PATCH (#1026): a watch or a notification listener can fire the button without
+    // the unlock the phone's own shade asks for. Such a press is dropped.
+    if (intent.getBooleanExtra(AUTHENTICATION_REQUIRED, false) && isLocked(context)) {
+      Log.w(TAG, "Press dropped: the device is locked");
       return;
     }
 
@@ -68,7 +85,45 @@ public class ActionBroadcastReceiver extends BroadcastReceiver {
     }
     actionEventSink.addItem(action);
 
+    hold(
+        action.get(FlutterLocalNotificationsPlugin.NOTIFICATION_ID),
+        action.get(FlutterLocalNotificationsPlugin.ACTION_ID));
     startEngine(context);
+  }
+
+  // WEB-TERMINAL PATCH (#1026)
+  private static boolean isLocked(Context context) {
+    final KeyguardManager keyguard =
+        (KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);
+    return keyguard == null || keyguard.isDeviceLocked();
+  }
+
+  // WEB-TERMINAL PATCH (#1026): a receiver that returns leaves an app that was not running free to
+  // be frozen or killed, halfway through what the press asked for.
+  private void hold(@Nullable Object id, @Nullable Object actionId) {
+    final PendingResult result = goAsync();
+    if (result == null) {
+      return;
+    }
+    final String key = id + "/" + actionId;
+    finish(id, actionId);
+    held.put(key, result);
+    new Handler(Looper.getMainLooper())
+        .postDelayed(
+            () -> {
+              if (held.get(key) == result) {
+                finish(id, actionId);
+              }
+            },
+            HOLD_MS);
+  }
+
+  // WEB-TERMINAL PATCH (#1026)
+  static void finish(@Nullable Object id, @Nullable Object actionId) {
+    final PendingResult result = held.remove(id + "/" + actionId);
+    if (result != null) {
+      result.finish();
+    }
   }
 
   private void startEngine(Context context) {

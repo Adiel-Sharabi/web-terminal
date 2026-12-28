@@ -302,6 +302,14 @@ public class FlutterLocalNotificationsPlugin
       // Space out request codes by 16 so even with 16 actions they won't clash
       int requestCode = notificationDetails.id * 16;
       for (NotificationAction action : notificationDetails.actions) {
+        // WEB-TERMINAL PATCH (#1026): before Android 12 nothing can demand an unlock for a press,
+        // so an action that needs one is not offered.
+        final boolean authRequired = BooleanUtils.getValue(action.authenticationRequired);
+        if (authRequired && VERSION.SDK_INT < VERSION_CODES.S) {
+          requestCode++;
+          continue;
+        }
+
         IconCompat icon = null;
         if (!TextUtils.isEmpty(action.icon) && action.iconSource != null) {
           icon = getIconFromSource(context, action.icon, action.iconSource);
@@ -322,6 +330,19 @@ public class FlutterLocalNotificationsPlugin
             .putExtra(ACTION_ID, action.id)
             .putExtra(CANCEL_NOTIFICATION, action.cancelNotification)
             .putExtra(PAYLOAD, notificationDetails.payload);
+        // WEB-TERMINAL PATCH (#1026)
+        if (authRequired) {
+          actionIntent.putExtra(ActionBroadcastReceiver.AUTHENTICATION_REQUIRED, true);
+        }
+        // WEB-TERMINAL PATCH (#1026): a button keeps the payload it was drawn with. Without its own
+        // data, FLAG_UPDATE_CURRENT rebinds a press in flight to the next notification's payload.
+        if (action.showsUserInterface == null || !action.showsUserInterface) {
+          actionIntent.setData(
+              Uri.fromParts(
+                  "wt-action",
+                  action.id + "/" + String.valueOf(notificationDetails.payload).hashCode(),
+                  null));
+        }
         int actionFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (action.actionInputs == null || action.actionInputs.isEmpty()) {
           if (VERSION.SDK_INT >= VERSION_CODES.M) {
@@ -352,6 +373,10 @@ public class FlutterLocalNotificationsPlugin
         }
         if (action.showsUserInterface != null) {
           actionBuilder.setShowsUserInterface(action.showsUserInterface);
+        }
+        // WEB-TERMINAL PATCH (#1026)
+        if (authRequired) {
+          actionBuilder.setAuthenticationRequired(true);
         }
         if (action.allowGeneratedReplies != null) {
           actionBuilder.setAllowGeneratedReplies(action.allowGeneratedReplies);
@@ -1449,6 +1474,15 @@ public class FlutterLocalNotificationsPlugin
   @Override
   public void onMethodCall(MethodCall call, @NonNull Result result) {
     switch (call.method) {
+      // WEB-TERMINAL PATCH (#1026)
+      case "actionHandled":
+        {
+          final Object id = call.argument("id");
+          final Object actionId = call.argument("actionId");
+          ActionBroadcastReceiver.finish(id, actionId);
+          result.success(null);
+          break;
+        }
       case INITIALIZE_METHOD:
         initialize(call, result);
         break;

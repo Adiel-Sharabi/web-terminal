@@ -326,6 +326,7 @@ extension AndroidNotificationDetailsMapper on AndroidNotificationDetails {
               'cancelNotification': e.cancelNotification,
               'semanticAction': e.semanticAction.value,
               'invisible': e.invisible,
+              'authenticationRequired': e.authenticationRequired, // WEB-TERMINAL PATCH (#1026)
             },
           )
           .toList(),
