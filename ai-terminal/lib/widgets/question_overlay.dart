@@ -742,6 +742,9 @@ const double kWideMinWidth = 900;  // room for two columns that are both readabl
 const double kWideMinHeight = 560; // a wide-but-short window is still cramped
 const double kWideCardMax = 1040;  // the card's width once it goes two-column
 const double kWideCtxColumn = 392; // the lead-up's own column
+// #1027 - the card's width while two previews stand side by side: wider than
+// [kWideCardMax], because each preview is a column of its own.
+const double kCompareCardMax = 1240;
 
 /// The question never drops below two lines, and never grows past this.
 const double kQuestionMin = 52;

@@ -7,6 +7,8 @@
 /// [QuestionAnswerPanel.onSend].
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,10 +18,13 @@ import 'package:markdown/markdown.dart' as md;
 import '../api/models.dart';
 import '../theme/app_theme.dart';
 import '../util/recommended_mark.dart';
+import '../util/text_direction.dart';
+import '../util/window_layout.dart';
 import 'compose_bar.dart' show composeUsesSoftKeyboard;
 import 'conversation_view.dart' show markdownStyle, openChatLink;
 import 'directional_text.dart';
 import 'question_overlay.dart';
+import 'split_list_scope.dart';
 
 /// Forwards a raw key sequence to the PTY (#50). Carried by the panel's
 /// hardware Tab/arrow shortcuts so, while the question overlay is up, those keys
@@ -64,6 +69,27 @@ Widget leadUpMarkdown(ThemeData theme, String text) => directionalBlock(
         ),
       ),
     );
+
+/// Which two options a question shows side by side (#1027). A third one asked for
+/// takes the column that has shown its option longest, and the other stays put.
+class _ComparePair {
+  _ComparePair(this.left, this.right);
+  int left;
+  int right;
+  bool _leftIsOlder = true;
+
+  bool shows(int i) => i == left || i == right;
+
+  void show(int i) {
+    if (shows(i)) return;
+    if (_leftIsOlder) {
+      left = i;
+    } else {
+      right = i;
+    }
+    _leftIsOlder = !_leftIsOlder;
+  }
+}
 
 class QuestionAnswerPanel extends StatefulWidget {
   const QuestionAnswerPanel({
@@ -190,6 +216,16 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
   /// card that had no thumb, and the region the report was about.
   final ScrollController _optScroll = ScrollController();
 
+  /// The side-by-side view's scroller (#1027). Its own, so the list and the
+  /// comparison never hand each other an offset.
+  final ScrollController _cmpScroll = ScrollController();
+
+  /// The pair each tab compares, made on first need.
+  final Map<int, _ComparePair> _pairs = {};
+
+  /// Whether the last build showed the comparison (see [build]).
+  bool _wasComparing = false;
+
   /// The user's EXPLICIT choice about the lead-up panel, or null for "decide
   /// from the room available" (#94, reworked for #108).
   ///
@@ -289,6 +325,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
       _otherText = [for (final _ in widget.question.questions) null];
       _noteText = [for (final _ in widget.question.questions) null];
       _keptNotes = [for (final _ in widget.question.questions) null];
+      _pairs.clear();
       // Swap the lists now, drop the old controllers at the END of this frame:
       // the fields they back are still mounted until the rebuild this update
       // schedules tears them down, and a controller disposed out from under a
@@ -305,6 +342,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
       // exists to fix.
       _ctxExpandedOverride = null;
       if (_qScroll.hasClients) _qScroll.jumpTo(0);
+      if (_cmpScroll.hasClients) _cmpScroll.jumpTo(0);
       // The SAME question re-reported under a new toolUseId (hook id -> transcript
       // id) is not a new prompt: put its drafts back instead of wiping them (#383).
       // A different question has a different key and is left empty. The "did not
@@ -321,6 +359,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
     _ctxScroll.dispose();
     _qScroll.dispose();
     _optScroll.dispose();
+    _cmpScroll.dispose();
     super.dispose();
   }
 
@@ -348,10 +387,39 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
           ..clear()
           ..add(i);
       }
+      // A pick made anywhere (a tap, a digit key) is one of the two compared.
+      if (_comparable(q)) _pairOf(q).show(i);
       _saveDrafts();
     });
     _revealPreview(q, i);
   }
+
+  /// The options of [q] that carry a preview, by index.
+  static List<int> _previewed(PendingQuestionItem q) => [
+        for (var i = 0; i < q.options.length; i++)
+          if (q.options[i].preview.isNotEmpty) i
+      ];
+
+  /// Whether [q] has two previews to set side by side (#1027). A multi-select
+  /// keeps the list: the selector draws no previews for one.
+  static bool _comparable(PendingQuestionItem q) =>
+      !q.multiSelect && q.hasPreview && _previewed(q).length >= 2;
+
+  /// The open tab's pair. It starts as the first two previews, plus any pick
+  /// already made. Only for a [_comparable] question.
+  _ComparePair _pairOf(PendingQuestionItem q) => _pairs.putIfAbsent(_tab, () {
+        final p = _previewed(q);
+        final pair = _ComparePair(p[0], p[1]);
+        for (final i in _selected[_tab]) {
+          pair.show(i);
+        }
+        return pair;
+      });
+
+  /// Whether this card offers a note at all: see the gate's reasons in
+  /// [_optionList]. Shared with [_compareView].
+  bool _noteEligible(PendingQuestionItem q) =>
+      widget.question.questions.length == 1 && !q.multiSelect && q.hasPreview;
 
   /// Scroll a just-selected option's `preview` block into view (#145).
   ///
@@ -618,8 +686,42 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
             // (#108) — see kWideMinWidth. Everything below still runs in
             // BOTH shapes; `wide` only decides whether the lead-up is
             // charged to the same height budget as the options.
-            final wide = box.maxWidth >= kWideMinWidth &&
+            final roomy = box.maxWidth >= kWideMinWidth &&
                 box.maxHeight >= kWideMinHeight;
+            final hasContext = (widget.contextText ?? '').trim().isNotEmpty;
+            // #1027 - two previews side by side, where the card can be wide
+            // enough for them. The card's width follows the whole prompt, so it
+            // does not jump from tab to tab.
+            final window = MediaQuery.sizeOf(context);
+            final compares = questions.any(_comparable) &&
+                comparesPreviews(window: window, width: box.maxWidth);
+            final showCompare = compares && _comparable(q);
+            final cardWidth = compares
+                ? math.min(box.maxWidth - 24, kCompareCardMax)
+                : (roomy ? kWideCardMax : 640.0);
+            // The lead-up keeps a column of its own only where the two previews
+            // still fit beside it.
+            final wide = roomy &&
+                (!compares ||
+                    !hasContext ||
+                    cardWidth - kWideCtxColumn >= kCompareMinWidth);
+            // A fold back to the list: bring the pick made in the comparison
+            // into view, with its preview.
+            if (_wasComparing && !showCompare && _selected[_tab].isNotEmpty) {
+              _revealPreview(q, _selected[_tab].first);
+            }
+            _wasComparing = showCompare;
+            // The window is wide but this pane is not (a split open beside the
+            // session list): closing the list makes room. It is offered, never
+            // done by itself.
+            final splitList = SplitListScope.maybeOf(context);
+            final widen = !compares &&
+                    _comparable(q) &&
+                    splitList != null &&
+                    !splitList.closed &&
+                    comparesPreviews(window: window, width: window.width)
+                ? splitList.toggle
+                : null;
             final cardMax = (box.maxHeight - 24)
                 .clamp(280.0, wide ? 1400.0 : 1000.0);
             //
@@ -631,7 +733,6 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
             // you must interact with — measured at the real mount on a
             // 412x915 phone, a 206px option viewport showing ONE row
             // with the second sliced through its description.
-            final hasContext = (widget.contextText ?? '').trim().isNotEmpty;
             // In the wide shape the lead-up is beside the options, not
             // above them, so it is not part of this subtraction at all.
             final tabs = questions.length > 1 ? kTabStripH : 0.0;
@@ -694,13 +795,15 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
                 if (questions.length > 1) _tabs(theme, questions),
                 if (q.question.isNotEmpty)
                   _questionText(theme, q.question, qMax),
-                Flexible(child: _optionList(theme, q)),
+                Flexible(
+                    child: showCompare
+                        ? _compareView(theme, q)
+                        : _optionList(theme, q)),
               ],
             );
             return Container(
-              constraints: BoxConstraints(
-                  maxWidth: wide ? kWideCardMax : 640,
-                  maxHeight: cardMax),
+              constraints:
+                  BoxConstraints(maxWidth: cardWidth, maxHeight: cardMax),
               margin: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: theme.colorScheme.surfaceContainerHigh,
@@ -711,7 +814,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _header(theme, questions.length),
+                  _header(theme, questions.length, widen: widen),
                   // While typing a free-text ("Other") or note answer the
                   // soft keyboard is up and vertical space is scarce — the
                   // card would overflow and clip the field + Send button
@@ -910,7 +1013,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
     );
   }
 
-  Widget _header(ThemeData theme, int count) {
+  Widget _header(ThemeData theme, int count, {VoidCallback? widen}) {
     // "Chat about this" lives HERE (#423), not in the option list. A row in the
     // list is charged to the options' natural height, and on a phone that room
     // comes straight out of the lead-up: it measurably collapsed the lead-up and
@@ -959,6 +1062,13 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
               ),
               tooltip: _keysShown ? 'Hide raw keys' : 'Show raw keys',
               onPressed: () => setState(() => _keysShown = !_keysShown),
+            ),
+          if (widen != null)
+            IconButton(
+              key: const ValueKey('compare-widen'),
+              icon: const Icon(Icons.compare_arrows, size: 20),
+              tooltip: 'Compare side by side (hides the session list)',
+              onPressed: widen,
             ),
           // Claude's last row, for when none of the choices fits and the question
           // needs talking over first. It REJECTS the question, so it is a button
@@ -1020,6 +1130,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
               // open it mid-sentence. Only reachable since the question became
               // a bounded box of its own (#94).
               if (_qScroll.hasClients) _qScroll.jumpTo(0);
+              if (_cmpScroll.hasClients) _cmpScroll.jumpTo(0);
             },
             label: Text(answered ? '$label ✓' : label),
           );
@@ -1065,10 +1176,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
           // Other is gated the OTHER way (compact only), the two never appear on
           // one card — so the note cannot be open while free-texting in Other,
           // and it no longer relies on Other clearing [_selected] to hide.
-          if (widget.question.questions.length == 1 &&
-              !q.multiSelect &&
-              q.hasPreview &&
-              _selected[_tab].isNotEmpty) ...[
+          if (_noteEligible(q) && _selected[_tab].isNotEmpty) ...[
             _noteAffordance(theme),
             if (_noteActive) _noteField(theme),
           ],
@@ -1293,16 +1401,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
                       : theme.colorScheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 10),
-                if (i < 9 && !composeUsesSoftKeyboard(defaultTargetPlatform))
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8, top: 2),
-                    child: Text('${i + 1}',
-                        key: ValueKey('option-digit-$i'),
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        )),
-                  ),
+                ?_digitHint(theme, i),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1312,64 +1411,30 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
                           Flexible(
                               child: DirectionalText(withoutRecommendedMark(opt.label), style: theme.textTheme.bodyLarge)),
                           const SizedBox(width: 8),
-                          Container(
-                            key: ValueKey('option-recommended-$i'),
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primary.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(AppShape.small),
-                            ),
-                            child: Text('Recommended',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.primary, fontWeight: FontWeight.w600)),
-                          ),
+                          _recommendedBadge(theme, i),
                         ])
                       else
                         DirectionalText(opt.label, style: theme.textTheme.bodyLarge),
                       if (opt.description.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 2),
-                          child: Text.rich(
-                            // #108 — RENDERED inline markdown, not raw. A
-                            // description reading `ACS.Server.exe --out <path>`
-                            // showed its backticks, the same defect the lead-up
-                            // panel had. Spans rather than a MarkdownBody so the
-                            // clamp below survives (see inlineMarkdownSpans).
-                            TextSpan(
-                              children: inlineMarkdownSpans(
-                                opt.description,
-                                base: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                                code: theme.textTheme.bodySmall?.copyWith(
-                                  fontFamily: 'monospace',
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                  backgroundColor:
-                                      theme.colorScheme.surfaceContainerHighest,
-                                ),
-                              ),
-                            ),
-                            // Two lines until chosen, then the whole thing
-                            // (#108). One verbose option could otherwise be
-                            // taller than the entire viewport and push every
-                            // other choice off screen.
-                            //
-                            // Expand ON SELECT rather than behind a per-row
-                            // chevron: selecting is exactly when you want the
-                            // detail, a second tap target inside the row would
-                            // compete with _toggle (and with the checkbox in
-                            // multi-select), and this costs nothing when space
-                            // is scarce.
-                            //
-                            // Honest limit: ellipsis breaks at a grapheme, so it
-                            // can still end mid-word — what it never does is end
-                            // SILENTLY, which is what the report was.
-                            maxLines: selected ? null : 2,
-                            overflow: selected ? null : TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
+                          // Two lines until chosen, then the whole thing
+                          // (#108). One verbose option could otherwise be
+                          // taller than the entire viewport and push every
+                          // other choice off screen.
+                          //
+                          // Expand ON SELECT rather than behind a per-row
+                          // chevron: selecting is exactly when you want the
+                          // detail, a second tap target inside the row would
+                          // compete with _toggle (and with the checkbox in
+                          // multi-select), and this costs nothing when space
+                          // is scarce.
+                          //
+                          // Honest limit: ellipsis breaks at a grapheme, so it
+                          // can still end mid-word — what it never does is end
+                          // SILENTLY, which is what the report was.
+                          child: _description(theme, opt.description,
+                              maxLines: selected ? null : 2),
                         ),
                       // #145 — the preview BLOCK, on the selected row only.
                       //
@@ -1379,53 +1444,10 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
                       // the selection too (Send commits), so reading a preview
                       // stays free and reversible — you are not made to choose
                       // an option in order to find out what it means.
-                      //
-                      // Monospace and unrendered: a preview is a snippet, a diff
-                      // or a mock-up whose ALIGNMENT is the content. Running it
-                      // through the markdown spans the description uses would
-                      // eat the backticks and asterisks that a code block is
-                      // made of.
                       if (selected && opt.preview.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
-                          child: Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(
-                                AppShape.small,
-                              ),
-                              border: Border.all(
-                                color: theme.colorScheme.outlineVariant,
-                              ),
-                            ),
-                            child: Text(
-                              opt.preview,
-                              maxLines: kPreviewMaxLines,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                // 'monospace' is an Android/fontconfig alias and
-                                // resolves to NOTHING on Windows, macOS and iOS,
-                                // where Flutter then falls back to a proportional
-                                // face — which would defeat the entire reason this
-                                // block is unparsed. The fallback list is what
-                                // makes the alignment claim true off Android.
-                                fontFamily: 'monospace',
-                                fontFamilyFallback: const [
-                                  'Consolas',
-                                  'Menlo',
-                                  'DejaVu Sans Mono',
-                                  'Courier New',
-                                ],
-                                height: 1.35,
-                                color: theme.colorScheme.onSurface,
-                              ),
-                            ),
-                          ),
+                          child: _previewBlock(theme, opt.preview),
                         ),
                     ],
                   ),
@@ -1434,6 +1456,241 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// An option's description, its inline markdown RENDERED (#108): a description
+  /// reading `ACS.Server.exe --out <path>` showed its backticks, the same defect
+  /// the lead-up panel had. Spans rather than a MarkdownBody so a [maxLines]
+  /// clamp survives (see inlineMarkdownSpans).
+  Widget _description(ThemeData theme, String text, {int? maxLines}) {
+    final style = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return Text.rich(
+      TextSpan(
+        children: inlineMarkdownSpans(
+          text,
+          base: style,
+          code: style?.copyWith(
+            fontFamily: 'monospace',
+            backgroundColor: theme.colorScheme.surfaceContainerHighest,
+          ),
+        ),
+      ),
+      maxLines: maxLines,
+      overflow: maxLines == null ? null : TextOverflow.ellipsis,
+      style: style,
+    );
+  }
+
+  Widget _recommendedBadge(ThemeData theme, int i) => Container(
+        key: ValueKey('option-recommended-$i'),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.primary.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(AppShape.small),
+        ),
+        child: Text('Recommended',
+            style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600)),
+      );
+
+  /// The digit that picks option [i] on a hardware keyboard (#492); nothing on a
+  /// soft one.
+  Widget? _digitHint(ThemeData theme, int i) =>
+      i < 9 && !composeUsesSoftKeyboard(defaultTargetPlatform)
+          ? Padding(
+              padding: const EdgeInsets.only(right: 8, top: 2),
+              child: Text('${i + 1}',
+                  key: ValueKey('option-digit-$i'),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  )),
+            )
+          : null;
+
+  /// An option's `preview`, monospace and unrendered: a snippet, a diff or a
+  /// mock-up whose ALIGNMENT is the content. Running it through the markdown
+  /// spans the description uses would eat the backticks and asterisks that a
+  /// code block is made of. In the list it wraps and is clamped, visibly; in a
+  /// column of the comparison ([sideways]) it keeps its lines and scrolls
+  /// across, whole.
+  Widget _previewBlock(ThemeData theme, String preview,
+      {bool sideways = false}) {
+    final text = Text(
+      preview,
+      softWrap: !sideways,
+      maxLines: sideways ? null : kPreviewMaxLines,
+      overflow: sideways ? null : TextOverflow.ellipsis,
+      style: theme.textTheme.bodySmall?.copyWith(
+        // 'monospace' is an Android/fontconfig alias and resolves to NOTHING on
+        // Windows, macOS and iOS, where Flutter then falls back to a
+        // proportional face — which would defeat the entire reason this block
+        // is unparsed. The fallback list is what makes the alignment claim true
+        // off Android.
+        fontFamily: 'monospace',
+        fontFamilyFallback: const [
+          'Consolas',
+          'Menlo',
+          'DejaVu Sans Mono',
+          'Courier New',
+        ],
+        height: 1.35,
+        color: theme.colorScheme.onSurface,
+      ),
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(AppShape.small),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      child: sideways ? _SidewaysScroll(child: text) : text,
+    );
+  }
+
+  /// Two previews side by side, each with its own Choose (#1027). Choose only
+  /// selects, exactly as a tap on a list row does; Send commits. One scroll for
+  /// the whole comparison, so no height (a keyboard, large text) can overflow it.
+  Widget _compareView(ThemeData theme, PendingQuestionItem q) {
+    final pair = _pairOf(q);
+    final chosen = _selected[_tab];
+    return Scrollbar(
+      controller: _cmpScroll,
+      thumbVisibility: true,
+      child: SingleChildScrollView(
+        key: const ValueKey('option-compare'),
+        controller: _cmpScroll,
+        primary: false,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Three or more: pick which two. A chip in view is highlighted; the
+            // pick made so far wears the tick.
+            if (q.options.length > 2)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (var i = 0; i < q.options.length; i++)
+                      ChoiceChip(
+                        key: ValueKey('compare-pick-$i'),
+                        selected: pair.shows(i),
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => pair.show(i)),
+                        label: Text(
+                          '${i + 1}. ${withoutRecommendedMark(q.options[i].label)}'
+                          '${chosen.contains(i) ? ' ✓' : ''}',
+                          overflow: TextOverflow.ellipsis,
+                          textDirection: textDirectionFor(q.options[i].label),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            // Its room is held before a pick, so choosing never pushes the two
+            // columns down.
+            if (_noteEligible(q)) ...[
+              Visibility(
+                visible: chosen.isNotEmpty,
+                maintainSize: true,
+                maintainAnimation: true,
+                maintainState: true,
+                child: _noteAffordance(theme),
+              ),
+              if (_noteActive) _noteField(theme),
+            ],
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _compareColumn(theme, q, pair.left)),
+                const SizedBox(width: 8),
+                Expanded(child: _compareColumn(theme, q, pair.right)),
+              ],
+            ),
+            const SizedBox(height: 4),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _compareColumn(ThemeData theme, PendingQuestionItem q, int i) {
+    final opt = q.options[i];
+    final selected = _selected[_tab].contains(i);
+    final digit = _digitHint(theme, i);
+    final recommended = isRecommendedLabel(opt.label);
+    return Container(
+      key: ValueKey('compare-column-$i'),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: selected
+            ? theme.colorScheme.primaryContainer
+            : theme.colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(AppShape.medium),
+        border: Border.all(
+            color: selected
+                ? theme.colorScheme.primary
+                : theme.colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ?digit,
+              Expanded(
+                child: DirectionalText(
+                    recommended
+                        ? withoutRecommendedMark(opt.label)
+                        : opt.label,
+                    style: theme.textTheme.bodyLarge),
+              ),
+            ],
+          ),
+          if (recommended) _recommendedBadge(theme, i),
+          if (opt.description.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: _description(theme, opt.description),
+            ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: selected
+                ? FilledButton.icon(
+                    key: ValueKey('compare-choose-$i'),
+                    onPressed: () => _toggle(q, i),
+                    icon: const Icon(Icons.check, size: 18),
+                    label: const Text('Chosen'),
+                  )
+                : OutlinedButton(
+                    key: ValueKey('compare-choose-$i'),
+                    onPressed: () => _toggle(q, i),
+                    child: const Text('Choose'),
+                  ),
+          ),
+          const SizedBox(height: 8),
+          if (opt.preview.isEmpty)
+            Text('No preview',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant))
+          else
+            KeyedSubtree(
+              key: ValueKey('compare-preview-$_tab-$i'),
+              child: _previewBlock(theme, opt.preview, sideways: true),
+            ),
+        ],
       ),
     );
   }
@@ -1599,6 +1856,39 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           child: Text(label),
+        ),
+      );
+}
+
+/// A preview's sideways scroller (#1027), with a thumb: a desktop has no drag to
+/// find the rest of a long line with.
+class _SidewaysScroll extends StatefulWidget {
+  const _SidewaysScroll({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_SidewaysScroll> createState() => _SidewaysScrollState();
+}
+
+class _SidewaysScrollState extends State<_SidewaysScroll> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scrollbar(
+        controller: _scroll,
+        child: SingleChildScrollView(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          primary: false,
+          padding: const EdgeInsets.only(bottom: 8),
+          child: widget.child,
         ),
       );
 }
