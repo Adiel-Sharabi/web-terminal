@@ -217,26 +217,26 @@ class FavoritesGroup extends StatelessWidget {
                 CloudFavorite(row: final cloudRow) => cloudBuilder!(context, cloudRow, index),
               };
               return KeyedSubtree(
-              // ReorderableListView needs a stable key per row, and the card's own
-              // key is the caller's business — so key the wrapper by session id.
-              key: ValueKey('fav-reorder-${favorites[i].key}'),
-              // Touch: hand the index to the card so its own handle starts the
-              // drag, and put NO listener around the row — a wrapper here is what
-              // raced the card's long-press (#169). Pointer: the whole row is the
-              // target and the card renders no handle.
-              //
-              // A LONE favorite gets neither: the handle costs a pinned name
-              // ~18% of its width, and with nowhere to drag to it would buy a
-              // control that can never do anything. Withholding the index (not
-              // the row) keeps the plumbing identical — the list still has one
-              // item at index 0, it simply has no grab target.
-              child: _grabByHandle
-                  ? row(favorites.length > 1 ? i : null)
-                  : ReorderableDragStartListener(
-                      index: i,
-                      child: row(null),
-                    ),
-              );
+                // ReorderableListView needs a stable key per row, and the card's own
+                // key is the caller's business — so key the wrapper by session id.
+                key: ValueKey('fav-reorder-${favorites[i].key}'),
+                // Touch: hand the index to the card so its own handle starts the
+                // drag, and put NO listener around the row — a wrapper here is what
+                // raced the card's long-press (#169). Pointer: the whole row is the
+                // target and the card renders no handle.
+                //
+                // A LONE favorite gets neither: the handle costs a pinned name
+                // ~18% of its width, and with nowhere to drag to it would buy a
+                // control that can never do anything. Withholding the index (not
+                // the row) keeps the plumbing identical — the list still has one
+                // item at index 0, it simply has no grab target.
+                child: _grabByHandle
+                    ? row(favorites.length > 1 ? i : null)
+                    : ReorderableDragStartListener(
+                        index: i,
+                        child: row(null),
+                      ),
+                );
             },
           ),
           const Divider(height: 16),
