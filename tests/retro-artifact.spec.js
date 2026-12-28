@@ -65,6 +65,9 @@ test.describe('the retrospective page', () => {
     }
     // the page holds titles other people wrote: the brief never sends the session to read it
     expect(b).not.toMatch(/read .*index\.html/i);
+    // a private page takes no shared_live: the publisher sent one unasked and was refused (422)
+    expect(b).toMatch(/Leave shared_live out when .* read value is owner/);
+    expect(b).toMatch(/users, org or public, pass that value as shared_live, and for public .*artifact_title/);
   });
 
   test('the publishing session gets the two artifact calls, reading, and the marker file only', () => {
