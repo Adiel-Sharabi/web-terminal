@@ -1,6 +1,6 @@
 // #507 / #513 - Mission Control, the app's one home.
 //
-// Three places, the same on a desktop (a side nav, at or above [AdaptiveHome.splitBreakpoint]) and on a
+// Three places, the same on a desktop (a side nav, at or above [kDesktopSplitWidth]) and on a
 // phone (a bottom bar): Now, Browse, Machines.
 //  - Now: every card that waits on the person, then the work in progress, by work item or by mission
 //    (#513: Missions is a grouping inside Now, no tab).
@@ -17,6 +17,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -44,7 +45,7 @@ import '../../widgets/new_session_sheet.dart' show NewSessionMission, showNewSes
 import '../../widgets/session_action_sheet.dart' show promptAndMoveSession;
 import '../../widgets/timed_snack_bar.dart';
 import '../adaptive_home.dart';
-import '../session_screen.dart' show openSessionOnStack;
+import '../session_screen.dart' show SessionRoute, openSessionOnStack;
 import '../settings_screen.dart';
 import 'answer_sheet.dart';
 import 'ask_reply_dialog.dart';
@@ -57,6 +58,7 @@ import 'project_view.dart';
 import 'question_panel.dart';
 import 'start_work_sheet.dart';
 import '../../services/ui_events.dart';
+import '../../util/window_layout.dart';
 import '../../theme/app_theme.dart';
 
 /// #702 - how long a notification tap waits for a fresh Now before it opens the session instead.
@@ -144,7 +146,7 @@ class MissionControlHome extends StatefulWidget {
   State<MissionControlHome> createState() => _MissionControlHomeState();
 }
 
-class _MissionControlHomeState extends State<MissionControlHome> {
+class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBindingObserver {
   late McTab _tab = widget.startOnSessions ? McTab.browse : McTab.now;
 
   /// #513 - what Browse shows; kept while another tab is on screen.
@@ -369,6 +371,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     _popup.attach(_feed);
     unawaited(_loadGroup());
     SessionSelection.instance.asked.addListener(_onAsked);
+    WidgetsBinding.instance.addObserver(this);
     _focus.addListener(_onFocus);
     // A tap that came before Mission Control was built (a cold start, the sessions home) waits here.
     if (_focus.pending != null) WidgetsBinding.instance.addPostFrameCallback((_) => _onFocus());
@@ -393,7 +396,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
     final seq = ++_focusSeq;
     _cardFocus.value = null;
     if (req.toSession) {
-      _openSession(req.sessionId); // #830 - no wait for a read of Now
+      _openTapped(req.sessionId); // #830 - no wait for a read of Now
       return;
     }
     if (_tab != McTab.now) setState(() => _tab = McTab.now);
@@ -409,7 +412,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       case McFocusSession(:final sessionId):
         // The read can take 8 s: do not pull the person out of a session they opened meanwhile.
         if (ModalRoute.of(context)?.isCurrent == false) return;
-        _openSession(sessionId);
+        _openTapped(sessionId);
       case McFocusNow():
         break; // #763 - no session to open, and no request waits any more: Now is on screen.
     }
@@ -418,6 +421,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
   @override
   void dispose() {
     _fabShown.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     SessionSelection.instance.asked.removeListener(_onAsked);
     _feed.active = false;
     _feed.removeListener(_syncMissions);
@@ -437,6 +441,78 @@ class _MissionControlHomeState extends State<MissionControlHome> {
       // #792 - the session screen is pushed above Mission Control's tree: it carries the scope, so it can show
       // this session's cards. Taken now, so the pushed route never reads this State after it is gone.
       openSessionOnStack(context, id, initialSession: initial, scope: _scope(const SizedBox.shrink()));
+
+  /// Whether this window now shows the list beside the session, on a touch device (#1025).
+  bool get _touchSplit {
+    if (!isTouchPlatform(defaultTargetPlatform)) return false;
+    final view = View.of(context);
+    final size = view.physicalSize / view.devicePixelRatio;
+    return splitsListAndSession(window: size, width: size.width, platform: defaultTargetPlatform);
+  }
+
+  bool _wasTouchSplit = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _wasTouchSplit = _touchSplit;
+  }
+
+  /// #1025 - the window changed shape (a fold, an unfold, split screen). Watched here and not in the
+  /// split, which is covered by the pushed session or not built yet.
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final split = _touchSplit;
+    final was = _wasTouchSplit;
+    _wasTouchSplit = split;
+    if (split && !was) _moveSessionIntoPane();
+  }
+
+  /// Unfolding with a session open over the list: it becomes the pane's session, same State.
+  void _moveSessionIntoPane() {
+    if (!mounted || !_touchSplit) return;
+    final navigator = Navigator.of(context);
+    final routes = SessionRoute.allOn(navigator);
+    if (routes.isEmpty) return;
+    final route = routes.last;
+    // A page over the session (Settings, a full-screen sheet) stays: try again when it goes.
+    Route<dynamic>? top;
+    navigator.popUntil((r) {
+      top = r;
+      return true;
+    });
+    final over = top;
+    if (over is PageRoute && over is! SessionRoute) {
+      unawaited(over.popped.then((_) => _moveSessionIntoPane()));
+      return;
+    }
+    _showSessions();
+    SessionSelection.instance.adoptPaneKey(route.sessionId, route.screenKey);
+    SessionSelection.instance.select(route.sessionId);
+    // Gone in this same frame, so the pane can take the screen's key.
+    for (final r in routes) {
+      navigator.removeRoute(r);
+    }
+  }
+
+  void _showSessions() => setState(() {
+        _exitTo = McTab.now;
+        _tab = McTab.browse;
+        _browse = McBrowse.sessions;
+        _sessionsBuilt = true;
+      });
+
+  /// #76 / #1025 - a tapped notification's session: in the pane while the window is split,
+  /// else over Mission Control.
+  void _openTapped(String id) {
+    if (!_touchSplit) {
+      _openSession(id);
+      return;
+    }
+    _showSessions();
+    SessionSelection.instance.select(id);
+  }
 
   /// An ask (#526) is no wait - its session is moving on - so it is answered by a reply typed
   /// from its card, as is a possible unreported question. A wait (#531) is answered in place,
@@ -497,7 +573,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   void _remedy(McVerdict verdict, McVerdictAction action) => unawaited(_remedies.run(verdict, action));
 
-  /// [wide]: Mission Control is at least [AdaptiveHome.splitBreakpoint] wide; narrower, Now's cards show
+  /// [wide]: Mission Control is at least [kDesktopSplitWidth] wide; narrower, Now's cards show
   /// the phone face (#662).
   Widget _body(McTab tab, {bool wide = true}) => switch (tab) {
         McTab.now => ListenableBuilder(
@@ -683,7 +759,7 @@ class _MissionControlHomeState extends State<MissionControlHome> {
 
   Widget _layout() {
     return LayoutBuilder(builder: (context, box) {
-      final wide = box.maxWidth >= AdaptiveHome.splitBreakpoint;
+      final wide = box.maxWidth >= kDesktopSplitWidth;
       const tabs = McTab.tabs;
       // A line or project opened from Now (or an item from the Board) shows over it, which stays lit in the bar.
       final shown = _tab;

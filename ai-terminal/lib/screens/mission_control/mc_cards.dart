@@ -274,7 +274,7 @@ class McAnswerCard extends StatefulWidget {
   /// Later, the rest under a More menu). Off everywhere else: those cards are as they were.
   final bool roomy;
 
-  /// #662 - the PHONE face of a roomy card (Mission Control narrower than `AdaptiveHome.splitBreakpoint`,
+  /// #662 - the PHONE face of a roomy card (Mission Control narrower than `kDesktopSplitWidth`,
   /// DESIGN.md "Card face"): the question, the reason line, the recommended option as one tap, and Later.
   /// The full context, every option and the reply box are one expand away (Show all); every target is
   /// 48 dp. Off: a roomy card opens on its first build, as on the desktop.

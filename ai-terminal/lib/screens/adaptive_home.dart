@@ -1,17 +1,24 @@
+import 'dart:ui' show DisplayFeature;
+
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/models.dart';
 import '../services/session_selection.dart';
+import '../util/window_layout.dart';
+import '../widgets/split_list_scope.dart';
+import 'mission_control/question_panel.dart' show McQuestionScope;
 import 'dashboard_screen.dart';
 import 'journal_screen.dart';
 import 'session_screen.dart';
 import 'supervisor_screen.dart';
 import 'work_board_screen.dart';
 
-/// Root screen that adapts to width. On a narrow window (phone) it is just the
-/// [DashboardScreen] and tapping a session pushes a full-screen route. On a wide
-/// window (desktop, tablet landscape) it becomes a master-detail split: the
+/// Root screen that adapts to the window. On a narrow one (phone, a folded
+/// foldable) it is just the [DashboardScreen] and tapping a session pushes a
+/// full-screen route. Where [splitsListAndSession] says so (desktop, tablet, an
+/// unfolded foldable) it becomes a master-detail split: the
 /// session list as a left rail, the selected session live in the right pane.
 /// Whenever no session is open, that pane IS the sessions board (#337), beside the
 /// list rather than over it, and it is what the app opens on; what the pane shows
@@ -20,6 +27,10 @@ import 'work_board_screen.dart';
 /// In split mode the rail is user-resizable by dragging the divider; the chosen
 /// width is the single source of truth (`_railWidth`), clamped to
 /// [railMinWidth]..[railMaxWidth] and persisted so it survives restarts.
+///
+/// #1025 - on a touch device the person can close the list (the session has the
+/// whole window), and a fold or unfold MOVES the session's screen between the
+/// pane and a route of its own, so nothing about it starts again.
 class AdaptiveHome extends StatefulWidget {
   const AdaptiveHome({
     super.key,
@@ -47,18 +58,14 @@ class AdaptiveHome extends StatefulWidget {
   /// Test seam: builds the Supervisor the pane shows (#475), as [journalBuilder].
   final SupervisorScreen Function(void Function(Session session) onOpenSession)? supervisorBuilder;
 
-  /// Below this width we stay single-pane (phone behavior); at or above it we
-  /// show the list + detail split.
-  static const double splitBreakpoint = 900;
-
   /// Default width of the list rail in split mode (used until the user drags
   /// or a persisted width loads).
-  static const double railWidth = 340;
+  static const double railWidth = kRailDefaultWidth;
 
   /// Drag clamp for the rail so it can't be dragged uselessly narrow or eat the
   /// whole window.
-  static const double railMinWidth = 240;
-  static const double railMaxWidth = 560;
+  static const double railMinWidth = kRailMinWidth;
+  static const double railMaxWidth = kRailMaxWidth;
 
   /// SharedPreferences key for the persisted rail width.
   static const String _railWidthPrefKey = 'wt_rail_width';
@@ -93,6 +100,17 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
   /// "reloaded from scratch". A GlobalKey moves the existing State instead.
   final GlobalKey _dashboardKey = GlobalKey(debugLabel: 'dashboard');
 
+  /// #1025 - the list is closed beside the pane's session. Every unfold starts open.
+  bool _listClosed = false;
+
+  /// Whether the last build split, to see the window fold.
+  bool _wasSplit = false;
+
+  /// The pane's session while the window folds: kept mounted, off stage, until it
+  /// can move to a route of its own (a dialog over this screen closes first).
+  ({String id, GlobalKey key, Session? hint})? _held;
+  bool _pushScheduled = false;
+
   @override
   void initState() {
     super.initState();
@@ -112,9 +130,41 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
   void _onSelectionChanged() {
     if (!mounted) return;
     setState(() {
+      if (_held != null && _held!.id != _selection.selectedId) _held = null;
       if (_hint?.id != _selection.selectedId) _hint = null;
     });
   }
+
+  /// The session the pane shows, or null: another place in front, the board, the
+  /// journal or the Supervisor.
+  String? get _paneSessionId => widget.showPane ? _selection.selectedId : null;
+
+  /// #1025 - the folded window's session gets the screen it would have had on a
+  /// phone: a route above the list, carrying the same State.
+  void _pushHeldAfterFrame() {
+    if (_pushScheduled) return;
+    _pushScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pushScheduled = false;
+      final held = _held;
+      if (!mounted || held == null || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      final scope = McQuestionScope.maybeOf(context);
+      final navigator = Navigator.of(context);
+      setState(() => _held = null);
+      navigator.push(SessionRoute(
+        sessionId: held.id,
+        screenKey: held.key,
+        initialSession: held.hint,
+        scope: scope,
+        instant: true,
+      ));
+      // A phone's truth is the route: the pane is left on the board.
+      _selection.dropPaneKey();
+      _selection.clear();
+    });
+  }
+
+  void _toggleList() => setState(() => _listClosed = !_listClosed);
 
   Future<void> _loadRailWidth() async {
     final prefs = await SharedPreferences.getInstance();
@@ -152,23 +202,109 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
 
   @override
   Widget build(BuildContext context) {
+    final window = MediaQuery.sizeOf(context);
+    final features = MediaQuery.displayFeaturesOf(context);
+    final platform = defaultTargetPlatform;
+    final touch = isTouchPlatform(platform);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= AdaptiveHome.splitBreakpoint;
+        final split = splitsListAndSession(window: window, width: constraints.maxWidth, platform: platform);
         // Tell the notification path whether SELECTING is a real alternative to
         // pushing a route (#76). Written during build on purpose: it is the
         // layout decision itself, and a plain field with no listeners cannot
         // trigger the rebuild loop a notifier would.
-        _selection.splitMounted = wide;
-        if (!wide) {
-          // Phone / narrow: the dashboard pushes routes itself.
-          return DashboardScreen(key: _dashboardKey);
+        _selection.splitMounted = split;
+        final shownId = _paneSessionId;
+        if (split) {
+          _held = null;
+        } else {
+          if (_wasSplit && touch && shownId != null) {
+            _held = (id: shownId, key: _selection.paneKeyFor(shownId), hint: _hint);
+          }
+          _listClosed = false;
         }
-        final selectedId = _selection.selectedId;
-        return Row(
-          children: [
-            SizedBox(
-              width: _railWidth,
+        _wasSplit = split;
+        if (_held != null && (ModalRoute.isCurrentOf(context) ?? true)) _pushHeldAfterFrame();
+        // Android Back with a session in a touch split: open the closed list, then
+        // close the session. It never leaves the app from a session.
+        final backCloses = touch && split && shownId != null;
+        return PopScope(
+          canPop: !backCloses,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop || !backCloses) return;
+            if (_listClosed) {
+              _toggleList();
+            } else {
+              _selection.clear();
+            }
+          },
+          child: split
+              ? _splitView(context, constraints, window: window, features: features, platform: platform)
+              : _phoneView(),
+        );
+      },
+    );
+  }
+
+  Widget _phoneView() {
+    final held = _held;
+    return Stack(
+      children: [
+        // Phone / narrow: the dashboard pushes routes itself.
+        Positioned.fill(child: DashboardScreen(key: _dashboardKey)),
+        if (held != null)
+          Positioned.fill(
+            child: Offstage(
+              child: SessionScreen(key: held.key, sessionId: held.id, initialSession: held.hint, embedded: true),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _splitView(
+    BuildContext context,
+    BoxConstraints constraints, {
+    required Size window,
+    required List<DisplayFeature> features,
+    required TargetPlatform platform,
+  }) {
+    final selectedId = _selection.selectedId;
+    final touch = isTouchPlatform(platform);
+    // A side rail to the left of this screen shifts the crease the same way.
+    final crease = halfOpenCrease(features)?.shift(Offset(constraints.maxWidth - window.width, 0));
+    final rail = railWidthFor(_railWidth, width: constraints.maxWidth, platform: platform, crease: crease);
+    final listHidden = touch && _listClosed && _paneSessionId != null;
+    final pane = !widget.showPane
+        ? const SizedBox.shrink()
+        : _selection.journalShown
+        // The supervisor's journal (#466), opened from the rail.
+        ? (widget.journalBuilder ?? _defaultJournal)(_select)
+        : _selection.supervisorShown
+        // The Supervisor (#475), opened from its entry on the rail.
+        ? (widget.supervisorBuilder ?? _defaultSupervisor)(_select)
+        : selectedId == null
+        // No session open: the board (#337). A board card opens its
+        // session the way a rail tap does, which is also what replaces
+        // the board.
+        ? (widget.boardBuilder ?? _defaultBoard)(_select)
+        // A key per id rebuilds the pane (new connection) when the
+        // selection changes.
+        : SessionScreen(
+            key: _selection.paneKeyFor(selectedId),
+            sessionId: selectedId,
+            initialSession: _hint,
+            embedded: true,
+          );
+    return Row(
+      children: [
+        // Closed, the list stays mounted: its filter and scroll are kept (#286).
+        Offstage(
+          offstage: listHidden,
+          child: ExcludeFocus(
+            excluding: listHidden,
+            child: SizedBox(
+              width: rail,
               child: DashboardScreen(
                 key: _dashboardKey,
                 selectedId: selectedId,
@@ -178,37 +314,20 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
                 onShowSupervisor: _selection.showSupervisor,
               ),
             ),
-            _RailResizeHandle(
-              key: const Key('rail-resize-handle'),
-              onDrag: _onRailDrag,
-              onDragEnd: _persistRailWidth,
-            ),
-            Expanded(
-              child: !widget.showPane
-                  ? const SizedBox.shrink()
-                  : _selection.journalShown
-                  // The supervisor's journal (#466), opened from the rail.
-                  ? (widget.journalBuilder ?? _defaultJournal)(_select)
-                  : _selection.supervisorShown
-                  // The Supervisor (#475), opened from its entry on the rail.
-                  ? (widget.supervisorBuilder ?? _defaultSupervisor)(_select)
-                  : selectedId == null
-                  // No session open: the board (#337). A board card opens its
-                  // session the way a rail tap does, which is also what replaces
-                  // the board.
-                  ? (widget.boardBuilder ?? _defaultBoard)(_select)
-                  // A fresh key per id rebuilds the pane (new connection) when
-                  // the selection changes.
-                  : SessionScreen(
-                      key: ValueKey(selectedId),
-                      sessionId: selectedId,
-                      initialSession: _hint,
-                      embedded: true,
-                    ),
-            ),
-          ],
-        );
-      },
+          ),
+        ),
+        if (!listHidden)
+          _RailResizeHandle(
+            key: const Key('rail-resize-handle'),
+            // A drag starts from the width on screen, which the window may have narrowed.
+            onDragStart: () => _railWidth = rail,
+            onDrag: _onRailDrag,
+            onDragEnd: _persistRailWidth,
+          ),
+        Expanded(
+          child: touch ? SplitListScope(closed: _listClosed, toggle: _toggleList, child: pane) : pane,
+        ),
+      ],
     );
   }
 }
@@ -220,10 +339,12 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
 class _RailResizeHandle extends StatefulWidget {
   const _RailResizeHandle({
     super.key,
+    required this.onDragStart,
     required this.onDrag,
     required this.onDragEnd,
   });
 
+  final VoidCallback onDragStart;
   final ValueChanged<double> onDrag;
   final VoidCallback onDragEnd;
 
@@ -244,10 +365,11 @@ class _RailResizeHandleState extends State<_RailResizeHandle> {
       onExit: (_) => setState(() => _hovering = false),
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: (_) => widget.onDragStart(),
         onHorizontalDragUpdate: (d) => widget.onDrag(d.delta.dx),
         onHorizontalDragEnd: (_) => widget.onDragEnd(),
         child: SizedBox(
-          width: 8,
+          width: kRailHandleWidth,
           child: Center(
             child: Container(
               width: active ? 3 : 1,

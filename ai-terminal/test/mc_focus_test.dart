@@ -166,8 +166,11 @@ void main() {
     late McFocus focus;
     late _Pushes nav;
 
-    Future<void> pump(WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1400, 2400);
+    // #1025 - a tap OPENS a session on a phone; on a split window it selects in the pane.
+    const phone = Size(420, 2400);
+
+    Future<void> pump(WidgetTester tester, {Size size = const Size(1400, 2400)}) async {
+      tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -210,12 +213,25 @@ void main() {
     });
 
     testWidgets('a tap for a session with no card opens the session', (tester) async {
-      await pump(tester);
+      await pump(tester, size: phone);
       focus.request('s-none', kind: 'idle');
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(nav.pushed, isNotEmpty);
       expect(outlined(tester), 0);
+    });
+
+    testWidgets('#1025 on an unfolded screen that tap selects the session in the pane, and pushes nothing', (tester) async {
+      SessionSelection.instance.reset();
+      addTearDown(SessionSelection.instance.reset);
+      await pump(tester, size: const Size(752, 835));
+      focus.request('s-none', kind: 'idle');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(SessionSelection.instance.selectedId, 's-none');
+      expect(nav.pushed, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 10));
     });
 
     testWidgets('#763 a tap about no session shows Now, read again, and opens nothing', (tester) async {
@@ -230,7 +246,7 @@ void main() {
     });
 
     testWidgets('#830 a tap about one session opens it at once, with no read of Now, even when it has a card', (tester) async {
-      await pump(tester);
+      await pump(tester, size: phone);
       final before = server.nowCalls;
       server.gate = Completer<void>(); // Now would never answer
       focus.request(_s9, kind: 'owner-wait', toSession: true);
@@ -243,7 +259,7 @@ void main() {
     });
 
     testWidgets('a tap while the servers do not answer opens the session, even for one that had a card', (tester) async {
-      await pump(tester);
+      await pump(tester, size: phone);
       server.status = 500;
       focus.request(_s9, kind: 'approval');
       await tester.pump();

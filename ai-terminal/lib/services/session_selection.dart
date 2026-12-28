@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 /// What the detail pane of the wide split shows: one session, the sessions board
 /// (#337), the supervisor's journal (#466) or the Supervisor (#475).
@@ -120,6 +120,24 @@ class SessionSelection {
   /// No session open any more (it ended): back to the board.
   void clear() => pane.value = DetailPane.board;
 
+  ({String id, GlobalKey key})? _paneKey;
+
+  /// #1025 - the key of the pane's screen for session [id]. The same one while the pane
+  /// keeps showing it, so the screen's State can move to a route and back.
+  GlobalKey paneKeyFor(String id) {
+    final kept = _paneKey;
+    if (kept != null && kept.id == id) return kept.key;
+    final key = GlobalKey(debugLabel: 'session $id');
+    _paneKey = (id: id, key: key);
+    return key;
+  }
+
+  /// The pane takes over a screen that was on a route of its own.
+  void adoptPaneKey(String id, GlobalKey key) => _paneKey = (id: id, key: key);
+
+  /// The screen under the pane's key left for a route: the next pane starts a new one.
+  void dropPaneKey() => _paneKey = null;
+
   /// True while a **wide** `AdaptiveHome` is mounted — i.e. while selecting is
   /// a real alternative to pushing a route.
   ///
@@ -138,5 +156,6 @@ class SessionSelection {
     pane.value = DetailPane.board;
     asked.value = 0;
     splitMounted = false;
+    _paneKey = null;
   }
 }

@@ -12,8 +12,8 @@ import '../../api/mc_models.dart';
 import '../../services/mc_hold.dart';
 import '../../services/mc_sessions_actions.dart';
 import '../../theme/app_theme.dart';
+import '../../util/window_layout.dart';
 import '../../widgets/notify_bell.dart';
-import '../adaptive_home.dart' show AdaptiveHome;
 import 'sessions_home_view.dart' show mcKidsInTreeOrder;
 import 'sessions_parts.dart';
 
@@ -99,7 +99,7 @@ class _McMissionViewState extends State<McMissionView> {
     ];
     final ordered = [...cards.where((w) => w.owed), ...cards.where((w) => !w.owed)];
     return LayoutBuilder(builder: (context, box) {
-      final wide = box.maxWidth >= AdaptiveHome.splitBreakpoint;
+      final wide = box.maxWidth >= kDesktopSplitWidth;
       final page = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _head(r),
         const SizedBox(height: 28),

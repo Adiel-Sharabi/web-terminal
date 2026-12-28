@@ -21,10 +21,10 @@ import 'package:flutter/material.dart';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
-import '../screens/adaptive_home.dart' show AdaptiveHome;
 import '../services/mc_pick_sender.dart' show mcSessionById;
 import '../services/session_repository.dart';
 import '../util/notify_levels.dart';
+import '../util/window_layout.dart';
 import 'session_action_sheet.dart';
 
 /// The bell icon reflecting the session's per-session push level, mirroring
@@ -38,7 +38,7 @@ IconData notifyBellIcon(String level) => switch (level) {
 
 /// Whether [context]'s window is wide enough for the desktop form (the menu and the label).
 bool notifyWide(BuildContext context) =>
-    MediaQuery.sizeOf(context).width >= AdaptiveHome.splitBreakpoint;
+    MediaQuery.sizeOf(context).width >= kDesktopSplitWidth;
 
 /// The menu value for the "notify at night too" switch (no level's wire value is this).
 const String kNotifyQuietValue = '_quiet';
