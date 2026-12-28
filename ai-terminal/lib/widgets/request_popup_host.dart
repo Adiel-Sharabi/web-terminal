@@ -4,8 +4,9 @@
 //  - it never takes a key: nothing in it can hold focus, so typing in the terminal goes on and Enter, Space or
 //    Esc decide nothing;
 //  - a touch outside it goes to the app;
-//  - its buttons are dead for [kRequestArmDelay] after anything on it changes, so a finger or a click already on
-//    its way can not approve what the person has not seen.
+//  - its buttons are dead for [kRequestArmDelay] after anything on it changes, and after the app comes back from
+//    off the screen, so a finger or a click already on its way can not approve what the person has not seen.
+//    A window that only lost the focus was on screen all along: the click that focuses it is taken (#1022).
 // There is no Overlay up here: no tooltips, menus or selectable text.
 
 import 'dart:async';
@@ -40,6 +41,7 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
 
   String? _stamp;
   bool _armed = false;
+  bool _wasAway = false;
   Timer? _arm;
   Timer? _tick;
 
@@ -62,10 +64,25 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden || AppLifecycleState.paused:
+        _wasAway = true;
+        return;
+      case AppLifecycleState.detached:
+        return;
+      case AppLifecycleState.inactive || AppLifecycleState.resumed:
+        break;
+    }
+    // Back in view: a phone's split screen can say only "inactive" (services/app_foreground.dart).
+    if (_wasAway) {
+      _wasAway = false;
+      _stamp = null;
+      _changed();
+    }
+    // On a desktop "resumed" is the focus coming back, said before the click that brought it arrives: it
+    // must not disarm.
     if (state != AppLifecycleState.resumed) return;
     _popup.release();
-    _stamp = null;
-    _changed();
     unawaited(_popup.checkRequests());
   }
 
