@@ -530,10 +530,7 @@ class Session {
   /// the wire is reserved for a drag-reorder (not offered by this client).
   static List<Session> pinnedOrder(List<Session> sessions) {
     final favs = sessions.where((s) => s.favorite).toList(growable: false);
-    favs.sort((a, b) {
-      final byRank = (a.favoriteRank ?? 0).compareTo(b.favoriteRank ?? 0);
-      return byRank != 0 ? byRank : a.id.compareTo(b.id);
-    });
+    favs.sort((a, b) => comparePinned(a.favoriteRank, a.id, b.favoriteRank, b.id));
     return favs;
   }
 
@@ -3014,4 +3011,10 @@ class LeaseListing {
       resources: List.unmodifiable(out),
     );
   }
+}
+
+/// The order of the pinned group, `(rank, id)`; no rank counts as 0.
+int comparePinned(int? rankA, String idA, int? rankB, String idB) {
+  final byRank = (rankA ?? 0).compareTo(rankB ?? 0);
+  return byRank != 0 ? byRank : idA.compareTo(idB);
 }

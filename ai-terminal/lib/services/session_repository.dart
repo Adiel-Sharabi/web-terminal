@@ -1095,22 +1095,17 @@ class SessionRepository {
     }
   }
 
-  /// Reorders the pinned favorites (#124): moves [oldIndex] to [newIndex] within
-  /// [ordered] (the group as displayed), applies the new ranks optimistically so the
-  /// drag lands instantly, then writes each changed session to the server that OWNS
-  /// it. Returns the display names of the servers that refused — empty on success.
+  /// Saves a reorder of the pinned favorites (#124): [changes] are the sessions a drag
+  /// gave a new rank. Applies them optimistically so the drag lands instantly, then
+  /// writes each to the server that OWNS it. Returns the display names of the servers
+  /// that refused — empty on success.
   ///
   /// Every write is settled, never aborted on the first failure. These are N
   /// independent servers with no transaction across them: rejecting early would
   /// leave the remaining writes in flight and the cluster permanently
   /// half-renumbered, showing an order no server holds and saying nothing. On any
   /// failure the caller reports it and this re-reads server truth.
-  Future<List<String>> reorderFavorites(
-    List<Session> ordered,
-    int oldIndex,
-    int newIndex,
-  ) async {
-    final changes = reorderedFavoriteRanks(ordered, oldIndex, newIndex);
+  Future<List<String>> saveFavoriteRanks(List<FavoriteRankChange> changes) async {
     if (changes.isEmpty) return const <String>[];
     final ranks = <String, int>{for (final c in changes) c.session.id: c.rank};
 

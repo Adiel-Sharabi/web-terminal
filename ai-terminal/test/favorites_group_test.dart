@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/dashboard_screen.dart';
+import 'package:ai_terminal/services/favorites_order.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
 import 'package:ai_terminal/widgets/favorites_group.dart';
 import 'package:ai_terminal/widgets/session_card.dart';
@@ -224,7 +225,7 @@ void main() {
     Future<void> pump(
       WidgetTester tester, {
       required List<String> longPressed,
-      void Function(List<Session>, int, int)? onReorder,
+      void Function(List<FavoriteItem>, int, int)? onReorder,
       List<Session>? sessions,
     }) => tester.pumpWidget(
       _wrap(
@@ -252,7 +253,7 @@ void main() {
       try {
         final longPressed = <String>[];
         int? from, to;
-        List<Session>? got;
+        List<FavoriteItem>? got;
         await pump(
           tester,
           longPressed: longPressed,
@@ -313,7 +314,7 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       try {
         final longPressed = <String>[];
-        List<Session>? got;
+        List<FavoriteItem>? got;
         int? from, to;
         await pump(
           tester,
@@ -411,7 +412,7 @@ void main() {
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       try {
-        List<Session>? got;
+        List<FavoriteItem>? got;
         int? from, to;
         await pump(
           tester,

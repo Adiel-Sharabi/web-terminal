@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.168.0', [
+    'A cloud session can be starred, and it then shows in Favorites with your other sessions, where you can drag it into place.',
+    'A cloud session can be renamed: open it and tap the pencil at the top. The new name is used here only, not on claude.ai. (Both need a newer server.)',
+  ]),
   WhatsNewEntry('1.167.1', [
     'On Android, the app now rests in the background. Before, when it was started with the screen off, it kept asking your computers for news, used battery, and Android closed it after a while.',
   ]),

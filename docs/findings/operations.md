@@ -552,3 +552,18 @@ third found the finished turn; a follow-up over stdin was answered; no transcrip
   its last change (running: 24 h), and its alert is one for as long. An early read that finds nothing is not counted toward
   the slowing, nor is one that sees a connector call too young to judge. Peers carry `waiting` and take it only with a newer read; a peer
   that does not send the field changes nothing, except that a newer read it calls ended clears the wait.
+
+**Star and rename (#992, 2026-12-28)** - `lib/cloud-marks.js`; `PATCH /api/cloud/sessions/:id`.
+- Kept on the cloud record (`star: { rank, at }`, `name: { text, at }`), never in `favorites.json`; `title` stays what the CLI
+  called it. An unstar is `rank: null` and is KEPT, or a peer would bring the old star back. Neither edit touches
+  `lastChangeAt`, so a quiet session is not read again.
+- Each field has its own time; the higher wins, an exact tie is settled by the values (a star over none, the lower rank, the
+  greater name). A change is stamped `max(now, own + 1, after + 1)`, where `after` is the time the app was showing, so clocks
+  that differ cannot undo what the owner just saw. A time ahead of this clock is not clamped. A change never seen by the app,
+  between skewed clocks, may lose: the servers still agree.
+- `?sync=1` sends the raw title plus `star` and `name`; a missing or bad field says nothing (an older server). They are merged
+  before anything about messages, so a transcript that cannot be fetched does not hold them back.
+- A starred session is never evicted at the 100 cap; with nothing else to drop, the start is refused. A removal still wins
+  over a star.
+- **Limit of that protection:** it is per server. A peer that holds its copy unstarred (link down, not yet synced, or an older
+  version) can still evict it, and its removal mark then removes the starred record here too.

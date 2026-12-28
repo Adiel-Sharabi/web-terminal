@@ -31,6 +31,7 @@ import '../services/cloud_feed.dart';
 import '../services/server_store.dart';
 import '../services/cluster_discovery.dart';
 import '../services/favorite_toggle.dart';
+import '../services/favorites_order.dart';
 import '../services/favorites_service.dart';
 import '../services/resource_monitor.dart';
 import '../services/session_repository.dart';
@@ -363,19 +364,51 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
   /// #975 - one row per cloud session, newest first, whichever servers list it (#988); [query] as the title filter.
   List<Widget> _cloudRows(List<ServerConfig> cloudServers, [String query = '']) {
     final q = query.trim().toLowerCase();
+    return [
+      for (final row in CloudFeed.instance.rows(cloudServers))
+        if (q.isEmpty || row.session.title.toLowerCase().contains(q))
+          _cloudRow(row, cloudServers, key: 'cloud-${row.session.id}'),
+    ];
+  }
+
+  Widget _cloudRow(CloudListRow row, List<ServerConfig> cloudServers, {required String key, int? reorderIndex}) {
+    final (:server, :session, :alone) = row;
     final several = cloudServers.length > 1;
-    final rows = <Widget>[];
-    for (final (:server, session: s, :alone) in CloudFeed.instance.rows(cloudServers)) {
-      if (q.isNotEmpty && !s.title.toLowerCase().contains(q)) continue;
-      rows.add(CloudRow(
-        key: ValueKey('cloud-${s.id}'),
-        session: s,
-        // Named only when it matters: no other server can open it.
-        serverName: several && alone ? server.name : null,
-        onTap: () => _openCloud(server, s, showServer: several),
-      ));
-    }
-    return rows;
+    final writable = _usableServers(cloudServers);
+    return CloudRow(
+      key: ValueKey(key),
+      session: session,
+      // Named only when it matters: no other server can open it.
+      serverName: several && alone ? server.name : null,
+      onTap: () => _openCloud(server, session, showServer: several),
+      // #992 - offered as a terminal session's star is: a server that can save it, and answers.
+      onToggleFavorite: CloudFeed.instance.writeTo(writable, session) == null
+          ? null
+          : () => _toggleCloudFavorite(writable, session),
+      dragHandle: buildReorderDragHandle(context, reorderIndex),
+    );
+  }
+
+  List<ServerConfig> _usableServers(List<ServerConfig> servers) {
+    final usable = SessionRepository.instance.serverUsable;
+    return servers.where((s) => usable[s.baseUrl] != false).toList(growable: false);
+  }
+
+  /// #992 - the starred cloud rows. One whose servers are all away leaves Favorites, as in #66.
+  List<CloudListRow> _cloudFavorites(List<ServerConfig> cloudServers) {
+    final usable = _usableServers(cloudServers);
+    return [
+      for (final row in CloudFeed.instance.rows(cloudServers))
+        if (row.session.favorite == true && CloudFeed.instance.holders(usable, row.session).isNotEmpty) row,
+    ];
+  }
+
+  Future<void> _toggleCloudFavorite(List<ServerConfig> servers, CloudSession session) async {
+    final refused = await CloudFeed.instance.mark(servers, session, favorite: session.favorite != true);
+    if (refused == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Favorite failed on ${refused.server}: ${refused.why}')),
+    );
   }
 
   /// The Cloud group: its header, then what each server's list holds or why it could not be read.
@@ -530,20 +563,41 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
   /// a partial failure names the box rather than silently leaving the cluster
   /// half-renumbered.
   Future<void> _onReorderFavorites(
-    List<Session> ordered,
+    List<FavoriteItem> ordered,
     int oldIndex,
     int newIndex,
   ) async {
-    final refused = await SessionRepository.instance.reorderFavorites(
-      ordered,
-      oldIndex,
-      newIndex,
-    );
-    if (refused.isEmpty || !mounted) return;
+    final changes = permutedRanks(ordered, oldIndex, newIndex, (i) => i.rank);
+    final cloudServers = _usableServers(_cloudServers(AppConfig.servers));
+    // #992 - a cloud row nobody can save refuses the whole order: saving the others would leave equal ranks.
+    final unsavable = {
+      for (final c in changes)
+        if (c.item case CloudFavorite(:final session))
+          if (CloudFeed.instance.writeTo(cloudServers, session) == null)
+            for (final e in CloudFeed.instance.holders(cloudServers, session)) e.server.name,
+    };
+    if (unsavable.isNotEmpty) {
+      _showOrderRefused(unsavable);
+      return;
+    }
+    final sessions = SessionRepository.instance.saveFavoriteRanks([
+      for (final c in changes)
+        if (c.item case SessionFavorite(:final session)) FavoriteRankChange(session, c.rank),
+    ]);
+    final cloud = Future.wait([
+      for (final c in changes)
+        if (c.item case CloudFavorite(:final session))
+          CloudFeed.instance.mark(cloudServers, session, favorite: true, rank: c.rank),
+    ]);
+    final refused = {...await sessions, for (final r in await cloud) ?r?.server};
+    if (refused.isNotEmpty && mounted) _showOrderRefused(refused);
+  }
+
+  void _showOrderRefused(Set<String> servers) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Could not save the new order on ${refused.join(', ')} — '
+          'Could not save the new order on ${servers.join(', ')} — '
           'showing what the servers hold',
         ),
       ),
@@ -926,6 +980,13 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
                       SliverToBoxAdapter(
                         child: FavoritesGroup(
                           sessions: visibleFavoriteSessions(sessions, usable),
+                          cloud: _cloudFavorites(cloudServers),
+                          cloudBuilder: (context, row, reorderIndex) => _cloudRow(
+                            row,
+                            cloudServers,
+                            key: 'fav-cloud-${row.session.id}',
+                            reorderIndex: reorderIndex,
+                          ),
                           // #169: the group decides whether a pinned row carries
                           // its own handle (touch) or is grabbed whole (pointer)
                           // and says so with the index — the handle itself is

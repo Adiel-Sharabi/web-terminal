@@ -1439,11 +1439,11 @@ test.describe('#975 edge 16: the routes', () => {
 
   const ID = 'local-0000000000000000';
   const ROUTES = [['get', '/api/cloud'], ['post', '/api/cloud/sessions'], ['post', `/api/cloud/sessions/${ID}/message`],
-    ['get', `/api/cloud/sessions/${ID}/transcript`], ['delete', `/api/cloud/sessions/${ID}`]];
+    ['get', `/api/cloud/sessions/${ID}/transcript`], ['patch', `/api/cloud/sessions/${ID}`], ['delete', `/api/cloud/sessions/${ID}`]];
 
   test('not enabled: 404 everywhere and no capability', async () => {
     for (const [method, url] of ROUTES) {
-      const r = await ctx[method](url, { data: method === 'post' ? {} : undefined });
+      const r = await ctx[method](url, { data: method === 'post' || method === 'patch' ? {} : undefined });
       expect(r.status(), `${method} ${url}`).toBe(404);
       expect((await r.json()).error).toContain('not enabled');
     }
@@ -1464,7 +1464,7 @@ test.describe('#975 edge 16: the routes', () => {
   test('every route needs auth, and a scoped token is refused', async () => {
     const limited = await pwRequest.newContext({ baseURL: server.base, extraHTTPHeaders: { Authorization: `Bearer ${gatewayToken}` } });
     for (const [method, url] of ROUTES) {
-      const data = method === 'post' ? {} : undefined;
+      const data = method === 'post' || method === 'patch' ? {} : undefined;
       expect((await anon[method](url, { data })).status(), `${method} ${url}`).toBe(401);
       expect((await limited[method](url, { data })).status(), `${method} ${url}`).toBe(403);
     }
@@ -1483,7 +1483,7 @@ test.describe('#975 edge 16: the routes', () => {
     const { session } = await json(await ctx.post('/api/cloud/sessions', { data: first }), 202);
     expect(session).toMatchObject({ state: 'starting', project: 'one', environment: 'Default', url: null, title: 'first prompt' });
     expect(session.id).toMatch(/^local-[0-9a-f]{16}$/);
-    expect(Object.keys(session).sort()).toEqual(['createdAt', 'environment', 'id', 'lastText', 'project', 'readAt', 'readError', 'reading', 'state', 'stateReason', 'title', 'url', 'waiting']);
+    expect(Object.keys(session).sort()).toEqual(['createdAt', 'environment', 'favorite', 'favoriteAt', 'favoriteRank', 'id', 'lastText', 'project', 'readAt', 'readError', 'reading', 'state', 'stateReason', 'title', 'titleAt', 'url', 'waiting']);
     expect((await json(await ctx.post('/api/cloud/sessions', { data: first }), 200)).session.id).toBe(session.id);
 
     await expect.poll(async () => (await (await ctx.get('/api/cloud')).json()).sessions[0].state, { timeout: 30000 }).toBe('unknown');
@@ -1510,6 +1510,12 @@ test.describe('#975 edge 16: the routes', () => {
     expect((await json(await ctx.post(`${url}/message`, { data: { text: 'x', requestId: 'm-2' } }), 409)).reason).toBe('usage-freeze');
     expect((await json(await ctx.post('/api/cloud/sessions', { data: { ...first, requestId: 'start-2' } }), 409)).reason).toBe('usage-freeze');
     fs.unlinkSync(freeze());
+
+    const starred = (await json(await ctx.patch(url, { data: { favorite: true, title: ' My name ' } }), 200)).session;
+    expect(starred).toMatchObject({ id: session.id, favorite: true, title: 'My name' });
+    expect((await json(await ctx.get('/api/cloud'), 200)).sessions[0]).toMatchObject({ favorite: true, favoriteRank: starred.favoriteRank, title: 'My name' });
+    expect((await json(await ctx.get('/api/cloud?sync=1'), 200)).sessions[0]).toMatchObject({ title: 'Fake title', name: { text: 'My name' }, star: { rank: starred.favoriteRank } });
+    await json(await ctx.patch(url, { data: { title: '' } }), 400);
 
     await json(await ctx.delete(url), 200);
     expect((await json(await ctx.get('/api/cloud'), 200)).sessions).toEqual([]);
@@ -1538,7 +1544,8 @@ function pair(opts = {}) {
     return JSON.parse(JSON.stringify(r.body));
   };
   for (const [me, other] of [['A', 'B'], ['B', 'A']]) {
-    sides[me] = rig({ clock, sid: opts.sameCloudSession ? '' : me, background: opts.background, config: { ...CONFIG, peers: [other], ...(opts.config || {}) }, deps: { fetchPeer: ask(me) } });
+    const skew = (opts.skew || {})[me] || 0; // #992 - how far this side's clock is from the other's
+    sides[me] = rig({ clock: skew ? { ...clock, now: () => clock.now() + skew } : clock, sid: opts.sameCloudSession ? '' : me, background: opts.background, config: { ...CONFIG, peers: [other], ...(opts.config || {}) }, deps: { fetchPeer: ask(me) } });
   }
   const { A, B } = sides;
   const talk = (lines) => { A.state.conversation = lines; B.state.conversation = lines; };
@@ -2578,3 +2585,305 @@ for (const [quiet, block] of [[false, 'alerts'], [true, 'alerts'], [false, 'main
     }
   });
 }
+
+// ---- #992: star and rename ----------------------------------------------------------------------
+
+test.describe('#992: a star and a name on a cloud session', () => {
+  const patch = (side, id, body) => {
+    const r = side.service.update(id, body);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return r.body.session;
+  };
+  const marksOf = (side, id) => {
+    const { title, titleAt, favorite, favoriteRank, favoriteAt } = side.one(id);
+    return { title, titleAt, favorite, favoriteRank, favoriteAt };
+  };
+  const raw = (side) => fs.readFileSync(side.file, 'utf8');
+  /** A session both sides hold. */
+  async function shared(opts = {}) {
+    const p = pair(opts);
+    p.talk([said('hi', { at: T(0) }), reply('done', 'end_turn', { at: T(1) })]);
+    const id = await p.A.started();
+    await p.A.refresh(id);
+    await p.both();
+    return { ...p, id };
+  }
+  const agree = (p) => expect(marksOf(p.B, p.id)).toEqual(marksOf(p.A, p.id));
+
+  test('a new session is not starred; a star ranks above the others, a drag sends its rank', async () => {
+    const r = rig();
+    const one = await r.started();
+    const two = await r.started({ project: 'two' });
+    expect(r.one(one)).toMatchObject({ favorite: false, favoriteRank: null, favoriteAt: null, titleAt: null });
+    const first = patch(r, one, { favorite: true });
+    expect(first).toMatchObject({ favorite: true, favoriteRank: -r.clock.now(), favoriteAt: r.clock.now() });
+    // In the same millisecond the newer one still lands above.
+    expect(patch(r, two, { favorite: true }).favoriteRank).toBe(first.favoriteRank - 1);
+    expect(patch(r, one, { favorite: true, rank: 7.9 }).favoriteRank).toBe(7);
+    expect(patch(r, one, { favorite: false })).toMatchObject({ favorite: false, favoriteRank: null });
+    expect(r.stored(one).star).toEqual({ rank: null, at: r.clock.now() + 2 }); // kept, or an old star returns
+  });
+
+  test('a name replaces the title on the view and in an alert; the original is kept', async () => {
+    const r = rig();
+    const id = await r.started();
+    const original = r.one(id).title;
+    expect(patch(r, id, { title: '  mine  ' })).toMatchObject({ title: 'mine', titleAt: r.clock.now() });
+    expect(r.stored(id).title).toBe(original);
+    expect(svc.waitingAlert(r.stored(id), { id: 't1', kind: 'question' }).title).toBe('mine');
+  });
+
+  test('skew: a star from a clock 5 min ahead can still be taken off on the other server', async () => {
+    const p = await shared({ skew: { A: 5 * MIN } });
+    patch(p.A, p.id, { favorite: true });
+    await p.B.service.sync();
+    patch(p.B, p.id, { favorite: false });
+    await p.both();
+    expect(p.A.one(p.id).favorite).toBe(false);
+    agree(p);
+  });
+
+  test('`after` makes an unstar through the slower server win over a star it has not copied', async () => {
+    const p = await shared({ skew: { B: 5 * MIN } });
+    const seen = patch(p.B, p.id, { favorite: true });
+    patch(p.A, p.id, { favorite: false, after: seen.favoriteAt });
+    await p.both();
+    expect(p.B.one(p.id).favorite).toBe(false);
+    agree(p);
+  });
+
+  test('a change the app never saw, with skewed clocks: both servers still agree', async () => {
+    const p = await shared({ skew: { B: 5 * MIN } });
+    patch(p.B, p.id, { favorite: true, title: 'from B' });
+    patch(p.A, p.id, { favorite: false, title: 'from A' });
+    await p.both();
+    await p.both();
+    agree(p);
+  });
+
+  test('apart: a star on one and a name on the other both survive; in the same field the later wins, also after a restart', async () => {
+    const p = await shared();
+    p.link.A = 'down';
+    p.link.B = 'down';
+    patch(p.A, p.id, { favorite: true });
+    patch(p.B, p.id, { title: 'named on B' });
+    await p.both();
+    p.link.A = 'up';
+    p.link.B = 'up';
+    await p.both();
+    expect(p.A.one(p.id)).toMatchObject({ favorite: true, title: 'named on B' });
+    agree(p);
+
+    patch(p.A, p.id, { title: 'older' });
+    p.clock.advance(1000);
+    patch(p.B, p.id, { title: 'newer' });
+    const again = (me, other) => rig({ dir: p[me].dir, clock: p.clock, config: { ...CONFIG, peers: [other] }, deps: { fetchPeer: async (name, url) => {
+      const m = /^\/api\/cloud\/sessions\/([^/]+)\/transcript$/.exec(url);
+      return JSON.parse(JSON.stringify((m ? await p[other].service.transcript(m[1], false) : p[other].service.shared()).body));
+    } } });
+    const restarted = again('A', 'B');
+    await restarted.service.sync();
+    expect(restarted.one(p.id)).toMatchObject({ favorite: true, title: 'newer' });
+  });
+
+  test('an older peer that sends neither field takes nothing away, and gets both once it is updated', async () => {
+    const p = await shared();
+    const strip = (url, body) => { for (const s of body.sessions || []) { delete s.star; delete s.name; } return body; };
+    patch(p.A, p.id, { favorite: true, title: 'kept' });
+    p.link.A = strip;
+    p.link.B = strip;
+    for (let i = 0; i < 3; i++) { await p.both(); p.clock.advance(MIN); }
+    expect(p.A.one(p.id)).toMatchObject({ favorite: true, title: 'kept' });
+    expect(p.B.one(p.id).favorite).toBe(false);
+    p.link.A = 'up';
+    await p.B.service.sync();
+    agree(p);
+  });
+
+  test('removed on one while the link is down, starred on the other: the removal wins', async () => {
+    const p = await shared();
+    p.link.A = 'down';
+    p.link.B = 'down';
+    expect(p.A.service.remove(p.id).status).toBe(200);
+    p.clock.advance(MIN);
+    patch(p.B, p.id, { favorite: true });
+    p.link.A = 'up';
+    p.link.B = 'up';
+    await p.both();
+    await p.both();
+    expect([p.ids(p.A), p.ids(p.B)]).toEqual([[], []]);
+    expect(p.B.service.update(p.id, { favorite: true }).status).toBe(404);
+  });
+
+  test('a name given while it is starting stays when the start finishes', async () => {
+    const r = rig();
+    r.state.autoStart = false;
+    const id = await r.started();
+    expect(patch(r, id, { title: 'early' }).state).toBe('starting');
+    await expect.poll(() => r.state.terms.length).toBe(1);
+    r.state.terms[0].emit(createdOutput('session_TESTlate', 'From the CLI'));
+    r.state.terms[0].exit(0);
+    await expect.poll(() => r.one(id).state).not.toBe('starting');
+    expect(r.stored(id).title).toBe('From the CLI');
+    expect(r.one(id).title).toBe('early');
+  });
+
+  test('a name that will not do is refused, never cut, and nothing is written', async () => {
+    const r = rig();
+    const id = await r.started();
+    patch(r, id, { title: 'x'.repeat(100) });
+    const before = raw(r);
+    for (const title of ['', '   ', 5, null, ['a'], 'x'.repeat(101), 'a\nb', `a${String.fromCodePoint(7)}b`, `a${String.fromCodePoint(0x9b)}b`]) {
+      expect(r.service.update(id, { title, favorite: true }).status, JSON.stringify(title)).toBe(400);
+    }
+    expect(raw(r)).toBe(before);
+    expect(r.one(id)).toMatchObject({ title: 'x'.repeat(100), favorite: false });
+  });
+
+  test('a bad name or star from a peer is ignored', async () => {
+    const p = await shared();
+    patch(p.A, p.id, { favorite: true, title: 'good' });
+    await p.B.service.sync();
+    const want = marksOf(p.B, p.id);
+    for (const bad of [{ name: { text: 'x'.repeat(101), at: T(999) } }, { name: { text: ' padded ', at: T(999) } }, { name: { text: 'a\nb', at: T(999) } },
+      { name: { text: 'no time' } }, { star: { rank: 'first', at: T(999) } }, { star: { at: T(999) } }, { star: { rank: null, at: -1 } }, { star: 'x', name: 3 }]) {
+      p.link.A = (url, body) => { for (const s of body.sessions || []) Object.assign(s, bad); return body; };
+      await p.B.service.sync();
+      expect(marksOf(p.B, p.id), JSON.stringify(bad)).toEqual(want);
+    }
+  });
+
+  test('a body that cannot be taken is 400; an unknown session is 404; nothing changes', async () => {
+    const r = rig();
+    const id = await r.started();
+    const before = raw(r);
+    for (const body of [undefined, null, {}, [], { after: 5 }, { name: 'x' }, { favorite: 'yes' }, { favorite: 1 }, { favorite: true, rank: '1' },
+      { favorite: true, rank: Infinity }, { favorite: true, rank: null }, { rank: 1 }, { favorite: false, rank: 1 },
+      { favorite: true, after: 'now' }, { favorite: true, after: -1 }, { favorite: true, after: NaN }, { favorite: true, after: 1e300 }, { title: 'x', after: 8.64e15 + 2 }]) {
+      expect(r.service.update(id, body).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(r.service.update('local-0000000000000000', { favorite: true }).status).toBe(404);
+    expect(r.service.update('../x', { favorite: true }).status).toBe(404);
+    expect(raw(r)).toBe(before);
+    expect(patch(r, id, { favorite: true, after: null }).favorite).toBe(true);
+  });
+
+  test('a time no clock can reach says nothing, from a peer too: it would freeze the mark', () => {
+    const marks = require('../lib/cloud-marks');
+    expect(marks.readStar({ rank: 1, at: 1e300 })).toBeNull();
+    expect(marks.readName({ text: 'x', at: 1e300 })).toBeNull();
+    expect(marks.readStar({ rank: 1, at: 8.64e15 })).toEqual({ rank: 1, at: 8.64e15 });
+  });
+
+  test('a save that fails leaves the old values, and says so', async () => {
+    const r = rig();
+    const id = await r.started();
+    const was = patch(r, id, { favorite: true, title: 'first' });
+    fs.rmSync(r.file);
+    fs.mkdirSync(r.file); // nothing can be written over a folder
+    expect(r.service.update(id, { favorite: false, title: 'second' }).status).toBe(503);
+    expect(r.one(id)).toEqual(was);
+  });
+
+  test('a session whose messages cannot be fetched still gets its star and name', async () => {
+    const p = pair();
+    p.talk([said('hi'), reply('done')]);
+    const id = await p.A.started();
+    await p.A.refresh(id);
+    patch(p.A, id, { favorite: true, title: 'arrives' });
+    p.link.A = (url, body) => { if (url.endsWith('/transcript')) throw new Error('Timeout'); return body; };
+    await p.B.service.sync();
+    expect(p.B.one(id)).toMatchObject({ favorite: true, title: 'arrives' });
+    expect(await p.texts(p.B, id)).toEqual([]);
+  });
+
+  test('one cloud session under different ids: the marks are merged', async () => {
+    const p = pair({ sameCloudSession: true });
+    const a = await p.A.started();
+    const b = await p.B.started();
+    patch(p.A, a, { favorite: true });
+    patch(p.B, b, { title: 'one name' });
+    await p.both();
+    await p.both();
+    expect(marksOf(p.A, a)).toEqual(marksOf(p.B, b));
+    expect(p.A.one(a)).toMatchObject({ favorite: true, title: 'one name' });
+  });
+
+  test('after they agree nothing is rewritten, also when two changes have the very same time', async () => {
+    const p = await shared();
+    p.link.A = 'down';
+    p.link.B = 'down';
+    patch(p.A, p.id, { favorite: true, rank: 5, title: 'bbb' });
+    patch(p.B, p.id, { favorite: true, rank: 3, title: 'aaa' });
+    expect(p.A.one(p.id).favoriteAt).toBe(p.B.one(p.id).favoriteAt);
+    p.link.A = 'up';
+    p.link.B = 'up';
+    await p.both();
+    await p.both();
+    agree(p);
+    expect(p.A.one(p.id)).toMatchObject({ favoriteRank: 3, title: 'bbb' });
+    const files = [raw(p.A), raw(p.B)];
+    for (let i = 0; i < 5; i++) { p.clock.advance(MIN); await p.both(); }
+    expect([raw(p.A), raw(p.B)]).toEqual(files);
+    // And a star beats an unstar of the same time, whichever side holds it.
+    patch(p.A, p.id, { favorite: false });
+    patch(p.B, p.id, { favorite: true, rank: 3 });
+    await p.both();
+    await p.both();
+    expect(p.A.one(p.id)).toMatchObject({ favorite: true, favoriteRank: 3 });
+    agree(p);
+  });
+
+  test('starring or renaming a quiet session starts no background read, here or on the copy', async () => {
+    const p = await shared();
+    // Still running by its last read: only the 24 quiet hours keep the background reads away.
+    p.talk([said('hi', { at: T(0) })]);
+    const other = await p.A.started({ project: 'two' });
+    await p.A.refresh(other);
+    await p.both();
+    p.link.A = 'down'; // so the copy would read it itself
+    p.clock.advance(25 * 60 * MIN);
+    const reads = () => p.A.reads().length + p.B.reads().length;
+    const held = reads();
+    expect([p.A.one(other).state, p.A.service.tick(), p.B.service.tick()]).toEqual(['running', [], []]);
+    const changed = p.A.stored(other).lastChangeAt;
+    patch(p.A, other, { favorite: true, title: 'quiet' });
+    expect(p.A.stored(other).lastChangeAt).toBe(changed);
+    expect(p.A.service.tick()).toEqual([]);
+    p.link.A = 'up';
+    await p.B.service.sync();
+    expect(p.B.one(other)).toMatchObject({ favorite: true, title: 'quiet' });
+    p.link.A = 'down';
+    p.clock.advance(11 * MIN);
+    expect(p.B.service.tick()).toEqual([]);
+    expect(reads()).toBe(held);
+  });
+
+  test('a full list never loses a starred session; with nothing else to drop, the start is refused', async () => {
+    const dir = tmp('starred');
+    const first = rig({ dir });
+    first.state.conversation = [said('hi'), reply('done')];
+    const id = await first.started();
+    await first.refresh(id);
+    first.service.shutdown();
+    const data = JSON.parse(raw(first));
+    const kept = data.sessions[0];
+    for (let i = 1; i < svc.MAX_SESSIONS; i++) {
+      data.sessions.push({ ...kept, id: `local-${String(i).padStart(16, '0')}`, requestId: `r${i}`, sessionId: `session_X${i}`, createdAt: kept.createdAt + i });
+    }
+    for (const s of data.sessions) s.star = { rank: -1, at: 1 };
+    data.sessions[50].star = { rank: null, at: 2 }; // unstarred counts as not starred
+    fs.writeFileSync(first.file, JSON.stringify(data));
+    const r = rig({ dir, clock: first.clock });
+    await r.started({ project: 'two' });
+    expect(r.one(data.sessions[50].id)).toBeUndefined();
+    expect(r.one(id)).toMatchObject({ favorite: true });
+    r.state.conversation = [said('hi')];
+    const newest = r.service.overview().body.sessions.find((s) => s.project === 'two').id;
+    patch(r, newest, { favorite: true });
+    const full = r.service.start({ project: 'one', prompt: 'more', requestId: r.rid() });
+    expect(full.status).toBe(429);
+    expect(full.body.error).toContain('starred');
+    expect(r.service.overview().body.sessions).toHaveLength(svc.MAX_SESSIONS);
+  });
+});

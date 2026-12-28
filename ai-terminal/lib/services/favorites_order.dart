@@ -8,7 +8,56 @@
 /// mirror the JS cases one for one.
 library;
 
+import '../api/cloud_models.dart';
 import '../api/models.dart';
+import 'cloud_feed.dart';
+
+/// One row of the pinned group: a terminal session, or a cloud one (#992), which is never a [Session].
+sealed class FavoriteItem {
+  const FavoriteItem();
+
+  /// Breaks a tie of ranks, as the server does.
+  String get id;
+
+  /// Unique within the group, for the row's widget key.
+  String get key;
+  int? get rank;
+}
+
+class SessionFavorite extends FavoriteItem {
+  const SessionFavorite(this.session);
+
+  final Session session;
+
+  @override
+  String get id => session.id;
+  @override
+  String get key => session.id;
+  @override
+  int? get rank => session.favoriteRank;
+}
+
+class CloudFavorite extends FavoriteItem {
+  const CloudFavorite(this.row);
+
+  final CloudListRow row;
+  CloudSession get session => row.session;
+
+  @override
+  String get id => session.id;
+  @override
+  String get key => 'cloud-${session.id}';
+  @override
+  int? get rank => session.favoriteRank;
+}
+
+/// The pinned group as shown: the starred of both kinds, by `(rank, id)`.
+List<FavoriteItem> favoriteItems(List<Session> sessions, List<CloudListRow> cloud) => [
+      for (final s in sessions)
+        if (s.favorite) SessionFavorite(s),
+      for (final row in cloud)
+        if (row.session.favorite == true) CloudFavorite(row),
+    ]..sort((a, b) => comparePinned(a.rank, a.id, b.rank, b.id));
 
 /// One favorite whose rank changed, and the rank to PATCH to its owning server.
 class FavoriteRankChange {
@@ -27,7 +76,7 @@ class FavoriteRankChange {
 
 /// Moves the favorite at [oldIndex] to [newIndex] within [ordered] — the pinned
 /// group exactly as displayed, i.e. already in `Session.pinnedOrder` — and returns
-/// ONLY the entries whose rank changed.
+/// ONLY the entries whose rank changed, each with its new rank.
 ///
 /// [newIndex] is the FINAL index the item should occupy — `onReorderItem`
 /// semantics, which already adjust for the removed item, matching the per-server
@@ -43,26 +92,26 @@ class FavoriteRankChange {
 /// peer's pins the moment it reconnected. Reusing the rank VALUES the group already
 /// occupies keeps it in exactly the same slots of the global order, and only changes
 /// which session sits in which slot — which is precisely what a reorder means.
-List<FavoriteRankChange> reorderedFavoriteRanks(
-  List<Session> ordered,
+List<({T item, int rank})> permutedRanks<T>(
+  List<T> ordered,
   int oldIndex,
   int newIndex,
+  int? Function(T) rankOf,
 ) {
-  if (oldIndex < 0 || oldIndex >= ordered.length) return const <FavoriteRankChange>[];
+  if (oldIndex < 0 || oldIndex >= ordered.length) return [];
 
   var to = newIndex;
   if (to < 0) to = 0;
   if (to > ordered.length - 1) to = ordered.length - 1;
-  if (to == oldIndex) return const <FavoriteRankChange>[];
+  if (to == oldIndex) return [];
 
-  final moved = List<Session>.of(ordered);
+  final moved = List<T>.of(ordered);
   moved.insert(to, moved.removeAt(oldIndex));
 
   // The slots this group already occupies, low to high.
-  final slots = <int>[for (final s in ordered) s.favoriteRank ?? 0]..sort();
-  final before = <String, int?>{for (final s in ordered) s.id: s.favoriteRank};
+  final slots = <int>[for (final s in ordered) rankOf(s) ?? 0]..sort();
 
-  final changes = <FavoriteRankChange>[];
+  final changes = <({T item, int rank})>[];
   var previous = 0;
   for (var i = 0; i < moved.length; i++) {
     // Strictly increasing, so the server-side `(rank, id)` sort can reproduce ONLY
@@ -72,9 +121,15 @@ List<FavoriteRankChange> reorderedFavoriteRanks(
         ? slots[0]
         : (slots[i] > previous ? slots[i] : previous + 1);
     previous = rank;
-    if (before[moved[i].id] != rank) {
-      changes.add(FavoriteRankChange(moved[i], rank));
+    if (rankOf(moved[i]) != rank) {
+      changes.add((item: moved[i], rank: rank));
     }
   }
   return changes;
 }
+
+/// [permutedRanks] for terminal sessions alone.
+List<FavoriteRankChange> reorderedFavoriteRanks(List<Session> ordered, int oldIndex, int newIndex) => [
+      for (final c in permutedRanks(ordered, oldIndex, newIndex, (s) => s.favoriteRank))
+        FavoriteRankChange(c.item, c.rank),
+    ];

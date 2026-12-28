@@ -423,6 +423,17 @@ class ApiClient {
     return session;
   }
 
+  /// Stars, moves or renames a cloud session (#992, `PATCH /api/cloud/sessions/:id`). Only what is
+  /// given is sent; `favorite: true` without a [rank] moves it to the top. [after] is the time of the
+  /// value shown, so that the change wins over it whatever the server's clock says.
+  Future<CloudSession> cloudEdit(String id, {String? title, bool? favorite, int? rank, int? after}) async {
+    final res = await _send('PATCH', '/api/cloud/sessions/${Uri.encodeComponent(id)}',
+        body: {'title': ?title, 'favorite': ?favorite, 'rank': ?rank, 'after': ?after});
+    final session = CloudSession.fromJson(_asMap(_decode(res))['session']);
+    if (session == null) throw const ApiException(0, malformedMessage);
+    return session;
+  }
+
   /// Sends a message into a cloud session. Never throws: a failure says whether the message may
   /// have gone anyway. No answer, a garbled one or a server error without `maybeSent: false`
   /// all read as "may have".
