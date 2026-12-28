@@ -40,7 +40,7 @@ const ROOT = process.env.WT_RESET_ROOT ? path.resolve(process.env.WT_RESET_ROOT)
 // protected but never narrow it: setting WT_RESET_ROOT elsewhere does not make the real
 // checkout's store deletable.
 const PRODUCTION = new Set([CHECKOUT, ROOT].flatMap((dir) =>
-  ['api-tokens.json', 'scoped-tokens.json', 'scoped-tokens.renewed.json', 'config.json', 'cluster-tokens.json', 'push-devices.json', path.join('logs', 'work-items.jsonl'), path.join('logs', 'work-items.jsonl.1'), 'mc-tracker-cache.json', path.join('logs', 'test-runs.jsonl'), path.join('logs', 'reviews.jsonl')].map((f) => path.resolve(dir, f).toLowerCase())));
+  ['api-tokens.json', 'scoped-tokens.json', 'scoped-tokens.renewed.json', 'config.json', 'cluster-tokens.json', 'push-devices.json', path.join('logs', 'work-items.jsonl'), path.join('logs', 'work-items.jsonl.1'), 'mc-tracker-cache.json', path.join('logs', 'test-runs.jsonl'), path.join('logs', 'reviews.jsonl'), 'cloud-sessions.json'].map((f) => path.resolve(dir, f).toLowerCase())));
 
 function reset(file, issue) {
   const abs = path.resolve(ROOT, file);
@@ -113,6 +113,8 @@ if (process.env.WT_SPAWNED_SESSIONS_FILE) reset(process.env.WT_SPAWNED_SESSIONS_
 // #359 - a restart hold an interrupted run left on would refuse every session the next
 // run tries to create.
 if (process.env.WT_MAINTENANCE_FILE) reset(process.env.WT_MAINTENANCE_FILE, '#359');
+if (process.env.WT_QUIET_NOTICES_FILE) reset(process.env.WT_QUIET_NOTICES_FILE, '#868');
+if (process.env.WT_OWNER_ALERTS_FILE) reset(process.env.WT_OWNER_ALERTS_FILE, '#958');
 // Usage freeze - a freeze an interrupted run left on would refuse every session the next run creates.
 if (process.env.WT_USAGE_FREEZE_FILE) reset(process.env.WT_USAGE_FREEZE_FILE, 'usage-freeze');
 if (process.env.WT_USAGE_FREEZE_STATE_FILE) reset(process.env.WT_USAGE_FREEZE_STATE_FILE, 'usage-freeze');
@@ -120,6 +122,15 @@ if (process.env.WT_USAGE_FREEZE_STATE_FILE) reset(process.env.WT_USAGE_FREEZE_ST
 if (process.env.WT_SCOPED_TOKENS_FILE) {
   reset(process.env.WT_SCOPED_TOKENS_FILE, '#686');
   reset(process.env.WT_SCOPED_TOKENS_FILE.replace(/(\.json)?$/i, '.renewed.json'), '#763'); // its renewals
+}
+// #975 - cloud sessions: a run starts from none (a start an interrupted run left would read as failed).
+if (process.env.WT_CLOUD_FILE) {
+  reset(process.env.WT_CLOUD_FILE, '#975');
+  // ...and its folder of messages, only when its name ends in `.test` (never a real one).
+  const messages = path.resolve(ROOT, process.env.WT_CLOUD_FILE.replace(/\.json$/i, ''));
+  if (path.basename(messages).endsWith('.test')) {
+    try { fs.rmSync(messages, { recursive: true, force: true }); } catch (e) { console.warn(`[test-reset] could not remove ${path.basename(messages)}:`, e.message); }
+  }
 }
 // #467 - the push device registry: a run starts with no devices but its own.
 if (process.env.WT_PUSH_DEVICES_FILE) reset(process.env.WT_PUSH_DEVICES_FILE, '#467');

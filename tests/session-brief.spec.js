@@ -502,8 +502,9 @@ test.describe('wait and hidden (#313, #314)', () => {
     // holds for the owner without stopping: without it they live only in the reply text, and a
     // finished session's open decisions were never seen); #541 by the one `ref` line (without it a card
     // cannot say which of the session's items it is about, and shows none); #570 by the one sentence
-    // that a card is read alone (the validator refuses a lettered option and teaches the rest).
-    expect(B.instructionText(e, cmd).length).toBeLessThanOrEqual(2900);
+    // that a card is read alone (the validator refuses a lettered option and teaches the rest); #977 by
+    // the one clause that says WHICH decisions are asks (the old wording made 96 standing asks a day, most never answered).
+    expect(B.instructionText(e, cmd).length).toBeLessThanOrEqual(3000);
   });
 });
 

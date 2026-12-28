@@ -555,7 +555,7 @@ void main() {
         theme: AppTheme.dark,
         home: MissionControlHome(
           feed: feed,
-          sessionsHomeBuilder: ({required bool visible, required bool phone}) => const Scaffold(body: Text('the sessions list')),
+          sessionsHomeBuilder: ({required bool visible}) => const Scaffold(body: Text('the sessions list')),
         ),
       ));
       await feed.refresh();

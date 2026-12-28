@@ -1160,6 +1160,34 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('#970 the + offers "Part of" a mission only while the missions are on screen, never an old list', (tester) async {
+      SessionRepository.instance.debugSetMcSessionsSupported(_a.baseUrl, true);
+      await pump(tester);
+      Future<void> settle() async {
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      Future<void> expectPartOf(Matcher m) async {
+        await tester.tap(_k('mc-new-session'));
+        await settle();
+        final sheet = find.byType(DropdownButtonFormField<ServerConfig>);
+        expect(sheet, findsOneWidget);
+        expect(_k('new-session-mission'), m);
+        Navigator.of(tester.element(sheet)).pop();
+        await settle();
+      }
+
+      await tester.tap(_k('mc-home-group-missions'));
+      await settle();
+      await expectPartOf(findsOneWidget);
+      await tester.tap(_k('mc-home-group-items'));
+      await settle();
+      await expectPartOf(findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('by work item first; Missions shows the missions under the cards, and the choice is kept', (tester) async {
       SessionRepository.instance.debugSetMcSessionsSupported(_a.baseUrl, true);
       await pump(tester);

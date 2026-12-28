@@ -99,7 +99,7 @@ test.describe('#771 close request rules (lib/mc-close-request.js, pure)', () => 
       expect(K.closeStep(n, { now: NOW, cfg, graph: g(nodes, false) })).toEqual({ why: 'work-unknown' });
     }
     expect(K.waitsOut('work-unknown', {}, { now: NOW, cfg })).toBe(true);
-    expect(K.waivedBy('successor-gone')).toEqual(['successor-gone']);
+    expect(K.ANYWAY).toContain('successor-gone');
     for (const why of K.LASTING) expect([K.waitsOut(why, {}, { now: NOW, cfg }), K.NOT_ANYWAY.includes(why)], why).toEqual([false, true]);
     expect(K.standingWaive(n)).toEqual(['not-done', 'not-clean']);
     expect(K.standingWaive({ ...n, handedOff: null })).toEqual([]);
@@ -161,7 +161,7 @@ test.describe('#771 close request rules (lib/mc-close-request.js, pure)', () => 
     expect(K.doesOf(k, null)).toContain('not in the last scan');
     expect(K.doesOf(k, null)).toContain('On beta: if it does not answer, nothing is closed.');
     expect(K.cardText(n)).toBe('Close "parser" on beta');
-    expect(K.doesOf(k, { ...n, closeout: null })).toContain('Approve first asks it whether anything is left open, and closes it by itself on a clean answer.');
+    expect(K.doesOf(k, { ...n, closeout: null })).toContain('It is first asked whether anything is left open, and closes by itself on a clean answer, or when it cannot answer.');
     expect(does).not.toContain('first asks');
   });
 
@@ -215,13 +215,51 @@ test.describe('#771 close request rules (lib/mc-close-request.js, pure)', () => 
     expect(step(clean, { graph: { complete: false, nodes: [] } })).toEqual({ why: 'work-unknown' });
   });
 
-  test('#763 what "close anyway" waives is what was read; a close taken back keeps the session open for a day', () => {
-    expect(K.waivedBy('draft')).toEqual(['draft']);
-    expect(K.waivedBy('live-work')).toEqual(['live-work']);
-    expect(K.waivedBy('blocked')).toEqual(['not-clean']);
-    expect(K.waivedBy('open-asks')).toEqual(['open-asks', 'not-clean']);
-    for (const why of ['changed', 'not-done']) expect(K.waivedBy(why)).toEqual(expect.arrayContaining(['not-done', 'not-clean', 'not-idle']));
-    for (const why of K.NOT_ANYWAY) expect(K.waivedBy(why), why).toEqual([]);
+  test('#966 "close anyway" ends it whatever holds it: no reason the gate can give next brings the card back', () => {
+    const base = { row: { status: 'idle', clients: 0 }, by: 'human', viewers: 1, favorite: true, work: [], hold: false, handoff: null, typing: false };
+    const done = { reported: { wait: { on: 'done' } }, turnAt: 7 };
+    // Several at once: the gate names one at a time, which is what brought the card back press after press.
+    const held = {
+      'a draft, never closed out': { ...base, brief: done, draft: true },
+      'all of it at once': { ...base, row: { status: 'working', compacting: true }, brief: { reported: { wait: { on: 'self' }, asks: [{ question: 'q' }] }, turnAt: 7 }, draft: true, children: 2, work: ['a shell'] },
+      'work that cannot be read': { ...base, brief: done, work: null },
+    };
+    for (const [name, x] of Object.entries(held)) {
+      expect(CO.closeRefusal({ ...x, owner: { waive: [], turnAt: null } }), name).not.toBeNull();
+      expect(CO.closeRefusal({ ...x, owner: { waive: K.ANYWAY, turnAt: 7 } }), name).toBeNull();
+    }
+    // Not theirs to waive: a service, a restart hold.
+    expect(CO.closeRefusal({ ...base, brief: done, service: true, owner: { waive: K.ANYWAY, turnAt: 7 } })).toBe('service');
+    expect(CO.closeRefusal({ ...base, brief: done, hold: true, owner: { waive: K.ANYWAY, turnAt: 7 } })).toBe('restart-hold');
+  });
+
+  test('#966 a session that reports done and cannot answer the close-out question is closed by the one press', () => {
+    const cfg = CO.closeoutConfig({ closingMin: 15 });
+    const at = { now: NOW, cfg };
+    const k = { at: NOW - 1000, closing: NOW };
+    const n = { id: A, composerDraft: null };
+    for (const why of ['no-answer', 'menu', 'blocked-prompt', 'no-agent', 'agent-gone', 'capped', 'usage-freeze']) expect(K.unaskedWaive(why, k, n, at), why).toEqual(['not-clean']);
+    // Could not be asked so far: waited for first.
+    for (const why of ['asked', 'typing', 'not-ready', 'api-error']) {
+      expect(K.unaskedWaive(why, k, n, at), why).toBeNull();
+      expect(K.unaskedWaive(why, { ...k, closing: NOW - 16 * 60_000 }, n, at), why).toEqual(['not-clean']);
+    }
+    // Unsent text the card spoke of from the start goes with it; text begun after it was filed was not read about.
+    const draft = (since) => ({ ...n, composerDraft: { since, release: 'send' } });
+    expect(K.unaskedWaive('draft', k, draft(k.at - 1), at)).toEqual(['not-clean', 'draft']);
+    expect(K.unaskedWaive('draft', k, draft(k.at + 1), at)).toBeNull();
+    expect(K.unaskedWaive('draft', k, n, at)).toBeNull();
+    // Real unfinished work, a question for the owner, and a machine that does not answer: never this way, however long it took.
+    const old = { ...k, closing: NOW - 60 * 60_000 };
+    for (const why of ['blocked', 'waiting', 'open-asks', 'not-done', 'changed', 'live-work', 'live-child', 'not-idle', 'unreachable', 'restart-hold', undefined]) expect(K.unaskedWaive(why, old, n, at), String(why)).toBeNull();
+    expect(K.unaskedWaive('no-answer', k, null, at)).toBeNull();
+    // And the card says what goes with it.
+    expect(K.doesOf({ ...k, name: 'x', sessionId: A }, { ...draft(1), by: 'human', status: 'idle' })).toContain('The unsent text in its box is not kept.');
+    expect(K.doesOf({ ...k, name: 'x', sessionId: A }, { ...n, openAsks: 2, status: 'idle' })).toContain('2 open questions for you');
+    expect(K.doesOf({ ...k, name: 'x', sessionId: A }, { ...n, possibleAsk: true, status: 'idle' })).toContain('Its last reply may ask you something');
+  });
+
+  test('#763 a close taken back keeps the session open for a day', () => {
     const k = (id, over) => ({ id, cls: 'close-request', sessionId: id, decision: 'dismiss', decidedAt: NOW, ...over });
     const cards = { a: k('a', { closing: NOW - 1 }), b: k('b', { stopped: { why: 'draft' } }), c: k('c'), d: k('d', { closing: 1, decision: 'approve' }), e: k('e', { closing: 1, cls: 'close' }) };
     expect(K.keptOpen(cards, NOW + 1000)).toEqual(['a', 'b']);
@@ -258,8 +296,13 @@ test.describe('#771 close request rules (lib/mc-close-request.js, pure)', () => 
     expect(v.request).toMatchObject({ state: 'closing', decisions: ['dismiss'], expiresAt: null });
     expect(v).not.toHaveProperty('closingBy');
     const T = NOW + 900_000;
-    const stopped = read([...events, { event: 'close-stopped', cardId: card.id, why: 'draft', said: 'Not closed: there is unsent text in its box.', anyway: true, waive: ['draft', 5], turnAt: 7, at: T }]);
-    expect(stopped.stopped).toMatchObject({ waive: ['draft'], turnAt: 7 });
+    const stopped = read([...events, { event: 'close-stopped', cardId: card.id, why: 'draft', said: 'Not closed: there is unsent text in its box.', anyway: true, turnAt: 7, at: T }]);
+    expect(stopped.stopped).toMatchObject({ why: 'draft', turnAt: 7 });
+    // #966 - Close anyway, waited out: the journal keeps that it was "anyway", and the turn at the press.
+    const again = [...events, { event: 'close-stopped', cardId: card.id, why: 'draft', said: 'x', anyway: true, turnAt: 7, at: T }, { event: 'closing', cardId: card.id, anyway: true, at: T + 1 }];
+    expect(read(again)).toMatchObject({ closingAnyway: true, closingTurn: 7, stopped: null });
+    expect(read([...again, { event: 'closing', cardId: card.id, anyway: true, turnAt: 9, at: T + 2 }])).toMatchObject({ closingAnyway: true, closingTurn: 9 });
+    expect(closing).toMatchObject({ closingAnyway: false });
     expect(C.cardView(stopped, null)).toMatchObject({ at: T, request: { state: 'stopped', said: 'Not closed: there is unsent text in its box.', anyway: T, decisions: ['approve', 'later', 'dismiss'], expiresAt: T + R.TTL_MS } });
     expect(K.statusOf(stopped, T)).toMatchObject({ status: 'pending', stopped: 'draft', expiresAt: T + R.TTL_MS });
     expect(R.expired(stopped, T + R.TTL_MS - 1)).toBe(false);
@@ -487,7 +530,7 @@ test.describe.serial('#771 close requests over the route (one isolated authority
     ws.close();
   });
 
-  test('#763 a close-out that says something is open comes back once, in its words; keep it, or close anyway on the reason that was read', async () => {
+  test('#763 a close-out that says something is open comes back once, in its words; keep it, or close anyway', async () => {
     const target = await X.open('w771-blocked');
     await X.turn(target, DONE);
     await X.inScan(target);
@@ -506,21 +549,10 @@ test.describe.serial('#771 close requests over the route (one isolated authority
     // The asker never closes anyway.
     expect((await decide(id, { decision: 'approve', anyway: stopped.anyway }, 'asker')).status()).toBe(403);
     expect(await inSessions(target)).toBe(true);
-    // It is given new work after the card was read: "anyway" does not close over that. The card says so, and is asked again.
+    // #966, the owner's rule: "close anyway" always ends it, over new work given after the card was read too (before, that brought the card back).
     await X.hook(target, { hook_event_name: 'UserPromptSubmit', session_id: uuid(), prompt: 'one more thing' });
-    const over = await decide(id, { decision: 'approve', anyway: stopped.anyway });
-    expect(over.status(), await over.text()).toBe(409);
-    expect(await over.json()).toMatchObject({ closed: false, refused: 'changed' });
-    expect(await inSessions(target)).toBe(true);
-    const newer = (await X.cardOf(id)).request;
-    expect(newer.said).toContain('started something new');
-    expect(newer.anyway).toBeGreaterThan(stopped.anyway);
-    // On a slow Windows runner a shell of the fake agent can still be running at that moment: a new reason, read and answered like the last.
-    const ok = await until(async () => {
-      const q = (await X.cardOf(id)).request;
-      const r = await decide(id, { decision: 'approve', anyway: q.anyway });
-      return r.status() === 200 ? r : null;
-    }, 'closed on the reason read last');
+    const ok = await decide(id, { decision: 'approve', anyway: stopped.anyway });
+    expect(ok.status(), await ok.text()).toBe(200);
     expect(await ok.json()).toEqual({ closed: true });
     await until(async () => !(await inSessions(target)), 'the session gone');
     expect((await status(id)).status).toBe('closed');
@@ -654,7 +686,7 @@ test.describe.serial('#763 a close request for a session that counts as the owne
     expect((await X.node(mine)).by).toBe('human');
     const id = await filed(mine);
     const card = await X.cardOf(id);
-    expect(card.request.note).toContain('It counts as your own session: only your Approve closes it.');
+    expect(card.request.note).toContain('It counts as your own session: only you close it.');
     // The supervisor's own close is barred as before.
     const r5 = await X.c.owner.post(`/api/sessions/${mine}/close`, { data: { closeoutAt: Date.now() } });
     expect((await r5.json()).refused).toBe('owner');
@@ -665,6 +697,102 @@ test.describe.serial('#763 a close request for a session that counts as the owne
     expect(X.closeout(mine, 'clean').status).toBe(0);
     await until(async () => (await status(id)).status === 'closed', 'the close', 60000);
     expect(await inSessions(mine)).toBe(false);
+  });
+});
+
+// Its own authority: the ones above file as many requests as their hour allows.
+test.describe.serial('#966 one press closes; Close anyway always ends it', () => {
+  test.setTimeout(120000);
+  const FAR = uuid(), LATE = uuid();
+  /** @type {any} */ let X; /** @type {any} */ let peer;
+  const status = async (id) => (await (await X.c.asker.get(`/api/mc/close-request/${id}`)).json());
+  const filed = async (target) => {
+    const r = await X.c.asker.post('/api/mc/close-request', { data: { session: target, from: X.from } });
+    expect(r.status(), await r.text()).toBe(202);
+    return (await r.json()).id;
+  };
+  /** A session that reports done and was never closed out. */
+  const done = async (name) => {
+    const id = await X.open(name, { person: true });
+    await X.turn(id, DONE);
+    await until(async () => (await X.node(id))?.wait?.on === 'done', 'the finished turn in the scan');
+    return id;
+  };
+  const typeIn = async (id) => {
+    const ws = await X.attach(id, false);
+    ws.send(JSON.stringify({ type: 'input', data: 'abc' }));
+    await sleep(1500);
+    const closed = new Promise((res) => ws.once('close', res));
+    ws.close();
+    await closed;
+    await until(async () => (await X.node(id))?.composerDraft, 'the draft in the scan');
+  };
+  test.beforeAll(async () => {
+    peer = await closePeer([{ id: FAR, name: 'far-held' }, { id: LATE, name: 'far-late', turnAt: 1 }]);
+    X = await bootRig('c966', 18880, { peerUrl: peer.url });
+    X.from = await X.open('w966-asker', { agent: false });
+    await X.inScan(X.from, FAR, LATE);
+  });
+  test.afterAll(async () => { if (X) await X.stop(); if (peer) await peer.close(); });
+
+  test('Close anyway on a machine under a restart hold: it waits, stays "anyway", and closes over the turn it was on at the press', async () => {
+    const id = await filed(FAR);
+    peer.mode[FAR] = 'refuse:draft';
+    peer.turnAt[FAR] = 1;
+    expect((await X.decide('owner', id, { decision: 'approve' })).status()).toBe(409);
+    // The hold's own question started another turn before the press; its gate names the hold first.
+    peer.mode[FAR] = 'refuse:restart-hold';
+    peer.turnAt[FAR] = 2;
+    const r = await X.decide('owner', id, { decision: 'approve', anyway: (await X.cardOf(id)).request.anyway });
+    expect(r.status(), await r.text()).toBe(200);
+    expect(await r.json()).toMatchObject({ closed: false, closing: true, reason: 'Approved. It closes by itself as soon as its machine can.' });
+    peer.mode[FAR] = 'ok';
+    await until(async () => (await status(id)).status === 'closed', 'the close at a later scan', 60000);
+    expect(peer.bodies[FAR].owner).toEqual({ waive: [...K.ANYWAY], turnAt: 2 });
+  });
+
+  test('Close anyway on a machine that says nothing of the turn: a scan older than the card never takes its place', async () => {
+    const id = await filed(LATE);
+    peer.mode[LATE] = 'refuse:draft';
+    peer.turnAt[LATE] = 2;
+    expect((await X.decide('owner', id, { decision: 'approve' })).status()).toBe(409);
+    peer.mode[LATE] = 'refuse:worker-unavailable';
+    delete peer.turnAt[LATE];
+    const r = await X.decide('owner', id, { decision: 'approve', anyway: (await X.cardOf(id)).request.anyway });
+    expect(await r.json()).toMatchObject({ closed: false, closing: true });
+    peer.mode[LATE] = 'ok';
+    await until(async () => (await status(id)).status === 'closed', 'the close at a later scan', 60000);
+    expect(peer.bodies[LATE].owner.turnAt).toBe(2);
+  });
+
+  test('text in its box from before the request: it cannot be asked to close out, and one press closes it', async () => {
+    const id = await done('w966-old-text');
+    await typeIn(id);
+    const card = await filed(id);
+    expect((await X.cardOf(card)).does).toContain('The unsent text in its box is not kept.');
+    const r = await X.decide('owner', card, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(200);
+    expect(await r.json()).toEqual({ closed: true });
+    expect(await status(card)).toMatchObject({ status: 'closed' });
+    await until(async () => !(await X.row(id)), 'the session gone');
+  });
+
+  test('text begun after it: said once; Close anyway then ends it, over a new turn and a child it never spoke of', async () => {
+    const id = await done('w966-new-text');
+    const card = await filed(id);
+    await typeIn(id);
+    const r = await X.decide('owner', card, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(409);
+    expect(await r.json()).toMatchObject({ refused: 'draft', reason: 'Not closed: there is unsent text in its box.' });
+    // More that holds it, which the card did not say: another reason, and another turn.
+    const child = await X.open('w966-child', { agent: false, parentId: id });
+    await X.hook(id, { hook_event_name: 'UserPromptSubmit', session_id: uuid(), prompt: 'one more thing' });
+    await until(async () => (await X.row(id))?.status === 'working', 'the new turn');
+    const again = await X.decide('owner', card, { decision: 'approve', anyway: (await X.cardOf(card)).request.anyway });
+    expect(again.status(), await again.text()).toBe(200);
+    expect(await again.json()).toEqual({ closed: true });
+    await until(async () => !(await X.row(id)), 'the session gone');
+    expect(await X.row(child)).toBeTruthy();
   });
 });
 
@@ -688,13 +816,14 @@ test.describe.serial('#771 case 25: the supervisor switched off here', () => {
  *  as the session's own mode says: ok | refuse:<why> | gone | error500 | cut (the connection dies) | slow (1.5 s, then ok). */
 async function closePeer(rows) {
   const T = Date.now() - 60_000;
-  const peer = { mode: {}, posts: {}, bodies: {}, T, ids: rows.map((r) => r.id) };
+  const peer = { mode: {}, posts: {}, bodies: {}, turnAt: {}, closeout: {}, T, ids: rows.map((r) => r.id) };
   const srv = http.createServer((req, res) => {
     const url = req.url.split('?')[0];
     const json = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (req.method === 'GET' && url === '/api/sessions') {
+      if (peer.deaf) return json(500, { error: 'boom' });
       return json(200, rows.map((r) => ({ id: r.id, name: r.name, status: 'idle', agent: 'claude', clients: 0, ...(r.service ? { service: r.service } : {}), spawn: { by: 'agent', ...(r.replaces ? { replaces: r.replaces } : {}) },
-        brief: { wait: { on: 'done', what: 'finished', at: T }, closeout: { askedAt: T - 1000, state: 'clean', left: '', at: T } } })));
+        brief: { ...(r.turnAt ? { turnAt: r.turnAt } : {}), wait: { on: 'done', what: 'finished', at: T }, closeout: peer.closeout[r.id] || r.closeout || { askedAt: T - 1000, state: 'clean', left: '', at: T } } })));
     }
     const m = /^\/api\/sessions\/([0-9a-f-]{36})\/close$/.exec(url);
     if (req.method === 'POST' && m) {
@@ -708,7 +837,7 @@ async function closePeer(rows) {
         if (mode === 'cut') return void req.socket.destroy();
         if (mode === 'error500') return json(500, { error: 'boom' });
         if (mode === 'gone') return json(404, { error: 'session not found' });
-        if (mode.startsWith('refuse:')) return json(409, { closed: false, refused: mode.slice(7) });
+        if (mode.startsWith('refuse:')) return json(409, { closed: false, refused: mode.slice(7), ...(peer.turnAt[id] ? { turnAt: peer.turnAt[id] } : {}) });
         if (mode === 'slow') return void setTimeout(() => json(200, { closed: true }), 1500);
         return json(200, { closed: true });
       });
@@ -783,7 +912,7 @@ test.describe('#763 a hand-off\'s leftover, end to end', () => {
 
 test.describe.serial('#771 a close request for a session on another machine: closed at most once, never claimed', () => {
   test.setTimeout(120000);
-  const NAMES = ['ok', 'notidle', 'owner', 'gone', 'error500', 'cut', 'slow', 'view', 'successor', 'unreachable', 'svc', 'svcgate'];
+  const NAMES = ['ok', 'notidle', 'owner', 'gone', 'error500', 'cut', 'slow', 'view', 'successor', 'unreachable', 'svc', 'svcgate', 'silent', 'spoke', 'deaf'];
   const ID = Object.fromEntries(NAMES.map((n) => [n, uuid()]));
   const OLD = uuid();
   /** @type {any} */ let X; /** @type {any} */ let peer;
@@ -797,7 +926,9 @@ test.describe.serial('#771 a close request for a session on another machine: clo
   const cardCount = async () => (await X.cards()).filter((k) => k.cls === 'close-request').length;
 
   test.beforeAll(async () => {
-    peer = await closePeer([...NAMES.map((n) => ({ id: ID[n], name: `far-${n}`, ...(n === 'successor' ? { replaces: [OLD] } : {}), ...(n === 'svc' ? { service: 'duet-bridge' } : {}) }))]);
+    peer = await closePeer([...NAMES.map((n) => ({ id: ID[n], name: `far-${n}`, ...(n === 'successor' ? { replaces: [OLD] } : {}), ...(n === 'svc' ? { service: 'duet-bridge' } : {}),
+      // Asked to close out three days ago, and never answered.
+      ...(['silent', 'spoke', 'deaf'].includes(n) ? { closeout: { askedAt: Date.now() - 3 * 86400_000, state: null, left: '', at: null } } : {}) }))]);
     // ONE scan holds these rows for the whole run (its next is a minute away), so no scan races an Approve.
     X = await bootRig('c771p', 18800, { peerUrl: peer.url, env: { WT_SUPERVISOR_EVERY_MS: '60000' } });
     X.from = await X.open('w771p-asker', { agent: false });
@@ -823,6 +954,30 @@ test.describe.serial('#771 a close request for a session on another machine: clo
     expect(peer.posts[ID.ok]).toBe(1);
     expect(peer.bodies[ID.ok]).toEqual({ closeoutAt: peer.T, owner: { waive: [], turnAt: null } });
     expect(await status(id)).toMatchObject({ status: 'closed', server: 'beta' });
+  });
+
+  test('#966 no answer to the close-out question: one press closes it; an answer newer than the scan that says something is open comes back', async () => {
+    const silent = await filed(ID.silent);
+    const r = await decide(silent, { decision: 'approve' });
+    expect(r.status(), await r.text()).toBe(200);
+    expect(await r.json()).toEqual({ closed: true });
+    expect(peer.bodies[ID.silent]).toEqual({ owner: { waive: ['not-clean'], turnAt: null } });
+    // Its answer cannot be read: never taken for "nothing is open". It waits.
+    const deaf = await filed(ID.deaf);
+    peer.deaf = true;
+    const d = await decide(deaf, { decision: 'approve' });
+    peer.deaf = false;
+    expect(d.status(), await d.text()).toBe(200);
+    expect(await d.json()).toMatchObject({ closed: false, closing: true });
+    expect(peer.posts[ID.deaf] || 0).toBe(0);
+    await decide(deaf, { decision: 'dismiss' });
+    const spoke = await filed(ID.spoke);
+    peer.closeout[ID.spoke] = { askedAt: Date.now() - 3 * 86400_000, state: 'blocked', left: 'PR 5 is not merged', at: Date.now() };
+    const b = await decide(spoke, { decision: 'approve' });
+    expect(b.status(), await b.text()).toBe(409);
+    expect(await b.json()).toMatchObject({ refused: 'blocked', reason: 'Not closed: it says something is still open: PR 5 is not merged' });
+    expect(peer.posts[ID.spoke] || 0).toBe(0);
+    await decide(spoke, { decision: 'dismiss' });
   });
 
   test('case 18: the gate\'s `not-idle` keeps the close approved; `owner` retires it', async () => {

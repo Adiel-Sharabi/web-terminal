@@ -483,7 +483,7 @@ void main() {
           feed: feed,
           focus: focus,
           startOnSessions: startOnSessions,
-          sessionsHomeBuilder: ({required bool visible, required bool phone}) {
+          sessionsHomeBuilder: ({required bool visible}) {
             _visibleSeen.add(visible);
             return _CounterHome(label: 'sessions', onSwitch: () {});
           },
@@ -701,16 +701,12 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('#513 the real sessions list has no way "into Mission Control" (it is inside it); its New session clears Start work', (tester) async {
+    testWidgets('#513 the real sessions list has no way "into Mission Control" (it is inside it) and has its New session button', (tester) async {
       await _size(tester, const Size(420, 900));
       await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: const AdaptiveHome()));
       await tester.pump();
       expect(find.byKey(const ValueKey('open-mission-control')), findsNothing);
-      final low = tester.getRect(find.byKey(const ValueKey('dashboard-new-session')));
-      await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: const AdaptiveHome(newSessionLift: 72)));
-      await tester.pump();
-      final lifted = tester.getRect(find.byKey(const ValueKey('dashboard-new-session')));
-      expect(low.top - lifted.top, 72, reason: 'it sits above the corner Start work floats in');
+      expect(find.byKey(const ValueKey('dashboard-new-session')), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   });

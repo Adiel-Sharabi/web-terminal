@@ -11,7 +11,10 @@ import 'package:flutter/services.dart';
 
 import '../api/agent_catalog.dart';
 import '../api/api_client.dart';
+import '../api/cloud_models.dart';
 import '../api/models.dart';
+import '../screens/cloud_session_screen.dart' show cloudSessionRoute;
+import '../services/cloud_feed.dart';
 import '../services/dictation_service.dart';
 import '../services/pin_started_settings.dart';
 import '../services/session_repository.dart';
@@ -19,6 +22,7 @@ import '../theme/app_theme.dart';
 import '../util/launch_command.dart';
 import '../util/session_draft.dart';
 import 'app_bottom_sheet.dart';
+import 'cloud_start_form.dart';
 import 'dictation_controls.dart';
 import 'format_utils.dart' show kWarnAmber;
 
@@ -54,7 +58,14 @@ Future<void> showNewSessionSheet(
   List<NewSessionMission> missions = const [],
   // #684 - the description's mic. Null: the platform's own (Android), none elsewhere. Injectable for tests.
   DictationService? dictation,
+  // #975 - "Cloud" in the server picker, for each server that advertises it. [startOnCloud] opens
+  // on [initialServer]'s, else the first. A started one opens its conversation unless [onCloudCreated] takes it.
+  bool Function(String baseUrl)? supportsCloud,
+  bool startOnCloud = false,
+  void Function(ServerConfig server, CloudSession session)? onCloudCreated,
 }) {
+  final has = supportsCloud ?? SessionRepository.instance.supportsCloud;
+  final cloudServers = servers.where((s) => has(s.baseUrl)).toList(growable: false);
   return showAppBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -67,6 +78,9 @@ Future<void> showNewSessionSheet(
       recordCreated: recordCreated ?? SessionRepository.instance.noteCreated,
       missions: missions,
       dictation: dictation ?? (DictationService.supported ? DictationService.instance : null),
+      cloudServers: cloudServers,
+      startOnCloud: startOnCloud,
+      onCloudCreated: onCloudCreated,
     ),
   );
 }
@@ -181,7 +195,15 @@ class _NewSessionSheet extends StatefulWidget {
     required this.recordCreated,
     this.missions = const [],
     this.dictation,
+    this.cloudServers = const [],
+    this.startOnCloud = false,
+    this.onCloudCreated,
   });
+
+  /// #975 - the servers that can start a cloud session.
+  final List<ServerConfig> cloudServers;
+  final bool startOnCloud;
+  final void Function(ServerConfig server, CloudSession session)? onCloudCreated;
 
   /// The description's mic (#684); null hides it (desktop).
   final DictationService? dictation;
@@ -199,6 +221,18 @@ class _NewSessionSheet extends StatefulWidget {
 
 class _NewSessionSheetState extends State<_NewSessionSheet> {
   late ServerConfig _server = widget.initialServer;
+
+  /// #975 - the server whose cloud is picked; null while a machine is.
+  late ServerConfig? _cloud = !widget.startOnCloud
+      ? null
+      : [if (widget.cloudServers.contains(widget.initialServer)) widget.initialServer, ...widget.cloudServers]
+              .where((s) => CloudFeed.instance.errorFor(s.baseUrl) == null) // one that answers, if any (#988)
+              .firstOrNull ??
+          widget.cloudServers.firstOrNull;
+
+  /// The picker's "Cloud" entry for [server]: its address cannot be a configured server's.
+  static ServerConfig _cloudEntry(ServerConfig server) =>
+      ServerConfig(name: server.name, baseUrl: 'cloud:${server.baseUrl}', bearerToken: '');
   final _name = TextEditingController();
   final _cwd = TextEditingController();
   final _command = TextEditingController();
@@ -374,7 +408,16 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
   }
 
   void _onServerChanged(ServerConfig? value) {
-    if (value == null || value == _server) return;
+    if (value == null) return;
+    for (final s in widget.cloudServers) {
+      if (value == _cloudEntry(s)) {
+        widget.dictation?.cancelFor(_description);
+        setState(() => _cloud = s);
+        return;
+      }
+    }
+    if (_cloud != null) setState(() => _cloud = null);
+    if (value == _server) return;
     setState(() {
       _server = value;
       // Agent choices are per-server; reset to Auto rather than carry a
@@ -441,6 +484,18 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
       _suggestScroll.jumpTo(
         to.clamp(pos.minScrollExtent, pos.maxScrollExtent),
       );
+    }
+  }
+
+  void _onCloudStarted(ServerConfig server, CloudSession session) {
+    CloudFeed.instance.put(server, session);
+    final navigator = Navigator.of(context);
+    navigator.pop();
+    final created = widget.onCloudCreated;
+    if (created != null) {
+      created(server, session);
+    } else {
+      navigator.push(cloudSessionRoute(server, session, showServer: widget.cloudServers.length > 1));
     }
   }
 
@@ -513,7 +568,7 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
             Text('New session', style: theme.textTheme.titleMedium),
             const SizedBox(height: 16),
             // #252 - say it, rather than showing fallbacks that look like settings.
-            if (_defaultsUnavailable) ...[
+            if (_defaultsUnavailable && _cloud == null) ...[
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -539,15 +594,21 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
             // session.
             if (widget.servers.isNotEmpty) ...[
               DropdownButtonFormField<ServerConfig>(
-                initialValue: _server,
+                key: const ValueKey('new-session-server'),
+                initialValue: _cloud == null ? _server : _cloudEntry(_cloud!),
                 decoration: const InputDecoration(labelText: 'Server'),
-                items: widget.servers
-                    .map((s) => DropdownMenuItem(value: s, child: Text(s.name)))
-                    .toList(growable: false),
+                items: [
+                  for (final s in widget.servers) DropdownMenuItem(value: s, child: Text(s.name)),
+                  for (final s in widget.cloudServers)
+                    DropdownMenuItem(
+                      value: _cloudEntry(s),
+                      child: Text(widget.cloudServers.length > 1 ? 'Cloud (${s.name})' : 'Cloud'),
+                    ),
+                ],
                 onChanged: _onServerChanged,
               ),
               const SizedBox(height: 6),
-              Text(
+              if (_cloud == null) Text(
                 sessionCountLine(_machine?.sessions, loading: _machineLoading),
                 key: const ValueKey('new-session-count'),
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -561,124 +622,132 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
               ),
               const SizedBox(height: 12),
             ],
-            TextField(
-              controller: _name,
-              decoration: const InputDecoration(labelText: 'Name (optional)'),
-              textInputAction: TextInputAction.next,
-            ),
-            const SizedBox(height: 12),
-            // Shortcuts intercept ↑/↓/Escape for folder-list navigation (issue
-            // #48) only while the list is open (the Actions are disabled
-            // otherwise, so the keys keep their default field/sheet behavior).
-            Shortcuts(
-              shortcuts: const <ShortcutActivator, Intent>{
-                SingleActivator(LogicalKeyboardKey.arrowDown):
-                    _FolderMoveIntent(1),
-                SingleActivator(LogicalKeyboardKey.arrowUp):
-                    _FolderMoveIntent(-1),
-                SingleActivator(LogicalKeyboardKey.escape):
-                    _FolderDismissIntent(),
-              },
-              child: Actions(
-                actions: <Type, Action<Intent>>{
-                  _FolderMoveIntent: _FolderMoveAction(this),
-                  _FolderDismissIntent: _FolderDismissAction(this),
-                },
-                child: TextField(
-                  controller: _cwd,
-                  focusNode: _cwdFocus,
-                  decoration:
-                      const InputDecoration(labelText: 'Working directory'),
-                  autocorrect: false,
-                  // Enter from the working-dir field creates the session (issue
-                  // #18: "Enter doesn't create"), OR — when a folder row is
-                  // arrow-highlighted (#48) — starts the session in that folder.
-                  textInputAction: TextInputAction.done,
-                  // A new filter can shift/empty the list, so drop the highlight.
-                  onChanged: (_) => setState(() => _highlight = -1),
-                  onSubmitted: (_) {
-                    final suggestions = filterFolders(_folders, _cwd.text);
-                    if (_showSuggestions &&
-                        _highlight >= 0 &&
-                        _highlight < suggestions.length) {
-                      _pickFolder(suggestions[_highlight]);
-                    }
-                    _submit();
-                  },
-                ),
+            if (_cloud != null)
+              CloudStartForm(
+                key: ValueKey('cloud-form-${_cloud!.baseUrl}'),
+                server: _cloud!,
+                clientBuilder: widget.clientBuilder,
+                onStarted: (session) => _onCloudStarted(_cloud!, session),
+              )
+            else ...[
+              TextField(
+                controller: _name,
+                decoration: const InputDecoration(labelText: 'Name (optional)'),
+                textInputAction: TextInputAction.next,
               ),
-            ),
-            if (_showSuggestions && suggestions.isNotEmpty)
-              // TextFieldTapRegion keeps the working-dir field focused when a
-              // suggestion is clicked. Without it, a mouse click lands OUTSIDE
-              // the field, blurs it, flips `_showSuggestions` false and tears
-              // down this list before the InkWell's onTap can fire — so folders
-              // were unselectable by mouse (issue #18). `_pickFolder` still
-              // unfocuses deliberately afterwards to dismiss the list.
-              TextFieldTapRegion(
-                child: Container(
-                  margin: const EdgeInsets.only(top: 4),
-                  constraints: const BoxConstraints(maxHeight: 160),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(AppShape.small),
-                    border: Border.all(color: theme.colorScheme.outlineVariant),
-                  ),
-                  child: ListView.builder(
-                    controller: _suggestScroll,
-                    shrinkWrap: true,
-                    padding: EdgeInsets.zero,
-                    itemExtent: _kSuggestRowExtent,
-                    itemCount: suggestions.length,
-                    itemBuilder: (context, i) {
-                      final folder = suggestions[i];
-                      final active = i == _highlight;
-                      return InkWell(
-                        onTap: () => _pickFolder(folder),
-                        child: Container(
-                          color:
-                              active ? theme.colorScheme.primaryContainer : null,
-                          alignment: Alignment.centerLeft,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: Text(
-                            folder,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontFamily: 'monospace',
-                              color: active
-                                  ? theme.colorScheme.onPrimaryContainer
-                                  : null,
-                            ),
-                          ),
-                        ),
-                      );
+              const SizedBox(height: 12),
+              // Shortcuts intercept ↑/↓/Escape for folder-list navigation (issue
+              // #48) only while the list is open (the Actions are disabled
+              // otherwise, so the keys keep their default field/sheet behavior).
+              Shortcuts(
+                shortcuts: const <ShortcutActivator, Intent>{
+                  SingleActivator(LogicalKeyboardKey.arrowDown):
+                      _FolderMoveIntent(1),
+                  SingleActivator(LogicalKeyboardKey.arrowUp):
+                      _FolderMoveIntent(-1),
+                  SingleActivator(LogicalKeyboardKey.escape):
+                      _FolderDismissIntent(),
+                },
+                child: Actions(
+                  actions: <Type, Action<Intent>>{
+                    _FolderMoveIntent: _FolderMoveAction(this),
+                    _FolderDismissIntent: _FolderDismissAction(this),
+                  },
+                  child: TextField(
+                    controller: _cwd,
+                    focusNode: _cwdFocus,
+                    decoration:
+                        const InputDecoration(labelText: 'Working directory'),
+                    autocorrect: false,
+                    // Enter from the working-dir field creates the session (issue
+                    // #18: "Enter doesn't create"), OR — when a folder row is
+                    // arrow-highlighted (#48) — starts the session in that folder.
+                    textInputAction: TextInputAction.done,
+                    // A new filter can shift/empty the list, so drop the highlight.
+                    onChanged: (_) => setState(() => _highlight = -1),
+                    onSubmitted: (_) {
+                      final suggestions = filterFolders(_folders, _cwd.text);
+                      if (_showSuggestions &&
+                          _highlight >= 0 &&
+                          _highlight < suggestions.length) {
+                        _pickFolder(suggestions[_highlight]);
+                      }
+                      _submit();
                     },
                   ),
                 ),
               ),
-            const SizedBox(height: 12),
-            // #603 - which mission it belongs to: its own (a top-level row), or a child of a mission's main session.
-            if (widget.missions.isNotEmpty) ...[
-              DropdownButtonFormField<String?>(
-                key: const ValueKey('new-session-mission'),
-                initialValue: _mission,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: 'Mission',
-                  helperText: _mission == null
-                      ? 'A mission of its own. It appears on the home as its own row.'
-                      : "Opens as a child of that mission's main session. It shows inside that mission, and its questions say so.",
-                  helperMaxLines: 3,
+              if (_showSuggestions && suggestions.isNotEmpty)
+                // TextFieldTapRegion keeps the working-dir field focused when a
+                // suggestion is clicked. Without it, a mouse click lands OUTSIDE
+                // the field, blurs it, flips `_showSuggestions` false and tears
+                // down this list before the InkWell's onTap can fire — so folders
+                // were unselectable by mouse (issue #18). `_pickFolder` still
+                // unfocuses deliberately afterwards to dismiss the list.
+                TextFieldTapRegion(
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 4),
+                    constraints: const BoxConstraints(maxHeight: 160),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(AppShape.small),
+                      border: Border.all(color: theme.colorScheme.outlineVariant),
+                    ),
+                    child: ListView.builder(
+                      controller: _suggestScroll,
+                      shrinkWrap: true,
+                      padding: EdgeInsets.zero,
+                      itemExtent: _kSuggestRowExtent,
+                      itemCount: suggestions.length,
+                      itemBuilder: (context, i) {
+                        final folder = suggestions[i];
+                        final active = i == _highlight;
+                        return InkWell(
+                          onTap: () => _pickFolder(folder),
+                          child: Container(
+                            color:
+                                active ? theme.colorScheme.primaryContainer : null,
+                            alignment: Alignment.centerLeft,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Text(
+                              folder,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontFamily: 'monospace',
+                                color: active
+                                    ? theme.colorScheme.onPrimaryContainer
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
                 ),
-                items: [
-                  const DropdownMenuItem<String?>(value: null, child: Text('Its own')),
-                  for (final m in widget.missions)
-                    DropdownMenuItem<String?>(value: m.id, child: Text('Part of ${m.name}', overflow: TextOverflow.ellipsis)),
-                ],
-                onChanged: (v) => setState(() => _mission = v),
-              ),
               const SizedBox(height: 12),
+              // #603 - which mission it belongs to: its own (a top-level row), or a child of a mission's main session.
+              if (widget.missions.isNotEmpty) ...[
+                DropdownButtonFormField<String?>(
+                  key: const ValueKey('new-session-mission'),
+                  initialValue: _mission,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: 'Mission',
+                    helperText: _mission == null
+                        ? 'A mission of its own. It appears on the home as its own row.'
+                        : "Opens as a child of that mission's main session. It shows inside that mission, and its questions say so.",
+                    helperMaxLines: 3,
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(value: null, child: Text('Its own')),
+                    for (final m in widget.missions)
+                      DropdownMenuItem<String?>(value: m.id, child: Text('Part of ${m.name}', overflow: TextOverflow.ellipsis)),
+                  ],
+                  onChanged: (v) => setState(() => _mission = v),
+                ),
+                const SizedBox(height: 12),
             ],
             // #603 - what it should do, in the person's own words: the app builds the command.
             if (widget.dictation != null)
@@ -784,6 +853,7 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
                 ),
               ],
             ),
+            ],
           ],
         ),
       ),

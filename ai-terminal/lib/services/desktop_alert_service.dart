@@ -5,6 +5,10 @@
 /// per-session Notify Level, and suppresses an alert for a session the user is
 /// already looking at in a focused window.
 ///
+/// While a row is held (#868, `alertsHeld`: quiet hours or a mute) its alert is
+/// not used up, so it still fires after the hold if it is still true; several
+/// released at once become one summary.
+///
 /// The decision is factored into pure functions ([desktopAlertKind],
 /// [desktopAlertPasses]) and a stateful-but-testable [DesktopAlertDecider] so
 /// the transition/seeding/suppression rules can be unit-tested without the
@@ -54,7 +58,20 @@ class SessionAlertInput {
     required this.notifyLevel,
     required this.name,
     required this.serverName,
+    this.alertsHeld = false,
   });
+
+  /// The facts of [s]; [apiError] also counts the live flag the session row does not carry.
+  SessionAlertInput.of(Session s, {bool apiError = false})
+      : this(
+          id: s.id,
+          status: s.status,
+          apiError: apiError || s.status == 'api_error',
+          notifyLevel: s.notifyLevel,
+          name: s.name,
+          serverName: s.server.name,
+          alertsHeld: s.alertsHeld,
+        );
 
   final String id;
   final String status;
@@ -62,6 +79,7 @@ class SessionAlertInput {
   final String notifyLevel;
   final String name;
   final String serverName;
+  final bool alertsHeld;
 }
 
 /// A resolved alert ready to render.
@@ -72,12 +90,18 @@ class DesktopAlert {
     required this.serverName,
     required this.kind,
     required this.name,
+    this.count = 1,
   });
+
+  /// #868 - one alert for [count] sessions whose hold ended together; it is about no one session.
+  const DesktopAlert.summary(int count)
+      : this(sessionId: '', serverName: '', kind: kHeldSummaryKind, name: '', count: count);
 
   final String sessionId;
   final String serverName;
   final String kind;
   final String name;
+  final int count;
 }
 
 /// Holds the last-seen alert kind per session and decides which sessions have
@@ -88,6 +112,9 @@ class DesktopAlert {
 class DesktopAlertDecider {
   final Map<String, String> _lastKind = <String, String>{};
   bool _seeded = false;
+
+  /// The sessions with an alert a hold kept back.
+  final Set<String> _held = <String>{};
 
   @visibleForTesting
   bool get seeded => _seeded;
@@ -101,24 +128,37 @@ class DesktopAlertDecider {
     required Set<String> visible,
   }) {
     final out = <DesktopAlert>[];
+    final released = <DesktopAlert>[];
     final live = <String>{};
     for (final s in inputs) {
       live.add(s.id);
       final kind = desktopAlertKind(s.status, s.apiError);
       final prev = _lastKind[s.id];
+      final seen = appFocused && visible.contains(s.id);
+      if (_seeded && s.alertsHeld && !seen) {
+        // Held: not used up. A state that replaced the last alerted one forgets that one.
+        if (kind != prev) {
+          _lastKind[s.id] = 'none';
+          desktopAlertPasses(kind, s.notifyLevel) ? _held.add(s.id) : _held.remove(s.id);
+        }
+        continue;
+      }
       _lastKind[s.id] = kind;
+      final wasHeld = _held.remove(s.id);
       if (!_seeded) continue; // baseline only
       if (kind == 'none' || kind == prev) continue;
       if (!desktopAlertPasses(kind, s.notifyLevel)) continue;
-      if (appFocused && visible.contains(s.id)) continue;
-      out.add(DesktopAlert(
+      if (seen) continue;
+      (wasHeld ? released : out).add(DesktopAlert(
         sessionId: s.id,
         serverName: s.serverName,
         kind: kind,
         name: s.name,
       ));
     }
+    released.length > 1 ? out.add(DesktopAlert.summary(released.length)) : out.addAll(released);
     _lastKind.removeWhere((id, _) => !live.contains(id));
+    _held.removeWhere((id) => !live.contains(id));
     _seeded = true;
     return out;
   }
@@ -159,14 +199,7 @@ class DesktopAlertService {
     final repo = SessionRepository.instance;
     final inputs = <SessionAlertInput>[
       for (final s in sessions)
-        SessionAlertInput(
-          id: s.id,
-          status: s.status,
-          apiError: s.status == 'api_error' || repo.apiErrorFor(s.id) != null,
-          notifyLevel: s.notifyLevel,
-          name: s.name,
-          serverName: s.server.name,
-        ),
+        SessionAlertInput.of(s, apiError: repo.apiErrorFor(s.id) != null),
     ];
     final alerts = _decider.evaluate(
       inputs,
@@ -175,6 +208,10 @@ class DesktopAlertService {
       visible: _visible,
     );
     for (final a in alerts) {
+      if (a.kind == kHeldSummaryKind) {
+        unawaited(NotificationService.showHeldSummary(a.count));
+        continue;
+      }
       unawaited(NotificationService.showLocal(
         sessionId: a.sessionId,
         serverName: a.serverName,

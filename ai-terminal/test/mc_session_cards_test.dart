@@ -3,12 +3,14 @@
 // nothing without a feed, an answered card gone at once and not back from the next poll, no count off
 // an old read, and only the session's own cards. Each one is a test that FAILS when its gate is removed
 // (the gate is named in the test); the widget tests run the chip and the sheet over a real [McFeed].
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
+import 'package:ai_terminal/screens/mission_control/answer_sheet.dart' show McAnswerPort;
 import 'package:ai_terminal/screens/mission_control/mc_cards.dart' show McAnswerCard;
 import 'package:ai_terminal/screens/mission_control/session_cards_chip.dart';
 import 'package:ai_terminal/screens/mission_control/question_panel.dart';
@@ -67,6 +69,7 @@ class _Server {
 
 void main() {
   wiringTests();
+  closeTests();
   group('mcCardsForSession - the one filter', () {
     test('1. a card belongs by session id AND server url: the same id on another server is not this one', () {
       final now = _nowOf([
@@ -281,5 +284,218 @@ void wiringTests() {
     expect(home, contains('scope: _scope(const SizedBox.shrink())'));
     expect(screen, contains('McSessionCardsChip('));
     expect(screen, contains('openSessionOnStack(context, s.id, initialSession: s);'));
+  });
+}
+
+// #962 - the sheet that says nothing is waiting closes itself after a second, and only itself.
+void closeTests() {
+  group('#962 the empty sheet closes itself', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    final sheet = find.byType(McSessionCardsSheet);
+    final screen = find.text('the session screen');
+    final nothing = find.text('Nothing is waiting on you in this session.');
+    final unread = find.textContaining('could not be read just now');
+    const almost = Duration(milliseconds: 900);
+    const rest = Duration(milliseconds: 150);
+
+    // Opens the sheet over a pushed screen, so a pop too many is seen. Its second starts on return.
+    Future<McFeed> open(WidgetTester tester, _Server s, {bool withFeed = true, McAnswerPort? port}) async {
+      final feed = s.feed();
+      await tester.runAsync(feed.refresh);
+      await tester.pumpWidget(MaterialApp(theme: AppTheme.dark, home: const Scaffold(body: Text('home'))));
+      late BuildContext under;
+      tester.state<NavigatorState>(find.byType(Navigator)).push(MaterialPageRoute<void>(
+          builder: (_) => Scaffold(body: Builder(builder: (context) {
+                under = context;
+                return const Text('the session screen');
+              }))));
+      await tester.pumpAndSettle();
+      final scope = McQuestionScope(
+          analyst: McAnalyst(servers: () => const [], client: ApiClient.new),
+          onSend: (c, t, sh) async => true,
+          onAnswer: (c) {},
+          answerPort: port,
+          lives: feed.lives,
+          feed: withFeed ? feed : null,
+          child: const SizedBox.shrink());
+      openMcSessionCardsSheet(under, scope, sessionId: 's-1', server: _office);
+      await tester.pump();
+      return feed;
+    }
+
+    // One more read of the server, drawn.
+    Future<void> read(WidgetTester tester, McFeed feed) async {
+      await tester.runAsync(feed.refresh);
+      await tester.pump();
+    }
+
+    // Still open just short of the second, gone just after it; the screen under it stays.
+    Future<void> expectClosesAfterASecond(WidgetTester tester) async {
+      await tester.pump(almost);
+      expect(sheet, findsOneWidget, reason: 'closed before its second');
+      await tester.pump(rest);
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(screen, findsOneWidget);
+    }
+
+    testWidgets('1. it opens already empty: it closes a second later', (tester) async {
+      final feed = await open(tester, _Server());
+      expect(nothing, findsOneWidget);
+      await expectClosesAfterASecond(tester);
+      feed.dispose();
+    });
+
+    testWidgets('1. it becomes empty while open: it closes a second later', (tester) async {
+      final s = _Server()..answer = [_card('a')];
+      final feed = await open(tester, s);
+      await tester.pump(const Duration(seconds: 3));
+      expect(sheet, findsOneWidget, reason: 'a sheet with a card stays');
+      s.answer = [];
+      await read(tester, feed);
+      expect(nothing, findsOneWidget);
+      await expectClosesAfterASecond(tester);
+      feed.dispose();
+    });
+
+    testWidgets('2. a card inside the second cancels the close; empty again starts a new second', (tester) async {
+      final s = _Server();
+      final feed = await open(tester, s);
+      await tester.pump(const Duration(milliseconds: 600));
+      s.answer = [_card('a')];
+      await read(tester, feed);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.byKey(const ValueKey('mc-session-cards-list')), findsOneWidget);
+      s.answer = [];
+      await read(tester, feed);
+      await expectClosesAfterASecond(tester);
+      feed.dispose();
+    });
+
+    testWidgets('3. a redraw while it is empty does not restart the second', (tester) async {
+      final s = _Server();
+      final feed = await open(tester, s);
+      await tester.pump(const Duration(milliseconds: 600));
+      s.answer = [_card('other', session: 's-9')];
+      await read(tester, feed);
+      // Gate: a second restarted by this redraw would end at 1600 ms, not at 1000.
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      feed.dispose();
+    });
+
+    testWidgets('4. "not available" never closes the sheet', (tester) async {
+      final feed = await open(tester, _Server(), withFeed: false);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('Mission Control is not available here.'), findsOneWidget);
+      feed.dispose();
+    });
+
+    testWidgets('4. "could not be read" never closes the sheet', (tester) async {
+      final feed = await open(tester, _Server()..status = 500);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(unread, findsOneWidget);
+      feed.dispose();
+    });
+
+    testWidgets('4. a read that fails inside the second cancels the close', (tester) async {
+      final s = _Server();
+      final feed = await open(tester, s);
+      await tester.pump(const Duration(milliseconds: 600));
+      s.status = 500;
+      await read(tester, feed);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(unread, findsOneWidget);
+      feed.dispose();
+    });
+
+    testWidgets('5. the person closes it first: the screen under it is not popped', (tester) async {
+      final feed = await open(tester, _Server());
+      await tester.pump(almost);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pump();
+      // The second ends while the sheet is still sliding away.
+      await tester.pump(rest);
+      expect(sheet, findsOneWidget, reason: 'the exit must still be running for this test to mean anything');
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(screen, findsOneWidget);
+      feed.dispose();
+    });
+
+    testWidgets('5. disposed inside the second: no timer is left behind', (tester) async {
+      final feed = await open(tester, _Server());
+      await tester.pumpWidget(const SizedBox.shrink());
+      // Gate: an uncancelled timer is still pending when the test ends, which fails it.
+      feed.dispose();
+    });
+
+    testWidgets('5. a dialog over the sheet is never popped; the sheet closes once it is gone', (tester) async {
+      final feed = await open(tester, _Server());
+      unawaited(showDialog<void>(context: tester.element(sheet), builder: (_) => const AlertDialog(content: Text('over it'))));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('over it'), findsOneWidget);
+      expect(sheet, findsOneWidget);
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(screen, findsOneWidget);
+      feed.dispose();
+    });
+
+    // 6. The card leaves the server's list inside its Undo window: the sheet closes under the toast.
+    for (final undo in [true, false]) {
+      testWidgets('6. after the sheet closed, ${undo ? 'Undo still takes the answer back' : 'the answer is still sent'}', (tester) async {
+        final sent = <String>[];
+        final s = _Server()
+          ..answer = [
+            {
+              ..._card('a', kind: 'ask', blocking: false),
+              'decision': {
+                'question': 'Which database?',
+                'options': [
+                  {'label': 'sqlite'},
+                  {'label': 'postgres'},
+                ],
+                'recommended': 0,
+              },
+            }
+          ];
+        final feed = await open(tester, s,
+            port: McAnswerPort(
+                pendingQuestion: (c) async => null,
+                answerQuestion: (c, q, f) async => true,
+                send: (c, t) async {
+                  sent.add(t);
+                  return true;
+                },
+                openSession: (c) {}));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('sqlite').first);
+        await tester.pump();
+        s.answer = [];
+        await read(tester, feed);
+        await tester.pump(almost);
+        await tester.pump(rest);
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing);
+        expect(sent, isEmpty, reason: 'still inside the Undo window');
+        if (undo) {
+          await tester.tap(find.text('Undo'));
+          await tester.pump();
+        }
+        await tester.pump(kMcUndoWindow);
+        await tester.pumpAndSettle();
+        expect(sent, undo ? isEmpty : ['sqlite']);
+        feed.dispose();
+      });
+    }
   });
 }

@@ -262,7 +262,7 @@ test.describe('#763 without Approve: the rules (pure)', () => {
     const open = K.statusOf(cl({ event: 'retired', cardId: close.id, reason: 'blocked', note: 'Not closed: it says something is still open: PR 5', at: NOW + 2 }), NOW + 3);
     expect(open.withoutApprove).toBe(true);
     expect(K.doesOf(cl(), { status: 'idle', by: 'human' })).not.toContain('your Approve');
-    expect(K.doesOf(close, { status: 'idle', by: 'human' })).toContain('only your Approve closes it');
+    expect(K.doesOf(close, { status: 'idle', by: 'human' })).toContain('only you close it');
     expect(formatClose(open)).toMatch(/NOT CLOSED \(blocked\)\. Nothing waits for the owner\.\n<<<data[^\n]*\nNot closed: it says/);
     for (const [by, alone] of [[A.BY, true], ['companion', undefined]]) {
       const d = C.foldCases([{ event: 'card', card, at: NOW }, { event: 'applying', cardId: card.id, by, at: NOW + 1 }]);
@@ -633,6 +633,19 @@ test.describe.serial('#763 without Approve, end to end', () => {
     fs.writeFileSync(f, JSON.stringify(before));
     await sleep(5500);
     expect(await settled('close', b.card)).toMatchObject({ status: 'closed' });
+  });
+
+  test('#966 with no Approve, text in its box from before still keeps a session: only the owner\'s own press closes over it', async () => {
+    const id = await X.open('w966-alone');
+    await X.turn(id, DONE);
+    const ws = await X.attach(id, false);
+    ws.send(JSON.stringify({ type: 'input', data: 'abc' }));
+    await sleep(1500);
+    ws.close();
+    await until(async () => { const n = await X.node(id); return n?.composerDraft && n.wait?.on === 'done'; }, 'done, with a draft, in the scan');
+    const j = await ask('bridge', 'close', { session: id });
+    expect(await settled('close', j.id)).toMatchObject({ status: 'withdrawn', reason: 'draft' });
+    expect(await X.row(id)).toBeTruthy();
   });
 
   test('a message that waits for its session ends when the owner takes the word back', async () => {

@@ -49,13 +49,19 @@ test.describe('#829 request pop-up: pure rules', () => {
     expect(later.pushes.find((p) => p.key === 'card|ab12cd34').request).toEqual(R.pushData(card('message')));
   });
 
-  test('back from Later is pushed at once: at night, through a kept ladder entry and past the gap', () => {
+  test('back from Later is pushed at once through a kept ladder entry and past the gap; in quiet hours only if its session ignores them', () => {
     const back = card('message', { laterUntil: NOW + 15 * MIN });
     const items = C.ownerItems({ cases: {}, cards: { a: back } }, NOW + 16 * MIN);
     // The entry a partial scan kept while it was put off, pushed long ago.
     const ladder = { 'card|ab12cd34': { firstAt: NOW, lastAt: NOW + 10 * MIN, n: 1, held: false, id: 's-target', server: 'alpha', told: true, own: true } };
-    for (const quiet of [false, true]) {
-      const plan = (l, at) => S.ownerPlan({ graph: { nodes: [], complete: false }, ladder: l, quiet, now: at, cfg: {}, extra: items, lastPushAt: at - MIN });
+    const ignoring = [{ id: 's-target', server: 'alpha', ignoreQuietHours: true }];
+    // #868 - quiet hours hold it, unless its session ignores them; a mute holds that one too.
+    const night = S.ownerPlan({ graph: { nodes: [], complete: false }, ladder, quiet: true, now: NOW + 16 * MIN, cfg: {}, extra: items });
+    expect(night.pushes).toEqual([]);
+    expect(night.ladder['card|ab12cd34'].held).toBe(true);
+    expect(S.ownerPlan({ graph: { nodes: ignoring, complete: false }, ladder, quiet: true, muted: true, now: NOW + 16 * MIN, cfg: {}, extra: items }).pushes).toEqual([]);
+    for (const [quiet, nodes] of [[false, []], [true, ignoring]]) {
+      const plan = (l, at) => S.ownerPlan({ graph: { nodes, complete: false }, ladder: l, quiet, now: at, cfg: {}, extra: items, lastPushAt: at - MIN });
       const first = plan(ladder, NOW + 16 * MIN);
       expect(first.pushes.map((p) => p.key), `quiet ${quiet}`).toEqual(['card|ab12cd34']);
       // Once: the next scan does not say it again.
@@ -74,13 +80,13 @@ test.describe('#829 request pop-up: pure rules', () => {
     const items = C.ownerItems({ cases: {}, cards: { a: stopped } }, NOW + 71 * MIN);
     expect(items[0].request).toEqual(R.pushData(stopped));
     expect(items[0].request.expiresAt).toBe(NOW + 70 * MIN + R.TTL_MS);
-    expect(items[0]).toMatchObject({ urgent: true, loud: true });
+    expect(items[0]).toMatchObject({ urgent: true });
     // Under the owner's own press it is not said again at once, until a Later brings it back.
     const seen = { ...stopped, stopped: { ...stopped.stopped, seen: true } };
     expect(C.ownerItems({ cases: {}, cards: { a: seen } }, NOW + 71 * MIN)[0]).toMatchObject({ told: true });
     const back = { ...seen, laterUntil: NOW + 86 * MIN };
     expect(C.ownerItems({ cases: {}, cards: { a: back } }, NOW + 80 * MIN)).toEqual([]);
-    expect(C.ownerItems({ cases: {}, cards: { a: back } }, NOW + 87 * MIN)[0]).toMatchObject({ urgent: true, loud: true, again: NOW + 86 * MIN });
+    expect(C.ownerItems({ cases: {}, cards: { a: back } }, NOW + 87 * MIN)[0]).toMatchObject({ urgent: true, again: NOW + 86 * MIN });
   });
 
   test('a pending request does not hold its session\'s own notification: it has another slot', () => {

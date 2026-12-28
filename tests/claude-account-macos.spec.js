@@ -32,6 +32,12 @@ function fakeKeychain(text) {
       if (kc.text === null) return { status: 44, stdout: '', error: null };
       return { status: 0, stdout: `${/[^\x20-\x7e]/.test(kc.text) ? hexOf(kc.text) : kc.text}\n`, error: null };
     }
+    if (args[0] === 'add-generic-password') { // #960: an argument is stored whole
+      kc.writes += 1;
+      const whole = Buffer.from(args[args.indexOf('-X') + 1], 'hex').toString('utf8');
+      kc.text = kc.damage ? kc.damage(whole, kc.writes) : whole;
+      return { status: 0, stdout: '', error: null };
+    }
     const line = Buffer.from(input).subarray(0, 4095).toString();
     const m = /-X "([0-9a-f]*)/.exec(line);
     const value = Buffer.from(m[1].slice(0, m[1].length - (m[1].length % 2)), 'hex').toString('utf8');
@@ -44,7 +50,7 @@ function fakeKeychain(text) {
 }
 
 // A home with A saved and B logged in, on a "Mac" whose keychain holds B.
-function mac({ item = itemText(B), saved = [A], active = B } = {}) {
+function mac({ item = itemText(B), saved = [A], active = B, commandLine } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-claude-mac-'));
   const config = path.join(home, '.claude.json');
   const file = path.join(home, '.claude', '.credentials.json');
@@ -54,7 +60,7 @@ function mac({ item = itemText(B), saved = [A], active = B } = {}) {
   for (const w of saved) fs.writeFileSync(path.join(storeDir, `${w.account.emailAddress}.json`), JSON.stringify({ claudeAiOauth: w.oauth, oauthAccount: w.account }));
   fs.writeFileSync(config, JSON.stringify({ numStartups: 3, oauthAccount: active.account }, null, 2));
   const kc = fakeKeychain(item);
-  const env = { platform: 'darwin', userHome: home, run: kc.run };
+  const env = { platform: 'darwin', userHome: home, run: kc.run, ...(commandLine && { commandLine }) };
   return {
     home, kc, env, config, file, storeDir,
     switchToA: () => lib.switchTo('a@example.com', home, env),
@@ -113,6 +119,90 @@ test.describe('claude-account on macOS (#885)', () => {
     const m = mac({ item: itemText(long), active: long });
     expect(thrown(m.switchToA).message).toContain('too large');
     expect(m.kc.added()).toHaveLength(0);
+  });
+
+  // #960 - the owner may allow a too large login on a command line, per machine.
+  const BIG_MCP = { ...MCP, more: { blob: 'x'.repeat(5000) } };
+  const bigItem = () => JSON.stringify({ claudeAiOauth: B.oauth, mcpOAuth: BIG_MCP });
+  const allowed = { commandLine: () => true };
+
+  test('where the command line is allowed, a too large login is switched, and its MCP logins stay (#960)', () => {
+    const m = mac({ item: bigItem(), ...allowed });
+    expect(m.switchToA()).toMatchObject({ to: 'a@example.com', alreadyActive: false });
+    expect(JSON.parse(m.kc.text)).toEqual({ claudeAiOauth: A.oauth, mcpOAuth: BIG_MCP });
+    expect(m.account()).toEqual(A.account);
+    const writes = m.kc.added();
+    expect(writes).toHaveLength(1);
+    expect(writes[0].args.slice(0, -1)).toEqual(['add-generic-password', '-U', '-a', os.userInfo().username, '-s', 'Claude Code-credentials', '-X']);
+    expect(writes[0].input).toBeUndefined();
+  });
+
+  test('a login that fits goes through stdin, also where the command line is allowed (#960)', () => {
+    const m = mac(allowed);
+    m.switchToA();
+    expect(m.kc.added().map((c) => c.args)).toEqual([['-i']]);
+    for (const c of m.kc.calls) noSecret(c.args.join(' '));
+  });
+
+  test('the setting turned off during a switch does not refuse the put-back (#960)', () => {
+    let asked = 0;
+    const m = mac({ item: bigItem(), commandLine: () => { asked += 1; return asked === 1; } });
+    const before = JSON.parse(m.kc.text);
+    const real = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      if (path.resolve(to) === path.resolve(m.config)) throw Object.assign(new Error('nope'), { code: 'EROFS' });
+      return real(from, to);
+    };
+    let e;
+    try { e = thrown(m.switchToA); } finally { fs.renameSync = real; }
+    expect(e).toBeInstanceOf(lib.Refusal);
+    expect(e.message).toContain('the login was put back');
+    expect(JSON.parse(m.kc.text)).toEqual(before);
+    expect(m.account()).toEqual(B.account);
+    // The next switch asks again.
+    expect(thrown(m.switchToA).message).toContain('too large');
+  });
+
+  test('a damaged command-line write is found, the old login is put back, no token in the words (#960)', () => {
+    const m = mac({ item: bigItem(), ...allowed });
+    const before = m.kc.text;
+    m.kc.damage = (value, n) => (n === 1 ? value.slice(0, value.length - 9) : value);
+    const e = thrown(m.switchToA);
+    expect(e).toBeInstanceOf(lib.Refusal);
+    expect(e.message).toContain('put back');
+    noSecret(e.message);
+    expect(m.kc.text).toBe(before);
+    expect(m.kc.added()).toHaveLength(2);
+    expect(m.account()).toEqual(B.account);
+  });
+
+  test('a command-line write that cannot be read back is not undone blindly (#960)', () => {
+    const m = mac({ item: bigItem(), ...allowed });
+    m.kc.onFind = (n) => (n < 3 ? null : { status: null, stdout: '', error: 'ETIMEDOUT' });
+    const e = thrown(m.switchToA);
+    expect(e.message).toContain('cannot be read');
+    noSecret(e.message);
+    expect(m.kc.added()).toHaveLength(1);
+  });
+
+  test('only a readable config.json that says exactly true allows it (#960)', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wt-claude-mac-')), 'config.json');
+    const was = process.env.WT_CONFIG_FILE;
+    process.env.WT_CONFIG_FILE = file;
+    try {
+      expect(store.commandLineAllowed()).toBe(false); // no file
+      for (const [text, want] of [['{}', false], ['{"claudeLoginOnCommandLine":"true"}', false], ['{"claudeLoginOnCommandLine":1}', false],
+        ['{"claudeLoginOnCommandLine":true', false], ['[true]', false], ['{"claudeLoginOnCommandLine":false}', false], ['{"claudeLoginOnCommandLine":true}', true]]) {
+        fs.writeFileSync(file, text);
+        expect(store.commandLineAllowed(), text).toBe(want);
+      }
+      // The switch itself asks this file, each time.
+      const m = mac({ item: bigItem() });
+      fs.writeFileSync(file, '{}');
+      expect(thrown(m.switchToA).message).toContain('too large');
+      fs.writeFileSync(file, '{"claudeLoginOnCommandLine":true}');
+      expect(m.switchToA().to).toBe('a@example.com');
+    } finally { if (was === undefined) delete process.env.WT_CONFIG_FILE; else process.env.WT_CONFIG_FILE = was; }
   });
 
   test('a cut write is found by reading back, and the old login is put back', () => {

@@ -80,6 +80,36 @@ A long-lived session a keeper recreates and nobody attends (the Duet bridge) can
 drill-in, context-window and rate-limit badges, background-work indicator, and read-aloud
 that filters out the parts nobody wants spoken.
 
+**Cloud sessions (#975)** — the server can start a Claude cloud session (claude.ai/code) on a repo you configure, send it
+a message and read its conversation, for the companion's server list. Off by default. It needs the `claude` CLI signed in on
+the server, `git`, and GitHub connected at claude.ai/code (the server never accepts the offer to upload a repository instead).
+In `config.json`:
+
+```json
+"cloud": {
+  "enabled": true,
+  "model": "sonnet",
+  "environments": { "Default": "env_<id>" },
+  "projects": [{ "name": "app", "repo": "owner/repo", "environment": "Default" }]
+}
+```
+
+**On a second server (#988).** Two servers can hold the same cloud sessions, so they open while one of them cannot be
+reached. On each, name the other in `"peers"` (its name in `cluster`); every minute it copies the other's list and
+messages. The server that started a session reads it in the background, and the other takes over after 10 minutes without an answer.
+Removing a session removes it on both. Both must be signed in to the account that owns the sessions:
+`"claudeHome"` names a Claude folder with a login of its own, used for the cloud calls only, so the machine's own login can stay
+on another account and automatic account switching never touches it. Sign in there once with `CLAUDE_CONFIG_DIR=<folder> claude`; never copy a
+login between folders (each renewal ends the other copy).
+
+`model`, `environment` and `cloneRoot` (where the server keeps its own throwaway clones; default: `.web-terminal/cloud-clones/`
+in the home folder) are optional. An invalid field switches the feature off and the log names it. A usage freeze refuses start and send. A session that failed to
+start keeps its `prompt`, so it can be sent again.
+Routes, all behind your login (a scoped token is refused): `GET /api/cloud`, `POST /api/cloud/sessions`,
+`POST /api/cloud/sessions/:id/message`, `GET /api/cloud/sessions/:id/transcript?refresh=1` (`refresh=auto` for a timer: it never reads once a read costs tokens; the saved messages come within 20 s, `session.reading` says a read still runs, and `have=<revision>` leaves out messages you already hold), `DELETE /api/cloud/sessions/:id`
+(forgets it here; the cloud session stays). Environment ids are never sent to a client. Details:
+[docs/findings/operations.md](docs/findings/operations.md).
+
 **MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session nine tools to
 list, read and wait on the sessions of every cluster machine, and to *ask* the owner to start a
 session, post one message to a session, close one or change an Azure DevOps work item (nothing runs until the owner approves on the phone),
@@ -535,26 +565,41 @@ only on what can be undone, and only through the gated prompt of the session's o
   the session at once; a summary of several opens Now.
 - **A request that waits for your Approve pops up (#829).** A start, a message, a close or an Azure DevOps change someone
   asked for opens over whatever screen the companion is on: who asks for what, the machine, the time left (an hour), with
-  Approve / Dismiss / Later (15 minutes) / Close. It takes no key from the terminal, and its buttons wake a second after it
+  Approve / Dismiss / Later (15 minutes) / Hide (on a request to close: Close / Keep it open). It takes no key from the terminal, and its buttons wake a second after it
   appears. Its phone notification is its own and says what is asked; tapping it opens the pop-up. On Now these cards come
   first. A desktop window that is not in front raises a toast. One Approve is enough: a message whose session is busy
   says "Approved, waiting to send" and goes by itself once the session can take it, for up to an hour.
 - **Quiet hours.** Nights (`22:00-08:00`), **Shabbat and every Yom Tov** (Israeli calendar) by
   Jerusalem times, from 1 h before candle-lighting (40 min before sunset) to 1 h after tzeit (8.5°),
   computed on the server with no outside service. Owner-wait, approval, API-error, auto-resume and
-  idle pushes are **held, never dropped**, each only when the session's level lets that kind through;
-  when quiet hours end, ONE push replaces them (the supervisor's "N things wait on you", and each
-  server's own held pushes that still wait). A summary of several carries `data.count` and the phone
-  says "N sessions while it was quiet".
+  idle pushes are **held**, each only when the session's level lets that kind through; when quiet hours end the
+  whole cluster sends at most **ONE** push, the supervisor's "N things wait on you", and only if something still does
+  (#958): an approval or question still open, a request, an alert that still stands. What was answered, finished or
+  recovered meanwhile is not told. If the server that runs the supervisor is down then, nothing is sent and the
+  dashboard has it. Without a cluster authority each server sends its own summary; one of several carries `data.count`. Every other alert waits too (#868): a request's push, the account-switch and
+  weekly-retrospective messages, the access-key and Claude-login notices, and the desktop app's own toasts. A request
+  still lapses an hour after it was filed, so one filed early in the night is not alerted in the morning.
+- **One gate for every other sender (#958).** A script that alerts the owner posts to its own machine instead of to ntfy:
+  `POST http://127.0.0.1:7681/ntfy-gate/<topic>` (or `/ntfy-gate` with ntfy's JSON form), the same request ntfy takes, from
+  this machine only. The gate asks the quiet hours: a routine report (priority 3 or lower, or good news) is dropped while
+  quiet, the rest is held for the one push after. Header `X-Needs-Owner: <words>` marks a quiet report that does need
+  the owner. Point every sender that reads the config block at it with
+  `claudeAccountAutoSwitch.ntfy.server: "http://127.0.0.1:7681/ntfy-gate"`. One server decides for the cluster (`leases.authority`), so
+  one event is one alert: "every Claude account is at its limit" is told once, not by each machine. If the quiet rule
+  cannot be read, alerts are held. The summary goes out about three minutes after quiet hours end,
+  so every machine has handed over what it held; one that wakes up later adds no second notice. `GET /api/owner-alerts` lists what passed and what waits.
+- **Mute everything until a time (#868).** In the companion's Quiet hours screen: every alert waits until then, also
+  for a session that ignores quiet hours (`PUT /api/quiet-hours {"muteUntil": <epoch ms>}`, at most 25 h ahead,
+  `null` to unmute).
 - **Notification control (#699).** Each session's push level is Off / Questions (`important`: approvals,
   questions, API errors, auto-resume, and the supervisor's "Waiting on you" push) / Finished (`finished`:
   only the task-done push; one shared table, `LEVEL_KINDS` in `lib/notify-push.js`, mirrored in
   the companion and gated by `tests/notify-levels-parity.spec.js`) / Everything (`all`); Off and Finished
-  silence the owner-wait push. The wire values are unchanged, and desktop alerts keep firing in quiet hours. Quiet hours are edited in the companion (Settings > Quiet hours:
+  silence the owner-wait push. The wire values are unchanged; desktop alerts wait for quiet hours too. Quiet hours are edited in the companion (Settings > Quiet hours:
   on/off, night start-end, Shabbat and Yom Tov), saved on every server through `GET/PUT /api/quiet-hours`
   (`supervisor.quietHours`; behind auth, refused untouched if `config.json` will not parse). A session
   can **ignore quiet hours** (`PATCH /api/sessions/:id/ignore-quiet-hours`, `ignoreQuietHours` on the
-  session list): its pushes are not held. Held pushes still become one summary when quiet hours end.
+  session list) only where config `supervisor.quietHours.sessionExceptions` is true; by default nothing is let through (#958).
 - **Stale notifications leave the phone, seen or not (#748).** A notification is retracted once what it
   reported is over: "finished" when the session runs again, an approval once answered, an API error once
   recovered, "auto-resumed" when that turn ends (one rule, `statusEndsAttention` in `lib/notify-push.js`),
@@ -568,7 +613,7 @@ only on what can be undone, and only through the gated prompt of the session's o
 - Config `supervisor`: `wake` (false: plan and log only), `ownerPush`, `remindEveryMin`, `pushAfterMin`, `pushGapMin`,
   `actionsPerHour` (default 4 per session), `resolveEveryMin` (default 2), `ado`, and
   `quietHours` (`enabled`, `nights`, `timeZone`, `holyDays`, `latitude`, `longitude`, `candleMin`,
-  `tzeitDeg`, `marginMin`; `false` switches them off).
+  `tzeitDeg`, `marginMin`, `sessionExceptions`; `false` switches them off).
 - **A push needs a transport:** `push.provider` (`fcm` with `push.fcm.serviceAccountPath`, or ntfy).
   With none configured, the supervisor decides and logs, and nothing reaches the phone.
 
@@ -621,11 +666,18 @@ across hand-offs. The #351 reaper and the check-in leave it alone. Its row carri
   and `spawn` arrive with phases 4 and 5) acts by default, because each can be undone; the owner
   flips one to recommend with `supervisor.autonomy.<class>` or `POST /api/supervisor/autonomy`. In
   recommend mode, and ALWAYS for a text asking for what only the owner decides (merging or pushing,
-  GitHub comments, deleting data, an install, spending money, anything outward-facing - matched
-  word by word and deliberately broad: a false positive costs only a card), the verb
+  GitHub comments, deleting data, an install, spending money, anything outward-facing, releases
+  and licences - matched word by word and deliberately broad: a false positive costs only a card;
+  merging, pushing and comments can be lifted per repository, below), the verb
   makes a **card** instead: `POST /api/supervisor/cards/:id {decision: approve|dismiss}` types it
   (through every gate) or drops it; each class's record (approved, dismissed, pending) is in
   `GET /api/supervisor/state` (`cases`, `cards`, `dispatcher`, `autonomy`).
+- **Repositories that need no card for a PR or a comment (#979).** `supervisor.noCardRepos`, empty
+  by default: run `node scripts/wt-no-card-repos.js add owner/name` (`remove`, or no argument to
+  show) on each machine; no restart. In a session whose own folder's GitHub `origin` is listed, the
+  supervisor's merge, push and short issue comment are typed, and journalled with how to undo them.
+  Only a plainly worded step goes through ("merge PR #12 once its checks are green"): any doubt
+  is still a card, and so is any word, flag or name outside that wording (design section 6a).
 - **Cards explain themselves (#498, design section 12a).** Each card carries a `title` ("The
   supervisor proposes: ..."), `does` (what Approve does, in plain words), `target` (its session's
   status, headline and work items) and `why` (recommend mode, or the owner-only word it
@@ -943,9 +995,10 @@ carries a token.
 **On macOS** the login is in the login keychain (item `Claude Code-credentials`), with
 `~/.claude/.credentials.json` only as Claude Code's fallback when there is no item. The account is
 shown and saved as elsewhere (saved copies are owner-only files). A **switch** works only while the
-whole item is small, about 2 KB: `security` takes no more on stdin, and a token is never put on a
-command line, where every user of the Mac could read it. A login with several MCP server sign-ins is
-larger, and the switch then says so and changes nothing; use `/login` there. Whether a running
+whole item is small, about 2 KB: `security` takes no more on stdin. A login with several MCP server
+sign-ins is larger, and the switch then says so and changes nothing; use `/login` there, or set
+`"claudeLoginOnCommandLine": true` in that Mac's `config.json`. That setting is off by default, because
+every user of the Mac can read the tokens (with `ps`) while the write runs. Whether a running
 session follows a switch on macOS has not been verified. A login renewal and the Duet bridge's login
 are not supported there.
 

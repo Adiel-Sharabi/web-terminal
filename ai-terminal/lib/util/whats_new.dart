@@ -16,6 +16,33 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.166.0', [
+    'Cloud sessions can now be kept on two computers. Each session is still one row, and it opens through whichever computer answers. If that computer goes away while you read, the chat moves to the other one.',
+    'A message or a start that got no answer is never repeated through the other computer by itself: the app says so first. (It needs a newer server on both, set up to share cloud sessions.)',
+  ]),
+  WhatsNewEntry('1.165.1', [
+    'A cloud session now shows its whole conversation. Before, a long one could fail to load, and when Claude shortened its own memory the earlier messages were gone here.',
+    'The saved messages open at once. While newer ones are being fetched, or when that failed, a line at the top says when they were last updated. (It needs a newer server.)',
+  ]),
+  WhatsNewEntry('1.165.0', [
+    'New: Claude sessions that run in the cloud. The session list has a Cloud group, and in New session you can pick "Cloud" as the server, choose a project and write what to do.',
+    'A cloud session opens as a chat. You can send it messages, open it in claude.ai, or remove it from the list here. Its state is checked every few minutes, so it shows the time it was last read. (It needs a newer server with cloud sessions turned on.)',
+  ]),
+  WhatsNewEntry('1.164.0', [
+    'The round button in Mission Control is now a + that opens New session, on every tab. Before, it opened Start work, a different form. Start work is still there where it starts from something you see: an item that is not running, or a mission\'s +.',
+  ]),
+  WhatsNewEntry('1.163.2', [
+    'When Claude asks to close a session, the button that closes it now says Close, and one press is enough for a session that is done. The button that only puts the pop-up away says Hide. Before, that one said Close, so the request seemed to come back every time.',
+    'Close anyway always ends the session. If a close really fails, the pop-up says why once. It no longer changes while your finger is on it. (It needs a newer server.)',
+  ]),
+  WhatsNewEntry('1.163.1', [
+    'Now no longer jumps when you open it. The cards you see stay where they are; new and finished ones wait behind the "N new" button until you tap it or refresh. A notice that appears above the cards does not push them down either.',
+    'In a session, "Nothing is waiting on you" now closes by itself after a second.',
+  ]),
+  WhatsNewEntry('1.163.0', [
+    'In Settings > Quiet hours you can now "Mute everything until" a time you pick, on all your computers at once. It mutes sessions that ignore quiet hours too.',
+    'In quiet hours or while muted, the desktop app raises no notifications. What still needs you when it ends is shown then; several at once become one. (It needs a newer server.)',
+  ]),
   WhatsNewEntry('1.162.4', [
     'When "Claude account" cannot do something, it now says why in plain words. On a Mac it can show which account the computer is on and save it (update that computer too).',
   ]),

@@ -257,7 +257,7 @@ test.describe('#469 the gated close, re-checked by the session\'s own server (cl
     }
   });
 
-  test('#763 the owner\'s word: Approve waives who looks at it, never unfinished work; "anyway" waives only what they read, on the turn they read it', () => {
+  test('#763 the owner\'s word: Approve waives who looks at it, never unfinished work; a waiver covers only what it names, on the turn it names', () => {
     const why = (owner, patch) => co.closeRefusal({ ...ok(), ...patch, owner });
     const approved = { waive: [], turnAt: null };
     for (const looks of [{ viewers: 1 }, { viewers: undefined }, { row: { status: 'idle', clients: 1 } }, { favorite: true }, { typing: true }]) expect(why(approved, looks), JSON.stringify(looks)).toBeNull();

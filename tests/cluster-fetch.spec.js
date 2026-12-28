@@ -56,6 +56,20 @@ test.describe('clusterFetch', () => {
     } finally { srv.close(); }
   });
 
+  test('#988: a character split between two chunks arrives whole', async () => {
+    const text = JSON.stringify({ messages: [{ text: String.fromCodePoint(0x5e9, 0x5dc, 0x5d5, 0x5dd, 0x1f600) }] });
+    const bytes = Buffer.from(text, 'utf8');
+    const srv = await serve(async (req, res) => {
+      res.socket.setNoDelay(true);
+      for (const b of bytes) { res.write(Buffer.from([b])); await new Promise((r) => setTimeout(r, 3)); }
+      res.end();
+    });
+    try {
+      const { port } = /** @type {import('net').AddressInfo} */ (srv.address());
+      expect((await clusterFetch(`http://127.0.0.1:${port}/api/x`, { timeout: 3000 })).body).toBe(text);
+    } finally { srv.closeAllConnections(); srv.close(); }
+  });
+
   test('answers {ok, status, body}; a non-2xx is an answer, not a rejection', async () => {
     const srv = await serve((req, res) => { res.writeHead(401); res.end('no'); });
     try {

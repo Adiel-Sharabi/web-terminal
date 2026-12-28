@@ -11,8 +11,15 @@ import '../../theme/app_theme.dart';
 import '../../widgets/format_utils.dart';
 
 class McSinceStrip extends StatefulWidget {
-  const McSinceStrip({super.key, required this.feed, this.since, this.now});
+  const McSinceStrip({super.key, required this.feed, this.since, this.now, this.hold = false, this.onDismiss});
   final McFeed feed;
+
+  /// #961 - the list is held and its "N new" pill floats here: a strip not on screen yet waits until the
+  /// latest list is shown. One already on screen stays.
+  final bool hold;
+
+  /// #961 - the person closed the strip: its place may close too.
+  final VoidCallback? onDismiss;
 
   /// Injectable for tests: the state machine (its clock and storage).
   final McSince? since;
@@ -27,6 +34,7 @@ class McSinceStrip extends StatefulWidget {
 class _McSinceStripState extends State<McSinceStrip> with WidgetsBindingObserver {
   late final McSince _since = widget.since ?? McSince();
   late final bool _owns = widget.since == null;
+  bool _shown = false;
 
   @override
   void initState() {
@@ -71,7 +79,8 @@ class _McSinceStripState extends State<McSinceStrip> with WidgetsBindingObserver
       builder: (context, _) {
         final delta = _since.delta;
         final at = _since.since;
-        if (delta == null || at == null) return const SizedBox.shrink();
+        _shown = delta != null && at != null && (_shown || !widget.hold);
+        if (!_shown || delta == null || at == null) return const SizedBox.shrink();
         final theme = Theme.of(context);
         return Container(
           key: const ValueKey('mc-since-strip'),
@@ -99,7 +108,10 @@ class _McSinceStripState extends State<McSinceStrip> with WidgetsBindingObserver
               tooltip: 'Dismiss',
               icon: const Icon(Icons.close, size: 18),
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              onPressed: _since.dismiss,
+              onPressed: () {
+                _since.dismiss();
+                widget.onDismiss?.call();
+              },
             ),
           ]),
         );

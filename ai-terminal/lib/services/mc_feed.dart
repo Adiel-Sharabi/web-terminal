@@ -291,7 +291,7 @@ class McFeed extends ChangeNotifier {
 
 
   /// #550 - changes whenever the person asks to see what is there NOW: pull-to-refresh, the Refresh
-  /// button, the "N new" pill, coming back to Mission Control. Between two changes the screen
+  /// button, the "N new" pill, a notification tap. Between two changes the screen
   /// holds back the cards that arrived since it last showed the list, so the one the person is
   /// working on never moves because another one popped up.
   int get seenEpoch => _seenEpoch;
@@ -380,8 +380,8 @@ class McFeed extends ChangeNotifier {
     _timer = null;
     if (!on) _stopHurry();
     if (on) {
-      // Coming back to Mission Control shows the latest list (#550).
-      _showWanted = true;
+      // #961 - no `show`: the cards painted at the start (the saved answer) are already under the person's
+      // finger when this read comes back, so what it changes waits behind the pill like any poll's.
       unawaited(refresh());
       _timer = Timer.periodic(pollInterval, (_) {
         if (isForeground?.call() ?? true) unawaited(refresh());

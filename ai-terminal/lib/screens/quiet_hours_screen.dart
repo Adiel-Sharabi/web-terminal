@@ -3,6 +3,9 @@
 /// its own `supervisor.quietHours` and holds its own sessions' pushes. The form starts from
 /// the first server that answers; a server that cannot be reached is named, never skipped
 /// silently. A session can opt out on its own (its action sheet: "Ignore quiet hours").
+///
+/// #868 - "Mute everything until" sends the mute ALONE to every server (never the form, which
+/// would overwrite servers that differ), with one instant for all.
 library;
 
 import 'package:flutter/material.dart';
@@ -14,13 +17,21 @@ import '../theme/app_theme.dart';
 
 typedef ApiFor = ApiClient Function(ServerConfig server);
 
+/// The next time the clock reads [t]: today when still ahead of [now], else tomorrow.
+DateTime nextOccurrence(DateTime now, TimeOfDay t) {
+  final today = DateTime(now.year, now.month, now.day, t.hour, t.minute);
+  return today.isAfter(now) ? today : DateTime(now.year, now.month, now.day + 1, t.hour, t.minute);
+}
+
 class QuietHoursScreen extends StatefulWidget {
-  QuietHoursScreen({super.key, List<ServerConfig>? servers, ApiFor? apiFor})
+  QuietHoursScreen({super.key, List<ServerConfig>? servers, ApiFor? apiFor, DateTime Function()? now})
       : servers = servers ?? ServerStore.instance.servers,
-        apiFor = apiFor ?? ApiClient.new;
+        apiFor = apiFor ?? ApiClient.new,
+        now = now ?? DateTime.now;
 
   final List<ServerConfig> servers;
   final ApiFor apiFor;
+  final DateTime Function() now;
 
   @override
   State<QuietHoursScreen> createState() => _QuietHoursScreenState();
@@ -36,6 +47,9 @@ class _QuietHoursScreenState extends State<QuietHoursScreen> {
   int _from = 22 * 60;
   int _to = 8 * 60;
   final Map<String, String> _status = {}; // server name -> short result line
+  bool _muting = false;
+  final Map<String, int> _muted = {}; // server name -> muted until (epoch ms)
+  final Map<String, String> _muteFailed = {}; // server name -> what did not happen
 
   @override
   void initState() {
@@ -61,6 +75,7 @@ class _QuietHoursScreenState extends State<QuietHoursScreen> {
       try {
         final q = await widget.apiFor(s).quietHours();
         read[_label(s)] = q;
+        if (q.muteUntil != null) _muted[_label(s)] = q.muteUntil!;
         if (!seeded) {
           seeded = true;
           _readAny = true;
@@ -137,12 +152,71 @@ class _QuietHoursScreenState extends State<QuietHoursScreen> {
     ));
   }
 
+  Future<void> _pickMute() async {
+    final t = await showTimePicker(
+      context: context,
+      helpText: 'Mute everything until',
+      initialTime: TimeOfDay.fromDateTime(widget.now().add(const Duration(hours: 1))),
+    );
+    if (t == null || !mounted) return;
+    await _mute(nextOccurrence(widget.now(), t).millisecondsSinceEpoch);
+  }
+
+  /// Mutes until [until] on every server, or unmutes (null). A server counts only when its reply
+  /// says what was asked: an older one refuses, or answers without it.
+  Future<void> _mute(int? until) async {
+    setState(() {
+      _muting = true;
+      _muteFailed.clear();
+    });
+    final failed = until == null ? 'NOT unmuted' : 'NOT muted';
+    await Future.wait(widget.servers.map((s) async {
+      final name = _label(s);
+      try {
+        final got = (await widget.apiFor(s).setMute(until)).muteUntil;
+        got == null ? _muted.remove(name) : _muted[name] = got;
+        if (got != until) _muteFailed[name] = failed;
+      } catch (_) {
+        _muteFailed[name] = failed;
+      }
+    }));
+    if (!mounted) return;
+    setState(() => _muting = false);
+    final total = widget.servers.length;
+    final done = until == null ? 'Unmuted' : 'Muted until ${_clock(until)}';
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(_muteFailed.isEmpty
+          ? '$done on ${total == 1 ? 'the server' : 'all $total servers'}'
+          : '$done on ${total - _muteFailed.length} of $total. $failed: ${_muteFailed.keys.join(', ')}'),
+    ));
+  }
+
+  /// An instant as the person reads it: `HH:MM`, with "tomorrow" when it is not today.
+  String _clock(int ms) {
+    final at = DateTime.fromMillisecondsSinceEpoch(ms);
+    final today = widget.now();
+    final sameDay = at.year == today.year && at.month == today.month && at.day == today.day;
+    return '${_hm(at.hour * 60 + at.minute)}${sameDay ? '' : ' tomorrow'}';
+  }
+
+  /// The mute in force, as one line: the time alone when every server holds the same one.
+  String? _muteState() {
+    final now = widget.now().millisecondsSinceEpoch;
+    final live = {for (final e in _muted.entries) if (e.value > now) e.key: e.value};
+    if (live.isEmpty) return null;
+    if (live.length == widget.servers.length && live.values.toSet().length == 1) {
+      return 'Muted until ${_clock(live.values.first)}';
+    }
+    return 'Muted: ${[for (final e in live.entries) '${e.key} until ${_clock(e.value)}'].join(', ')}';
+  }
+
   String _hm(int m) =>
       '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final muted = _muteState();
     return Scaffold(
       appBar: AppBar(title: const Text('Quiet hours')),
       body: _loading
@@ -159,6 +233,25 @@ class _QuietHoursScreenState extends State<QuietHoursScreen> {
                     style: theme.textTheme.bodyMedium,
                   ),
                 ),
+                ListTile(
+                  key: const ValueKey('quiet-mute'),
+                  leading: const Icon(Icons.notifications_off_outlined),
+                  title: Text(muted ?? 'Mute everything until...'),
+                  subtitle: const Text('Also sessions that ignore quiet hours.'),
+                  trailing: muted == null
+                      ? null
+                      : TextButton(
+                          key: const ValueKey('quiet-unmute'),
+                          onPressed: _muting ? null : () => _mute(null),
+                          child: const Text('Unmute'),
+                        ),
+                  onTap: _muting ? null : _pickMute,
+                ),
+                for (final e in _muteFailed.entries)
+                  ListTile(
+                    dense: true,
+                    title: Text('${e.key}: ${e.value}', style: TextStyle(color: theme.colorScheme.error)),
+                  ),
                 SwitchListTile(
                   key: const ValueKey('quiet-enabled'),
                   title: const Text('Quiet hours'),

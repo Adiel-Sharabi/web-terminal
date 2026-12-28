@@ -294,7 +294,7 @@ test.describe.serial('#467 the supervisor wakes and reaches the owner across two
     expect((await a.delete(`/api/sessions/${id}`)).status()).toBe(200);
   });
 
-  test('an approval push in quiet hours is held, and sent when they end only if it still waits', async () => {
+  test('an approval in quiet hours is held, and told in the ONE summary after them only if it still waits (#958)', async () => {
     await drain(); sink.length = 0;
     const mk = async (label) => (await (await a.post('/api/sessions', { data: { name: label, cwd: emptyCwd(label) } })).json()).id;
     const ask = (id) => hook(A.base, id, 'Notification', { message: 'Claude needs your permission to run a command' });
@@ -311,11 +311,12 @@ test.describe.serial('#467 the supervisor wakes and reaches the owner across two
     expect(approvals(answered)).toEqual([]);
     await hook(A.base, answered, 'UserPromptSubmit', { prompt: 'yes' }); // answered in the night
     expect((await a.post('/api/test/quiet', { data: { quiet: false } })).ok()).toBe(true);
-    await until(async () => { await drain(); return approvals(kept).length === 1; }, 'the held approval', 20000);
+    const told = () => sink.filter((m) => ['approval', 'owner-wait'].includes(m.data.kind));
+    await until(async () => { await drain(); return told().length === 1; }, 'the summary', 20000);
     await sleep(2500);
     await drain();
-    expect(approvals(kept)).toHaveLength(1);
-    expect(approvals(answered)).toEqual([]);
+    expect(told(), JSON.stringify(told())).toHaveLength(1);
+    expect(told()[0].data).toMatchObject({ kind: 'owner-wait', sessionId: kept });
     for (const id of [kept, answered]) await a.delete(`/api/sessions/${id}`);
   });
 });

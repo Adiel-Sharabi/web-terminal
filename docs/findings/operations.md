@@ -446,7 +446,10 @@ Measured on macOS 27.2 with Claude Code 2.1.358, on throwaway keychain items and
   `add-generic-password ... -w` prompted keeps **128 bytes**; `SecItemUpdate` from another Apple binary (osascript) writes
   any size but moves the item's partition list from `apple-tool:` to `apple:`, so `security` then asks for permission, and
   a later attribute change by `security` does not move it back.
-- Claude Code itself passes a larger item as an argument. We do not: the write is refused over one line (about 2 KB of JSON).
+- Claude Code itself passes a larger item as an argument. We do not by default: the write is refused over one line (about 2 KB
+  of JSON). **#960:** `"claudeLoginOnCommandLine": true` in that machine's `config.json` allows it there: another user of the
+  Mac can then read the tokens with `ps` while `security` runs. A login that fits still goes through stdin. Measured on a
+  throwaway item (27.2, 2026-12-25): arguments of 12.6 KB and 40 KB are stored whole, and a later `security -i` update works.
   The measured Mac's item was 6.3 KB, 5.6 KB of it MCP sign-in state.
 - `security` exit 44 = no such item. Every other failure is "could not tell" (bounded by 5 s, remembered 60 s for the polled status).
 - A RUNNING session following a switch: not verified on macOS (needs a second login there).
@@ -463,3 +466,65 @@ Detail that CLAUDE.md no longer carries; the operative rule stays there.
 - (under leases / restart hold / peer reads) Fan-out #715: "Node's `request.setTimeout` does not cover the connect; the short view caches count from arrival
 - (under tests) (every worker and listing re-requires `playwright.config.js`: a reset at module scope revoked a live run's tokens)
 - (under tests) the 10-session limit is soft since #421
+
+## Cloud sessions (#975, 2026-12-27)
+`lib/cloud-sessions.js` (rules), `lib/cloud-store.js` (disk), `lib/cloud-cli.js`, `lib/cloud-clone.js`, `lib/cloud-transcript.js`; routes `/api/cloud*`;
+store `cloud-sessions.json` (`WT_CLOUD_FILE`) with one file of messages per session in `cloud-sessions/`; gate
+`tests/cloud-sessions.spec.js`.
+
+**Measured on claude CLI 2.1.358** (re-probe after a CLI release):
+- **Start needs a TTY** (without one: exit 1, `--cloud requires an interactive terminal`). `--cloud=<prompt> --model <m> --settings
+  <file with {"remote":{"defaultEnvironmentId":...}}>`, cwd a clone whose remote is GitHub. In 7-9 s it prints `Created cloud
+  session: <title>`, `View: https://claude.ai/code/session_...`, `Resume with: claude --teleport session_...`, and exits 0.
+- A folder never seen shows **Trust this folder?** first: words placed with CHA, rows `No, exit` (highlighted) and `Yes, I trust
+  this folder`, no digits. Down, wait for the redraw, Enter. Answered only when the screen names our own clone.
+- With no GitHub access it asks **Upload this repository to Anthropic?**, with a consent that lasts (default row: don't start).
+  Never accepted: the pty is killed.
+- **Send needs no TTY:** text on stdin to `claude -p --cloud <id> --output-format json` → `{ok,session_id,url|error}`, about 2 s,
+  no wait for the reply.
+- **What a read costs in time (#985, 2026-12-28, a machine with 4-6 GB free of 32):** the conversation itself is fetched in
+  0.5-0.8 s (`GET .../teleport-events`); in a clone the CLI then spent 41 s fetching and checking out the session's branch, 60 s
+  in all. In a repo with only an origin address it still fetched the whole branch (over 60 s). With `protocol.allow never` in that repo the
+  fetch is refused at once, the CLI prints `Branch '...' wasn't checked out` and goes on: 23 s, exit 0, cost 0, the same transcript.
+- **A read returns only what the session still holds:** after a compaction, the last message or two before it, the
+  summary and what came later (`teleport-events` starts there too). 104 saved messages became 4, none with a word of Claude's in it.
+- The CLI's built-in read-only tool `list_events` (server `claude-code-remote`) pages back to the first prompt, also past a
+  compaction, but only a model can call it (about $0.006 a page with Haiku), it cuts long rows and gives times to the minute, and it sees only the
+  sessions of the account signed in on that machine. Good for a one-off recovery, not for the server's reads.
+- Probing a read from Git Bash: `/cost` becomes a Windows path and the read turns into a paid model call. Spawn it from node.
+- **Read:** `claude -p "/cost" --teleport <id> --strict-mcp-config --setting-sources "" --output-format json`: 5-10 s,
+  `total_cost_usd` 0, `num_turns` 0. The conversation is `<projects root>/*/<the NEW local session_id>.jsonl` (deleted after
+  parsing). It may check out the session's branch in the clone, or warn that it could not. Just after a start it is empty.
+- The transcript **ends with injected lines**: from the isMeta user line `This session is being continued from another machine`
+  to the end, and before it, on an unfinished turn, a FAKE assistant line (`model: "<synthetic>"`, `No response requested.`).
+  Without stripping, a running session reads as finished.
+
+**Decisions.** A send loads project settings, so it runs in an empty folder, not in a clone. A read whose cost is not zero stops
+background reads until a restart, and the app's timer reads (`refresh=auto`) are then answered from the store; only
+the person's own `refresh=1` still reads. A failed session carries its `prompt`, so it can be sent again. A turn has
+ended on `end_turn`, `max_tokens`, `refusal`, `stop_sequence`, an API error line or the interrupt marker. Before a
+start the clone's stale `*.lock` files are removed; a read that is cut deletes the transcripts new in its own
+project folder. **#985:** reads run one at a time (so a start or a send always has a slot), have 3 min, and a request waits 20 s for one,
+then gets the saved messages with `reading: true`. `mergeConversation` (`lib/cloud-transcript.js`) keeps every saved turn; two
+reads with nothing in common get a line between them that says messages may be missing. The CLI's own git gets `core.hooksPath` pointed at an empty folder (`GIT_CONFIG_*`). The
+clones live outside this checkout (`~/.web-terminal/cloud-clones`), so this repo's `CLAUDE.md` is not above them; should the CLI
+still ask about external CLAUDE.md imports, Enter is pressed only on the refusing row.
+
+**A second server (#988, 2026-12-28)** - `lib/cloud-peers.js`; config `cloud.peers` (cluster names) and `cloud.claudeHome`.
+- **A login of its own, measured on CLI 2.1.358:** with `CLAUDE_CONFIG_DIR` set to a folder signed in to the owning account, a read
+  returned the conversation (exit 0, cost 0, 4 s) while the machine's own login stayed on another account. The transcript lands in that
+  folder's `projects`. Auto-switch (#483) only ever switches the machine's own login. The folder in use on the second server is the Duet
+  bridge's `claude-home` (its bridge had moved away), so the bridge row on the logins page renews it.
+- **`PATHEXT=.CPL`** (what `/api/exec` starts has it, #984; a server restarted that way can inherit it): the CLI finds no `git.exe`, logs `Git remote URL: null` and refuses with `Run
+  claude --teleport ... from a checkout of <repo>` in that very checkout. `childEnv` completes it.
+- Pull only, `GET /api/cloud?sync=1` every minute; a copy keeps the local id. Messages go through `mergeCopies`: an older or equal
+  copy that adds nothing returns OURS, or two servers that order turns differently rewrite each other for ever. One revision is fetched once per peer.
+- Only a removal mark (`removed` in `cloud-sessions.json`, newest 300) takes a session away on the other side; a missing one never does, and
+  an eviction leaves a mark too, or the copy would come back.
+- One background reader: whoever started it (`from` marks a copy). The copy reads when that peer is silent 10 min, no longer lists it, or
+  reports a failed read (another account).
+- `sends` and the start's `requestId` travel, so a repeat through the other server is answered. The app repeats an unanswered message to its own server only.
+
+**Live run of this code** (2026-12-27, CLI 2.1.358): created in 15 s including the first clone; a prompt with quotes, `%`, `&`, `<`,
+a trailing backslash, a line break and Hebrew arrived unchanged; the first two reads (at 9 and 19 s) still found no conversation, the
+third found the finished turn; a follow-up over stdin was answered; no transcript was left. The imports question did not appear.

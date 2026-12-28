@@ -498,7 +498,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
           label: const Text('Open session'),
         );
 
-  void _approve() => _pick('Approved', 'Not approved', () => widget.feed.decideSupervisorCard(widget.card, decision: 'approve'));
+  void _approve() => _pick(widget.card.proposal?.request?.approveShown ?? 'Approved', widget.card.proposal?.request?.approveFailed ?? 'Not approved', () => widget.feed.decideSupervisorCard(widget.card, decision: 'approve'));
 
   /// #763 - the close goes ahead although something is left: [read] is the reason the card showed.
   void _closeAnyway(int read) =>

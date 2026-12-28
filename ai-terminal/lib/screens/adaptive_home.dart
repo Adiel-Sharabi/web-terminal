@@ -27,17 +27,12 @@ class AdaptiveHome extends StatefulWidget {
     this.journalBuilder,
     this.supervisorBuilder,
     this.showPane = true,
-    this.newSessionLift = 0,
   });
 
   /// #507 / #513: false while another place of Mission Control is on screen in front of this one
   /// (it is Browse's Sessions): the detail pane is then empty (no session socket, keyboard hook or
   /// board poll behind it). The selection is kept, so it shows again when this comes back.
   final bool showPane;
-
-  /// #513: how far the phone list's New session button sits above its usual place, clear of a
-  /// button Mission Control floats in the same corner ([DashboardScreen.newSessionLift]).
-  final double newSessionLift;
 
   /// Test seam: builds the dashboard the pane shows, given the callback that
   /// opens a session. Defaults to a [WorkBoardScreen] on the shared repository;
@@ -167,7 +162,7 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
         _selection.splitMounted = wide;
         if (!wide) {
           // Phone / narrow: the dashboard pushes routes itself.
-          return DashboardScreen(key: _dashboardKey, newSessionLift: widget.newSessionLift);
+          return DashboardScreen(key: _dashboardKey);
         }
         final selectedId = _selection.selectedId;
         return Row(

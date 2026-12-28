@@ -97,7 +97,7 @@ class McSessionCardsSheet extends StatelessWidget {
       clock: clock,
       builder: (context, cards) {
         if (cards == null) return say('Mission Control could not be read just now: nothing is shown as current.');
-        if (cards.isEmpty) return say('Nothing is waiting on you in this session.');
+        if (cards.isEmpty) return _CloseSoon(child: say('Nothing is waiting on you in this session.'));
         // #804 - showAppBottomSheet leaves the keyboard to the body: lift above it and size to what is
         // left, so the list scrolls and a focused answer field is scrolled into view by its Scrollable.
         final mq = MediaQuery.of(context);
@@ -125,6 +125,58 @@ class McSessionCardsSheet extends StatelessWidget {
       },
     );
   }
+}
+
+/// #962 - how long the sheet says nothing is waiting before it closes by itself.
+const Duration kMcSessionCardsEmptyClose = Duration(seconds: 1);
+
+/// Closes the sheet it is in [kMcSessionCardsEmptyClose] after it appears. It lives only while the sheet
+/// says nothing is waiting, so a card that arrives or a read that fails takes it out and cancels the close,
+/// and a redraw keeps the running second. It pops only while the sheet's own route is current: never what
+/// is over the sheet (the sheet closes once that is gone), never the screen under a sheet already closing.
+class _CloseSoon extends StatefulWidget {
+  const _CloseSoon({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_CloseSoon> createState() => _CloseSoonState();
+}
+
+class _CloseSoonState extends State<_CloseSoon> {
+  late final Timer _timer;
+  ModalRoute<Object?>? _route;
+  bool _due = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(kMcSessionCardsEmptyClose, () {
+      _due = true;
+      _close();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Also called when what was over the sheet goes. Not popped here: this runs during a build.
+    _route = ModalRoute.of(context);
+    if (_due) WidgetsBinding.instance.addPostFrameCallback((_) => _close());
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  void _close() {
+    if (mounted && (_route?.isCurrent ?? false)) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// The one reader of [mcCurrentCardsForSession] for the chip and the sheet: redrawn when the feed changes

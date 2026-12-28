@@ -225,6 +225,9 @@ class OwnerRequest {
   /// One sentence: who asks for what ("Claude from Duet asks to start a new session").
   final String title;
 
+  /// What is asked, as one word (`start`, `message`, `close`, ...); null from a server that does not say.
+  final String? ask;
+
   /// The details, whole, in the served order: machine, project, task.
   final List<({String label, String value})> facts;
 
@@ -250,6 +253,9 @@ class OwnerRequest {
   /// #829 - the minutes Later puts it off; null from a server that does not say (no single Later then).
   final int? later;
 
+  /// #868 - its alert must not sound now (quiet hours or a mute); the card and pop-up show as ever.
+  final bool quietHeld;
+
   bool get closing => state == 'closing';
   bool get stopped => state == 'stopped';
 
@@ -263,8 +269,14 @@ class OwnerRequest {
 
   /// What an Approve must name to close all the same; null when this Approve waives nothing.
   int? get waive => stopped && said != null ? anyway : null;
-  String get approveLabel => waive != null ? 'Close anyway' : cameBack ? 'Try again' : 'Approve';
-  String get dismissLabel => closing || stopped ? 'Keep it open' : underWay ? 'Do not send it' : 'Dismiss';
+  /// #966 - on a request to close, the button that does it says Close, and nothing else on the card does.
+  bool get asksToClose => ask == 'close';
+  String get approveLabel => waive != null ? 'Close anyway' : cameBack ? 'Try again' : asksToClose ? 'Close' : 'Approve';
+
+  /// The answer as the card shows it on its way, and what it says when it did not go through.
+  String get approveShown => waive != null ? 'Close anyway' : asksToClose ? 'Close' : 'Approved';
+  String get approveFailed => waive != null || asksToClose ? 'Not closed' : 'Not approved';
+  String get dismissLabel => closing || stopped || asksToClose ? 'Keep it open' : underWay ? 'Do not send it' : 'Dismiss';
   String get headingWords => switch (state) {
         'closing' => 'Approved, closing',
         'stopped' => 'Not closed yet',
@@ -278,8 +290,8 @@ class OwnerRequest {
   List<({String label, String value})> factsOr(String text) =>
       facts.isNotEmpty || text.isEmpty ? facts : [(label: 'Change', value: text)];
 
-  const OwnerRequest({required this.title, this.facts = const [], this.note = '', this.expiresAt, this.decisions = const {'approve', 'dismiss'},
-      this.state, this.said, this.anyway, this.later});
+  const OwnerRequest({required this.title, this.ask, this.facts = const [], this.note = '', this.expiresAt, this.decisions = const {'approve', 'dismiss'},
+      this.state, this.said, this.anyway, this.later, this.quietHeld = false});
 
   /// Null without a title: the card is then shown as any other.
   static OwnerRequest? fromJson(dynamic j) {
@@ -289,6 +301,7 @@ class OwnerRequest {
     final decisions = {if (j['decisions'] is List) for (final d in j['decisions'] as List) ?_str(d)};
     return OwnerRequest(
       title: title,
+      ask: _str(j['ask']),
       facts: _list<({String label, String value})>(j['facts'], (f) {
         final label = f is Map ? _str(f['label']) : null, value = f is Map ? _str(f['value']) : null;
         return label == null || value == null ? null : (label: label, value: value);
@@ -300,6 +313,7 @@ class OwnerRequest {
       said: _str(j['said']),
       anyway: _ms(j['anyway']),
       later: _int(j['later']),
+      quietHeld: j['quietHeld'] == true,
     );
   }
 }

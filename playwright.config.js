@@ -130,6 +130,9 @@ process.env.WT_SPAWN_SWEEP_EVERY_MS = String(24 * 60 * 60 * 1000);
 // #359 - the restart hold. A hold left in production's maintenance.json by a spec would
 // refuse every new session on the real server; reset per run like the above.
 process.env.WT_MAINTENANCE_FILE = path.join(__dirname, 'maintenance.test.json');
+// #868 - the owner notices held for quiet hours: the suite's copy, reset per run.
+process.env.WT_QUIET_NOTICES_FILE = path.join(__dirname, 'quiet-notices.test.json');
+process.env.WT_OWNER_ALERTS_FILE = path.join(__dirname, 'owner-alerts.test.json'); // #958
 // Usage freeze - the suite must NEVER read or write the real ~/.claude/usage-freeze.json:
 // a freeze left there by a spec would freeze this machine (and every script that honours it).
 process.env.WT_USAGE_FREEZE_FILE = path.join(__dirname, 'usage-freeze.test.json');
@@ -139,6 +142,9 @@ process.env.WT_USAGE_FREEZE_STATE_FILE = path.join(__dirname, 'usage-freeze-stat
 // gave it one must not move a production lease or clean up what production recorded.
 process.env.WT_LEASES_FILE = path.join(__dirname, 'leases.test.json');
 process.env.WT_LEASE_RECORDS_FILE = path.join(__dirname, 'lease-records.test.json');
+// #975 - cloud sessions: the suite's store, reset per run; never the production cloud-sessions.json. Under
+// WT_TEST the server also takes the CLI, the git remote and the transcript folder only from a test's own env.
+process.env.WT_CLOUD_FILE = path.join(__dirname, 'cloud-sessions.test.json');
 // #502 - the tracker-details cache. The suite's fake answers must never land in production's
 // mc-tracker-cache.json (they would be served as real work items); reset per run.
 process.env.WT_MC_TRACKER_CACHE_FILE = path.join(__dirname, 'mc-tracker-cache.test.json');

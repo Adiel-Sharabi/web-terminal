@@ -99,6 +99,9 @@ The legacy proxy path is always available as fallback — direct mode is purely 
 
 ### Supporting backend libraries
 
+Cloud sessions (#975): `lib/cloud-sessions.js` (config, store, the service behind `/api/cloud`), `lib/cloud-store.js` (the list and the messages on disk), `lib/cloud-cli.js` (the three
+`claude` calls), `lib/cloud-clone.js` (the server's own clones), `lib/cloud-transcript.js` (what a read means), `lib/cloud-peers.js` (copies between servers, #988).
+
 | File | Purpose |
 |------|---------|
 | `lib/ipc.js` | Framing + named-pipe / unix-socket server and client, with handshake auth and backpressure |
