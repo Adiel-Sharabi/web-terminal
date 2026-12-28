@@ -66,6 +66,12 @@ if (kind === 'start') {
   const line = (type, content, extra) => JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content, ...extra } });
   const lines = [line('user', 'first prompt'), line('assistant', [{ type: 'text', text: 'first answer' }], { stop_reason: 'end_turn' })];
   if (sent) lines.push(line('user', sent), line('assistant', [{ type: 'text', text: 'second answer' }], { stop_reason: 'end_turn' }));
+  // #991 - ask.flag: the conversation stops on a question; answered.flag: it went on.
+  if (fs.existsSync(path.join(dir, 'ask.flag'))) {
+    const input = { questions: [{ question: 'Which one?', header: 'Pick', multiSelect: false, options: [{ label: 'Apple', description: 'a' }] }] };
+    lines.push(line('assistant', [{ type: 'tool_use', id: 'toolu_fake1', name: 'AskUserQuestion', input }], { id: 'msg_q', stop_reason: 'tool_use' }));
+    if (fs.existsSync(path.join(dir, 'answered.flag'))) lines.push(line('user', [{ type: 'tool_result', tool_use_id: 'toolu_fake1', content: 'Apple' }]));
+  }
   fs.writeFileSync(path.join(folder, `${id}.jsonl`), `${lines.join('\n')}\n`);
   save('read-file.json', path.join(folder, `${id}.jsonl`));
   out(`${JSON.stringify({ session_id: id, total_cost_usd: 0, num_turns: 0, result: '' })}\n`);
