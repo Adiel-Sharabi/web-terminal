@@ -141,6 +141,10 @@ void main() {
         await CloudFeed.instance.refresh([cloudTestServer]);
         tester.state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger)).removeCurrentSnackBar();
         await settle();
+        // The last drag saved alpha's half; start from distinct ranks again.
+        SessionRepository.instance.debugSetSessions([_fav('alpha', 20), _fav('bravo', 30)]);
+        await settle();
+        expect(order(), ['cloud-local-1', 'alpha', 'bravo']);
         cloud.requests.clear();
         final again = await tester.startGesture(tester.getCenter(pinned('cloud-local-1')),
             kind: PointerDeviceKind.mouse);
