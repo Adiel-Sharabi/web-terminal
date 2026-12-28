@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.169.0', [
+    'One click on a yellow request pop-up is now enough. Before, the click that brought the window to the front did nothing.',
+    'Messages that only wait for their session to be free are no longer yellow cards. Now shows one small line with their number; tap it to see each one and to cancel it. They raise no alert and are not counted as waiting on you.',
+  ]),
   WhatsNewEntry('1.168.0', [
     'A cloud session can be starred, and it then shows in Favorites with your other sessions, where you can drag it into place.',
     'A cloud session can be renamed: open it and tap the pencil at the top. The new name is used here only, not on claude.ai. (Both need a newer server.)',

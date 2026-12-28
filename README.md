@@ -575,9 +575,11 @@ only on what can be undone, and only through the gated prompt of the session's o
 - **A request that waits for your Approve pops up (#829).** A start, a message, a close or an Azure DevOps change someone
   asked for opens over whatever screen the companion is on: who asks for what, the machine, the time left (an hour), with
   Approve / Dismiss / Later (15 minutes) / Hide (on a request to close: Close / Keep it open). It takes no key from the terminal, and its buttons wake a second after it
-  appears. Its phone notification is its own and says what is asked; tapping it opens the pop-up. On Now these cards come
+  appears or the app comes back from off the screen; a click that only brings the window into focus counts (companion 1.169.0). Its phone notification is its own and says what is asked; tapping it opens the pop-up. On Now these cards come
   first. A desktop window that is not in front raises a toast. One Approve is enough: a message whose session is busy
-  says "Approved, waiting to send" and goes by itself once the session can take it, for up to an hour.
+  goes by itself once the session can take it, for up to an hour. Messages that only wait like that are not cards: Now
+  shows one small line, "5 messages waiting to be delivered", closed until tapped; opened, each says to whom, what and why
+  it waits, and has its cancel ("Do not send it"). They raise no alert and are not counted as waiting on you.
 - **Quiet hours.** Nights (`22:00-08:00`), **Shabbat and every Yom Tov** (Israeli calendar) by
   Jerusalem times, from 1 h before candle-lighting (40 min before sunset) to 1 h after tzeit (8.5°),
   computed on the server with no outside service. Owner-wait, approval, API-error, auto-resume and

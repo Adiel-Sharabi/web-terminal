@@ -1000,11 +1000,17 @@ The companion's part:
 
 - **A pop-up over every screen** of the main window (`request_popup.dart`, `request_popup_host.dart`): who asks for what, on
   which machine, the time left, what Approve does; **Approve / Dismiss / Later / Close**. One at a time, the soonest to expire
-  first. It never takes a key and its buttons wake a second after anything on it changes. Close is no decision: it does not pop
+  first. It never takes a key and its buttons wake a second after anything on it changes, or the app comes back from off the
+  screen. A window that only lost the focus keeps them awake (#1022: the click that focuses a desktop window says "resumed"
+  before the press arrives, and disarming there dropped that click). Close is no decision: it does not pop
   again on that device. Only a successful read says a request is "no longer waiting". An answer goes through the card's one
   lifecycle and route, so Now and the pop-up never send it twice.
 - **Now**: requests lead "Needs you" (#763). Like every card they are held still while one is being answered, with a
   "show it" pill; the pop-up is what shows a new one at once.
+- **Messages that only wait for their session** (`state: sending`, #1023) are no card and no count
+  (`McFeed.waitingSends`, `waiting_sends.dart`): one line with their number below "Needs you", closed until tapped. Opened:
+  the target, the message, `said`, and `dismissLabel` to cancel. A row that stopped waiting keeps its place until the line
+  is closed, so no button moves under a finger. One that came back (`unsent`) or waits for an Approve is a card.
 - **Alerts**: the phone words one from the class and the asker's cached name, in the request's own notification; a tap opens
   the pop-up where the person is. A desktop not in front raises one toast per request.
 
