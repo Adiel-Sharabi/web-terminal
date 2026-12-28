@@ -1480,6 +1480,8 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md). Stuck work items are named, with their title and state read from
   their tracker (#629). With `retro.artifact.slug` set, a short visual version with charts is also published to
   your private claude.ai artifact after each build; `node scripts/retro-artifact.js --publish` refreshes it on demand.
+  Name the account that owns the page in `retro.artifact.account`: a machine signed in to another one hands the
+  page to a cluster machine that is signed in to it, and never switches a login (#996).
   The page opens with "Where the week went" (#675): out of every 100 units, how much went to the sessions you
   drive, child and scripted sessions, the bug hunter, reviews and watchers, and to which projects (an Azure DevOps organisation's projects are named as one, with the biggest parts - #679), how much ran in
   sessions past 200k and 300k, what the week produced and the biggest avoidable costs, in plain sentences; the owner's

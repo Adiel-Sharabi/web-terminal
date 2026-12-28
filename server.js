@@ -77,6 +77,7 @@ const REVIEWS_LOG_FILE = process.env.WT_REVIEWS_FILE || path.join(__dirname, 'lo
 const FIX_EVENTS_LOG_FILE = process.env.WT_FIX_EVENTS_FILE || path.join(__dirname, 'logs', 'fix-events.jsonl'); // #632, scripts/fix-log.js
 const CHANGES_LOG_FILE = process.env.WT_CHANGES_FILE || path.join(__dirname, 'logs', 'changes.jsonl'); // #638
 const usageRetro = require('./lib/usage-retro'); // #612 - the weekly retrospective
+const retroPublish = require('./lib/retro-publish'); // #996 - who may publish its page
 function logDelivery(event, fields) {
   const rec = usageOps.deliveryRecord(event, fields, Date.now());
   if (rec) usageLog.appendRecord(DELIVERY_LOG_FILE, rec);
@@ -10962,19 +10963,61 @@ function retroNotify(data) {
 /** #629 - with config `retro.artifact.slug`, the owner's private artifact is refreshed after each build: the
  *  script builds the page and has a short session publish it (scripts/retro-artifact.js). Detached, so a hot
  *  reload does not cut it short; its output goes to logs/retro/artifact/publish.log. */
-function retroArtifactRefresh(week) {
-  const art = retroConfig().artifact;
-  if (process.env.WT_TEST === '1' || !art || typeof art.slug !== 'string' || !art.slug) return;
+const RETRO_PAGE_DIR = path.join(RETRO_DIR, 'artifact');
+function retroArtifactRun(args) {
+  if (process.env.WT_TEST === '1') return;
   try {
-    const dir = path.join(RETRO_DIR, 'artifact');
-    fs.mkdirSync(dir, { recursive: true });
-    const out = fs.openSync(path.join(dir, 'publish.log'), 'a');
-    const child = spawn(process.execPath, [path.join(__dirname, 'scripts', 'retro-artifact.js'), '--week', week, '--publish'],
+    fs.mkdirSync(RETRO_PAGE_DIR, { recursive: true });
+    const out = fs.openSync(path.join(RETRO_PAGE_DIR, 'publish.log'), 'a');
+    const child = spawn(process.execPath, [path.join(__dirname, 'scripts', 'retro-artifact.js'), ...args],
       { cwd: __dirname, detached: true, stdio: ['ignore', out, out], windowsHide: true });
     child.unref();
     fs.closeSync(out);
   } catch (e) { console.error(`[retro] artifact not refreshed: ${e.message}`); }
 }
+const retroArtifactOn = () => { const a = retroConfig().artifact; return Boolean(a && typeof a.slug === 'string' && a.slug); };
+function retroArtifactRefresh(week) {
+  if (retroArtifactOn()) retroArtifactRun(['--week', week, '--publish']);
+}
+/** #996 - a newest week whose page was not published (no machine on the owning account then, or a publisher
+ *  that failed) is tried again: hourly, and at most lib/retro-publish.js MAX_TRIES sessions. */
+function retroArtifactRetry() {
+  if (!retroArtifactOn() || usageFrozen()) return;
+  const week = usageRetro.listWeeks(RETRO_DIR)[0];
+  if (week && retroPublish.publishDue(retroPublish.readState(RETRO_PAGE_DIR), week, Date.now())) retroArtifactRefresh(week);
+}
+
+// #996 - the page of a cluster machine that is signed in to another account than the page's: it is rendered
+// here from the model it sends (nothing in the request becomes markup) and published under THIS login.
+const RETRO_REMOTE_DIR = path.join(RETRO_PAGE_DIR, 'remote');
+const RETRO_REMOTE_BUSY_MS = 12 * 60e3; // past the publisher's own wait
+app.post('/api/usage/retro/artifact', express.json({ limit: '1mb' }), (req, res) => {
+  const { slug, account, model } = req.body || {};
+  if (!retroPublish.SLUG_RE.test(String(slug || '')) || !account || typeof account.email !== 'string' || !model || !usageRetro.isWeek(model.week)) {
+    return res.status(400).json({ error: 'slug, account and model are required' });
+  }
+  let active = null;
+  try { active = claudeAccount.status(claudeAccountHome()).active; } catch { /* a login that cannot be read owns nothing */ }
+  if (!retroPublish.ownsPage(active, account)) return res.status(409).json({ error: 'not signed in to the account that owns the page' });
+  const cur = retroPublish.readState(RETRO_REMOTE_DIR);
+  if (cur && !cur.version && !cur.error && Date.now() - cur.at < RETRO_REMOTE_BUSY_MS) return res.status(409).json({ error: 'another publish is running' });
+  const id = crypto.randomBytes(8).toString('hex');
+  try {
+    retroPublish.writeState(RETRO_REMOTE_DIR, { week: model.week, id, at: Date.now(), tries: 0 });
+    fs.writeFileSync(path.join(RETRO_REMOTE_DIR, 'index.html'), require('./lib/retro-artifact').renderArtifact(model));
+    fs.writeFileSync(path.join(RETRO_REMOTE_DIR, 'request.json'), JSON.stringify({ id, slug, week: model.week }));
+  } catch (e) {
+    console.error(`[retro] page from a peer not taken: ${e.message}`);
+    return res.status(500).json({ error: 'the page could not be written' });
+  }
+  retroArtifactRun(['--remote']);
+  res.status(202).json({ id });
+});
+app.get('/api/usage/retro/artifact', (req, res) => {
+  const cur = retroPublish.readState(RETRO_REMOTE_DIR);
+  if (!cur || cur.id !== req.query.id) return res.status(404).json({ error: 'no such publish' });
+  res.json({ version: cur.version || null, error: cur.error || null });
+});
 
 function runRetroNow(week, { notify = true } = {}) {
   if (_retroRun) {
@@ -11003,10 +11046,10 @@ function runRetroNow(week, { notify = true } = {}) {
 }
 
 async function retroTick() {
-  if (retroConfig().enabled !== true || _retroRun || Date.now() - _retroFailedAt < RETRO_RETRY_MS) return;
+  if (retroConfig().enabled !== true || _retroRun) return;
   const week = usageRetro.dueWeek(Date.now());
   const saved = usageRetro.readRetro(RETRO_DIR, week);
-  if (!usageRetro.needsBuild(saved, Date.now(), { frozen: Boolean(usageFrozen()) })) return;
+  if (Date.now() - _retroFailedAt < RETRO_RETRY_MS || !usageRetro.needsBuild(saved, Date.now(), { frozen: Boolean(usageFrozen()) })) return retroArtifactRetry();
   // one push per week: a rebuild after a failed model or GitHub call is silent
   try { await runRetroNow(week, { notify: !saved || saved.partial === true }); } catch (e) { _retroFailedAt = Date.now(); console.error(`[retro] ${week} not built: ${e.message}`); }
 }
