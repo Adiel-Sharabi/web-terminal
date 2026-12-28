@@ -344,9 +344,18 @@ class _McAnswerCardState extends State<McAnswerCard> {
   bool _roomyOpened = false;
 
   @override
+  void initState() {
+    super.initState();
+    _text.addListener(() => _lives?.type(widget.card, _text.text));
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // A sheet over this card wrote its words into the draft: read them again when it closes.
+    ModalRoute.of(context);
     _listen();
+    mcShowDraft(_text, _lives?.peekDraft(widget.card));
     _openRoomyOnce();
   }
 
@@ -371,6 +380,10 @@ class _McAnswerCardState extends State<McAnswerCard> {
   void didUpdateWidget(McAnswerCard old) {
     super.didUpdateWidget(old);
     _listen();
+    // Another question under this State starts empty; the same one renamed keeps its words.
+    if (old.card.id != widget.card.id || old.card.askedWords != widget.card.askedWords) {
+      mcShowDraft(_text, _lives?.peekDraft(widget.card));
+    }
     _openRoomyOnce();
     // #662 - folded on the phone, then the window widened: the wide roomy card has no Show all, so it opens.
     if (old.phone && !widget.phone && widget.roomy && !_open && !_gone && _expandable) {
@@ -395,6 +408,8 @@ class _McAnswerCardState extends State<McAnswerCard> {
 
   void _onLives() {
     if (!mounted) return;
+    // The draft goes when the answer is taken, from wherever it was given.
+    mcShowDraft(_text, _lives?.peekDraft(widget.card));
     _followFade();
     setState(() {});
   }
@@ -580,7 +595,9 @@ class _McAnswerCardState extends State<McAnswerCard> {
             ));
       case McLife.sending:
         return mcFoldedRow(context, widget.card,
-            icon: Icons.schedule_send_outlined, label: 'Sending: $w', labelKey: const ValueKey('mc-card-answering'));
+            icon: Icons.schedule_send_outlined,
+            label: w.isEmpty ? 'Sending your answer' : 'Sending: $w',
+            labelKey: const ValueKey('mc-card-answering'));
       case McLife.open:
       case McLife.later:
       case McLife.todo:
@@ -1056,6 +1073,13 @@ class _McAnswerCardState extends State<McAnswerCard> {
       face: Opacity(key: const ValueKey('mc-card-dim'), opacity: gone && !_busy ? 0.5 : 1, child: face),
     );
   }
+}
+
+/// #1028 - [box] shows what the card's draft holds: another place (the sheet, the pane) may have written it.
+void mcShowDraft(TextEditingController box, McCardDraft? draft) {
+  final words = draft?.words ?? '';
+  if (box.text == words) return;
+  box.value = TextEditingValue(text: words, selection: TextSelection.collapsed(offset: words.length));
 }
 
 /// The one-line row a card folds into: what happened to it, and which card it was.

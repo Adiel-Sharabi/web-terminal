@@ -243,7 +243,8 @@ class McHomeViewState extends State<McHomeView> {
       McHold(
           cards: (h) => h.allCards,
           silent: (h) => h.silent,
-          answered: (id) => widget.feed.wasAnswered(id) || mcPutAway(widget.feed.lives, id));
+          answered: (id) => widget.feed.wasAnswered(id) || mcPutAway(widget.feed.lives, id),
+          renamed: (from, to) => widget.feed.lives.moveDraft(from, to));
 
   /// #961 - how often the person closed the since strip: its place closes with it.
   int _dismissed = 0;

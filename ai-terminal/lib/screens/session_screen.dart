@@ -38,6 +38,7 @@ import '../services/dictation_service.dart';
 import '../services/detach_window_service.dart';
 import '../services/notification_service.dart';
 import '../services/question_draft_store.dart';
+import '../services/question_drafts.dart';
 import '../services/favorite_toggle.dart';
 import '../services/session_repository.dart';
 import '../services/session_selection.dart';
@@ -71,6 +72,7 @@ import '../widgets/app_bottom_sheet.dart';
 import '../widgets/session_family.dart' show FamilyStrip;
 import '../widgets/split_list_scope.dart';
 import '../services/ui_events.dart';
+export '../services/question_drafts.dart' show questionSignature;
 
 export '../util/question_signature.dart';
 

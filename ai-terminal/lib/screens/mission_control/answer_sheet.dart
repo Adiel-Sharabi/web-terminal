@@ -16,9 +16,11 @@ import 'package:flutter/material.dart';
 import '../../api/api_client.dart' show ApiException;
 import '../../api/mc_models.dart';
 import '../../api/models.dart';
+import '../../services/mc_card_life.dart';
+import '../../services/question_drafts.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/question_answer_panel.dart';
-import '../../widgets/question_overlay.dart' show AnswerFrame;
+import '../../widgets/timed_snack_bar.dart';
 
 /// What the answer sheet may do, every one a callback so Mission Control's home gives it the
 /// real writers and a test gives it fakes.
@@ -31,7 +33,12 @@ class McAnswerPort {
     this.askAbout,
     this.bringBack,
     this.offersBringBack,
+    this.lives,
   });
+
+  /// #1028 - THE card lifecycle: what is typed on a card is kept here, and a send from the sheet is a life
+  /// of the card, so a fold that takes the sheet away never loses it. Null: the sheet keeps its own.
+  final McCardLives? lives;
 
   /// The AskUserQuestion on the card's session's screen; null when none is pending. Throws
   /// (an [ApiException]) when it cannot be read.
@@ -77,10 +84,17 @@ class _McAnswerSheetState extends State<McAnswerSheet> {
   bool _busy = false;
 
   McCard get _card => widget.card;
+  McCardLives? get _lives => widget.port.lives;
+
+  /// The card's picks, taken once: after the answer is taken the card's draft is gone, and a rebuild of the
+  /// closing sheet must not make a new one.
+  late final QuestionDrafts? _picks = _lives?.draftOf(_card).question;
 
   @override
   void initState() {
     super.initState();
+    _text.text = _lives?.peekDraft(_card)?.words ?? '';
+    _text.addListener(() => _lives?.type(_card, _text.text));
     if (_card.kind == 'question') _question = widget.port.pendingQuestion(_card);
   }
 
@@ -90,13 +104,24 @@ class _McAnswerSheetState extends State<McAnswerSheet> {
     super.dispose();
   }
 
-  /// Runs [send]; the sheet closes when it went out, and stays (with what was typed) when not.
-  Future<void> _run(Future<bool> Function() send) async {
+  /// Runs [send]; the sheet closes when it went out, and stays (with what was typed) when not. An answer
+  /// to an open card is the card's life while it travels ([McCardLives.deliver]); [shown] is its words.
+  Future<void> _run(Future<bool> Function() send, {String? shown}) async {
     if (_busy) return;
+    final lives = _lives;
+    final state = lives?.of(_card.id)?.state ?? McLife.open;
+    if (state == McLife.answering || state == McLife.sending) {
+      showTimedSnackBar(context, 'An answer to this card is already on its way.');
+      return;
+    }
     setState(() => _busy = true);
     var ok = false;
     try {
-      ok = await send();
+      ok = lives != null && state == McLife.open
+          ? await lives.deliver(_card, shown, send, say: (words) {
+              if (mounted) showTimedSnackBar(context, words);
+            })
+          : await send();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -106,7 +131,7 @@ class _McAnswerSheetState extends State<McAnswerSheet> {
   Future<void> _sendText() async {
     final words = _text.text.trim();
     if (words.isEmpty) return;
-    await _run(() => widget.port.send(_card, words));
+    await _run(() => widget.port.send(_card, words), shown: words);
   }
 
   @override
@@ -189,6 +214,8 @@ class _McAnswerSheetState extends State<McAnswerSheet> {
                   key: const ValueKey('mc-answer-panel'),
                   question: q,
                   elsewhereLabel: 'Open session',
+                  drafts: _picks,
+                  draftKey: questionSignature(q),
                   onDismiss: () => widget.port.openSession(_card),
                   onSend: (frames) => unawaited(_run(() => widget.port.answerQuestion(_card, q, frames))),
                 ),
@@ -230,7 +257,7 @@ class _McAnswerSheetState extends State<McAnswerSheet> {
               const SizedBox(width: 8),
               FilledButton.tonal(
                 key: ValueKey('mc-answer-option-$i'),
-                onPressed: _busy ? null : () => _run(() => widget.port.send(_card, d.options[i].label)),
+                onPressed: _busy ? null : () => _run(() => widget.port.send(_card, d.options[i].label), shown: d.options[i].label),
                 child: const Text('Choose'),
               ),
             ]),

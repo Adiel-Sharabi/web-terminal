@@ -80,6 +80,8 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   void initState() {
     super.initState();
     _lives.addListener(_changed);
+    mcShowDraft(_reply, _lives.peekDraft(widget.card));
+    _reply.addListener(() => _lives.type(widget.card, _reply.text));
   }
 
   @override
@@ -98,7 +100,9 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    mcShowDraft(_reply, _lives.peekDraft(widget.card));
+    setState(() {});
   }
 
   void _say(String text) {

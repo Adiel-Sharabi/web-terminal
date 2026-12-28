@@ -50,7 +50,11 @@ class McHeld {
 }
 
 class McHold<T extends Object> {
-  McHold({required this.cards, required this.silent, required this.answered});
+  McHold({required this.cards, required this.silent, required this.answered, this.renamed});
+
+  /// #1028 - the same question is listed under a new id (an older peer renames a card): what was typed for
+  /// it follows ([McCardLives.moveDraft]).
+  final void Function(String fromId, String toId)? renamed;
 
   /// The cards an answer shows.
   final Iterable<McCard> Function(T answer) cards;
@@ -148,6 +152,7 @@ class McHold<T extends Object> {
       final successor = same[id];
       final next = other[id];
       if (successor != null) {
+        if (successor.id != was.card.id) renamed?.call(was.card.id, successor.id);
         _slots[id] = McHeld(successor,
             key: was.key, old: was.old, state: was.old == null ? McHeldState.live : McHeldState.changed);
       } else if (next != null) {

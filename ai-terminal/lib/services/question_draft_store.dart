@@ -12,7 +12,7 @@
 
 import 'package:flutter/foundation.dart';
 
-import '../widgets/question_overlay.dart' show QuestionDrafts;
+import 'question_drafts.dart';
 
 class QuestionDraftStore {
   QuestionDraftStore._();

@@ -279,6 +279,8 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
   /// ready-to-send answer that can replay into a selector that has already closed.
   /// A note is kept as text only ([_keptNotes]). A draft kept for another question,
   /// or for a prompt with a different number of tabs, is ignored.
+  /// The one exception is [QuestionDrafts.keepPicks] (#1028, Mission Control): the
+  /// picks, the open tab and a picked tab's note come back too.
   void _restoreDrafts() {
     final d = widget.drafts;
     final n = widget.question.questions.length;
@@ -291,6 +293,19 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
       }
       _keptNotes[i] = i < d.note.length ? d.note[i] : null;
     }
+    if (!d.keepPicks || d.picks.length != n) return;
+    for (var i = 0; i < n; i++) {
+      final options = widget.question.questions[i].options.length;
+      _selected[i] = {...d.picks[i].where((p) => p >= 0 && p < options)};
+      final note = _keptNotes[i];
+      if (note != null && _selected[i].isNotEmpty) {
+        _noteText[i] = note;
+        _noteControllers[i].text = note;
+        // It is the field's now: a note closed later stays closed.
+        _keptNotes[i] = null;
+      }
+    }
+    _tab = d.tab.clamp(0, n - 1);
   }
 
   /// Mirrors the typed text into [QuestionAnswerPanel.drafts]. Called at every change
@@ -312,6 +327,11 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
       ..note = [
         for (var i = 0; i < _noteText.length; i++) _noteText[i] ?? _keptNotes[i]
       ];
+    if (d.keepPicks) {
+      d
+        ..picks = [for (final s in _selected) {...s}]
+        ..tab = _tab;
+    }
   }
 
   @override
@@ -1149,6 +1169,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
               // which is what the field's `autofocus` already does; a tab you
               // are merely browsing never raises the keyboard.
               setState(() => _tab = i);
+              _saveDrafts();
               // The pinned question is per-TAB but its scroll position is not,
               // so a long Q1 scrolled halfway would hand Q2 the same offset and
               // open it mid-sentence. Only reachable since the question became
