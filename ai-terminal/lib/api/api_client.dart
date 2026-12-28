@@ -487,8 +487,10 @@ class ApiClient {
     final body = _asMap(_decode(res));
     if (res.statusCode < 300 && body['ok'] == true) return;
     final error = body['error'];
-    final why = error is String && error.isNotEmpty ? error : 'the server could not archive it';
-    if (body['maybeArchived'] == true) throw MaybeArchivedException(why);
+    final said = error is String && error.isNotEmpty;
+    final why = said ? error : 'the server could not archive it';
+    // A 502 with no words is a gateway's, not the server's: what it was doing is not known.
+    if (body['maybeArchived'] == true || (res.statusCode == 502 && !said)) throw MaybeArchivedException(why);
     throw ApiException(res.statusCode < 300 ? 0 : res.statusCode, why);
   }
 

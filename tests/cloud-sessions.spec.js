@@ -3043,6 +3043,30 @@ test.describe('#1003: a session archived at claude.ai leaves the list', () => {
     expect(cliLib.readCloudState('session_AB', undefined)).toBeNull();
   });
 
+  test('20: a run cut part way goes on where it stopped', async () => {
+    const r = rig();
+    r.state.conversation = [said('hi'), reply('done')];
+    const ids = [];
+    for (let i = 0; i < 3; i++) ids.push(await r.started());
+    const sids = ids.map(r.sidOf);
+    const asked = [];
+    let answers = 1;
+    r.state.onControl = (q, c) => { asked.push(q.session_id); if (answers > 0) { answers -= 1; c.says(c.usual()); } };
+    const cut = async () => {
+      asked.length = 0;
+      answers = 1;
+      r.clock.advance(PAST_ANY_BACKOFF);
+      const sweeping = r.service.sweep();
+      await flush();
+      r.clock.advance(MIN);
+      await sweeping;
+    };
+    await cut();
+    expect(asked).toEqual(sids);
+    await cut();
+    expect(asked).toEqual([sids[2], sids[0], sids[1]]);
+  });
+
   test('5, 6: archive: confirmed is saved; a repeat is success; refused or unanswered removes nothing', async () => {
     const { r, id } = await one();
     const update = (c) => c === 'update_cloud_session';

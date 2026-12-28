@@ -12,7 +12,8 @@ import '../services/cloud_feed.dart';
 Future<({bool archive})?> askCloudRemove(BuildContext context, CloudSession session, {required bool newer}) {
   var archive = false;
   final offer = newer && !session.archived && isClaudeAiUrl(session.url);
-  final working = session.state == CloudState.running || session.state == CloudState.waiting;
+  // An archived one keeps its last state, since it is no longer read.
+  final working = !session.archived && (session.state == CloudState.running || session.state == CloudState.waiting);
   return showDialog<({bool archive})>(
     context: context,
     builder: (context) => StatefulBuilder(
@@ -82,7 +83,7 @@ Future<({String? problem, bool archived})> removeCloudSession({
       return (problem: doubt, archived: false);
     } on ApiException catch (e) {
       return (
-        problem: e.isTransport ? doubt : 'Could not archive it at claude.ai: ${e.message}. Nothing was removed.',
+        problem: e.isTransport || const {500, 503, 504}.contains(e.status) ? doubt : 'Could not archive it at claude.ai: ${e.message}. Nothing was removed.',
         archived: false,
       );
     }

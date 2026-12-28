@@ -217,6 +217,16 @@ void main() {
       'Could not archive it at claude.ai: this account cannot reach it. Nothing was removed.'
     ),
     (
+      'a gateway answered for it',
+      (_) => http.Response('', 502),
+      'It may have been archived at claude.ai; nothing was removed here.'
+    ),
+    (
+      'the gateway gave up',
+      (_) => http.Response('', 504),
+      'It may have been archived at claude.ai; nothing was removed here.'
+    ),
+    (
       'no answer at all',
       (r) => throw http.ClientException('gone', r.url),
       'It may have been archived at claude.ai; nothing was removed here.'
