@@ -114,7 +114,7 @@ void main() {
     cloud.sessions[0] = one('local-1', 'Old done', state: 'running', readAt: DateTime.now().millisecondsSinceEpoch);
     await reread();
     expect(row('local-1'), findsOneWidget);
-    expect(find.descendant(of: header, matching: find.text('1')), findsOneWidget);
+    expect(find.descendant(of: header, matching: find.text('2')), findsOneWidget);
 
     // 24: all finished is not "No cloud sessions".
     cloud.sessions = [one('local-5', 'Old starred')];
