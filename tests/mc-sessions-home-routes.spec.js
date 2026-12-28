@@ -91,5 +91,8 @@ test.describe('#603 the sessions home routes', () => {
     expect(route).not.toContain('buildEfforts');
     const attach = src.slice(src.indexOf("app.post('/api/mc/sessions/:id/attach'"), src.indexOf('// --- API: #567 Mission Control: the work board'));
     expect(attach).toContain('mcRefusal(supervisorAuthority())');
+    // #917 - both need the nodes, or an attached item stops following a lead through a hand-off.
+    expect(route).toContain('nodes: v.nodes');
+    expect(attach).toContain('mcSessionsHome.attach(mcState, id, item, v.nodes)');
   });
 });

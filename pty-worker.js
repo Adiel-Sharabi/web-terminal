@@ -1497,8 +1497,8 @@ function detectBlockingPromptInOutput(session, buf) {
   // detectAgentReadyInOutput next door does. #147 has to wait because its marker is a
   // CARET, which is the default prompt glyph of starship, pure and several oh-my-posh
   // themes, so the shell would flip its latch before the agent existed. Nothing a
-  // shell prompt prints can satisfy THESE gates (a caret with CHA hard against it, a
-  // sibling row positioned to the same column, and a commit affordance below both), so
+  // shell prompt prints can satisfy THESE gates (a caret followed by a CHA, a
+  // sibling row whose label starts at the same column, and a commit affordance below both), so
   // the reason for that wait does not apply and the check would only be ceremony.
   //
   // IT BUYS NOTHING EITHER, and the first draft of this comment claimed it did - that
