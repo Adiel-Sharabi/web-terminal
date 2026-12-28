@@ -81,23 +81,17 @@ class _McWaitingSendsState extends State<McWaitingSends> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         DirectionalText('To $target', key: ValueKey('mc-sends-to-$id'), style: theme.textTheme.labelLarge),
         DirectionalText(message, key: ValueKey('mc-sends-text-$id'), style: theme.textTheme.bodyMedium),
-        DirectionalText(gone ? 'No longer waiting.' : (r.said ?? ''), key: ValueKey('mc-sends-why-$id'), style: muted),
-        if (!gone && refused != null)
+        DirectionalText(r.said ?? '', key: ValueKey('mc-sends-why-$id'), style: muted),
+        if (refused != null)
           DirectionalText(refused,
               key: ValueKey('mc-sends-refused-$id'), style: theme.textTheme.bodySmall?.copyWith(color: AppColors.caution)),
         Align(
           alignment: Alignment.centerRight,
-          // A row that left keeps the button's height, so the rows below stay put.
-          child: Visibility(
-            visible: !gone,
-            maintainSize: true,
-            maintainAnimation: true,
-            maintainState: true,
-            child: TextButton(
-              key: ValueKey('mc-sends-cancel-$id'),
-              onPressed: busy ? null : () => unawaited(takeBackSupervisorRequest(widget.feed, card)),
-              child: Text(busy ? 'Cancelling…' : r.dismissLabel),
-            ),
+          // A row that left keeps every line it had and says so on its shut button, so the rows below stay put.
+          child: TextButton(
+            key: ValueKey('mc-sends-cancel-$id'),
+            onPressed: gone || busy ? null : () => unawaited(takeBackSupervisorRequest(widget.feed, card)),
+            child: Text(gone ? 'No longer waiting' : busy ? 'Cancelling…' : r.dismissLabel),
           ),
         ),
       ]),

@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:ai_terminal/api/api_client.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/home_view.dart';
+import 'package:ai_terminal/services/mc_card_life.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
 import 'package:ai_terminal/services/request_popup.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
@@ -185,7 +186,8 @@ void main() {
     server.cards = [_message('b', said: _typing, order: 1)];
     await _read(tester, server);
     expect(_title(tester), '1 message waiting to be delivered');
-    expect(find.text('No longer waiting.'), findsOneWidget);
+    expect(find.text('No longer waiting'), findsOneWidget);
+    expect(tester.widget<TextButton>(_k('mc-sends-cancel-sup-card:a')).onPressed, isNull);
     expect(tester.getTopLeft(_k('mc-sends-cancel-sup-card:b')), before);
     // Closed and opened again: only what still waits.
     await tester.tap(_k('mc-sends-line'));
@@ -225,7 +227,7 @@ void main() {
   });
 
   // The card of an approved close that is under way: Keep it open is pressed once.
-  testWidgets('taking back says at once that the press was taken; a refusal is said beside the server\'s words', (tester) async {
+  testWidgets('taking back says at once that the press was taken, and a refusal is said on the card', (tester) async {
     const said = 'Approved. It closes by itself once it confirms that nothing is left open.';
     final answer = Completer<http.Response>();
     final server = _Server([_message('c', said: said, state: 'closing', cls: 'close-request')])..decide = () => answer.future;
@@ -238,9 +240,22 @@ void main() {
     expect(server.posts, hasLength(1));
     answer.complete(http.Response('{"reason":"This card is already being acted on."}', 409));
     await _settle(tester);
+    expect(find.textContaining('already being acted on'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(_k('sup-dismiss')).onPressed, isNotNull);
+    await _done(tester);
+  });
+
+  // #1022 - a card that came back carries the server's own words: a refused press is said as well, not under them.
+  testWidgets('a refused press on a card that came back is said beside what the server said of it', (tester) async {
+    const said = 'Not closed: there is unsent text in its box.';
+    final server = _Server([_message('c', said: said, state: 'stopped', cls: 'close-request')])
+      ..decide = () async => http.Response('{"reason":"This card is already being acted on."}', 409);
+    await _pump(tester, server);
+    await tester.tap(_k('sup-dismiss'));
+    await tester.pump(kMcUndoWindow + const Duration(milliseconds: 100));
+    await _settle(tester);
     expect(find.text(said), findsOneWidget);
     expect(find.descendant(of: _k('mc-card-refused'), matching: find.textContaining('already being acted on'), matchRoot: true), findsOneWidget);
-    expect(tester.widget<OutlinedButton>(_k('sup-dismiss')).onPressed, isNotNull);
     await _done(tester);
   });
 }
