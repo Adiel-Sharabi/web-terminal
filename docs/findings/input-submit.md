@@ -1359,8 +1359,8 @@ session became ready and a prompt started a turn.
 ## The startup screens have a second drawing, with spaces (#993, 2026-12-28)
 
 Same claude (2.1.358, one binary by hash), same console DLL, two drawings. The console passes bytes through unchanged
-(checked), so claude chooses. Not the version, the login, the environment or the width: Home draws the spaced one in
-all five combinations tried; Office, Office-Tests and ShoshanaNew draw the old one. Why is not known, so expect either
+(checked), so claude chooses. Not the version, the login, the environment or the width: Home and Help draw the spaced
+one in every combination tried; Office, Office-Tests and ShoshanaNew draw the old one. Why is not known, so expect either
 anywhere. (`<c>` = the caret U+276F, `E` = ESC.)
 
 | | caret row | the other row | highlight moved |

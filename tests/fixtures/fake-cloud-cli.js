@@ -1,7 +1,7 @@
 'use strict';
 // #975 - a stand-in for `claude` in tests/cloud-sessions.spec.js: it dumps its argv into FAKE_CLOUD_DIR and
-// plays the three calls. The start screens are drawn the way the measured ones are: every word placed with
-// CHA, the caret hard against one, no spaces in the stream. Never the real CLI.
+// plays the three calls. The trust screen comes in both measured drawings: every word placed with CHA, the
+// caret hard against one (FAKE_CLOUD_TRUST=1), or with spaces (=spaced, #993). Never the real CLI.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -27,6 +27,7 @@ if (kind === 'start') {
   const settings = args[args.indexOf('--settings') + 1];
   if (args.includes('--settings')) save('start-settings.json', JSON.parse(fs.readFileSync(settings, 'utf8')));
   if (!process.env.FAKE_CLOUD_TRUST) { created(); process.exit(0); }
+  const spaced = process.env.FAKE_CLOUD_TRUST === 'spaced';
   const keys = [];
   let step = 0;
   process.stdin.setRawMode(true);
@@ -36,7 +37,8 @@ if (kind === 'start') {
     save('start-keys.json', keys);
     if (step === 0 && k === `${ESC}[B`) {
       step = 1;
-      out(`${ESC}[1C${ESC}[4A ${words(4, 'No, exit')}\r${ESC}[1C${ESC}[1B${CARET}${words(4, 'Yes, I trust this folder')}\r\n\n\n`);
+      out(spaced ? `${ESC}[4B\r${ESC}[4A   No, exit\r\n ${CARET} ${col(4)}Yes, I trust this folder${ESC}[m${col(2)}`
+        : `${ESC}[1C${ESC}[4A ${words(4, 'No, exit')}\r${ESC}[1C${ESC}[1B${CARET}${words(4, 'Yes, I trust this folder')}\r\n\n\n`);
     } else if (step === 1 && k === '\r') {
       out('\r\n');
       created();
@@ -45,7 +47,8 @@ if (kind === 'start') {
       process.exit(1); // Enter on "No, exit"
     }
   });
-  out(`\r\n${words(2, 'Trust this folder?')}\r\n\r\n${col(2)}${process.cwd()}\r\n\r\n`
+  out(spaced ? `\r\n Trust this folder?\r\n\r\n ${process.cwd()}\r\n\r\n ${CARET} ${col(4)}No, exit${ESC}[m\r\n   Yes, I trust this folder\r\n\r\n enter to confirm\r\n${col(2)}${ESC}[4A`
+    : `\r\n${words(2, 'Trust this folder?')}\r\n\r\n${col(2)}${process.cwd()}\r\n\r\n`
     + `${col(2)}${CARET}${words(4, 'No, exit')}\r\n${words(4, 'Yes, I trust this folder')}\r\n\r\n${words(2, 'enter to confirm')}\r\n`);
 } else if (kind === 'send') {
   let text = '';

@@ -476,7 +476,7 @@ store `cloud-sessions.json` (`WT_CLOUD_FILE`) with one file of messages per sess
 - **Start needs a TTY** (without one: exit 1, `--cloud requires an interactive terminal`). `--cloud=<prompt> --model <m> --settings
   <file with {"remote":{"defaultEnvironmentId":...}}>`, cwd a clone whose remote is GitHub. In 7-9 s it prints `Created cloud
   session: <title>`, `View: https://claude.ai/code/session_...`, `Resume with: claude --teleport session_...`, and exits 0.
-- A folder never seen shows **Trust this folder?** first: words placed with CHA, rows `No, exit` (highlighted) and `Yes, I trust
+- A folder never seen shows **Trust this folder?** first: words placed with CHA or with spaces (#993, `input-submit.md`), rows `No, exit` (highlighted) and `Yes, I trust
   this folder`, no digits. Down, wait for the redraw, Enter. Answered only when the screen names our own clone.
 - With no GitHub access it asks **Upload this repository to Anthropic?**, with a consent that lasts (default row: don't start).
   Never accepted: the pty is killed.
