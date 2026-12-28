@@ -134,7 +134,7 @@ test.describe('#190 the shape gates - MUTATED ONE AT A TIME', () => {
   // the match is gone. Removing two together is the #249 trap: the suite stays green
   // while one of the two lines could be deleted outright.
 
-  test('gate 1 - the caret must have a CHA HARD against it', () => {
+  test('gate 1 - the caret must have a CHA', () => {
     const spaced = [...TRUST_LINES];
     // Caret then an ordinary space instead of CHA. Everything else is untouched: the
     // sibling row, the footer and all the wording are still exactly right.
@@ -200,6 +200,7 @@ test.describe('#190 it cannot fire on this repo (#138s rule)', () => {
     for (const rel of SOURCES) {
       const text = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
       expect(text.includes(CARET + ESC), `${rel} holds caret+ESC`).toBe(false);
+      expect(text.includes(`${CARET} ${ESC}`), `${rel} holds caret+space+ESC`).toBe(false);
     }
   });
 
@@ -499,5 +500,63 @@ test.describe('#835 the lower-case footer of claude 2.1.355', () => {
 
   test('NEGATIVE - the lower-case words alone, with no selector shape, are still not a dialog', () => {
     expect(matchBlockingPrompt('  No, exit\r\n  Yes, I trust this folder\r\n enter to confirm \u00b7 esc to cancel', CFG)).toBeNull();
+  });
+});
+
+// #993 - claude 2.1.358 draws the same screen with SPACES: a space between the caret and its CHA, and
+// the sibling row indented with plain spaces, no CHA at all. Measured off a real PTY, 2026-12-28; the
+// folder path is replaced.
+const SPACED_LINES = [
+  ` ${ESC}[38;2;255;193;7m${ESC}[1mTrust this folder?${ESC}[m`,
+  '',
+  ` ${ESC}[1mC:${String.fromCodePoint(0x5c)}temp${String.fromCodePoint(0x5c)}probe${ESC}[m`,
+  '',
+  ' Files here can run code without asking.',
+  '',
+  ` ${sgr}${CARET} ${at(4)}No, exit${ESC}[m`,
+  '   Yes, I trust this folder',
+  '',
+  ` ${ESC}[38;2;168;168;168menter to confirm ${String.fromCodePoint(0x00b7)} ${at(21)}esc to cancel${ESC}[m`,
+];
+const SPACED = SPACED_LINES.join(CR + LF) + `${CR}${LF}${at(2)}${mv(4, 'A')}`;
+/** Measured after Down, then after Up: both rows rewritten, on two lines. */
+const SPACED_ON_YES = `${mv(4, 'B')}${CR}${mv(4, 'A')}   No, exit${CR}${LF} ${sgr}${CARET} ${at(4)}Yes, I trust this folder${ESC}[m${at(2)}`;
+const SPACED_BACK_ON_NO = `${mv(3, 'B')}${CR}${mv(4, 'A')} ${sgr}${CARET} ${at(4)}No, exit${CR}${LF}   ${ESC}[mYes, I trust this folder${at(2)}${ESC}[A`;
+
+test.describe('#993 the spaced drawing of claude 2.1.358', () => {
+  /** SPACED with one row replaced. */
+  const withRow = (i, row) => SPACED_LINES.map((l, n) => (n === i ? row : l)).join(CR + LF);
+
+  test('recognised, live with the startup queries after it, and wants Down', () => {
+    expect(matchBlockingPrompt(SPACED + STARTUP_QUERIES, CFG)).toEqual({
+      id: 'folder-trust', options: ['No, exit', 'Yes, I trust this folder'], cursor: 0, target: 1, key: DOWN, live: true,
+    });
+  });
+
+  test('the CR only once the redraw shows the highlight on Yes; a highlight moved back gets Down again', () => {
+    const onYes = SPACED + STARTUP_QUERIES + SPACED_ON_YES;
+    expect(matchBlockingPrompt(onYes, CFG)).toMatchObject({ cursor: 1, live: true, key: CR });
+    expect(matchBlockingPrompt(onYes + SPACED_BACK_ON_NO, CFG)).toMatchObject({ cursor: 0, live: true, key: DOWN });
+  });
+
+  test('NEGATIVE - erased, or gone to a shell: no key', () => {
+    const onYes = SPACED + SPACED_ON_YES;
+    expect(matchBlockingPrompt(onYes, CFG).key).toBe(CR);    // control
+    for (const after of [ERASED, SHELL_PROMPT, `${CR}${LF}${sgr}${CARET} No, exit${off}`]) {
+      expect(matchBlockingPrompt(onYes + after, CFG).key).toBeNull();
+    }
+  });
+
+  test('NEGATIVE - the composer caret (U+00A0 after it), or a caret with no CHA, is not a cursor row', () => {
+    const nbsp = String.fromCodePoint(0x00a0);
+    expect(matchBlockingPrompt(withRow(6, ` ${sgr}${CARET}${nbsp}${at(4)}No, exit${ESC}[m`), CFG)).toBeNull();
+    expect(matchBlockingPrompt(withRow(6, ` ${sgr}${CARET} No, exit${ESC}[m`), CFG)).toBeNull();
+    expect(matchBlockingPrompt(withRow(6, SPACED_LINES[6]), CFG)).not.toBeNull();    // control
+  });
+
+  test('NEGATIVE - a neighbour one column off, or blank, is not a sibling', () => {
+    for (const row of ['  Yes, I trust this folder', '    Yes, I trust this folder', '   ', `   ${ESC}[m`]) {
+      expect(matchBlockingPrompt(withRow(7, row), CFG)).toBeNull();
+    }
   });
 });
