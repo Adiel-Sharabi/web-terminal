@@ -1355,3 +1355,23 @@ session became ready and a prompt started a turn.
 - To provoke the imports dialog, import a file the user's own memory does not already load, or it is never asked.
 - The `family` mode's own walk can miss that second dialog (drawn before its read mark); the worker does not.
 - Not re-measured: the usage-limit selector (it needs a real cap; its pattern already ignores case).
+
+## The startup screens have a second drawing, with spaces (#993, 2026-12-28)
+
+Same claude (2.1.358, one binary by hash), same console DLL, two drawings. The console passes bytes through unchanged
+(checked), so claude chooses. Not the version, the login, the environment or the width: Home and Help draw the spaced
+one in every combination tried; Office, Office-Tests and ShoshanaNew draw the old one. Why is not known, so expect either
+anywhere. (`<c>` = the caret U+276F, `E` = ESC.)
+
+| | caret row | the other row | highlight moved |
+|---|---|---|---|
+| old | `E[2G<c>E[4GNo,E[8Gexit` | `E[4GYes,E[9GI...` | both rows on one line, relative moves |
+| spaced | ` <c> E[4GNo, exitE[m` | `   Yes, I trust this folder` (no CHA) | `E[4B\rE[4A`, then both rows on two lines |
+
+`matchBlockingPrompt` returned null on the spaced one: a cloud session did not start there ("the CLI went quiet"), and a
+normal session read as not blocked, where a prompt's CR confirms `No, exit`. The matcher now goes by the COLUMN a label
+starts at, reached by a CHA or by spaces; the caret may have one ordinary space before its CHA, and still needs the CHA
+(caret + U+00A0 is the composer).
+
+Checked against the real CLI, one key per quiet period, in both drawings: folder trust, then the external-imports
+screen, then the composer. The erase after the answer (`E[K` per row, from the top) makes `live` false.
