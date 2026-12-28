@@ -437,6 +437,27 @@ back to its own socket loop ONLY on a bare 404 (a server without the route); a f
 never retyped over the socket, because it may have landed and a second copy types the answer
 into the selector twice. The resent confirming Enter goes the same way.
 
+### An answer can name its question: `expect` (#1026, server 1.220.0)
+
+**Rule.** An answer pressed on a notification can be minutes old. `POST /answer` takes an optional
+`expect: {toolUseId}` and types only while THAT question, captured from the hook and still standing, is
+the one on screen: 409 `question-changed` (gone or replaced; the transcript's `toolu_` question is never
+accepted), `question-already-answered` (any answer accepted for the id marks it, the in-app card's too) or
+`permission-pending`. Checked again before every later frame. `GET pending-question` says
+`answerExpect: true` when it would be accepted, so a client offers no button otherwise. Without `expect`
+the route is unchanged.
+
+**Why `permission-pending`.** A subagent's permission dialog can be on screen while the main agent's
+question is pending (#236, #833), and a digit and Enter would approve it. So every open
+`PermissionRequest` for a tool other than `AskUserQuestion` is kept per asking agent (the #830
+notification text holds only the last one, which the question's own permission hook overwrites) and ends
+as the worker's askers do: that agent's next event, or a prompt a person typed. Reasoned from the hook
+order, not measured with two dialogs on screen; every doubt refuses. A long approved command of a
+subagent refuses too, until its `PostToolUse`.
+
+The question id is `hook-<session>-<seq>`, and `seq` now starts at the clock: a counter restarting at 0
+after a hot reload could have handed an old id to a new question.
+
 **Evidence.** A phone answering a 4-option multi-select with 3 ticks and Other text. The
 device-views log shows its socket reattaching 10 times in 2 min 44 s, most within 150 ms
 (the companion's own close-and-reopen on every `AppLifecycleState.resumed`; `paused` nulls
