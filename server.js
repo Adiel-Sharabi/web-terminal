@@ -10976,13 +10976,16 @@ function retroArtifactRun(args) {
   } catch (e) { console.error(`[retro] artifact not refreshed: ${e.message}`); }
 }
 const retroArtifactOn = () => { const a = retroConfig().artifact; return Boolean(a && typeof a.slug === 'string' && a.slug); };
+let _retroPageAt = 0; // a run that failed before it could record anything is not spawned again every tick
 function retroArtifactRefresh(week) {
-  if (retroArtifactOn()) retroArtifactRun(['--week', week, '--publish']);
+  if (!retroArtifactOn()) return;
+  _retroPageAt = Date.now();
+  retroArtifactRun(['--week', week, '--publish']);
 }
 /** #996 - a newest week whose page was not published (no machine on the owning account then, or a publisher
  *  that failed) is tried again: hourly, and at most lib/retro-publish.js MAX_TRIES sessions. */
 function retroArtifactRetry() {
-  if (!retroArtifactOn() || usageFrozen()) return;
+  if (!retroArtifactOn() || usageFrozen() || Date.now() - _retroPageAt < retroPublish.RETRY_MS) return;
   const week = usageRetro.listWeeks(RETRO_DIR)[0];
   if (week && retroPublish.publishDue(retroPublish.readState(RETRO_PAGE_DIR), week, Date.now())) retroArtifactRefresh(week);
 }
@@ -10999,6 +11002,9 @@ app.post('/api/usage/retro/artifact', express.json({ limit: '1mb' }), (req, res)
   let active = null;
   try { active = claudeAccount.status(claudeAccountHome()).active; } catch { /* a login that cannot be read owns nothing */ }
   if (!retroPublish.ownsPage(active, account)) return res.status(409).json({ error: 'not signed in to the account that owns the page' });
+  // refused here, not by the publisher: the sender counts an accepted page as a try and asks no other machine
+  const held = maintRefusal() || freezeLib.refusal(usageFrozen());
+  if (held) return res.status(409).json({ error: held.error || 'no new session on this machine now' });
   const cur = retroPublish.readState(RETRO_REMOTE_DIR);
   if (cur && !cur.version && !cur.error && Date.now() - cur.at < RETRO_REMOTE_BUSY_MS) return res.status(409).json({ error: 'another publish is running' });
   const id = crypto.randomBytes(8).toString('hex');

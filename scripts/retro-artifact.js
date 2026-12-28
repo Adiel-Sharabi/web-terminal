@@ -99,13 +99,23 @@ async function publish({ slug, file, outDir, waitMs = PUBLISH_WAIT_MS, pollMs = 
     fs.writeFileSync(briefFile, brief(slug, file, marker));
     try { fs.unlinkSync(marker); } catch { /* none yet */ }
     const t = io.target();
-    const started = await io.call(t, 'POST', '/api/sessions', {
-      name: 'Retro artifact refresh', cwd: api.ROOT, model: 'haiku',
-      // the prompt goes BEFORE --allowedTools: after it, claude reads the prompt as one more tool and stops
-      autoCommand: `claude "Do exactly what ${slashed(briefFile)} says." --allowedTools "${publisherTools(marker)}"`,
-    });
+    let started;
+    try {
+      started = await io.call(t, 'POST', '/api/sessions', {
+        name: 'Retro artifact refresh', cwd: api.ROOT, model: 'haiku',
+        // the prompt goes BEFORE --allowedTools: after it, claude reads the prompt as one more tool and stops
+        autoCommand: `claude "Do exactly what ${slashed(briefFile)} says." --allowedTools "${publisherTools(marker)}"`,
+      });
+    } catch (e) {
+      // no answer is not "no session": it counts as a try unless nothing was listening at all
+      if (!(e.cause && e.cause.code === 'ECONNREFUSED')) onStarted();
+      throw new Error(`no answer to starting the publisher session: ${e.message}`);
+    }
     const id = started.json && started.json.id;
-    if (!id) throw new Error(`the session was not started: ${JSON.stringify(started.json).slice(0, 200)}`);
+    if (!id) {
+      if (started.status >= 500) onStarted(); // the worker may have made it before the failure
+      throw new Error(`the session was not started: ${JSON.stringify(started.json).slice(0, 200)}`);
+    }
     onStarted();
     const until = Date.now() + waitMs;
     let done = null;
@@ -138,26 +148,41 @@ async function awaitRemote(io, t, url, id, waitMs, pollMs) {
 
 /** #996 - publishes from wherever the login that owns the page is: here, else a cluster machine signed in to
  *  it. No login is switched. With no such machine it throws the plain reason, and nothing was started. */
-async function publishOwned({ slug, account, file, model, outDir, waitMs = PUBLISH_WAIT_MS, pollMs = POLL_MS, onStarted = () => {}, io = api }) {
-  if (!pub.SLUG_RE.test(String(slug || ''))) throw new Error(slugError);
+async function publishOwned(opts) {
+  if (!pub.SLUG_RE.test(String(opts.slug || ''))) throw new Error(slugError);
+  // one at a time wherever it is published: publish()'s own lock covers this machine only
+  const lock = path.join(opts.outDir, 'owned.lock');
+  if (!takeLock(lock, (opts.waitMs || PUBLISH_WAIT_MS) + 3 * 60e3)) throw new Error('another publish is running');
+  try { return await publishWhereOwned(opts); } finally { try { fs.unlinkSync(lock); } catch { /* gone */ } }
+}
+
+async function publishWhereOwned({ slug, account, file, model, outDir, waitMs = PUBLISH_WAIT_MS, pollMs = POLL_MS, onStarted = () => {}, io = api }) {
   const here = () => publish({ slug, file, outDir, waitMs, pollMs, onStarted, io });
   if (!account) return here();
   const owns = async (t) => {
     const r = await io.call(t, 'GET', '/api/claude-account', undefined, ASK_MS);
-    return r.status === 200 && pub.ownsPage(r.json.active, account);
+    if (r.status !== 200) throw new Error(r.json.error || `answered ${r.status}`);
+    return pub.ownsPage(r.json.active, account);
   };
-  if (await owns(io.target()).catch(() => false)) return here();
+  let unread = null;
+  if (await owns(io.target()).catch((e) => { unread = clean(e.message); return false; })) return here();
   const refused = [];
   for (const url of io.peerUrls()) {
     let t;
     try { t = io.target(url); if (!await owns(t)) continue; } catch { continue; } // unreachable or unreadable
     const sent = await io.call(t, 'POST', '/api/usage/retro/artifact', { slug, account, model })
       .catch((e) => ({ status: 0, json: { error: e.message } }));
+    if (sent.status === 0) {
+      // it may have been taken: sending it to a second machine would publish twice
+      onStarted();
+      throw new Error(`${url} gave no answer to the page (${clean(sent.json.error)}); it may be publishing it`);
+    }
     if (sent.status !== 202 || !sent.json.id) { refused.push(`${url}: ${clean(sent.json.error || `answered ${sent.status}`)}`); continue; }
     onStarted();
     return awaitRemote(io, t, url, sent.json.id, waitMs, pollMs);
   }
-  throw new Error('not published: this machine is signed in to another Claude account than the one that owns the page, and '
+  const why = unread ? `this machine's login could not be read (${unread})` : 'this machine is signed in to another Claude account than the one that owns the page';
+  throw new Error(`not published: ${why}, and `
     + (refused.length ? `no machine signed in to it took the page (${refused.join('; ')})` : 'no reachable cluster machine is signed in to it')
     + '. Nothing was started and no login was changed; it is tried again later');
 }

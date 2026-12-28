@@ -164,7 +164,7 @@ test.describe('#996 the page is published under the account that owns it', () =>
   const SLUG = 'abc12345-0000';
 
   // a cluster as publishOwned sees it: machine name -> who is signed in; 'local' is this one
-  function cluster(logins, { marker = { version: 'v2' }, remote = { version: 'v9' } } = {}) {
+  function cluster(logins, { marker = { version: 'v2' }, remote = { version: 'v9' }, lost = null } = {}) {
     const calls = [];
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'retro-pub-'));
     const io = {
@@ -172,6 +172,7 @@ test.describe('#996 the page is published under the account that owns it', () =>
       peerUrls: () => Object.keys(logins).filter((k) => k !== 'local'),
       call: async (t, method, route, body) => {
         calls.push(`${t.url} ${method} ${route.split('?')[0]}`);
+        if (lost && method === 'POST') throw lost;
         if (route === '/api/claude-account') {
           if (!logins[t.url]) throw new Error('unreachable');
           return { status: 200, json: { active: logins[t.url] } };
@@ -210,6 +211,25 @@ test.describe('#996 the page is published under the account that owns it', () =>
     expect(c.calls.filter((x) => String(x).includes('POST'))).toEqual([]);
   });
 
+  test('a start that got no answer is a try, and the page is not sent to a second machine', async () => {
+    const timeout = new Error('The operation was aborted due to timeout');
+    const refused = Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+    const tries = async (logins, lost) => {
+      let n = 0;
+      const c = cluster(logins, { lost });
+      await c.run({ onStarted: () => { n += 1; } }).catch(() => {});
+      return { n, posts: c.calls.filter((x) => String(x).includes('POST')).length };
+    };
+    expect(await tries({ local: OWNER }, timeout)).toEqual({ n: 1, posts: 1 });
+    expect(await tries({ local: OWNER }, refused)).toEqual({ n: 0, posts: 1 });
+    expect(await tries({ local: OTHER, a: OWNER, b: OWNER }, timeout)).toEqual({ n: 1, posts: 1 });
+  });
+
+  test('an unreadable login here is named as that, not as another account', async () => {
+    const c = cluster({ local: null });
+    await expect(c.run()).rejects.toThrow(/this machine's login could not be read \(unreachable\)/);
+  });
+
   test('a failure on the other machine names its cause', async () => {
     const c = cluster({ local: OTHER, owner: OWNER }, { remote: { error: 'the publisher session reports: artifact not found' } });
     await expect(c.run()).rejects.toThrow(/publishing on owner failed: .*artifact not found/);
@@ -231,6 +251,7 @@ test.describe('#996 the page is published under the account that owns it', () =>
     expect(pub.ownsPage(null, OWNER)).toBe(false);
     expect(pub.pageAccount({ retro: { artifact: { account: OWNER } } })).toEqual(OWNER);
     expect(pub.pageAccount({ retro: { artifact: { slug: SLUG } } })).toBeNull();
+    expect(() => pub.pageAccount({ retro: { artifact: { account: OWNER.email } } })).toThrow(/retro\.artifact\.account must be/);
   });
 
   test('an unpublished week is tried again hourly, a bounded number of sessions; a published one never', async () => {
@@ -279,6 +300,17 @@ test.describe('#996 the page is published under the account that owns it', () =>
       expect(r.status()).toBe(409);
       expect(fs.existsSync(remoteDir)).toBe(false);
       expect((await ctx.post('/api/usage/retro/artifact', { data: { ...body(), slug: 'x"; rm' } })).status()).toBe(400);
+    });
+
+    test('a frozen machine takes no page, so the sender counts no try and asks another', async () => {
+      signIn(OWNER);
+      const freeze = process.env.WT_USAGE_FREEZE_FILE;
+      expect(freeze, 'the suite redirects the freeze file').toBeTruthy();
+      fs.writeFileSync(freeze, JSON.stringify({ reason: 'test' }));
+      try {
+        expect((await ctx.post('/api/usage/retro/artifact', { data: body() })).status()).toBe(409);
+        expect(fs.existsSync(remoteDir)).toBe(false);
+      } finally { fs.rmSync(freeze, { force: true }); }
     });
 
     test('on the owning account it renders the page itself and reports the publish by id', async () => {
