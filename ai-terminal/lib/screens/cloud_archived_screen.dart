@@ -75,7 +75,8 @@ class _CloudArchivedScreenState extends State<CloudArchivedScreen> {
   }
 
   Future<void> _open(ServerConfig server, CloudSession session) async {
-    await Navigator.of(context).push(cloudSessionRoute(server, session, showServer: widget.servers.length > 1));
+    await Navigator.of(context)
+        .push(cloudSessionRoute(server, session, showServer: widget.servers.length > 1, feed: _feed));
     // It may have been removed there, or be listed again.
     if (mounted) await _load();
   }

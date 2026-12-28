@@ -55,8 +55,10 @@ Future<void> forgetCloudDraft(String id) async {
   await prefs.remove('${cloudDraftKey(id)}_doubt');
 }
 
-Route<void> cloudSessionRoute(ServerConfig server, CloudSession session, {bool showServer = false}) =>
-    MaterialPageRoute<void>(builder: (_) => CloudSessionScreen(server: server, session: session, showServer: showServer));
+Route<void> cloudSessionRoute(ServerConfig server, CloudSession session, {bool showServer = false, CloudFeed? feed}) =>
+    MaterialPageRoute<void>(
+        builder: (_) => CloudSessionScreen(
+            server: server, session: session, showServer: showServer, feed: feed, clientBuilder: feed?.clientBuilder));
 
 class CloudSessionScreen extends StatefulWidget {
   const CloudSessionScreen({
