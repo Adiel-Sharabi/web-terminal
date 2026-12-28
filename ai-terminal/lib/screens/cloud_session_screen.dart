@@ -34,6 +34,9 @@ import 'session_screen.dart' show pushSessionScreen;
 /// Time between reads of a session that is not over.
 const Duration kCloudReadEvery = Duration(seconds: 60);
 
+/// How long a server may take when another one can answer instead: more than the 20 s it waits for a read.
+const Duration kCloudMoveAfter = Duration(seconds: 30);
+
 /// While it is being created the server is only asked what it already knows, so it can be often.
 const Duration kCloudStartingEvery = Duration(seconds: 5);
 
@@ -51,8 +54,10 @@ class CloudSessionScreen extends StatefulWidget {
     this.showServer = false,
     this.clientBuilder,
     this.feed,
+    this.servers,
   });
 
+  /// The server it is opened through; when that one stops answering, another that lists it takes over (#988).
   final ServerConfig server;
 
   /// The row it was opened from; every read replaces it.
@@ -63,12 +68,19 @@ class CloudSessionScreen extends StatefulWidget {
   final ApiClient Function(ServerConfig server)? clientBuilder;
   final CloudFeed? feed;
 
+  /// The configured servers when they are not the app's own (tests).
+  final List<ServerConfig>? servers;
+
   @override
   State<CloudSessionScreen> createState() => _CloudSessionScreenState();
 }
 
 class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBindingObserver {
   late CloudSession _session = widget.session;
+
+  /// Where it is read and sent now, and its id there.
+  late ServerConfig _at = widget.server;
+  late String _id = widget.session.id;
   late final CloudFeed _feed = widget.feed ?? CloudFeed.instance;
   List<TranscriptTurn>? _messages;
   int _revision = 0;
@@ -94,20 +106,33 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
   /// The words of a send that failed and are not back in the box, to copy.
   String? _unsent;
 
-  /// A send that got no answer: the same words again carry the same id.
-  ({String text, String id})? _unanswered;
+  /// A send that got no answer: the same words again carry the same id, to the same server - another one
+  /// may not know that they went.
+  ({String text, String id, String baseUrl, String sessionId})? _unanswered;
 
   String get _draftKey => sessionDraftKey('cloud_${widget.session.id}');
 
   /// Words that may or may not have gone, left behind by a screen that was closed: `[text]`, or
-  /// `[text, request id]` when the server never answered.
+  /// `[text, request id, server address, session id there]` when the server never answered (an older app
+  /// wrote the first two).
   String get _doubtKey => '${_draftKey}_doubt';
 
   /// The configured entry as it is now: its token can be renewed while this is open.
-  ServerConfig get _server =>
-      AppConfig.servers.where((s) => s.baseUrl == widget.server.baseUrl).firstOrNull ?? widget.server;
+  ServerConfig? _configured(String baseUrl) => _servers.where((s) => s.baseUrl == baseUrl).firstOrNull;
 
-  ApiClient get _api => (widget.clientBuilder ?? ApiClient.new)(_server);
+  List<ServerConfig> get _servers => widget.servers ?? AppConfig.servers;
+  ServerConfig get _server => _configured(_at.baseUrl) ?? _at;
+
+  ApiClient _apiOf(ServerConfig server) => (widget.clientBuilder ?? ApiClient.new)(server);
+  ApiClient get _api => _apiOf(_server);
+
+  /// This server did not give an answer another one could not better.
+  static bool _unreachable(ApiException e) =>
+      e.isTransport ||
+      e.status == 401 ||
+      (e.status >= 502 && e.status <= 504) ||
+      // Cloud sessions switched off there; any other 404 is a session that was removed.
+      (e.status == 404 && e.message.contains('not enabled'));
 
   /// The server said a read runs, and still answers: one that went away is not "updating".
   bool get _serverReading => _session.reading && _readError == null;
@@ -138,7 +163,14 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     final doubt = prefs.getStringList(_doubtKey);
     if (doubt != null && doubt.isNotEmpty) {
       final text = doubt.first;
-      if (doubt.length > 1) _unanswered = (text: text, id: doubt[1]);
+      if (doubt.length > 1) {
+        _unanswered = (
+          text: text,
+          id: doubt[1],
+          baseUrl: doubt.length > 3 ? doubt[2] : widget.server.baseUrl,
+          sessionId: doubt.length > 3 ? doubt[3] : widget.session.id,
+        );
+      }
       final inBox = _input.text == text;
       setState(() {
         _notice = 'It may have been sent. Check the conversation before sending it again.';
@@ -159,10 +191,16 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
 
   /// A send came back after the screen was closed and was not a success: the words wait for the
   /// next visit, in the box unless something else was typed there.
-  Future<void> _keepForNextVisit(String text, CloudSendResult result, String requestId) async {
+  Future<void> _keepForNextVisit(String text, CloudSendResult result) async {
+    final unanswered = _unanswered;
     final prefs = await SharedPreferences.getInstance();
     if ((prefs.getString(_draftKey) ?? '').isEmpty) await prefs.setString(_draftKey, text);
-    if (result.maybeSent) await prefs.setStringList(_doubtKey, [text, if (!result.answered) requestId]);
+    if (result.maybeSent) {
+      await prefs.setStringList(_doubtKey, [
+        text,
+        if (unanswered != null) ...[unanswered.id, unanswered.baseUrl, unanswered.sessionId],
+      ]);
+    }
   }
 
   Future<void> _storeDraft(String text) async {
@@ -209,28 +247,44 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     }
     _timer?.cancel();
     setState(() => _reading = true);
+    final tried = <String>{};
     try {
-      final t = await _api.cloudTranscript(widget.session.id, read: kind, have: _have);
-      if (!mounted) return;
-      setState(() {
-        if (!t.unchanged || _messages == null) {
-          _messages = t.messages;
-          _have = t.revision;
-          _revision++;
+      while (true) {
+        tried.add(_at.baseUrl);
+        final other = _feed.elsewhere(_servers, _session, tried);
+        try {
+          final t = await _api.cloudTranscript(_id,
+              read: kind, have: _have, timeout: other == null ? const Duration(seconds: 60) : kCloudMoveAfter);
+          if (!mounted) return;
+          setState(() {
+            if (!t.unchanged || _messages == null) {
+              _messages = t.messages;
+              _have = t.revision;
+              _revision++;
+            }
+            _readError = null;
+            _session = t.session ?? _session;
+          });
+          if (t.session != null) _feed.put(_at, t.session!);
+        } on ApiException catch (e) {
+          if (!mounted) return;
+          if (other != null && _unreachable(e)) {
+            setState(() {
+              _at = other.server;
+              _id = other.session.id;
+            });
+            continue;
+          }
+          setState(() {
+            if (e.status == 404) {
+              _gone = true;
+            } else {
+              _readError = e.message;
+            }
+          });
         }
-        _readError = null;
-        _session = t.session ?? _session;
-      });
-      if (t.session != null) _feed.put(widget.server, t.session!);
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        if (e.status == 404) {
-          _gone = true;
-        } else {
-          _readError = e.message;
-        }
-      });
+        break;
+      }
     } finally {
       if (mounted) setState(() => _reading = false);
     }
@@ -262,8 +316,17 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     if (_sending) return;
     final text = _input.text.replaceFirst(RegExp(r'[\r\n]+$'), '');
     if (text.trim().isEmpty) return;
-    final unanswered = _unanswered;
-    final requestId = unanswered != null && unanswered.text == text ? unanswered.id : newCloudRequestId();
+    final again = _unanswered?.text == text ? _unanswered : null;
+    final to = again ?? (text: text, id: newCloudRequestId(), baseUrl: _at.baseUrl, sessionId: _id);
+    final server = to.baseUrl == _at.baseUrl ? _server : _configured(to.baseUrl);
+    if (server == null) {
+      setState(() {
+        _notice = 'It may have been sent through a server that is no longer set up here, so it was not sent again. '
+            'If the conversation does not show it, change the text and send that.';
+        _unsent = null;
+      });
+      return;
+    }
     _input.clear();
     unawaited(_forgetDoubt());
     setState(() {
@@ -271,10 +334,10 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
       _notice = null;
       _unsent = null;
     });
-    final result = await _api.cloudSend(widget.session.id, text: text, requestId: requestId);
-    _unanswered = result.answered ? null : (text: text, id: requestId);
+    final result = await _apiOf(server).cloudSend(to.sessionId, text: text, requestId: to.id);
+    _unanswered = result.answered ? null : to;
     if (!mounted) {
-      if (!result.ok) await _keepForNextVisit(text, result, requestId);
+      if (!result.ok) await _keepForNextVisit(text, result);
       return;
     }
     setState(() {
@@ -282,7 +345,10 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
       if (result.ok) {
         _session = result.session ?? _session;
       } else if (result.maybeSent) {
-        _notice = 'It may have been sent (${result.error}). Check the conversation before sending it again.';
+        _notice = again != null && !result.answered && to.baseUrl != _at.baseUrl
+            ? 'It may have been sent through ${server.name}, which does not answer, so it was not sent again. '
+                'If the conversation does not show it, change the text and send that.'
+            : 'It may have been sent (${result.error}). Check the conversation before sending it again.';
         _unsent = text;
       } else {
         _notice = 'Not sent: ${result.error}';
@@ -295,7 +361,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     });
     if (result.ok) {
       _sentPrompts.add(text);
-      if (result.session != null) _feed.put(widget.server, result.session!);
+      if (result.session != null) _feed.put(server, result.session!);
     }
     if (result.ok || result.maybeSent) await _read(CloudRead.now);
   }
@@ -330,12 +396,12 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     );
     if (yes != true || !mounted) return;
     try {
-      await _api.cloudRemove(widget.session.id);
+      await _api.cloudRemove(_id);
     } on ApiException catch (e) {
       if (mounted) showTimedSnackBar(context, 'Could not remove it: ${e.message}');
       return;
     }
-    _feed.remove(widget.server, widget.session.id);
+    _feed.remove(_session);
     unawaited(_storeDraft(''));
     unawaited(_forgetDoubt());
     if (mounted) Navigator.of(context).pop();
@@ -464,7 +530,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
                     _session.project,
                     _session.environment ?? 'Account default',
                     cloudAsOf(_session.readAt),
-                    if (widget.showServer) widget.server.name,
+                    if (widget.showServer) _at.name,
                   ].join(' · '),
                   key: const ValueKey('cloud-header'),
                   style: muted,

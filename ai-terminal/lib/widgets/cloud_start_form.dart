@@ -31,8 +31,22 @@ class CloudStartDraft {
     if (requestId == _requestId && sent == prompt) clear();
   }
 
+  /// The server that never answered the start these words went out with.
+  static ServerConfig? _unansweredBy;
+
+  static void unanswered(ServerConfig server) => _unansweredBy = server;
+
+  /// The other server that may have started this already, said once: the next press starts it here (#988).
+  static ServerConfig? doubtBefore(String key, ServerConfig server) {
+    final by = _unansweredBy;
+    if (by == null || key != _key || by.baseUrl == server.baseUrl) return null;
+    _unansweredBy = null;
+    return by;
+  }
+
   static String requestIdFor(String key) {
     if (key != _key) {
+      _unansweredBy = null;
       _key = key;
       _requestId = newCloudRequestId();
     }
@@ -45,6 +59,7 @@ class CloudStartDraft {
     environment = null;
     _key = null;
     _requestId = null;
+    _unansweredBy = null;
   }
 }
 
@@ -117,12 +132,18 @@ class _CloudStartFormState extends State<CloudStartForm> {
       setState(() => _error = missing);
       return;
     }
+    // One id wherever it goes: a server that holds a copy of the session answers a repeat with it (#988).
+    final key = [project!.name, _environment ?? '', prompt].join('\n');
+    final by = CloudStartDraft.doubtBefore(key, widget.server);
+    if (by != null) {
+      setState(() => _error = '${by.name} did not answer, so it may have started this already. Press Start again to start it here too.');
+      return;
+    }
     setState(() {
       _starting = true;
       _error = null;
     });
-    final requestId =
-        CloudStartDraft.requestIdFor([widget.server.baseUrl, project!.name, _environment ?? '', prompt].join('\n'));
+    final requestId = CloudStartDraft.requestIdFor(key);
     try {
       final session = await widget.clientBuilder(widget.server).cloudStart(
             project: project.name,
@@ -133,6 +154,7 @@ class _CloudStartFormState extends State<CloudStartForm> {
       CloudStartDraft.clearStarted(requestId, prompt);
       if (mounted) widget.onStarted(session);
     } on ApiException catch (e) {
+      if (e.isTransport) CloudStartDraft.unanswered(widget.server);
       if (!mounted) return;
       setState(() {
         _starting = false;

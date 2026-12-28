@@ -94,6 +94,14 @@ In `config.json`:
 }
 ```
 
+**On a second server (#988).** Two servers can hold the same cloud sessions, so they open while one of them cannot be
+reached. On each, name the other in `"peers"` (its name in `cluster`); every minute it copies the other's list and
+messages. The server that started a session reads it in the background, and the other takes over after 10 minutes without an answer.
+Removing a session removes it on both. Both must be signed in to the account that owns the sessions:
+`"claudeHome"` names a Claude folder with a login of its own, used for the cloud calls only, so the machine's own login can stay
+on another account and automatic account switching never touches it. Sign in there once with `CLAUDE_CONFIG_DIR=<folder> claude`; never copy a
+login between folders (each renewal ends the other copy).
+
 `model`, `environment` and `cloneRoot` (where the server keeps its own throwaway clones; default: `.web-terminal/cloud-clones/`
 in the home folder) are optional. An invalid field switches the feature off and the log names it. A usage freeze refuses start and send. A session that failed to
 start keeps its `prompt`, so it can be sent again.

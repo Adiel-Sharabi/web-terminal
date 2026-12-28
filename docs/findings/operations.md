@@ -510,6 +510,21 @@ reads with nothing in common get a line between them that says messages may be m
 clones live outside this checkout (`~/.web-terminal/cloud-clones`), so this repo's `CLAUDE.md` is not above them; should the CLI
 still ask about external CLAUDE.md imports, Enter is pressed only on the refusing row.
 
+**A second server (#988, 2026-12-28)** - `lib/cloud-peers.js`; config `cloud.peers` (cluster names) and `cloud.claudeHome`.
+- **A login of its own, measured on CLI 2.1.358:** with `CLAUDE_CONFIG_DIR` set to a folder signed in to the owning account, a read
+  returned the conversation (exit 0, cost 0, 4 s) while the machine's own login stayed on another account. The transcript lands in that
+  folder's `projects`. Auto-switch (#483) only ever switches the machine's own login. The folder in use on the second server is the Duet
+  bridge's `claude-home` (its bridge had moved away), so the bridge row on the logins page renews it.
+- **`PATHEXT=.CPL`** (what `/api/exec` starts has it, #984; a server restarted that way can inherit it): the CLI finds no `git.exe`, logs `Git remote URL: null` and refuses with `Run
+  claude --teleport ... from a checkout of <repo>` in that very checkout. `childEnv` completes it.
+- Pull only, `GET /api/cloud?sync=1` every minute; a copy keeps the local id. Messages go through `mergeCopies`: an older or equal
+  copy that adds nothing returns OURS, or two servers that order turns differently rewrite each other for ever. One revision is fetched once per peer.
+- Only a removal mark (`removed` in `cloud-sessions.json`, newest 300) takes a session away on the other side; a missing one never does, and
+  an eviction leaves a mark too, or the copy would come back.
+- One background reader: whoever started it (`from` marks a copy). The copy reads when that peer is silent 10 min, no longer lists it, or
+  reports a failed read (another account).
+- `sends` and the start's `requestId` travel, so a repeat through the other server is answered. The app repeats an unanswered message to its own server only.
+
 **Live run of this code** (2026-12-27, CLI 2.1.358): created in 15 s including the first clone; a prompt with quotes, `%`, `&`, `<`,
 a trailing backslash, a line break and Hebrew arrived unchanged; the first two reads (at 9 and 19 s) still found no conversation, the
 third found the finished turn; a follow-up over stdin was answered; no transcript was left. The imports question did not appear.

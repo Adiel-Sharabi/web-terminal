@@ -159,7 +159,7 @@ function rig(opts = {}) {
     state.terms.push(term);
     if (state.autoStart) {
       sids.n += 1;
-      setImmediate(() => { term.emit(createdOutput(`session_TEST${sids.n}`)); term.exit(0); });
+      setImmediate(() => { term.emit(createdOutput(`session_TEST${opts.sid || ''}${sids.n}`)); term.exit(0); });
     }
     return term;
   };
@@ -1391,6 +1391,9 @@ test('#975 config: on only when enabled and valid; the invalid field is named on
     [{ projects: [{ name: 'a', repo: 'o/r', environment: 'nope' }] }, 'cloud.projects[0].environment'],
     [{ projects: [{ name: 'a', repo: 'o/r' }, { name: 'a', repo: 'o/s' }] }, 'cloud.projects[1].name'],
     [{ cloneRoot: 'relative' }, 'cloud.cloneRoot'],
+    [{ claudeHome: 'relative' }, 'cloud.claudeHome'],
+    [{ peers: 'Home' }, 'cloud.peers'],
+    [{ peers: ['Home', 'Home'] }, 'cloud.peers'],
   ];
   for (const [patch, field] of bad) expect(svc.readCloudConfig({ ...CONFIG, ...patch }), field).toEqual({ enabled: false, invalid: field });
   const r = rig({ config: { ...CONFIG, model: 'so net' } });
@@ -1512,4 +1515,500 @@ test.describe('#975 edge 16: the routes', () => {
     // Never a row of the session lists.
     expect(await (await ctx.get('/api/cluster/sessions')).text()).not.toContain('local-');
   });
+});
+
+// ---- #988: the same sessions on a second server -------------------------------------------------
+
+/** Two services that name each other as peers, on one clock. `link.A`/`link.B` is how that side answers:
+ *  'up', 'down', or a function (path, answer) => body. */
+function pair(opts = {}) {
+  const clock = fakeClock();
+  const link = { A: 'up', B: 'up', asked: [] };
+  const sides = {};
+  const ask = (from) => async (name, p) => {
+    link.asked.push(`${from} ${p}`);
+    if (link[name] === 'down') throw new Error('Timeout');
+    const { service } = sides[name];
+    const m = /^\/api\/cloud\/sessions\/([^/]+)\/transcript$/.exec(p);
+    const r = m ? await service.transcript(m[1], false) : p === '/api/cloud?sync=1' ? service.shared() : { status: 404 };
+    if (typeof link[name] === 'function') return link[name](p, r.body && JSON.parse(JSON.stringify(r.body)));
+    if (r.status !== 200) throw new Error(`it answered ${r.status}`);
+    return JSON.parse(JSON.stringify(r.body));
+  };
+  for (const [me, other] of [['A', 'B'], ['B', 'A']]) {
+    sides[me] = rig({ clock, sid: opts.sameCloudSession ? '' : me, background: opts.background, config: { ...CONFIG, peers: [other], ...(opts.config || {}) }, deps: { fetchPeer: ask(me) } });
+  }
+  const { A, B } = sides;
+  const talk = (lines) => { A.state.conversation = lines; B.state.conversation = lines; };
+  const fetched = () => link.asked.filter((x) => x.endsWith('/transcript')).length;
+  const texts = async (side, id) => (await side.service.transcript(id, false)).body.messages.map((m) => m.text);
+  const ids = (side) => side.service.overview().body.sessions.map((s) => s.id);
+  return { clock, link, A, B, talk, fetched, texts, ids, both: async () => { await A.service.sync(); await B.service.sync(); } };
+}
+const T = (min) => Date.parse('2030-01-01T00:00:00Z') + min * MIN;
+
+test.describe('#988: a second server holds the same cloud sessions', () => {
+  test('started on either one: listed under the same id and readable on the other, also while the first is down', async () => {
+    const p = pair();
+    p.talk([said('hi', { at: T(0) }), reply('done', 'end_turn', { at: T(1) })]);
+    for (const [me, other, name] of [[p.A, p.B, 'A'], [p.B, p.A, 'B']]) {
+      const id = await me.started({ prompt: `from ${name}` });
+      await me.refresh(id);
+      await other.service.sync();
+      expect(other.one(id)).toEqual({ ...me.one(id), copy: true });
+      p.link[name] = 'down';
+      expect(await p.texts(other, id)).toEqual(['hi', 'done']);
+      // It reads the cloud itself, and answers for it.
+      p.talk([said('hi', { at: T(0) }), reply('done', 'end_turn', { at: T(1) }), said('more', { at: T(2) }), reply(`more from ${name}`, 'end_turn', { at: T(3) })]);
+      expect((await other.refresh(id)).messages.map((m) => m.text)).toEqual(['hi', 'done', 'more', `more from ${name}`]);
+      expect((await other.service.send(id, { text: 'go on', requestId: other.rid() })).status).toBe(200);
+      expect(other.sends()).toHaveLength(1);
+      p.link[name] = 'up';
+      await me.service.sync();
+      expect(await p.texts(me, id)).toEqual(['hi', 'done', 'more', `more from ${name}`]);
+      expect(me.one(id).state, 'a message sent through the other one').toBe('running');
+      expect(me.one(id).copy).toBeUndefined();
+      p.talk([said('hi', { at: T(0) }), reply('done', 'end_turn', { at: T(1) })]);
+    }
+    expect(p.ids(p.A).sort()).toEqual(p.ids(p.B).sort());
+  });
+
+  test('nothing private crosses: no prompt, no repository, no environment id', async () => {
+    const p = pair();
+    await p.A.started({ prompt: 'the first line\nthe secret line' });
+    const text = JSON.stringify(p.A.service.shared().body);
+    for (const no of ['secret line', 'acme/one', 'env_TEST']) expect(text).not.toContain(no);
+  });
+
+  test('one that is starting, or was never created, is not copied', async () => {
+    const p = pair();
+    p.A.state.autoStart = false;
+    await p.A.started();
+    expect(p.A.service.shared().body.sessions).toEqual([]);
+  });
+
+  test('what is held already is not fetched again, and two servers never rewrite each other for ever', async () => {
+    const p = pair();
+    const id = await p.A.started();
+    p.A.state.conversation = [said('hi', { at: T(0) }), reply('a', 'end_turn', { at: T(1) })];
+    await p.A.refresh(id);
+    await p.B.service.sync();
+    // Each side now has turns the other has not, read at the same moment.
+    p.A.state.conversation = [said('only A', { at: T(5) }), reply('x', 'end_turn', { at: T(6) })];
+    p.B.state.conversation = [said('only B', { at: T(7) }), reply('y', 'end_turn', { at: T(8) })];
+    p.clock.advance(MIN);
+    await Promise.all([p.A.service.transcript(id, true), p.B.service.transcript(id, true)]);
+    for (let i = 0; i < 5; i++) { await Promise.all([p.A.service.sync(), p.B.service.sync()]); p.clock.advance(MIN); }
+    const settled = p.fetched();
+    const files = [p.A, p.B].map((s) => fs.readFileSync(path.join(s.dir, 'cloud-sessions', `${id}.json`), 'utf8'));
+    for (const f of files) for (const t of ['only A', 'only B', '"hi"']) expect(f).toContain(t);
+    for (let i = 0; i < 10; i++) { await Promise.all([p.A.service.sync(), p.B.service.sync()]); p.clock.advance(MIN); }
+    expect(p.fetched()).toBe(settled);
+    expect([p.A, p.B].map((s) => fs.readFileSync(path.join(s.dir, 'cloud-sessions', `${id}.json`), 'utf8'))).toEqual(files);
+  });
+
+  test('a shorter, older or empty copy changes nothing here', async () => {
+    const p = pair();
+    p.talk([said('hi', { at: T(0) }), reply('one', 'end_turn', { at: T(1) }), said('two', { at: T(2) }), reply('three', 'end_turn', { at: T(3) })]);
+    const id = await p.A.started();
+    await p.A.refresh(id);
+    const all = ['hi', 'one', 'two', 'three'];
+    const before = p.A.one(id);
+    let n = 0;
+    for (const cut of [(m) => m.slice(0, 1), (m) => m.slice(2), () => []]) {
+      await p.B.service.sync();
+      // B's own copy is fine: what arrives is cut on the way, under a revision never seen.
+      p.link.B = (url, body) => {
+        if (url.endsWith('/transcript')) return { ...body, messages: cut(body.messages) };
+        n += 1;
+        return { ...body, sessions: body.sessions.map((s) => ({ ...s, revision: String(n).padStart(16, '0') })) };
+      };
+      await p.A.service.sync();
+      expect(await p.texts(p.A, id)).toEqual(all);
+      expect(p.A.one(id)).toEqual(before);
+    }
+    expect(p.fetched()).toBeGreaterThan(3);
+    // A copy that stays different (a peer that copies nothing from here) is fetched once, not every minute.
+    const one = (await p.B.service.transcript(id, false)).body.messages.slice(0, 1);
+    p.link.B = (url, body) => (url.endsWith('/transcript') ? { ...body, messages: one }
+      : { ...body, sessions: body.sessions.map((s) => ({ ...s, revision: disk.revisionOf(one) })) });
+    const asked = p.fetched();
+    for (let i = 0; i < 5; i++) await p.A.service.sync();
+    expect(p.fetched()).toBe(asked + 1);
+  });
+
+  test('a copy read later wins; a tool output only one side has is kept', () => {
+    const turn = (text, ts, uses = []) => ({ role: 'assistant', text, ts, toolUses: uses });
+    const ours = [turn('a', '1'), turn('b', '2', [{ id: 't', name: 'Bash', result: 'out' }])];
+    const theirs = [turn('a', '1'), turn('b', '2', [{ id: 't', name: 'Bash' }]), turn('c', '3')];
+    expect(conv.mergeCopies(ours, theirs, true)).toEqual([...ours, turn('c', '3')]);
+    expect(conv.mergeCopies(ours, theirs, false)).toEqual([...ours, turn('c', '3')]);
+    expect(conv.mergeCopies(theirs, ours, false)).toEqual([...ours, turn('c', '3')]); // the output is news
+    expect(conv.mergeCopies(ours, ours.slice(0, 1), false)).toBe(ours);
+    expect(conv.mergeCopies(ours, [], true)).toBe(ours);
+  });
+
+  test('a peer that is down, refuses, answers rubbish or is an older version: nothing is lost, said once', async () => {
+    const p = pair();
+    p.talk([said('hi'), reply('done')]);
+    const id = await p.A.started();
+    await p.A.refresh(id);
+    await p.B.service.sync();
+    const file = fs.readFileSync(p.B.file, 'utf8');
+    const refuse = () => { throw new Error('it answered 401'); };
+    for (const how of ['down', refuse, () => null, () => ({ sync: 1 }), () => ({ projects: [], environments: [], sessions: [] }), () => ({ sync: 1, sessions: [], removed: [] })]) {
+      p.link.A = how;
+      p.B.state.logs.length = 0;
+      for (let i = 0; i < 3; i++) await p.B.service.sync();
+      expect(fs.readFileSync(p.B.file, 'utf8')).toBe(file);
+      expect(p.ids(p.B)).toEqual([id]);
+      expect(p.B.state.logs.length).toBeLessThanOrEqual(1);
+    }
+    p.link.A = 'up';
+    p.B.state.logs.length = 0;
+    await p.B.service.sync();
+    expect(p.B.state.logs).toEqual([]);
+  });
+
+  test('both down: each goes on with its own', async () => {
+    const p = pair();
+    const a = await p.A.started();
+    const b = await p.B.started();
+    p.link.A = 'down'; p.link.B = 'down';
+    await p.both();
+    expect([p.ids(p.A), p.ids(p.B)]).toEqual([[a], [b]]);
+  });
+
+  test('a slow peer is asked once at a time', async () => {
+    const p = pair();
+    let open;
+    p.link.A = (url, body) => new Promise((r) => { open = () => r(body); });
+    const first = p.B.service.sync();
+    await flush();
+    const second = p.B.service.sync();
+    await flush();
+    expect(p.link.asked).toHaveLength(1);
+    open();
+    await Promise.all([first, second]);
+  });
+
+  test('removed on one while the other is down: gone on both, and never back', async () => {
+    const p = pair();
+    p.talk([said('hi'), reply('done')]);
+    const id = await p.A.started();
+    await p.A.refresh(id);
+    await p.B.service.sync();
+    p.link.A = 'down';
+    expect(p.B.service.remove(id).status).toBe(200);
+    await p.B.service.sync();
+    p.link.A = 'up';
+    // B meets A's list, which still has it, before A has heard.
+    await p.B.service.sync();
+    expect(p.ids(p.B)).toEqual([]);
+    expect(p.B.service.overview().body.removed).toEqual([id]);
+    await p.A.service.sync();
+    expect(p.ids(p.A)).toEqual([]);
+    expect(fs.existsSync(path.join(p.A.dir, 'cloud-sessions', `${id}.json`))).toBe(false);
+    // Also after both start again.
+    const again = rig({ dir: p.B.dir, clock: p.clock, deps: { fetchPeer: async () => JSON.parse(JSON.stringify({ ...p.A.service.shared().body, removed: [], sessions: [{ id, sessionId: 'session_TESTA1', project: 'one', createdAt: 1 }] })) }, config: { ...CONFIG, peers: ['A'] } });
+    await again.service.sync();
+    expect(p.ids(again)).toEqual([]);
+  });
+
+  test('removed here while its messages are on the way: it stays removed', async () => {
+    const p = pair();
+    p.talk([said('hi'), reply('done')]);
+    const id = await p.A.started();
+    await p.B.service.sync();
+    await p.A.refresh(id);
+    p.link.A = (url, body) => { if (url.endsWith('/transcript')) p.B.service.remove(id); return body; };
+    await p.B.service.sync();
+    expect(p.ids(p.B)).toEqual([]);
+    expect(fs.existsSync(path.join(p.B.dir, 'cloud-sessions', `${id}.json`))).toBe(false);
+  });
+
+  test('one cloud session known to both under different ids: one row each, merged, removed together', async () => {
+    const p = pair({ sameCloudSession: true });
+    const a = await p.A.started();
+    const b = await p.B.started();
+    p.A.state.conversation = [said('hi', { at: T(0) }), reply('one', 'end_turn', { at: T(1) })];
+    await p.A.refresh(a);
+    await p.both();
+    expect([p.ids(p.A), p.ids(p.B)]).toEqual([[a], [b]]);
+    expect(await p.texts(p.B, b)).toEqual(['hi', 'one']);
+    p.A.service.remove(a);
+    await p.both();
+    expect([p.ids(p.A), p.ids(p.B)]).toEqual([[], []]);
+  });
+
+  test('a repeat through the other server is answered, never sent or started again', async () => {
+    const p = pair();
+    const start = { project: 'one', prompt: 'x', requestId: 'start-1' };
+    p.A.service.start(start);
+    await flush();
+    const [id] = p.ids(p.A);
+    await p.A.service.send(id, { text: 'yes', requestId: 'm-ok' });
+    p.A.state.onSend = () => ({ out: 'garbage' });
+    expect((await p.A.service.send(id, { text: 'maybe', requestId: 'm-maybe' })).body.maybeSent).toBe(true);
+    p.A.state.onSend = () => 'hang';
+    p.A.service.send(id, { text: 'going', requestId: 'm-going' });
+    await flush();
+    await p.B.service.sync();
+    expect((await p.B.service.send(id, { text: 'yes', requestId: 'm-ok' })).status).toBe(200);
+    for (const requestId of ['m-maybe', 'm-going']) {
+      const r = await p.B.service.send(id, { text: 'again', requestId });
+      expect([r.status, r.body.maybeSent], requestId).toEqual([502, true]);
+    }
+    expect(p.B.service.start(start)).toMatchObject({ status: 200, body: { session: { id } } });
+    expect([p.B.sends().length, p.B.state.terms.length]).toEqual([0, 0]);
+  });
+
+  test('more messages and removals than are kept: the latest stay on both, and nothing rotates', async () => {
+    const p = pair();
+    const id = await p.A.started();
+    for (let i = 1; i <= 20; i++) { p.clock.advance(1000); await p.A.service.send(id, { text: `t${i}`, requestId: `m${i}` }); }
+    await p.both();
+    p.clock.advance(1000);
+    await p.A.service.send(id, { text: 't21', requestId: 'm21' });
+    const kept = (s) => s.stored(id).sends.map((x) => x.requestId);
+    const files = () => [p.A, p.B].map((s) => fs.readFileSync(s.file, 'utf8'));
+    for (let i = 0; i < 3; i++) await Promise.all([p.A.service.sync(), p.B.service.sync()]);
+    const settled = files();
+    for (let i = 0; i < 5; i++) await Promise.all([p.A.service.sync(), p.B.service.sync()]);
+    expect(files()).toEqual(settled);
+    const want = Array.from({ length: 20 }, (_, i) => `m${i + 2}`);
+    expect([kept(p.A), kept(p.B)]).toEqual([want, want]);
+
+    const store = disk.createStore(path.join(tmp('marks'), 'c.json'), () => {});
+    store.all();
+    for (let i = 1; i <= 301; i++) store.mark({ id: `local-${String(i).padStart(16, '0')}`, at: i });
+    store.mark({ id: `local-${'1'.padStart(16, '0')}`, at: 1 }); // the peer still has the oldest
+    expect(store.isRemoved({ id: `local-${'301'.padStart(16, '0')}` })).toBe(true);
+    expect(store.isRemoved({ id: `local-${'1'.padStart(16, '0')}` })).toBe(false);
+  });
+
+  test('a message sent through the copy after a quiet day: the one that started it reads again', async () => {
+    const p = pair();
+    p.talk([said('hi', { at: T(0) }), reply('done', 'end_turn', { at: T(1) })]);
+    const id = await p.A.started();
+    await p.A.refresh(id);
+    p.clock.advance(25 * 60 * MIN);
+    await p.both();
+    await p.B.service.send(id, { text: 'one more thing', requestId: 'late' });
+    await p.A.service.sync();
+    const before = p.A.reads().length;
+    p.clock.advance(6 * MIN);
+    await Promise.all(p.A.service.tick());
+    expect(p.A.reads().length).toBe(before + 1);
+  });
+
+  test('a peer whose clock runs ahead never undoes a newer read', async () => {
+    const p = pair();
+    p.talk([said('hi', { at: T(0) }), reply('done', 'end_turn', { at: T(1) })]);
+    const id = await p.A.started();
+    await p.A.refresh(id);
+    const before = p.A.one(id);
+    p.link.B = (url, body) => (body.sessions ? { ...body, sessions: body.sessions.map((s) => ({ ...s, readAt: p.clock.now() + 5 * MIN, ended: false })) } : body);
+    await p.B.service.sync();
+    for (let i = 0; i < 3; i++) { await p.A.service.sync(); p.clock.advance(MIN); }
+    expect(p.A.one(id)).toEqual(before);
+  });
+
+  test('three servers: a copy that came by way of a third is still the first one\'s to read', async () => {
+    const clock = fakeClock();
+    const s = { id: 'local-00000000000000aa', sessionId: 'session_X1', project: 'one', title: 'ok', createdAt: 5, revision: disk.revisionOf([]) };
+    let aAnswers = false;
+    const b = rig({ clock, config: { ...CONFIG, peers: ['C', 'A'] }, deps: { fetchPeer: async (name) => {
+      if (name === 'A' && !aAnswers) throw new Error('Timeout');
+      return { sync: 1, removed: [], sessions: [{ ...s, from: name === 'C' ? 'A' : null, lastChangeAt: clock.now() }] };
+    } } });
+    await b.service.sync();
+    aAnswers = true;
+    await b.service.sync();
+    clock.advance(6 * MIN);
+    expect(b.one(s.id).copy).toBe(true);
+    expect(b.service.tick()).toEqual([]);
+  });
+
+  test('one background reader: the copy waits, takes over after 10 silent minutes, and steps back', async () => {
+    const p = pair({ background: true });
+    p.talk([said('hi', { at: T(0) }), toolUse()]);
+    const minutes = async (n) => { for (let i = 0; i < n; i++) { p.clock.advance(MIN); await flush(); await flush(); } };
+    const count = () => [p.A.reads().length, p.B.reads().length];
+    await p.A.started();
+    await minutes(12);
+    expect(count()[0]).toBeGreaterThan(0);
+    expect(count()[1]).toBe(0);
+    p.link.A = 'down';
+    await minutes(8);
+    expect(count()[1], 'not yet').toBe(0);
+    // One answer in between starts the ten minutes again: a peer that comes and goes does not flap.
+    p.link.A = 'up'; await minutes(1); p.link.A = 'down';
+    await minutes(8);
+    expect(count()[1], 'still not').toBe(0);
+    await minutes(12);
+    const taken = count()[1];
+    expect(taken).toBeGreaterThan(0);
+    p.link.A = 'up';
+    await minutes(3);
+    const back = count()[1];
+    await minutes(40);
+    expect(count()[1]).toBe(back);
+    p.A.service.shutdown(); p.B.service.shutdown();
+  });
+
+  test('the first one answers but cannot read it (another account): the copy is read here, and both have it', async () => {
+    const p = pair({ background: true });
+    const minutes = async (n) => { for (let i = 0; i < n; i++) { p.clock.advance(MIN); await flush(); await flush(); } };
+    p.talk([said('hi', { at: T(0) }), toolUse()]);
+    p.A.state.onRead = () => ({ err: 'not your session', code: 1 });
+    const id = await p.A.started();
+    await minutes(14);
+    expect(p.B.reads().length).toBeGreaterThan(0);
+    expect(await p.texts(p.A, id)).toEqual(['hi', '']);
+    p.A.service.shutdown(); p.B.service.shutdown();
+  });
+
+  test('a server that lost its list gets it back, and reads it again itself', async () => {
+    const p = pair();
+    p.talk([said('hi'), toolUse()]);
+    const id = await p.A.started();
+    await p.A.refresh(id);
+    await p.B.service.sync();
+    const fresh = rig({ clock: p.clock, config: { ...CONFIG, peers: ['B'] }, deps: { fetchPeer: async (n, url) => JSON.parse(JSON.stringify((url.includes('sync') ? p.B.service.shared() : await p.B.service.transcript(id, false)).body)) } });
+    await fresh.service.sync();
+    expect(await p.texts(fresh, id)).toEqual(['hi', '']);
+    fresh.state.conversation = [said('hi'), toolUse()];
+    fresh.clock.advance(6 * MIN);
+    await Promise.all(fresh.service.tick());
+    expect(fresh.reads()).toHaveLength(1);
+  });
+
+  test('a session of a project not set up here is listed and shown, and a read says why it cannot', async () => {
+    const p = pair();
+    p.talk([said('hi'), reply('done')]);
+    p.B.state.config = { ...CONFIG, projects: [CONFIG.projects[1]], peers: ['A'] };
+    const id = await p.A.started();
+    await p.A.refresh(id);
+    await p.B.service.sync();
+    const r = await p.B.refresh(id);
+    expect(r.messages.map((m) => m.text)).toEqual(['hi', 'done']);
+    expect(r.session.readError).toContain('not set up on this server');
+    expect(p.B.reads()).toHaveLength(0);
+  });
+
+  test('a peer\'s answer is checked field by field', async () => {
+    const p = pair();
+    const good = { id: 'local-00000000000000aa', sessionId: 'session_X1', project: 'one', title: 'ok', createdAt: 5, revision: 'a'.repeat(16) };
+    p.link.A = (url) => (url.endsWith('/transcript') ? { messages: [{ role: 'user', text: 'x' }, null] } : { sync: 1,
+      removed: [{ id: '../x' }, null, 5],
+      sessions: [good, { ...good, id: '../../config' }, { ...good, id: 'local-00000000000000ab', sessionId: '--help' }, null, { ...good, id: 'local-00000000000000ac', sessionId: 'session_X2', createdAt: 'x' }] });
+    await p.B.service.sync();
+    expect(p.B.service.overview().body.sessions).toMatchObject([{ id: good.id, title: 'ok', state: 'unknown' }]);
+    expect(p.B.state.logs.join()).toContain('not usable');
+    expect((await p.B.service.transcript(good.id, false)).body.messages).toEqual([]);
+  });
+
+  test('a full list takes no copy, and drops none of its own for one', async () => {
+    const p = pair();
+    const id = await p.A.started();
+    const own = Array.from({ length: svc.MAX_SESSIONS }, (_, i) => ({ id: `local-${String(i).padStart(16, '0')}`, status: 'failed', createdAt: i, sends: [], project: 'one', title: 't' }));
+    const file = path.join(tmp('full'), 'cloud-sessions.json');
+    fs.writeFileSync(file, JSON.stringify({ version: 1, sessions: own }));
+    const full = rig({ dir: path.dirname(file), clock: p.clock, config: { ...CONFIG, peers: ['A'] }, deps: { fetchPeer: async () => JSON.parse(JSON.stringify(p.A.service.shared().body)) } });
+    await full.service.sync();
+    expect(p.ids(full)).toHaveLength(svc.MAX_SESSIONS);
+    expect(p.ids(full)).not.toContain(id);
+    expect(full.state.logs.join()).toContain('full');
+    // And a copy that could not be read is never dropped for a new one: it may be running where it was started.
+    const copies = own.map((r, i) => ({ ...r, status: 'created', sessionId: `session_C${i}`, from: 'A', readError: 'x' }));
+    fs.writeFileSync(file, JSON.stringify({ version: 1, sessions: copies }));
+    const busy = rig({ dir: path.dirname(file), clock: p.clock });
+    expect(busy.service.start({ project: 'one', prompt: 'x', requestId: 'r' }).status).toBe(429);
+  });
+});
+
+test.describe('#988: the cloud calls on a login of their own', () => {
+  test('every call runs on cloud.claudeHome, and the transcript is looked for there', async () => {
+    const home = tmp('home');
+    fs.writeFileSync(path.join(home, '.credentials.json'), '{}');
+    const r = rig({ config: { ...CONFIG, claudeHome: home } });
+    r.state.onRead = () => {
+      const id = crypto.randomUUID();
+      fs.mkdirSync(path.join(home, 'projects', 'p'), { recursive: true });
+      fs.writeFileSync(path.join(home, 'projects', 'p', `${id}.jsonl`), teleported([said('hi'), reply('done')]));
+      return { out: `${JSON.stringify({ session_id: id, total_cost_usd: 0, num_turns: 0 })}\n` };
+    };
+    const id = await r.started();
+    expect((await r.refresh(id)).messages.map((m) => m.text)).toEqual(['hi', 'done']);
+    await r.service.send(id, { text: 'x', requestId: r.rid() });
+    for (const env of [r.state.terms[0].opts.env, r.reads()[0].opts.env, r.sends()[0].opts.env]) expect(env.CLAUDE_CONFIG_DIR).toBe(home);
+    expect(fs.readdirSync(path.join(home, 'projects', 'p'))).toEqual([]);
+  });
+
+  test('without it, no folder is named: the machine\'s own login', async () => {
+    const r = rig();
+    await r.started();
+    expect(r.state.terms[0].opts.env.CLAUDE_CONFIG_DIR).toBeUndefined();
+  });
+
+  test('a folder with no login: nothing is run, and every answer says why', async () => {
+    test.skip(process.platform === 'darwin', 'the login is in the keychain there');
+    const r = rig();
+    const id = await r.started();
+    r.state.config = { ...CONFIG, claudeHome: tmp('empty') };
+    expect((await r.refresh(id)).session.readError).toContain('holds no login');
+    expect((await r.service.send(id, { text: 'x', requestId: r.rid() })).body).toMatchObject({ maybeSent: false, error: expect.stringContaining('holds no login') });
+    const failed = await r.started();
+    expect(r.one(failed)).toMatchObject({ state: 'failed', stateReason: expect.stringContaining('holds no login') });
+    expect([r.reads().length, r.sends().length, r.state.terms.length]).toEqual([0, 0, 1]);
+  });
+
+  test('a PATHEXT without .EXE is completed, or the CLI finds no git and does not know the repository', () => {
+    test.skip(process.platform !== 'win32', 'Windows only');
+    expect(cloneLib.childEnv({ PATHEXT: '.CPL' }, 'C:\\x').PATHEXT).toBe('.COM;.EXE;.BAT;.CMD;.CPL');
+    expect(cloneLib.childEnv({ PathExt: '.COM;.EXE' }, 'C:\\x')).toMatchObject({ PathExt: '.COM;.EXE' });
+    expect(cloneLib.childEnv({}, 'C:\\x').PATHEXT).toContain('.EXE');
+  });
+});
+
+test('#988 two real servers: what one started, the other lists and reads after the first is stopped', async () => {
+  test.setTimeout(120000);
+  const g = remote();
+  const ports = await Promise.all([0, 1].map(() => new Promise((resolve) => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => { const port = s.address().port; setTimeout(() => s.close(() => resolve(port)), 50); });
+  })));
+  const names = ['One', 'Two'];
+  const token = names.map(() => crypto.randomBytes(32).toString('hex'));
+  const servers = await Promise.all(names.map((name, i) => {
+    const dir = tmp(`peer-${name}`);
+    const other = 1 - i;
+    const url = `http://127.0.0.1:${ports[other]}`;
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ serverName: name, publicUrl: `http://127.0.0.1:${ports[i]}`,
+      cluster: [{ name: names[other], url }],
+      cloud: { enabled: true, projects: [{ name: 'one', repo: 'acme/one' }], peers: [names[other]] } }));
+    fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token[i]]: { name: 'peer', created: Date.now(), expires: Date.now() + 1e9 } }));
+    fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), JSON.stringify({ [url]: { token: token[other], name: names[other], authenticated: Date.now() } }));
+    return startServer(dir, ports[i], `peer${i}`, {
+      WT_CLOUD_COMMAND: JSON.stringify([process.execPath, FAKE]), FAKE_CLOUD_DIR: dir, WT_CLOUD_SYNC_MS: '300',
+      WT_CLOUD_PROJECTS_DIR: path.join(dir, 'projects'), WT_CLOUD_REMOTE_BASE: g.base,
+      WT_USAGE_FREEZE_FILE: path.join(dir, 'freeze.json'), WT_USAGE_FREEZE_STATE_FILE: path.join(dir, 'freeze-state.json'),
+    });
+  }));
+  const [one, two] = await Promise.all(servers.map((s, i) => pwRequest.newContext({ baseURL: s.base, extraHTTPHeaders: { Authorization: `Bearer ${token[i]}` } })));
+  try {
+    const { session } = await (await one.post('/api/cloud/sessions', { data: { project: 'one', prompt: 'first prompt', requestId: 's-1' } })).json();
+    const list = async () => (await (await two.get('/api/cloud')).json()).sessions.map((s) => [s.id, s.copy, s.title]);
+    await expect.poll(list, { timeout: 30000 }).toEqual([[session.id, true, 'Fake title']]);
+    await one.get(`/api/cloud/sessions/${session.id}/transcript?refresh=1`);
+    const saved = async () => (await (await two.get(`/api/cloud/sessions/${session.id}/transcript`)).json()).messages.map((m) => m.text);
+    await expect.poll(saved, { timeout: 10000 }).toEqual(['first prompt', 'first answer']);
+    await servers[0].stop();
+    expect(await saved()).toEqual(['first prompt', 'first answer']);
+    expect((await two.post(`/api/cloud/sessions/${session.id}/message`, { data: { text: 'and then?', requestId: 'm-1' } })).status()).toBe(200);
+    const read = await (await two.get(`/api/cloud/sessions/${session.id}/transcript?refresh=1`)).json();
+    expect(read.messages.map((m) => m.text)).toContain('second answer');
+  } finally {
+    await Promise.all([one.dispose(), two.dispose(), ...servers.map((s) => s.stop())]);
+  }
 });
