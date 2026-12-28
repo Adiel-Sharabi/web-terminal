@@ -262,7 +262,7 @@ void main() {
     server.cards = [_message('c', said: 'Not closed: it is working.', state: 'stopped', cls: 'close-request', order: 5)];
     await _read(tester, server);
     expect(find.text('Not closed: it is working.'), findsOneWidget);
-    expect(find.textContaining('already being acted on'), findsNothing);
+    expect(_k('mc-card-refused'), findsNothing);
     await _done(tester);
   });
 
