@@ -43,7 +43,7 @@ async function startServer(dir, port, label, extraEnv = {}) {
     WT_CLAUDE_METRICS_FILE: f('metrics.json'), WT_HANDOFF_DIR: f('handoffs'),
     WT_WORK_ITEMS_LOG_FILE: f('work-items.jsonl'), WT_SESSIONS_JOURNAL_FILE: f('sessions-journal.jsonl'),
     WT_PUSH_DEVICES_FILE: f('push-devices.json'),
-    WT_CLOUD_FILE: f('cloud-sessions.json'),
+    WT_CLOUD_FILE: f('cloud-sessions.json'), WT_FLEET_USAGE_DIR: f('usage'),
     WT_SUPERVISOR_EVERY_MS: '1000', WT_SUPERVISOR_ORPHAN_CONFIRM_MS: String(CONFIRM_MS),
     // #467: quiet hours pinned off (a run at night must not hold pushes); a spec flips them.
     WT_QUIET_FORCE: '0',

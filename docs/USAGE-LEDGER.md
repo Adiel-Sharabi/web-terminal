@@ -56,7 +56,8 @@ its "last record" age in the report is what shows that.
 **Never stored:** a prompt, a reply, a tool input or output, a hook's text, a folder path (a session record keeps
 the repository's name, not where it lives), or a reviewer's free-text verdict. A correction is detected on the
 first 120 characters of a human prompt by a local pattern and only **counted**. **What is stored as text:** the
-web-terminal session's name as the sessions list shows it (agent-started sessions are named after their task, so
+web-terminal session's name as the sessions list shows it, or a cloud session's title as the cloud list shows it (which can be the first
+line of its first prompt) (agent-started sessions are named after their task, so
 it can carry a short gloss of a work item's title), the repository name and branch, and a bug-hunter item's
 **escalation reason** (why the run stopped on it), cut to 120 characters and kept only for escalated items. The
 ledger lives in `logs/` (git-ignored) and travels only between the cluster's own machines.
@@ -121,13 +122,17 @@ id is `cloud:<cloud session id>`, its project the repository's name, and each me
 - **Never twice.** A call is known by its message and request id, so a second read adds only what is new. Two servers that read the same
   session each write a record, and the report counts the one with more in it. A copy of the messages from a peer (#988) brings no usage.
 - **Never less.** After the cloud session compacts, a read holds only the last call before that and what follows. So the calls of every read
-  are kept on the server that read them (`logs/usage/cloud/<id>.json`: ids, times, models, token counts, never text), and a total never goes down.
+  are kept on the server that read them (`logs/usage/cloud/<id>.json`: ids, times, models, token counts, the repository and the title), and a
+  total never goes down. A call seen again keeps its fuller usage: a session resumed after a compaction can carry one again with zeros.
 - **What stays missing:** a session started on claude.ai or in the app that is not on the cloud list; every subagent a cloud session ran (a read
   does not bring them; `cloud.agents` counts how many it started); and the calls made before a compaction when no read came before it, or
   between two compactions no read saw. Such a record is marked (`cloud.partial`) and the report says how many there are.
 - **A read's own transcript is no session.** The collector passes over the project folders of the cloud clones. Before that, a few reads were
-  counted as `headless` sessions; a record of the same project that starts at the very millisecond a read does is written over with a
-  `cloud-copy` record that counts nothing.
+  counted as `headless` sessions; a record of the same project that starts at the very millisecond a read does, and whose units
+  are exactly the cloud session's own in that time, is written over with a `cloud-copy` record that counts nothing.
+- **Counted twice, still:** a cloud session someone continues on a machine (`claude --teleport` by hand) copies the conversation into that
+  machine's own session, which counts the copied calls again.
+- An older server in the cluster keeps these records but, of two for one session, reports the newest and not the fuller one.
 
 Measured 2026-12-28 on 9 real sessions: every message has its usage and effort level, two reads of one session gave the same totals, no
 subagent line in any of them, and three had compacted before the first read.

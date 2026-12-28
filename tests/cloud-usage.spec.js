@@ -1,9 +1,10 @@
 // @ts-check
 // #997 - what a cloud session cost, in the usage ledger: counted from each read's transcript, one record per cloud
 // session whichever server or however often it was read, and nothing of the conversation kept.
-const { test, expect } = require('@playwright/test');
+const { test, expect, request: pwRequest } = require('@playwright/test');
 const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
@@ -17,6 +18,7 @@ const retro = require('../lib/usage-retro');
 const { unitsOf } = require('../lib/usage-weights');
 const { localDay } = require('../lib/usage-session');
 const { claudeProjectDirName } = require('../lib/transcript');
+const { startServer } = require('./supervisor-rig');
 
 const T0 = Date.parse('2026-12-09T08:00:00Z');
 const DAY = 24 * 60 * 60e3;
@@ -86,6 +88,15 @@ test('a read after a compaction holds less: what was counted stays, and what is 
   expect(m.rec()).toMatchObject({ compactions: 1, cloud: { partial: false } });
 });
 
+test('the last call before a compaction, carried again with zeros, keeps the usage it had', () => {
+  const m = machine();
+  const zero = call(2, 'b');
+  Object.assign(zero.message.usage, { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, cache_creation: { ephemeral_1h_input_tokens: 0 } });
+  m.read([user(0, 'x'), call(1, 'a'), call(2, 'b')]);
+  m.read([zero, compacted(3), call(4, 'c', 500)]);
+  expect(m.rec().units).toBe(2 * u(1000) + u(500));
+});
+
 test('incomplete is said: a first read already compacted, or a compaction with no call known before it', () => {
   const first = machine();
   first.read([call(2, 'b'), compacted(3), call(4, 'c')]);
@@ -123,12 +134,12 @@ test('nothing of the conversation is on disk', () => {
 
 test('a copy that was once counted as a script\'s session is written over with nothing; no other session is', () => {
   const m = machine();
-  const copy = (sid, over = {}) => ({ type: 'session', key: `Alpha|${sid}`, sid, start: iso(0), end: iso(5), project: 'demo', wtId: null, name: null, cls: 'headless', tok: { in: 0, out: 9, cr: 0, cw: 0, cw1h: 0 }, units: 5e6, models: { 'sonnet-5-6': { calls: 1, units: 5e6 } }, byDay: { [localDay(T0)]: 5e6 }, ...over });
-  m.store.append([copy('c1'), copy('c2'), copy('later', { start: iso(1) }), copy('mine', { wtId: 'w1' }), copy('other', { project: 'else' }), copy('typed', { cls: 'interactive' })]);
+  const copy = (sid, over = {}) => ({ type: 'session', key: `Alpha|${sid}`, sid, start: iso(0), end: iso(5), project: 'demo', wtId: null, name: null, cls: 'headless', tok: { in: 0, out: 9, cr: 0, cw: 0, cw1h: 0 }, units: u(1000), models: { 'sonnet-5-6': { calls: 1, units: u(1000) } }, byDay: { [localDay(T0)]: u(1000) }, ...over });
+  m.store.append([copy('c1'), copy('c2'), copy('later', { start: iso(1) }), copy('mine', { wtId: 'w1' }), copy('other', { project: 'else' }), copy('typed', { cls: 'interactive' }), copy('went-on', { units: u(1000) + 50, byDay: { [localDay(T0)]: u(1000) + 50 } })]);
   m.read([user(0, 'x'), call(1, 'a')]);
-  const left = m.all().filter((r) => r.units === 5e6).map((r) => r.sid).sort();
-  expect(left).toEqual(['later', 'mine', 'other', 'typed']);
-  expect(report(m.all()).totals.sessions).toBe(5);
+  const left = m.all().filter((r) => r.cls !== 'cloud' && r.units > 0).map((r) => r.sid).sort();
+  expect(left).toEqual(['later', 'mine', 'other', 'typed', 'went-on']);
+  expect(report(m.all()).totals.sessions).toBe(6);
   const head = m.store.head('Alpha');
   m.svc.cloudRead({ sessionId: ID, repo: 'Some-Owner/Demo', title: 'A title', raw: text([user(0, 'x'), call(1, 'a')]) });
   expect(m.store.head('Alpha'), 'once').toBe(head);
@@ -230,4 +241,38 @@ test('the read itself hands the transcript over, before it is deleted; a ledger 
   expect(seen).toHaveLength(2);
   expect(two.body.messages.length).toBe(one.body.messages.length);
   if (service.shutdown) await service.shutdown();
+});
+
+test('on a real server: a read of the cloud session is counted, and a transcript in its clone folder is not a session', async () => {
+  test.setTimeout(90000);
+  const dir = tmp();
+  const claude = path.join(dir, 'claude');
+  const cloneRoot = path.join(dir, 'clones');
+  const cli = path.join(dir, 'fake-cli.js');
+  const lines = text([user(0, 'hello'), call(1, 'a')]);
+  // the fake CLI writes the transcript a teleport leaves, in the folder it runs in
+  fs.writeFileSync(cli, `const fs=require('fs'),path=require('path');const id=require('crypto').randomUUID();const d=path.join(${JSON.stringify(path.join(claude, 'projects'))},'p');fs.mkdirSync(d,{recursive:true});fs.writeFileSync(path.join(d,id+'.jsonl'),${JSON.stringify(lines)});console.log(JSON.stringify({session_id:id,total_cost_usd:0,num_turns:0,result:''}));`);
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ usageLedger: { origin: 'Alpha' }, cloud: { enabled: true, cloneRoot, environments: { Default: 'env_TEST' }, projects: [{ name: 'one', repo: 'acme/one', environment: 'Default' }] } }));
+  fs.writeFileSync(path.join(dir, 'cloud-sessions.json'), JSON.stringify({ version: 1, sessions: [{ id: 'local-00000000000000aa', requestId: 'req-1', project: 'one', repo: 'acme/one', environment: 'Default', title: 'T', createdAt: Date.now() - 60e3, status: 'created', sessionId: ID, stateReason: null,
+    readAt: null, readError: null, ended: false, awaiting: null, sends: [], count: 0, lastText: null, signature: '0|0|', unchanged: 0, lastChangeAt: Date.now() - 60e3, bgFrom: Date.now(), lastAttemptAt: null }] }));
+  const leftover = (folder) => { const d = path.join(claude, 'projects', folder); fs.mkdirSync(d, { recursive: true }); const id = crypto.randomUUID(); fs.writeFileSync(path.join(d, `${id}.jsonl`), `${[user(0, 'x'), call(1, 'z')].map((o) => JSON.stringify({ ...o, cwd: dir, sessionId: id })).join('\n')}\n`); return id; };
+  const real = leftover('C--x-demo');
+  leftover(`${claudeProjectDirName(cloneRoot)}--read-acme--one`);
+  const port = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+  const server = await startServer(dir, port, 'cloudusage', { WT_CLOUD_COMMAND: JSON.stringify([process.execPath, cli]), WT_CLOUD_PROJECTS_DIR: path.join(claude, 'projects'), WT_FLEET_USAGE_CLAUDE_DIR: claude });
+  try {
+    const anon = await pwRequest.newContext({ baseURL: server.base });
+    const login = await anon.post('/login', { form: { user: 'testuser', password: 'testpass:colon' }, maxRedirects: 0 });
+    const ctx = await pwRequest.newContext({ baseURL: server.base, extraHTTPHeaders: { Cookie: login.headers()['set-cookie'].split(';')[0] } });
+    const started = await ctx.post('/api/usage/collect');
+    expect(started.status()).toBe(200);
+    const records = () => fs.readdirSync(path.join(dir, 'usage')).filter((n) => n.endsWith('.jsonl')).flatMap((n) => fs.readFileSync(path.join(dir, 'usage', n), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))).filter((r) => r.type === 'session');
+    expect(records().map((r) => r.sid)).toEqual([real]);
+    const list = await (await ctx.get('/api/cloud')).json();
+    expect(list.sessions.map((s) => s.id)).toEqual(['local-00000000000000aa']);
+    const read = await (await ctx.get('/api/cloud/sessions/local-00000000000000aa/transcript?refresh=1')).json();
+    expect(read.session.readError).toBeNull();
+    expect(records().map((r) => [r.sid, r.cls, r.project, r.units])).toContainEqual([`cloud:${ID}`, 'cloud', 'one', u(1000)]);
+    await ctx.dispose(); await anon.dispose();
+  } finally { await server.stop(); }
 });
