@@ -172,6 +172,15 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
       .where((s) => SessionRepository.instance.supportsCloud(s.baseUrl))
       .toList(growable: false);
 
+  void _askCloud() => unawaited(CloudFeed.instance.refresh(_cloudServers(AppConfig.servers)));
+
+  /// #1009 - both reads stop in the background, and run once when the app comes back.
+  AppLifecycleListener? _lifecycle;
+
+  void _whileForeground(void Function() ask) {
+    if (SessionRepository.instance.isForeground) ask();
+  }
+
   void _onCloudChanged() {
     if (mounted) setState(() {});
   }
@@ -181,6 +190,7 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
     _supFirst?.cancel();
     _supTick?.cancel();
     _cloudTick?.cancel();
+    _lifecycle?.dispose();
     CloudFeed.instance.removeListener(_onCloudChanged);
     super.dispose();
   }
@@ -189,10 +199,13 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
   void initState() {
     super.initState();
     _supFirst = Timer(const Duration(seconds: 2), _askSupervisor);
-    _supTick = Timer.periodic(const Duration(seconds: 30), (_) => _askSupervisor());
+    _supTick = Timer.periodic(const Duration(seconds: 30), (_) => _whileForeground(_askSupervisor));
     CloudFeed.instance.addListener(_onCloudChanged);
-    _cloudTick = Timer.periodic(const Duration(seconds: 30),
-        (_) => unawaited(CloudFeed.instance.refresh(_cloudServers(AppConfig.servers))));
+    _cloudTick = Timer.periodic(const Duration(seconds: 30), (_) => _whileForeground(_askCloud));
+    _lifecycle = AppLifecycleListener(onRestart: () {
+      _askSupervisor();
+      _askCloud();
+    });
     _loadCollapsed();
     _loadAgentCatalog();
     // #152 — restore the remembered resources view. With it off (the default)

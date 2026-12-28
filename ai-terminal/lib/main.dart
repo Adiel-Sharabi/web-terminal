@@ -24,11 +24,10 @@ import 'services/server_store.dart';
 import 'widgets/request_popup_host.dart';
 import 'services/cluster_discovery.dart';
 import 'services/token_renewal.dart';
-import 'services/resource_monitor.dart';
+import 'services/app_foreground.dart';
 
 // #380 - moved beside SessionScreen, which now opens sessions on the stack too.
 export 'screens/session_screen.dart' show sessionRouteName, resolveNotificationStack;
-import 'services/session_repository.dart';
 
 import 'services/ui_events.dart';
 import 'theme/app_theme.dart';
@@ -205,7 +204,7 @@ class _AiTerminalAppState extends State<AiTerminalApp>
         if (ctx != null) unawaited(maybeShowWhatsNew(ctx));
       });
     }
-    SessionRepository.instance.startForeground();
+    startAppForeground(WidgetsBinding.instance.lifecycleState); // #1009 - it may already be off screen
     unawaited(UiEvents.instance.start()); // #608 - screen visits and push opens, sent every minute
     if (pushSupported) {
       _tapSub = NotificationService.onNotificationTap.listen(_openTap);
@@ -253,25 +252,17 @@ class _AiTerminalAppState extends State<AiTerminalApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // #608 - a screen visit never spans the background.
-    final onView = uiForegroundFor(state);
-    if (onView != null) UiEvents.instance.setForeground(onView);
     switch (state) {
       case AppLifecycleState.resumed:
         if (DetachWindow.supported) _syncServers();
         if (widget.detached == null) _checkTokens();
-        SessionRepository.instance.startForeground();
-        // #152 — the load view polls a process query out of every server; a
-        // backgrounded app has no screen showing it, so it must not keep paying.
-        ResourceMonitor.instance.startForeground();
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
-        SessionRepository.instance.stopForeground();
-        ResourceMonitor.instance.stopForeground();
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
         break;
     }
+    applyAppLifecycle(state);
   }
 
   @override
