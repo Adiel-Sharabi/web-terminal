@@ -3,7 +3,7 @@
 // The fleet usage report (#529), from this machine's copy of the ledger.
 //
 //   node scripts/usage-report.js [--days 7] [--work | --private] [--machine <name>] [--json]
-//                                [--server <url|name>] [--dir <ledger dir>] [--work-source <machine>] [--remote]
+//                                [--server <url|name>] [--dir <ledger dir>] [--work-source <machine>] [--remote | --cloud | --effort]
 //
 // Every machine holds every machine's ledger (lib/usage-sync.js), so any of them answers; the files are read
 // directly (read-only: a running server may be appending to them), so this works with the server stopped too.
@@ -15,11 +15,13 @@
 // with scripts/usage-classify.js.
 //
 // `--remote`: only the Remote Control lines (the Duet bridge: units, questions, units per question, by day).
+// `--cloud`: only the cloud sessions (units, by day, model and project, and what is missing).
+// `--effort`: only the effort levels (units and share by level and by model and level; what a landed fix took).
 
 const path = require('path');
 const api = require('./wt-api');
 const { createUsageStore } = require('../lib/usage-store');
-const { buildReport, renderText, renderRemote } = require('../lib/usage-report');
+const { buildReport, renderText, renderRemote, renderCloud, renderEffort } = require('../lib/usage-report');
 const { configFrom } = require('../lib/usage-service');
 
 const args = process.argv.slice(2);
@@ -45,7 +47,13 @@ async function main() {
     report = buildReport(store.records(), { now: Date.now(), days, scope, machine, workSource });
     if (!Object.keys(store.heads()).length) process.stderr.write(`note: no ledger files in ${dir}\n`);
   }
-  if (args.includes('--remote')) report = args.includes('--json') ? (report.remote || null) : renderRemote(report.remote).join('\n') + '\n';
+  const parts = {
+    '--remote': [(r) => r.remote || null, (r) => renderRemote(r.remote)],
+    '--cloud': [(r) => r.cloud || null, (r) => renderCloud(r.cloud)],
+    '--effort': [(r) => (r.effort ? { ...r.effort, landed: (r.landed && r.landed.efforts) || [] } : null), (r) => renderEffort(r.effort, r.landed)],
+  };
+  const part = parts[Object.keys(parts).find((name) => args.includes(name))];
+  if (part) report = args.includes('--json') ? part[0](report) : `${part[1](report).join('\n')}\n`;
   else if (!args.includes('--json')) report = renderText(report);
   process.stdout.write(typeof report === 'string' ? report : `${JSON.stringify(report, null, 2)}\n`);
 }
