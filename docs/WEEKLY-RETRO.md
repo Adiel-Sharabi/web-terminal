@@ -96,6 +96,11 @@ model never sees them.
 reviewed week (one week holds too few fixes). Terms and limits: `docs/USAGE-LEDGER.md`. It prints n and "too
 few" until there is enough, never a verdict, and the model that writes the judgement is not given it.
 
+**By effort level (#998) and cloud sessions (#997)** are sections of the page, not scorecard metrics, and the model is given neither. The first
+has the week's units, share, calls and sessions by level and by model and level, the bug hunter's first pass by level, and what a landed fix took by
+level, over the same days as the table above. The second has the units of the cloud sessions, which are inside the week's total, how many of them are
+incomplete, and what is never counted. Terms and limits: `docs/USAGE-LEDGER.md`. A week saved before has neither.
+
 **Not measured:** rework (the table above counts only the follow-up fixes someone recorded). Which tool outputs fill the context is measured since #630 (below).
 
 **Where the week went (#675).** The saved week carries a `summary` and the page prints it first, in plain
@@ -103,7 +108,7 @@ sentences ("Out of every 100 units: ...", never a million, a token kind or the w
 owns the numbers: `buildReport(...).where` splits the window's units into disjoint groups, tested in this order,
 with the predicates that file already owns: the bug hunter (`bh-worker`, `bh-orchestrator`; its orchestrator's part),
 pull request reviews (`pr-review`), automated checks and watchers (`isAutomation`), work handed to child and
-scripted sessions (`isRoutine`) and the sessions you drive (the rest; the part that ran after a hand-off). Each
+scripted sessions (`isRoutine`), cloud sessions (#997; who drove one is not known) and the sessions you drive (the rest; the part that ran after a hand-off). Each
 group has its share, sessions and top projects (and, #679, its top three families, each with its top three projects: the
 a group that spent its units in several projects of one organisation is named by the organisation, with its biggest parts, and one that used a single project is named by that project); beside them the share with no project and the shares spent in
 sessions whose peak context passed 200k and 300k. `lib/usage-retro.js` adds what the week produced (items finished,
