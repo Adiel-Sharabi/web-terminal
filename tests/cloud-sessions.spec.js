@@ -704,21 +704,23 @@ test.describe('#975 edge 6: the prompt', () => {
     r.service.shutdown();
   });
 
-  test('a real pty: the prompt reaches the CLI unchanged, and the trust screen is answered', async () => {
-    const dir = tmp('pty');
-    const cwd = path.join(dir, 'acme__one');
-    fs.mkdirSync(cwd);
-    const settings = path.join(dir, 'settings.json');
-    fs.writeFileSync(settings, '{}');
-    const cli = cliLib.createCloudCli({ timings: { answerGapMs: 300, startMs: 20000, silenceMs: 10000 } });
-    const argv = [process.execPath, FAKE, ...cliLib.startArgs(NASTY, 'sonnet', settings)];
-    const result = await cli.start({ argv, cwd, dirs: [cwd], env: { ...process.env, FAKE_CLOUD_DIR: dir, FAKE_CLOUD_TRUST: '1' } });
-    expect(result).toEqual({ ok: true, sessionId: 'session_TESTfakeCloudSession', title: 'Fake title' });
-    const got = JSON.parse(fs.readFileSync(path.join(dir, 'start-argv.json'), 'utf8'));
-    expect(got).toEqual([`--cloud=${NASTY}`, '--model', 'sonnet', '--settings', settings]);
-    expect(JSON.parse(fs.readFileSync(path.join(dir, 'start-keys.json'), 'utf8'))).toEqual([`${ESC}[B`, '\r']);
-    expect(cli.running()).toBe(0);
-  });
+  for (const [drawing, trust] of [['column moves', '1'], ['spaces, #993', 'spaced']]) {
+    test(`a real pty: the prompt reaches the CLI unchanged, and the trust screen (${drawing}) is answered`, async () => {
+      const dir = tmp('pty');
+      const cwd = path.join(dir, 'acme__one');
+      fs.mkdirSync(cwd);
+      const settings = path.join(dir, 'settings.json');
+      fs.writeFileSync(settings, '{}');
+      const cli = cliLib.createCloudCli({ timings: { answerGapMs: 300, startMs: 20000, silenceMs: 10000 } });
+      const argv = [process.execPath, FAKE, ...cliLib.startArgs(NASTY, 'sonnet', settings)];
+      const result = await cli.start({ argv, cwd, dirs: [cwd], env: { ...process.env, FAKE_CLOUD_DIR: dir, FAKE_CLOUD_TRUST: trust } });
+      expect(result).toEqual({ ok: true, sessionId: 'session_TESTfakeCloudSession', title: 'Fake title' });
+      const got = JSON.parse(fs.readFileSync(path.join(dir, 'start-argv.json'), 'utf8'));
+      expect(got).toEqual([`--cloud=${NASTY}`, '--model', 'sonnet', '--settings', settings]);
+      expect(JSON.parse(fs.readFileSync(path.join(dir, 'start-keys.json'), 'utf8'))).toEqual([`${ESC}[B`, '\r']);
+      expect(cli.running()).toBe(0);
+    });
+  }
 
   test('the model, the environment file and a scrubbed env reach the start', async () => {
     const r = rig();
