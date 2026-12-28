@@ -208,6 +208,34 @@ test.describe('lease broker (#412)', () => {
     expect((await call(b.routes.holderEnded, { body: { holderSessionId: A, successorSessionId: 'nope' } })).code).toBe(400);
   });
 
+  test('#906 a successor already in line: its old id answers with the lease it now holds', async () => {
+    const A = 'cccccccc-0000-4000-8000-000000000001';
+    const SUCC = 'cccccccc-0000-4000-8000-000000000002';
+    let at = 1_800_000_000_000;
+    const b = createLeaseBroker({
+      stateFile: path.join(dir, 'leases.json'), recordsFile: path.join(dir, 'records.json'), checkoutDir: path.join(__dirname, '..'),
+      leasesConfig: () => ({ authority: 'self' }), cluster: () => [], publicUrl: () => null, serverName: () => 'solo',
+      clusterToken: () => null, fetch: async () => { throw new Error('unused'); }, listLocalSessionIds: async () => [], readMachine: async () => null,
+      protectedPids: () => [], log: () => {}, error: () => {}, now: () => at,
+    });
+    const held = (await call(b.routes.create, { body: { resource: 'vm:X', holderSessionId: A, ttlSec: 600 } })).body.lease;
+    const waiting = (await call(b.routes.create, { body: { resource: 'vm:X', holderSessionId: SUCC, ttlSec: 900 } })).body.lease;
+    expect(waiting.state).toBe('queued');
+    at += 100_000;
+    b.onSessionExited(A, SUCC);
+    const beat = await call(b.routes.heartbeat, { params: { id: waiting.id }, body: { holderSessionId: SUCC } });
+    expect(beat.code, JSON.stringify(beat.body)).toBe(200);
+    expect(beat.body.lease).toMatchObject({ id: held.id, state: 'held' });
+    // The hand-off happened NOW: the successor's ttl runs from it.
+    expect(beat.body.lease.expiresAt).toBe(at + 900_000);
+    const gone = await call(b.routes.get, { params: { id: waiting.id } });
+    expect(gone.code).toBe(404);
+    expect(gone.body.released).toMatchObject({ why: 'merged', at: at, mergedInto: held.id });
+    const let_go = await call(b.routes.release, { params: { id: waiting.id }, body: { holderSessionId: SUCC } });
+    expect(let_go.code).toBe(404);
+    expect(let_go.body.released.mergedInto).toBe(held.id);
+  });
+
   test('a non-authority tells the authority who the successor is', async () => {
     const A = 'bbbbbbbb-0000-4000-8000-000000000001';
     const SUCC = 'bbbbbbbb-0000-4000-8000-000000000002';
