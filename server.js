@@ -13179,7 +13179,24 @@ function cloudProjectsRoots() {
   const own = process.env.CLAUDE_CONFIG_DIR;
   return [own && path.join(own, 'projects'), getClaudeProjectsDir()].filter(Boolean);
 }
+// #991 - a cloud session waits for the owner: one alert for the whole cluster (ownerAlert; the key names the cloud
+// session and the call), taken back when the wait ends (`over`: good news under the same key).
+function cloudAlert({ key, title, message, url, over }) {
+  const alerts = (liveConfig('claudeAccountAutoSwitch', null) || {}).ntfy; // where every alert that is no session push goes
+  const main = liveConfig('ntfy', null);
+  // ownerAlert sends to that block's relay, else ntfy.sh: a topic of a relay of its own is never sent there.
+  const cfg = notifyPush.ntfyTarget(alerts) ? alerts : (notifyPush.ntfyTarget(main) || {}).server === NTFY_UPSTREAM ? main : null;
+  if (!cfg) return { ok: false, state: 'no-topic' };
+  const content = ntfyIncludeContent() && notifyPush.includesContent(cfg); // #848 - a title is the first line of a prompt
+  return ownerAlert({
+    kind: 'cloud-waiting', key, topic: notifyPush.ntfyTarget(cfg).topic, server: getServerName(), dedupeMs: 7 * 24 * 60 * 60 * 1000,
+    priority: over ? 2 : 4, tags: [over ? 'white_check_mark' : 'hourglass'], routine: over, good: over, sameText: over,
+    title: content ? title : 'Cloud session', message: content ? message : over ? 'no longer waiting' : 'waits for you',
+    ...(content ? { click: url } : {}),
+  });
+}
 const cloudSessions = cloudSessionsLib.createCloudSessions({
+  alert: cloudAlert,
   file: process.env.WT_CLOUD_FILE || path.join(__dirname, process.env.WT_TEST ? 'cloud-sessions.test.json' : 'cloud-sessions.json'),
   // Outside this checkout: inside it, every clone would sit under our own CLAUDE.md.
   cloneRoot: process.env.WT_TEST ? undefined : path.join(os.homedir(), '.web-terminal', 'cloud-clones'),

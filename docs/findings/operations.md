@@ -528,3 +528,23 @@ still ask about external CLAUDE.md imports, Enter is pressed only on the refusin
 **Live run of this code** (2026-12-27, CLI 2.1.358): created in 15 s including the first clone; a prompt with quotes, `%`, `&`, `<`,
 a trailing backslash, a line break and Hebrew arrived unchanged; the first two reads (at 9 and 19 s) still found no conversation, the
 third found the finished turn; a follow-up over stdin was answered; no transcript was left. The imports question did not appear.
+
+**A session that waits for the user (#991, 2026-12-28, CLI 2.1.358)**
+- While an `AskUserQuestion` is open the teleported copy holds the call, then a STAND-IN result (a `tool_result` starting
+  `[Tool call result not in this copy`), then the fake assistant line. The stand-in is never a result: `dropStandIns` runs on a read,
+  on saved message files (older ones hold it) and on a peer's messages.
+- A message sent while the question is open does **not** answer it: it stays a `queued_command` attachment. Attaching from the CLI is
+  refused (`not enabled for your account`), so the answer is given at claude.ai.
+- A tool waiting for permission looks exactly like a running one: a call with no real result (seen on 3 stopped sessions).
+- `--cloud` sessions have no claude.ai connectors (anthropics/claude-code#116505, open).
+- **Rules.** Open calls are every `tool_use` of the last assistant message; a real result, a later message id, a prompt or an interrupt
+  closes one, a queued message or a system line does not. A question is an open `AskUserQuestion`, read from the raw line. A possible
+  approval is an open `mcp__` call at least 3 minutes old, never a built-in (a shell command or an agent runs that long); it is only ever
+  worded "may be waiting". `waiting` wins over a pending message and over finished/running; a failed read keeps it.
+- **One alert per call**, through `ownerAlert` with the key `cloud|<session id>|<call id>`, so two servers holding the session tell it
+  once (without a cluster authority each tells its own). It is taken back under the same key when the wait ends or the session is removed.
+  The topic is the alerts block's (`claudeAccountAutoSwitch.ntfy`, else `ntfy` when that is on ntfy.sh); `includeContent: false` sends no
+  title and no tool name. No app (FCM) push.
+- **Reads come sooner:** 1 and then 2 minutes after a start or a message, then 5/30. An early read that finds nothing is not counted toward
+  the slowing, nor is one that sees a connector call too young to judge. Peers carry `waiting` and take it only with a newer read; a peer
+  that does not send the field changes nothing.
