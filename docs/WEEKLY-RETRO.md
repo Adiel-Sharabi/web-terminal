@@ -136,6 +136,27 @@ the page, starts a Haiku session on this server through its API to publish it, w
 and closes that session. With `"retro": { "artifact": { "slug": "<the artifact's slug>" } }` the server runs it after
 every build, detached, logging to `logs/retro/artifact/publish.log`.
 
+**The page belongs to one Claude account (#996).** A publisher session started under another account is answered
+"not found", and account switching moves a machine between accounts. So name the owner, as
+`node scripts/claude-account.js status` shows it (`organization` is optional; give it when the same email has two):
+
+```json
+"retro": { "artifact": { "slug": "<slug>", "account": { "email": "<email>", "organization": "<org>" } } }
+```
+
+(`lib/retro-publish.js` owns the rule.) The machine's login is read before anything starts:
+
+- **the owning account:** published here;
+- **another:** the page's data goes to the first cluster machine that is signed in to the owning one
+  (`POST /api/usage/retro/artifact`, behind auth like every route). It checks its own login again, renders the
+  page itself and publishes it; the sender asks for the result by id and logs it;
+- **none:** no session is started, the log says so, and it is tried again hourly while this is the newest week.
+
+No login is ever switched for this. A publisher session whose artifact call fails writes the tool's error to
+`published.json`, so `publish.log` names the cause; at most 3 sessions are tried per week (the count and the last
+result are in `logs/retro/artifact/state.json`). The receiving machine's files and log lines are under
+`logs/retro/artifact/remote/` and its own `publish.log`.
+
 ## Step 4: the change log (#638)
 
 A change made to move a usage or quality figure **records itself when it lands**, so a later week can tell its
