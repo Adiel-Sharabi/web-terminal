@@ -40,6 +40,7 @@ class CloudSession {
     this.url,
     this.stateReason,
     this.readAt,
+    this.reading = false,
     this.prompt,
   });
 
@@ -56,6 +57,9 @@ class CloudSession {
 
   /// When [state] was last read (ms epoch), or null when it never was.
   final int? readAt;
+
+  /// The server is reading the conversation right now: what it answered is the read before (#985).
+  final bool reading;
 
   /// What it was to do - sent only for a start that failed, so the words are not lost with it.
   final String? prompt;
@@ -76,6 +80,7 @@ class CloudSession {
       state: CloudState.parse(j['state']),
       stateReason: _text(j['stateReason']),
       readAt: _ms(j['readAt']),
+      reading: j['reading'] == true,
       prompt: _text(j['prompt']),
     );
   }
@@ -144,9 +149,15 @@ enum CloudRead {
 
 /// `GET /api/cloud/sessions/:id/transcript`: the turns, and the session as of that read.
 class CloudTranscript {
-  const CloudTranscript({required this.messages, this.session});
+  const CloudTranscript({required this.messages, this.session, this.revision, this.unchanged = false});
 
   final List<TranscriptTurn> messages;
+
+  /// Names these messages; sent back with the next request (#985). Null from an older server.
+  final String? revision;
+
+  /// The messages are the ones that were named, so they were not sent again.
+  final bool unchanged;
   final CloudSession? session;
 
   static CloudTranscript? fromJson(Object? j) {
@@ -157,6 +168,8 @@ class CloudTranscript {
           .map(TranscriptTurn.fromJson)
           .toList(growable: false),
       session: CloudSession.fromJson(j['session']),
+      revision: _text(j['revision']),
+      unchanged: j['unchanged'] == true,
     );
   }
 }

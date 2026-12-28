@@ -80,7 +80,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('cloud-refresh')));
     await _settle(tester);
     expect(find.text('hello back'), findsOneWidget);
-    expect(find.text('Could not refresh: logged out'), findsOneWidget);
+    expect(find.text('Saved messages - could not update: logged out'), findsOneWidget);
 
     // The server's own failed read: 200, the old messages, and why.
     cloud
@@ -88,9 +88,61 @@ void main() {
       ..session = cloudJson(state: 'unknown', stateReason: 'could not reach the cloud');
     await tester.tap(find.byKey(const ValueKey('cloud-refresh')));
     await _settle(tester);
-    expect(find.text('could not reach the cloud'), findsOneWidget);
+    expect(find.textContaining('could not update: could not reach the cloud'), findsOneWidget);
     expect(find.text('hello back'), findsOneWidget);
     expect(find.textContaining('Not known yet'), findsOneWidget);
+    await _close(tester);
+  });
+
+  testWidgets('a read still running: the saved messages with their time, then the new ones, even when it was over',
+      (tester) async {
+    final at = DateTime.now().millisecondsSinceEpoch;
+    cloud
+      ..revision = 'r1'
+      ..session = cloudJson(state: 'finished', readAt: at, reading: true);
+    await _open(tester);
+    expect(find.text('hello back'), findsOneWidget);
+    expect(find.textContaining('Last updated'), findsOneWidget);
+    expect(find.textContaining('updating now'), findsOneWidget);
+    final before = cloud.reads;
+    await tester.pump(const Duration(seconds: 6));
+    await _settle(tester);
+    expect(cloud.reads, before + 1);
+    expect(cloud.requests.last.url.queryParameters, {'have': 'r1'}, reason: 'it only asks whether the read is done');
+    expect(find.text('hello back'), findsOneWidget, reason: 'an unchanged answer carries no messages');
+
+    cloud
+      ..revision = 'r2'
+      ..messages = [...cloud.messages, turn('assistant', 'the newest words')]
+      ..session = cloudJson(state: 'finished', readAt: at);
+    await tester.pump(const Duration(seconds: 6));
+    await _settle(tester);
+    expect(find.text('the newest words'), findsOneWidget);
+    expect(find.byKey(const ValueKey('cloud-freshness')), findsNothing);
+    final done = cloud.reads;
+    await tester.pump(const Duration(minutes: 5));
+    expect(cloud.reads, done);
+    await _close(tester);
+  });
+
+  testWidgets('a read that failed: the messages stay, with when they were read and why not since', (tester) async {
+    cloud.session = cloudJson(
+        state: 'unknown', readAt: DateTime.now().millisecondsSinceEpoch, stateReason: 'the read did not finish in time');
+    await _open(tester);
+    expect(find.text('hello back'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Last updated \d\d:\d\d - could not update: the read did not finish in time$')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('cloud-reason')), findsNothing, reason: 'said once');
+    await _close(tester);
+  });
+
+  testWidgets('nothing saved and the first read still running is not "No messages yet"', (tester) async {
+    cloud
+      ..messages = []
+      ..session = cloudJson(state: 'unknown', stateReason: 'not read yet', reading: true);
+    await _open(tester);
+    expect(find.byKey(const ValueKey('cloud-first-read')), findsOneWidget);
+    expect(find.text('No messages yet'), findsNothing);
     await _close(tester);
   });
 

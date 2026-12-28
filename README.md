@@ -98,7 +98,7 @@ In `config.json`:
 in the home folder) are optional. An invalid field switches the feature off and the log names it. A usage freeze refuses start and send. A session that failed to
 start keeps its `prompt`, so it can be sent again.
 Routes, all behind your login (a scoped token is refused): `GET /api/cloud`, `POST /api/cloud/sessions`,
-`POST /api/cloud/sessions/:id/message`, `GET /api/cloud/sessions/:id/transcript?refresh=1` (`refresh=auto` for a timer: it never reads once a read costs tokens), `DELETE /api/cloud/sessions/:id`
+`POST /api/cloud/sessions/:id/message`, `GET /api/cloud/sessions/:id/transcript?refresh=1` (`refresh=auto` for a timer: it never reads once a read costs tokens; the saved messages come within 20 s, `session.reading` says a read still runs, and `have=<revision>` leaves out messages you already hold), `DELETE /api/cloud/sessions/:id`
 (forgets it here; the cloud session stays). Environment ids are never sent to a client. Details:
 [docs/findings/operations.md](docs/findings/operations.md).
 
