@@ -1,6 +1,6 @@
 'use strict';
 // #975 - a stand-in for `claude` in tests/cloud-sessions.spec.js: it dumps its argv into FAKE_CLOUD_DIR and
-// plays the three calls. The trust screen comes in both measured drawings: every word placed with CHA, the
+// plays the calls (start, send, read, and the control requests of #1003). The trust screen comes in both measured drawings: every word placed with CHA, the
 // caret hard against one (FAKE_CLOUD_TRUST=1), or with spaces (=spaced, #993). Never the real CLI.
 const fs = require('fs');
 const path = require('path');
@@ -17,7 +17,7 @@ const words = (from, text) => {
   return text.split(' ').map((w) => { const s = col(at) + w; at += w.length + 1; return s; }).join('');
 };
 const save = (name, value) => fs.writeFileSync(path.join(dir, name), JSON.stringify(value));
-const kind = args.includes('--teleport') ? 'read' : args[0] === '-p' ? 'send' : 'start';
+const kind = args.includes('--teleport') ? 'read' : args.includes('--input-format') ? 'control' : args[0] === '-p' ? 'send' : 'start';
 save(`${kind}-argv.json`, args);
 
 const SID = 'session_TESTfakeCloudSession';
@@ -50,6 +50,26 @@ if (kind === 'start') {
   out(spaced ? `\r\n Trust this folder?\r\n\r\n ${process.cwd()}\r\n\r\n ${CARET} ${col(4)}No, exit${ESC}[m\r\n   Yes, I trust this folder\r\n\r\n enter to confirm\r\n${col(2)}${ESC}[4A`
     : `\r\n${words(2, 'Trust this folder?')}\r\n\r\n${col(2)}${process.cwd()}\r\n\r\n`
     + `${col(2)}${CARET}${words(4, 'No, exit')}\r\n${words(4, 'Yes, I trust this folder')}\r\n\r\n${words(2, 'enter to confirm')}\r\n`);
+} else if (kind === 'control') {
+  // #1003 - archived.flag: the session is archived. Nothing but control requests is taken.
+  const flag = path.join(dir, 'archived.flag');
+  let buf = '';
+  process.stdin.on('data', (d) => {
+    const lines = (buf + d).split('\n');
+    buf = lines.pop();
+    for (const l of lines) {
+      const { type, request_id, request } = JSON.parse(l);
+      if (type !== 'control_request') process.exit(1);
+      let response = {};
+      if (request.subtype === 'update_cloud_session') { fs.writeFileSync(flag, request.action); response = { status: 'ok' }; }
+      if (request.subtype === 'get_cloud_session') {
+        const lifecycle = fs.existsSync(flag) ? 'archived' : 'active';
+        response = { status: 'ok', session: { status: lifecycle, lifecycle_status: lifecycle } };
+      }
+      out(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id, response } })}\n`);
+    }
+  });
+  process.stdin.on('end', () => process.exit(0));
 } else if (kind === 'send') {
   let text = '';
   process.stdin.on('data', (d) => { text += d; });

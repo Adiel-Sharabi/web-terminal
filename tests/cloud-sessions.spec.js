@@ -81,19 +81,27 @@ function fakeTerm() {
   };
 }
 
-/** child_process.spawn for send and read: `handler(args, input)` -> { out, err, code } | 'hang'. */
-function fakeSpawn(handler) {
+/** child_process.spawn for send and read: `handler(args, input)` -> { out, err, code } | 'hang'. A control child
+ *  (#1003) is the one stdin is written to line by line: `control(message, call)` answers each line. */
+function fakeSpawn(handler, control) {
   const calls = [];
   const spawn = (exe, args, opts) => {
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
-    const call = { exe, args, opts, child, input: null, killed: false };
+    const call = { exe, args, opts, child, input: null, killed: false, lines: [], ended: false };
     calls.push(call);
     child.kill = () => { call.killed = true; };
     child.stdin = {
       on() {},
+      write(data) {
+        const message = JSON.parse(data);
+        call.lines.push(message);
+        setImmediate(() => control(message, call));
+      },
       end(input) {
+        call.ended = true;
+        if (call.lines.length) { setImmediate(() => child.emit('close', 0)); return; }
         call.input = input;
         setImmediate(async () => {
           const r = await handler(args, input, call);
@@ -141,7 +149,25 @@ const createdOutput = (sid, title = 'A title') => `Created cloud session: ${titl
 function rig(opts = {}) {
   const dir = opts.dir || tmp('svc');
   const clock = opts.clock || fakeClock();
-  const state = { conversation: [], cost: 0, frozen: false, config: opts.config || CONFIG, terms: [], clones: [], logs: [], autoStart: true, onSend: null, onRead: null };
+  const state = { conversation: [], cost: 0, frozen: false, config: opts.config || CONFIG, terms: [], clones: [], logs: [], autoStart: true, onSend: null, onRead: null,
+    remote: new Map(), onControl: null }; // #1003 - what claude.ai holds: session id -> { lifecycle, lastEventAt }
+  /** One answer line of a control child. */
+  const controlSays = (call, requestId, response, subtype = 'success') => {
+    if (!call.killed) call.child.stdout.emit('data', `${JSON.stringify({ type: 'control_response', response: { subtype, request_id: requestId, response } })}\n`);
+  };
+  const claudeAi = (request) => {
+    const held = state.remote.get(request.session_id) || { lifecycle: 'active' };
+    if (request.subtype === 'update_cloud_session') {
+      state.remote.set(request.session_id, { ...held, lifecycle: 'archived' });
+      return { status: 'ok' };
+    }
+    return { status: 'ok', session: { id: request.session_id, lifecycle_status: held.lifecycle, last_event_at: held.lastEventAt ? new Date(held.lastEventAt).toISOString() : null } };
+  };
+  function control({ request_id: requestId, request }, call) {
+    if (request.subtype === 'initialize') return controlSays(call, requestId, {});
+    if (state.onControl) return state.onControl(request, { call, requestId, says: (r, subtype) => controlSays(call, requestId, r, subtype), usual: () => claudeAi(request) });
+    return controlSays(call, requestId, claudeAi(request));
+  }
   const projects = path.join(dir, 'projects');
   const sids = { n: 0 };
   const child = fakeSpawn((args, input, call) => {
@@ -153,7 +179,7 @@ function rig(opts = {}) {
       return { out: `${JSON.stringify({ session_id: id, total_cost_usd: state.cost, num_turns: 0 })}\n` };
     }
     return state.onSend ? state.onSend(args, call) : { out: '{"ok":true}\n' };
-  });
+  }, control);
   const ptySpawn = (exe, args, o) => {
     const term = Object.assign(fakeTerm(), { exe, args, opts: o });
     state.terms.push(term);
@@ -193,7 +219,19 @@ function rig(opts = {}) {
   }
   const reads = () => child.calls.filter((c) => c.args.includes('--teleport'));
   const sends = () => child.calls.filter((c) => c.args.includes('--cloud'));
-  return { dir, clock, state, service, child, file, projects, rid, stored, one, started, refresh, reads, sends, deps };
+  const controls = () => child.calls.filter((c) => c.args.includes('--input-format'));
+  /** A sweep, past the gap, and what it set going. */
+  async function swept() {
+    clock.advance(svc.SWEEP_MIN_GAP_MS);
+    await service.sweep();
+    await flush();
+  }
+  const sidOf = (id) => stored(id).sessionId;
+  /** claude.ai now holds [id] so. */
+  const holds = (id, lifecycle, more = {}) => state.remote.set(sidOf(id), { lifecycle, ...more });
+  const listed = () => service.overview().body.sessions.map((s) => s.id);
+  const archived = () => service.overview().body.archived.map((s) => s.id);
+  return { dir, clock, state, service, child, file, projects, rid, stored, one, started, refresh, reads, sends, deps, controls, swept, sidOf, holds, listed, archived };
 }
 
 // ---- 1 ----------------------------------------------------------------------------------------
@@ -1204,24 +1242,37 @@ test.describe('#975 edge 14: the store', () => {
     expect(r.service.overview().body.sessions).toEqual([]);
   });
 
-  test('100 sessions at most: the oldest finished goes first, never a running one', async () => {
+  test('#1003 edge 2: a full list removes no created session, finished or not; only a start that failed makes room', async () => {
     const dir = tmp('cap');
-    const rec = (i, extra) => ({ id: `local-${String(i).padStart(16, '0')}`, requestId: `r${i}`, project: 'one', repo: 'acme/one', title: 't', createdAt: i, status: 'created', sessionId: `session_TEST${i}`, readAt: 1, ended: false, sends: [], unchanged: 0, lastChangeAt: 0, bgFrom: 0, lastAttemptAt: null, ...extra });
-    const sessions = Array.from({ length: 100 }, (_, i) => rec(i + 1, i === 5 || i === 9 ? { ended: true } : {}));
+    const rec = (i, extra) => ({ id: `local-${String(i).padStart(16, '0')}`, requestId: `r${i}`, project: 'one', repo: 'acme/one', title: 't', createdAt: i, status: 'created', sessionId: `session_TEST${i}`, readAt: 1, ended: true, sends: [], unchanged: 0, lastChangeAt: 0, bgFrom: 0, lastAttemptAt: null, ...extra });
+    const failed = { status: 'failed', sessionId: null };
+    const sessions = Array.from({ length: 100 }, (_, i) => rec(i + 1, i === 5 || i === 9 ? failed : i === 20 ? { ended: false, readAt: null } : {}));
+    fs.writeFileSync(path.join(dir, 'cloud-sessions.json'), JSON.stringify({ version: 1, sessions }));
+    const r = rig({ dir });
+    const ids = () => r.listed();
+    await r.started(); // takes the oldest failed one
+    await r.started({ project: 'two' });
+    expect(ids()).toHaveLength(100);
+    expect(ids()).not.toContain(sessions[5].id);
+    expect(ids()).not.toContain(sessions[9].id);
+    const full = r.service.start({ project: 'three', prompt: 'more', requestId: r.rid() });
+    expect([full.status, full.body.error]).toEqual([429, expect.stringContaining('the list is full')]);
+    expect(ids()).toHaveLength(100);
+    for (const i of [0, 1, 20, 99]) expect(ids()).toContain(sessions[i].id);
+    r.service.shutdown();
+  });
+
+  test('#1003 edge 2: hidden sessions take no room and are never taken', async () => {
+    const dir = tmp('cap-hidden');
+    const rec = (i, extra) => ({ id: `local-${String(i).padStart(16, '0')}`, requestId: `r${i}`, project: 'one', repo: 'acme/one', title: 't', createdAt: i, status: 'created', sessionId: `session_TEST${i}`, readAt: 1, ended: true, sends: [], ...extra });
+    const sessions = Array.from({ length: 140 }, (_, i) => rec(i + 1, i < 40 || i === 139 ? { archived: true, archivedCheckedAt: 5 } : {}));
     fs.writeFileSync(path.join(dir, 'cloud-sessions.json'), JSON.stringify({ version: 1, sessions }));
     const r = rig({ dir });
     r.state.autoStart = false;
-    const ids = () => r.service.overview().body.sessions.map((s) => s.id);
-    await r.started();
-    expect(ids()).toHaveLength(100);
-    expect(ids()).not.toContain(sessions[5].id);
-    expect(ids()).toContain(sessions[9].id);
-    expect(ids()).toContain(sessions[0].id);
-    await r.started({ project: 'two' });
-    expect(ids()).not.toContain(sessions[9].id);
-    r.state.terms.forEach((t) => t.exit(1));
-    await flush();
-    expect(ids()).toContain(sessions[0].id);
+    await r.started(); // 99 shown: there is room
+    expect([r.listed().length, r.archived().length]).toEqual([100, 41]);
+    expect(r.service.start({ project: 'two', prompt: 'more', requestId: r.rid() }).status).toBe(429);
+    expect(r.archived()).toHaveLength(41);
     r.service.shutdown();
   });
 
@@ -1318,7 +1369,7 @@ test.describe('#975 edge 14: messages in their own files', () => {
   test('an evicted session takes its file along, and a save that fails puts it back', async () => {
     const dir = tmp('evict');
     const file = path.join(dir, 'cloud-sessions.json');
-    const sessions = Array.from({ length: 100 }, (_, i) => ({ id: `local-${String(i).padStart(16, '0')}`, requestId: `r${i}`, project: 'one', repo: 'acme/one', title: 't', createdAt: i + 1, status: 'created', sessionId: `session_TEST${i}`, readAt: 1, ended: true, sends: [] }));
+    const sessions = Array.from({ length: 100 }, (_, i) => ({ id: `local-${String(i).padStart(16, '0')}`, requestId: `r${i}`, project: 'one', repo: 'acme/one', title: 't', createdAt: i + 1, status: 'failed', sessionId: null, sends: [] }));
     fs.writeFileSync(file, JSON.stringify({ version: 1, sessions }));
     fs.mkdirSync(path.join(dir, 'cloud-sessions'));
     const victim = path.join(dir, 'cloud-sessions', `${sessions[0].id}.json`);
@@ -1439,7 +1490,8 @@ test.describe('#975 edge 16: the routes', () => {
 
   const ID = 'local-0000000000000000';
   const ROUTES = [['get', '/api/cloud'], ['post', '/api/cloud/sessions'], ['post', `/api/cloud/sessions/${ID}/message`],
-    ['get', `/api/cloud/sessions/${ID}/transcript`], ['patch', `/api/cloud/sessions/${ID}`], ['delete', `/api/cloud/sessions/${ID}`]];
+    ['get', `/api/cloud/sessions/${ID}/transcript`], ['patch', `/api/cloud/sessions/${ID}`], ['delete', `/api/cloud/sessions/${ID}`],
+    ['post', `/api/cloud/sessions/${ID}/archive`], ['get', '/api/cloud?archived=1'], ['get', '/api/cloud?refresh=1']];
 
   test('not enabled: 404 everywhere and no capability', async () => {
     for (const [method, url] of ROUTES) {
@@ -1447,7 +1499,9 @@ test.describe('#975 edge 16: the routes', () => {
       expect(r.status(), `${method} ${url}`).toBe(404);
       expect((await r.json()).error).toContain('not enabled');
     }
-    expect((await (await ctx.get('/api/version')).json()).capabilities).not.toContain('cloud-sessions');
+    const caps = (await (await ctx.get('/api/version')).json()).capabilities;
+    expect(caps).not.toContain('cloud-sessions');
+    expect(caps).not.toContain('cloud-archive');
   });
 
   test('a save through PUT /api/config keeps the cloud block, and GET serves no environment id', async () => {
@@ -1458,7 +1512,7 @@ test.describe('#975 edge 16: the routes', () => {
     const body = await (await ctx.get('/api/config')).text();
     expect(body).not.toContain('env_TESTsecret');
     expect(JSON.parse(body).cloud.environments).toEqual({ Default: '***' });
-    expect((await (await ctx.get('/api/version')).json()).capabilities).toContain('cloud-sessions');
+    expect((await (await ctx.get('/api/version')).json()).capabilities).toEqual(expect.arrayContaining(['cloud-sessions', 'cloud-archive']));
   });
 
   test('every route needs auth, and a scoped token is refused', async () => {
@@ -1483,7 +1537,7 @@ test.describe('#975 edge 16: the routes', () => {
     const { session } = await json(await ctx.post('/api/cloud/sessions', { data: first }), 202);
     expect(session).toMatchObject({ state: 'starting', project: 'one', environment: 'Default', url: null, title: 'first prompt' });
     expect(session.id).toMatch(/^local-[0-9a-f]{16}$/);
-    expect(Object.keys(session).sort()).toEqual(['createdAt', 'environment', 'favorite', 'favoriteAt', 'favoriteRank', 'id', 'lastText', 'project', 'readAt', 'readError', 'reading', 'state', 'stateReason', 'title', 'titleAt', 'url', 'waiting']);
+    expect(Object.keys(session).sort()).toEqual(['archived', 'createdAt', 'environment', 'favorite', 'favoriteAt', 'favoriteRank', 'id', 'lastChangeAt', 'lastText', 'project', 'readAt', 'readError', 'reading', 'state', 'stateReason', 'title', 'titleAt', 'url', 'waiting']);
     expect((await json(await ctx.post('/api/cloud/sessions', { data: first }), 200)).session.id).toBe(session.id);
 
     await expect.poll(async () => (await (await ctx.get('/api/cloud')).json()).sessions[0].state, { timeout: 30000 }).toBe('unknown');
@@ -1517,8 +1571,18 @@ test.describe('#975 edge 16: the routes', () => {
     expect((await json(await ctx.get('/api/cloud?sync=1'), 200)).sessions[0]).toMatchObject({ title: 'Fake title', name: { text: 'My name' }, star: { rank: starred.favoriteRank } });
     await json(await ctx.patch(url, { data: { title: '' } }), 400);
 
+    // #1003 - archive (the fake CLI takes control requests only): hidden, still readable, no more messages.
+    expect(await json(await ctx.post(`${url}/archive`), 200)).toMatchObject({ ok: true, session: { id: session.id, archived: true } });
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'control-argv.json'), 'utf8'))).toEqual(cliLib.controlArgs());
+    const after = await json(await ctx.get('/api/cloud?refresh=1'), 200);
+    expect(after.sessions).toEqual([]);
+    expect(after.archived).toEqual([{ id: session.id, url: 'https://claude.ai/code/session_TESTfakeCloudSession', at: expect.any(Number) }]);
+    expect((await json(await ctx.get('/api/cloud?archived=1'), 200)).sessions).toMatchObject([{ id: session.id, archived: true }]);
+    expect((await json(await ctx.get(`${url}/transcript`), 200)).session.archived).toBe(true);
+    expect((await json(await ctx.post(`${url}/message`, { data: { text: 'x', requestId: 'm-3' } }), 409)).reason).toBe('archived');
+
     await json(await ctx.delete(url), 200);
-    expect((await json(await ctx.get('/api/cloud'), 200)).sessions).toEqual([]);
+    expect((await json(await ctx.get('/api/cloud'), 200))).toMatchObject({ sessions: [], archived: [] });
     for (const text of bodies) expect(text).not.toContain('env_TESTsecret');
     // Never a row of the session lists.
     expect(await (await ctx.get('/api/cluster/sessions')).text()).not.toContain('local-');
@@ -2190,7 +2254,7 @@ test.describe('#991: a cloud session that waits for the user', () => {
     }
     fs.writeFileSync(first.file, JSON.stringify(data));
     const r = alerting({ dir, clock: first.clock });
-    await r.started({ project: 'two' });
+    expect(r.service.start({ project: 'two', prompt: 'more', requestId: r.rid() }).status).toBe(429);
     expect(r.one(id)).toMatchObject({ state: 'waiting' });
   });
 
@@ -2860,6 +2924,7 @@ test.describe('#992: a star and a name on a cloud session', () => {
   });
 
   test('a full list never loses a starred session; with nothing else to drop, the start is refused', async () => {
+    // #1003 - only failed starts are ever dropped, so the starred ones here are failed starts.
     const dir = tmp('starred');
     const first = rig({ dir });
     first.state.conversation = [said('hi'), reply('done')];
@@ -2869,7 +2934,7 @@ test.describe('#992: a star and a name on a cloud session', () => {
     const data = JSON.parse(raw(first));
     const kept = data.sessions[0];
     for (let i = 1; i < svc.MAX_SESSIONS; i++) {
-      data.sessions.push({ ...kept, id: `local-${String(i).padStart(16, '0')}`, requestId: `r${i}`, sessionId: `session_X${i}`, createdAt: kept.createdAt + i });
+      data.sessions.push({ ...kept, id: `local-${String(i).padStart(16, '0')}`, requestId: `r${i}`, sessionId: null, status: 'failed', createdAt: kept.createdAt + i });
     }
     for (const s of data.sessions) s.star = { rank: -1, at: 1 };
     data.sessions[50].star = { rank: null, at: 2 }; // unstarred counts as not starred
@@ -2883,7 +2948,567 @@ test.describe('#992: a star and a name on a cloud session', () => {
     patch(r, newest, { favorite: true });
     const full = r.service.start({ project: 'one', prompt: 'more', requestId: r.rid() });
     expect(full.status).toBe(429);
-    expect(full.body.error).toContain('starred');
     expect(r.service.overview().body.sessions).toHaveLength(svc.MAX_SESSIONS);
+  });
+});
+
+// ---- #1003: archived at claude.ai. The numbers are the edge cases of its design -------------------
+
+test.describe('#1003: a session archived at claude.ai leaves the list', () => {
+  const HOUR = 60 * MIN;
+  const PAST_ANY_BACKOFF = svc.SWEEP_MAX_WAIT_MS;
+  /** A rig with one finished, read session. */
+  async function one(opts = {}) {
+    const r = rig(opts);
+    r.state.conversation = [said('hi'), reply('done')];
+    const id = await r.started();
+    await r.refresh(id);
+    return { r, id };
+  }
+  const archivePost = (r, id) => r.service.archive(id);
+  /** A two-server world where both hold one session started on A. */
+  async function both(opts = {}) {
+    const p = pair(opts);
+    p.talk([said('hi', { at: T(0) }), reply('done', 'end_turn', { at: T(1) })]);
+    const id = await p.A.started();
+    await p.A.refresh(id);
+    await p.B.service.sync();
+    return { p, id };
+  }
+
+  test('3, 8: hidden, never removed: no mark, the record and its messages stay; the answer names it', async () => {
+    const { r, id } = await one();
+    r.holds(id, 'archived');
+    await r.swept();
+    const body = r.service.overview().body;
+    expect(body.sessions).toEqual([]);
+    expect(body.removed).toEqual([]);
+    expect(body.archived).toEqual([{ id, url: 'https://claude.ai/code/session_TEST1', at: r.clock.now() }]);
+    expect(r.service.shared().body.removed).toEqual([]);
+    expect(r.stored(id)).toMatchObject({ archived: true });
+    expect(fs.existsSync(path.join(r.dir, 'cloud-sessions', `${id}.json`))).toBe(true);
+    const changed = r.stored(id).lastChangeAt;
+    expect(r.service.hidden().body.sessions[0].lastChangeAt).toBe(changed); // the record's own
+    r.holds(id, 'active');
+    await r.swept();
+    expect([r.listed(), r.archived()]).toEqual([[id], []]);
+    expect(r.one(id).archived).toBe(false);
+    expect(r.one(id).lastChangeAt).toBe(r.clock.now()); // shown again: it starts afresh
+    expect(r.one(id).lastChangeAt).toBeGreaterThan(changed);
+  });
+
+  test('4: only `archived` or `active`, said of that very session, changes anything', async () => {
+    const { r, id } = await one();
+    const answers = (o) => {
+      const sid = r.sidOf(id);
+      const of = (session, status = 'ok') => ({ status, session });
+      return {
+        unavailable: (c) => c.says({ status: 'unavailable', reason: 'failed' }),
+        empty: (c) => c.says({}),
+        'no session': (c) => c.says({ status: 'ok' }),
+        'no lifecycle': (c) => c.says(of({ id: sid, status: o })),
+        'another word': (c) => c.says(of({ id: sid, lifecycle_status: 'requires_action' })),
+        'another id': (c) => c.says(of({ id: 'session_OTHER', lifecycle_status: o })),
+        'not ok': (c) => c.says(of({ id: sid, lifecycle_status: o }, 'partial')),
+        'an error answer': (c) => c.says(of({ id: sid, lifecycle_status: o }), 'error'),
+        'exit 1': (c) => c.call.child.emit('close', 1),
+        'cut mid-line': (c) => { c.call.child.stdout.emit('data', '{"type":"control_response","response":{"subtype":"success",'); c.call.child.emit('close', 0); },
+        silence: () => {},
+      };
+    };
+    for (const [before, other] of [['active', 'archived'], ['archived', 'active']]) {
+      r.state.onControl = null;
+      r.holds(id, before);
+      r.clock.advance(PAST_ANY_BACKOFF);
+      await r.swept();
+      expect(!!r.stored(id).archived, before).toBe(before === 'archived');
+      for (const [name, answerWith] of Object.entries(answers(other))) {
+        r.state.onControl = (_request, c) => answerWith(c);
+        r.clock.advance(PAST_ANY_BACKOFF);
+        const sweeping = r.service.sweep();
+        await flush();
+        r.clock.advance(MIN); // the silent one is stopped
+        await sweeping;
+        expect(!!r.stored(id).archived, `${before}: ${name}`).toBe(before === 'archived');
+      }
+    }
+  });
+
+  test('4: the answer is read as it stands; an id in the other form is the same session', () => {
+    const ok = (session) => ({ status: 'ok', session });
+    expect(cliLib.readCloudState('session_AB', ok({ id: 'cse_AB', lifecycle_status: 'archived' })).lifecycle).toBe('archived');
+    expect(cliLib.readCloudState('session_AB', ok({ lifecycle_status: 'active', last_event_at: '2030-01-01T00:00:00Z' }))).toEqual({ lifecycle: 'active', unavailable: false, lastEventAt: T(0) });
+    expect(cliLib.readCloudState('session_AB', ok({ status: 'archived' })).lifecycle).toBeNull();
+    expect(cliLib.readCloudState('session_AB', ok({ id: 'session_CD', lifecycle_status: 'archived' }))).toBeNull();
+    expect(cliLib.readCloudState('session_AB', undefined)).toBeNull();
+  });
+
+  test('5, 6: archive: confirmed is saved; a repeat is success; refused or unanswered removes nothing', async () => {
+    const { r, id } = await one();
+    const update = (c) => c === 'update_cloud_session';
+    // Refused, and seen as it was.
+    r.state.onControl = (q, c) => c.says(update(q.subtype) ? { status: 'unavailable', reason: 'failed' } : c.usual());
+    let res = await archivePost(r, id);
+    expect([res.status, res.body.maybeArchived]).toEqual([502, undefined]);
+    expect(res.body.error).toContain('did not archive');
+    // No answer to the request, and the look afterwards says active: it may still have gone through.
+    r.state.onControl = (q, c) => (update(q.subtype) ? c.call.child.emit('close', 1) : c.says(c.usual()));
+    res = await archivePost(r, id);
+    expect(res).toEqual({ status: 502, body: { error: cliLib.MAYBE_ARCHIVED, maybeArchived: true } });
+    expect(r.listed()).toEqual([id]);
+    expect(r.stored(id).archived).toBeFalsy();
+    const before = r.controls().length;
+    // Refused (already archived), and the look confirms it: success, saved.
+    r.holds(id, 'archived');
+    r.state.onControl = (q, c) => c.says(update(q.subtype) ? { status: 'unavailable' } : c.usual());
+    res = await archivePost(r, id);
+    expect([res.status, res.body.ok, res.body.session.archived]).toEqual([200, true, true]);
+    expect(r.controls().length).toBe(before + 2); // asked once, looked once
+    expect(r.stored(id)).toMatchObject({ archived: true });
+    r.service.shutdown();
+    const again = rig({ dir: r.dir, clock: r.clock });
+    expect(again.archived()).toEqual([id]);
+    expect(again.service.remove(id).status).toBe(200);
+    expect(again.service.remove(id).status).toBe(404);
+    expect(again.child.calls).toHaveLength(0); // a bare DELETE asks claude.ai nothing
+  });
+
+  test('5: an account that cannot reach it says so', async () => {
+    const { r, id } = await one();
+    r.state.onControl = (_q, c) => c.says({ status: 'unavailable', reason: 'failed' });
+    const res = await archivePost(r, id);
+    expect([res.status, res.body.maybeArchived]).toEqual([502, undefined]);
+    expect(res.body.error).toContain('cannot reach it');
+  });
+
+  test('5: a CLI that will not start a control session sent nothing', async () => {
+    const calls = [];
+    const child = fakeSpawn(() => ({}), ({ request_id: requestId, request }, call) => {
+      calls.push(request.subtype);
+      call.child.stdout.emit('data', `${JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error: 'no' } })}\n`);
+    });
+    const cli = cliLib.createCloudCli({ spawn: child.spawn, kill: (c) => c.kill() });
+    const res = await cli.archive({ command: ['claude'], sessionId: 'session_AB', cwd: '.', env: {} });
+    expect([res.ok, res.maybeArchived]).toEqual([false, false]);
+    expect(calls).toEqual(['initialize']); // no second look: nothing was asked
+  });
+
+  test('7: the control run loads nothing, runs in the empty folder on the cloud login, and writes control requests only', async () => {
+    const home = tmp('home');
+    fs.writeFileSync(path.join(home, '.credentials.json'), '{}');
+    const { r, id } = await one({ config: { ...CONFIG, claudeHome: home } });
+    await r.swept();
+    await archivePost(r, id);
+    expect(r.controls().length).toBeGreaterThanOrEqual(2);
+    for (const call of r.controls()) {
+      expect(call.args).toEqual(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--setting-sources', '']);
+      expect(path.basename(call.opts.cwd)).toBe('.send');
+      expect(fs.readdirSync(call.opts.cwd)).toEqual([]);
+      expect(call.opts).toMatchObject({ windowsHide: true, shell: false });
+      expect(call.opts.env.CLAUDE_CONFIG_DIR).toBe(home);
+      expect(call.opts.env.CLAUDECODE).toBeUndefined();
+      expect(call.lines.map((l) => l.type)).toEqual(call.lines.map(() => 'control_request'));
+      expect(call.input).toBeNull();
+    }
+  });
+
+  test('7: a control run that cost something stops the automatic sweeps, not a person\'s', async () => {
+    const { r, id } = await one({ background: true });
+    r.state.onControl = (_q, c) => { c.call.child.stdout.emit('data', `${JSON.stringify({ type: 'result', total_cost_usd: 0.01, num_turns: 1 })}\n`); c.says(c.usual()); };
+    r.clock.advance(MIN);
+    await flush();
+    expect(r.controls()).toHaveLength(1);
+    expect(r.one(id).archived).toBe(false);
+    r.clock.advance(HOUR);
+    await flush();
+    expect(r.controls()).toHaveLength(1);
+    r.service.overview(true);
+    await flush();
+    expect(r.controls()).toHaveLength(2);
+    expect(r.state.logs.filter((m) => m.includes('cost tokens'))).toHaveLength(1);
+    r.service.shutdown();
+  });
+
+  test('9: the newest check wins across servers, so one that cannot ask does not keep it hidden', async () => {
+    const { p, id } = await both();
+    p.A.holds(id, 'archived');
+    await p.A.swept();
+    await p.both();
+    expect([p.A.archived(), p.B.archived()]).toEqual([[id], [id]]);
+    // Shown again; A can no longer ask, B can.
+    p.A.state.onControl = (_q, c) => c.says({ status: 'unavailable' });
+    p.clock.advance(MIN);
+    await p.B.swept();
+    expect(p.B.listed()).toEqual([id]);
+    await p.A.service.sync();
+    expect(p.A.listed()).toEqual([id]);
+    // And the older word never comes back.
+    await p.B.service.sync();
+    expect(p.B.listed()).toEqual([id]);
+  });
+
+  test('10: a peer\'s word from the future, a missing field or nonsense changes nothing', async () => {
+    const { p, id } = await both();
+    const says = (patchOf) => { p.link.A = (at, body) => (body && body.sessions ? { ...body, sessions: body.sessions.map((s) => ({ ...s, ...patchOf(s) })) } : body); };
+    for (const [name, fields] of [
+      ['future', { archived: true, archivedCheckedAt: p.clock.now() + 60 * HOUR }],
+      ['no time', { archived: true, archivedCheckedAt: null }],
+      ['not a boolean', { archived: 'yes', archivedCheckedAt: p.clock.now() }],
+    ]) {
+      says(() => fields);
+      await p.B.service.sync();
+      expect(p.B.listed(), name).toEqual([id]);
+    }
+    says(() => ({ archived: true, archivedCheckedAt: p.clock.now() }));
+    await p.B.service.sync();
+    expect(p.B.archived()).toEqual([id]);
+    says(() => ({ archived: undefined, archivedCheckedAt: undefined }));
+    await p.B.service.sync();
+    expect(p.B.archived()).toEqual([id]);
+  });
+
+  test('10, 11: the peers\' list carries hidden ones, so a copy is made hidden and does not start reading it', async () => {
+    const p = pair({ background: true });
+    p.talk([said('hi', { at: T(0) }), toolUse()]);
+    const id = await p.A.started();
+    await p.A.refresh(id);
+    p.A.holds(id, 'archived');
+    await p.A.swept();
+    expect(p.A.service.shared().body.sessions).toMatchObject([{ id, archived: true, archivedCheckedAt: expect.any(Number) }]);
+    await p.B.service.sync();
+    expect([p.B.listed(), p.B.archived()]).toEqual([[], [id]]);
+    expect((await p.texts(p.B, id))[0]).toBe('hi');
+    expect(p.B.service.tick()).toEqual([]);
+    p.A.service.shutdown();
+    p.B.service.shutdown();
+  });
+
+  test('12: a hidden one waits for nobody: the alert is taken back once, also after a restart, and not repeated', async () => {
+    const told = [];
+    let fail = false;
+    const alert = async (a) => { told.push([a.over, a.key.split('|').pop()]); return { ok: !(fail && a.over) }; };
+    const ask = line('assistant', [{ type: 'tool_use', id: 'q1', name: 'AskUserQuestion', input: { questions: [{ question: 'Which?', header: 'H', options: [{ label: 'A', description: 'a' }] }] } }], { id: 'm1', at: T(0), stop_reason: 'tool_use' });
+    const r = rig({ deps: { alert } });
+    r.state.conversation = [said('pick', { at: T(0) }), ask];
+    const id = await r.started();
+    await r.refresh(id);
+    await flush();
+    expect(told).toEqual([[false, 'q1']]);
+    r.holds(id, 'archived');
+    fail = true; // the take-back does not go out at once
+    await r.swept();
+    expect(told).toEqual([[false, 'q1'], [true, 'q1']]);
+    expect(r.service.hidden().body.sessions[0]).toMatchObject({ waiting: null, archived: true });
+    expect(r.service.hidden().body.sessions[0].state).not.toBe('waiting');
+    r.service.shutdown();
+    fail = false;
+    const again = rig({ dir: r.dir, clock: r.clock, deps: { alert } });
+    again.clock.advance(svc.BG_EVERY_MS);
+    again.service.tick();
+    await flush();
+    again.service.tick();
+    await flush();
+    expect(told).toEqual([[false, 'q1'], [true, 'q1'], [true, 'q1']]);
+    again.holds(id, 'active');
+    await again.swept();
+    expect(again.one(id).state).toBe('waiting');
+    expect(told).toHaveLength(3);
+    again.service.shutdown();
+  });
+
+  test('13: a copy takes the flag before the wait, so a hidden one never alerts', async () => {
+    const told = [];
+    const alert = async (a) => { told.push(a); return { ok: true }; };
+    const { p, id } = await both();
+    const B = rig({ clock: p.clock, config: { ...CONFIG, peers: ['A'] }, deps: { alert, fetchPeer: async (_n, at) => {
+      if (at !== '/api/cloud?sync=1') return (await p.A.service.transcript(id, false)).body;
+      const body = JSON.parse(JSON.stringify(p.A.service.shared().body));
+      Object.assign(body.sessions[0], { archived: true, archivedCheckedAt: p.clock.now(), readAt: p.clock.now(), waiting: { kind: 'approval', id: 'c1', tool: 'mcp__srv__write' } });
+      return body;
+    } } });
+    await B.service.sync();
+    await flush();
+    expect(B.archived()).toEqual([id]);
+    expect(B.stored(id).waiting).toMatchObject({ id: 'c1' }); // the wait was taken
+    expect(told).toEqual([]);
+  });
+
+  test('12, 13: a copy takes its alert back as soon as a peer says hidden, with no newer read', async () => {
+    const told = [];
+    const alert = async (a) => { told.push(a.over); return { ok: true }; };
+    const { p, id } = await both();
+    const more = {};
+    const B = rig({ clock: p.clock, config: { ...CONFIG, peers: ['A'] }, deps: { alert, fetchPeer: async (_n, at) => {
+      if (at !== '/api/cloud?sync=1') return (await p.A.service.transcript(id, false)).body;
+      const body = JSON.parse(JSON.stringify(p.A.service.shared().body));
+      Object.assign(body.sessions[0], { waiting: { kind: 'approval', id: 'c1', tool: 'mcp__srv__write' } }, more);
+      return body;
+    } } });
+    await B.service.sync();
+    await flush();
+    expect(told).toEqual([false]);
+    p.clock.advance(1000);
+    Object.assign(more, { archived: true, archivedCheckedAt: p.clock.now() });
+    await B.service.sync();
+    await flush();
+    expect([B.archived(), told]).toEqual([[id], [false, true]]);
+  });
+
+  test('14: what was said after the last read is read once; a failure is not repeated', async () => {
+    const { r, id } = await one();
+    const readAt = r.stored(id).readAt;
+    r.holds(id, 'archived', { lastEventAt: readAt - 1000 });
+    await r.swept();
+    expect(r.reads()).toHaveLength(1); // nothing new: no read
+    r.holds(id, 'archived', { lastEventAt: readAt + 1000 });
+    r.state.onRead = () => ({ err: 'offline', code: 1 });
+    await r.swept();
+    expect(r.reads()).toHaveLength(2);
+    await r.swept();
+    await r.swept();
+    expect(r.reads()).toHaveLength(2);
+    // More was said since: one more read, and then none.
+    r.state.onRead = null;
+    r.state.conversation = [said('hi'), reply('done'), said('later'), reply('the last word')];
+    r.holds(id, 'archived', { lastEventAt: readAt + 2000 });
+    await r.swept();
+    await r.swept();
+    expect(r.reads()).toHaveLength(3);
+    expect(r.stored(id).lastText).toContain('the last word');
+    // The app's own timer leaves it alone; the person's refresh does not.
+    r.clock.advance(MIN);
+    await r.service.transcript(id, 'auto');
+    expect(r.reads()).toHaveLength(3);
+    await r.refresh(id);
+    expect(r.reads()).toHaveLength(4);
+  });
+
+  test('15: hidden ones are asked about past every stop, are not read, and start afresh when shown again', async () => {
+    const r = rig({ background: true });
+    r.state.conversation = [said('hi'), toolUse()];
+    const id = await r.started();
+    r.clock.advance(2 * MIN);
+    await flush();
+    r.holds(id, 'archived');
+    await r.swept();
+    const reads = r.reads().length;
+    for (let i = 0; i < 9 * 24; i++) { r.clock.advance(HOUR); await flush(); }
+    expect(r.reads().length).toBe(reads);
+    const asked = r.controls().length;
+    r.holds(id, 'active');
+    await r.swept();
+    expect(r.controls().length).toBeGreaterThan(asked);
+    expect(r.listed()).toEqual([id]);
+    r.clock.advance(svc.BG_EVERY_MS + MIN);
+    await flush();
+    expect(r.reads().length).toBe(reads + 1);
+    r.service.shutdown();
+  });
+
+  test('16: a sweep that began before the person archived says nothing; one removed meanwhile stays removed', async () => {
+    const { r, id } = await one();
+    let late = null;
+    r.state.onControl = (q, c) => {
+      if (q.subtype === 'get_cloud_session' && !late) { const old = c.usual(); late = () => c.says(old); return undefined; }
+      return c.says(c.usual());
+    };
+    r.clock.advance(MIN);
+    const sweeping = r.service.sweep();
+    await flush();
+    r.clock.advance(1000);
+    expect((await archivePost(r, id)).status).toBe(200);
+    late();
+    await sweeping;
+    expect(r.archived()).toEqual([id]);
+
+    late = null;
+    r.clock.advance(MIN);
+    const second = r.service.sweep();
+    await flush();
+    expect(r.service.remove(id).status).toBe(200);
+    late();
+    await second;
+    expect([r.listed(), r.archived()]).toEqual([[], []]);
+  });
+
+  test('16: the late answer about one removed meanwhile does nothing: it raises no alert', async () => {
+    const told = [];
+    const alert = async (a) => { told.push(a.over); return { ok: false }; }; // never goes out, so it would be tried again
+    const ask = line('assistant', [{ type: 'tool_use', id: 'q1', name: 'AskUserQuestion', input: { questions: [{ question: 'Which?', header: 'H', options: [{ label: 'A', description: 'a' }] }] } }], { id: 'm1', at: T(0), stop_reason: 'tool_use' });
+    const r = rig({ deps: { alert } });
+    r.state.conversation = [said('pick', { at: T(0) }), ask];
+    const id = await r.started();
+    await r.refresh(id);
+    await flush();
+    r.holds(id, 'archived');
+    await r.swept();
+    const before = told.length;
+    r.holds(id, 'active');
+    let late = null;
+    r.state.onControl = (_q, c) => { const is = c.usual(); late = () => c.says(is); };
+    r.clock.advance(MIN);
+    const sweeping = r.service.sweep();
+    await flush();
+    expect(r.service.remove(id).status).toBe(200);
+    late();
+    await sweeping;
+    await flush();
+    expect(told).toHaveLength(before);
+  });
+
+  test('17: polls and peer syncs start no CLI; refresh=1 does, without being waited for, one at a time and not at once again', async () => {
+    const { p, id } = await both();
+    const r = p.A;
+    r.service.overview();
+    r.service.hidden();
+    r.service.shared();
+    await p.both();
+    await flush();
+    expect([r.controls().length, p.B.controls().length]).toEqual([0, 0]);
+    r.state.onControl = () => {}; // never answers
+    expect(r.service.overview(true).body.sessions.map((s) => s.id)).toEqual([id]);
+    await flush();
+    r.clock.advance(MIN);
+    r.service.overview(true);
+    await flush();
+    expect(r.controls()).toHaveLength(1); // still the one under way
+    r.clock.advance(MIN); // it is given up
+    await flush();
+    r.state.onControl = null;
+    r.clock.advance(svc.SWEEP_MIN_GAP_MS);
+    r.service.overview(true);
+    await flush();
+    r.service.overview(true);
+    await flush();
+    expect(r.controls()).toHaveLength(2);
+  });
+
+  test('17: the timer asks by itself, every few minutes', async () => {
+    const { r, id } = await one({ background: true });
+    r.holds(id, 'archived');
+    r.clock.advance(MIN);
+    await flush();
+    expect(r.archived()).toEqual([id]);
+    for (let i = 0; i < 20; i++) { r.clock.advance(MIN); await flush(); }
+    expect(r.controls()).toHaveLength(1 + Math.floor((20 * MIN) / svc.SWEEP_EVERY_MS));
+    r.service.shutdown();
+  });
+
+  test('18: a sweep holds up no message, and a stopping server kills it', async () => {
+    const { r, id } = await one();
+    r.state.onControl = () => {};
+    r.clock.advance(MIN);
+    const sweeping = r.service.sweep();
+    await flush();
+    expect((await r.service.send(id, { text: 'go', requestId: r.rid() })).status).toBe(200);
+    const [child] = r.controls();
+    expect(child.killed).toBe(false);
+    const spawned = r.child.calls.length;
+    r.service.shutdown();
+    await sweeping;
+    expect(child.killed).toBe(true);
+    expect(r.child.calls.length).toBe(spawned);
+  });
+
+  test('19: a login that reaches none of them is asked less and less, said once, and no state changes', async () => {
+    const { r, id } = await one({ background: true });
+    r.state.onControl = (_q, c) => c.says({ status: 'unavailable', reason: 'failed' });
+    const before = r.one(id);
+    for (let i = 0; i < 24 * 60; i++) { r.clock.advance(MIN); await flush(); }
+    expect(r.controls().length).toBeGreaterThan(3);
+    expect(r.controls().length).toBeLessThan(15);
+    expect(r.one(id)).toEqual(before);
+    expect(r.state.logs.filter((m) => m.includes('cannot be asked'))).toHaveLength(1);
+    r.service.shutdown();
+  });
+
+  test('20: answers are matched by request id, through noise and split lines; one not answered is no news', async () => {
+    const r = rig();
+    const ids = [await r.started(), await r.started({ project: 'two' }), await r.started({ project: 'three' })];
+    for (const id of ids) r.holds(id, 'archived');
+    const held = [];
+    r.state.onControl = (q, c) => {
+      held.push([q, c]);
+      if (held.length < 3) return;
+      const line2 = (i) => {
+        const [request, at] = held[i];
+        const held3 = r.state.remote.get(request.session_id);
+        return `${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: at.requestId, response: { status: 'ok', session: { lifecycle_status: held3.lifecycle } } } })}\n`;
+      };
+      const out = c.call.child.stdout;
+      out.emit('data', 'not json\n{"type":"system"}\n{"type":"control_response"}\n');
+      const last = line2(2);
+      out.emit('data', last.slice(0, 30));
+      out.emit('data', last.slice(30) + line2(0)); // the middle one is never answered
+      c.call.child.emit('close', 0);
+    };
+    await r.swept();
+    expect(r.archived().sort()).toEqual([ids[0], ids[2]].sort());
+    expect(r.listed()).toEqual([ids[1]]);
+    held.length = 0;
+    r.state.onControl = null;
+    await r.swept();
+    expect(r.archived()).toHaveLength(3);
+    expect(r.controls().at(-1).ended).toBe(true); // stdin closed after the last answer
+  });
+
+  test('21: a message to a hidden one is refused plainly and not sent; the CLI\'s own refusal hides nothing by itself', async () => {
+    const { r, id } = await one();
+    r.holds(id, 'archived');
+    await r.swept();
+    const sent = await r.service.send(id, { text: 'hello', requestId: r.rid() });
+    expect(sent).toEqual({ status: 409, body: { error: cliLib.ARCHIVED_SAYS, reason: 'archived' } });
+    expect(r.sends()).toHaveLength(0);
+    expect((await r.service.transcript(id, false)).body).toMatchObject({ session: { archived: true }, messages: expect.any(Array) });
+    r.holds(id, 'active');
+    await r.swept();
+    r.state.onControl = () => {}; // claude.ai does not say
+    r.state.onSend = () => ({ out: `${JSON.stringify({ ok: false, error: `cloud session ${r.sidOf(id)} is archived and cannot accept new messages` })}\n`, code: 1 });
+    const requestId = r.rid();
+    r.clock.advance(MIN);
+    for (let i = 0; i < 2; i++) {
+      const res = await r.service.send(id, { text: 'hello', requestId });
+      expect(res).toEqual({ status: 409, body: { error: cliLib.ARCHIVED_SAYS, reason: 'archived' } });
+      expect(res.body.error).not.toContain('session_');
+    }
+    expect(r.sends()).toHaveLength(1);
+    await flush();
+    expect(r.listed()).toEqual([id]);
+    expect(r.controls().length).toBeGreaterThan(2); // claude.ai was asked
+    r.service.shutdown();
+  });
+
+  test('22: the hidden ones as rows, newest first', async () => {
+    const r = rig();
+    const first = await r.started();
+    r.clock.advance(MIN);
+    const second = await r.started({ project: 'two' });
+    r.holds(first, 'archived');
+    r.holds(second, 'archived');
+    await r.swept();
+    const rows = r.service.hidden().body.sessions;
+    expect(rows.map((s) => [s.id, s.archived])).toEqual([[second, true], [first, true]]);
+    expect(r.service.overview().body.archived.map((s) => s.id)).toEqual([second, first]);
+  });
+
+  test('25: no archive for one that is starting, has no session id, or has a message going out', async () => {
+    const r = rig();
+    expect((await archivePost(r, 'local-0000000000000000')).status).toBe(404);
+    r.state.autoStart = false;
+    const starting = await r.started();
+    expect((await archivePost(r, starting)).status).toBe(409);
+    r.state.terms[0].exit(1);
+    await flush();
+    expect(r.one(starting).state).toBe('failed');
+    expect((await archivePost(r, starting)).status).toBe(409);
+    r.state.autoStart = true;
+    const id = await r.started({ project: 'two' });
+    r.state.onSend = () => 'hang';
+    const sending = r.service.send(id, { text: 'x', requestId: r.rid() });
+    await flush();
+    expect((await archivePost(r, id)).status).toBe(409);
+    expect(r.controls()).toHaveLength(0);
+    r.clock.advance(MIN);
+    await sending;
   });
 });
