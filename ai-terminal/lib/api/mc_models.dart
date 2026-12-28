@@ -410,6 +410,9 @@ class McCard {
   /// A request that waits for the person: not one they approved that now closes, or is sent, by itself.
   bool get isOpenRequest => isRequest && !proposal!.request!.underWay;
 
+  /// #1023 - a message that only waits for its session: nothing to answer, so it is no card and no count.
+  bool get waitsToSend => proposal?.request?.state == 'sending';
+
   /// Null when it has no id: a card that cannot be addressed cannot be parked or answered.
   static McCard? fromJson(dynamic json) {
     final m = _map(json);

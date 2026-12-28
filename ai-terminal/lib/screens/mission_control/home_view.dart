@@ -42,6 +42,7 @@ import 'mc_cards.dart';
 import 'home_parts.dart';
 import 'sessions_home_view.dart' show McMissionRows;
 import 'since_strip.dart';
+import 'waiting_sends.dart';
 
 /// #662 - what a Now row's pill says ([McNowRow.pill]); a stage is its readable name, a newer word as sent.
 String mcNowPillLabel(String pill) => switch (pill) {
@@ -338,6 +339,8 @@ class McHomeViewState extends State<McHomeView> {
                   SliverToBoxAdapter(
                     key: const ValueKey('mc-home-below'),
                     child: _across(bottom: 24, [
+                      // #1023 - below what needs the person: messages that only wait for their session.
+                      if (!_searching) McWaitingSends(feed: widget.feed),
                       // The person's own held to-dos.
                       if (todo) ...[
                         McTodoSection(feed: widget.feed, todos: nowData.todo, onOpenSession: widget.onOpenSession, now: widget.now),

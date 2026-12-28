@@ -2,6 +2,7 @@
 // card on Now and the request pop-up, so both say the same thing of the same answer.
 
 import '../api/api_client.dart';
+import '../api/mc_models.dart';
 import 'mc_feed.dart';
 
 /// [ok]: the server took it (the card folds). [say]: what the person is told, or null when nothing needs saying.
@@ -14,6 +15,22 @@ const String kRequestClosingWords = 'Approved. It closes by itself once it confi
 /// The same for an approved message that waits for its session.
 const String kRequestSendingWords = 'Approved. It is sent by itself as soon as the session can take it.';
 const String _alreadyGoneWords = 'That session was already gone: nothing was closed by this card.';
+
+/// #763, #1023 - takes back an approved close or message that is under way, at once: the session may close, or take
+/// the message, any moment. A second press sends nothing (null); only a refusal opens the button again.
+Future<SupervisorAnswer?> takeBackSupervisorRequest(McFeed feed, McCard card) async {
+  if (!feed.supervisorTakingBack.add(card.id)) return null;
+  feed.changed();
+  var taken = false;
+  try {
+    final r = await sendSupervisorAnswer(feed, card.id, 'Not taken back', () => feed.decideSupervisorCard(card, decision: 'dismiss'));
+    taken = r.ok;
+    return r;
+  } finally {
+    if (!taken) feed.supervisorTakingBack.remove(card.id);
+    feed.changed();
+  }
+}
 
 /// Sends [ask] for the card [cardId] and words the outcome; [failed] heads a refusal ("Not approved"), which
 /// the card keeps saying ([McFeed.supervisorRefused]).
