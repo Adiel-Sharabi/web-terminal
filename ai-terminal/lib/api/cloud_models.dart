@@ -10,6 +10,9 @@ import 'models.dart' show TranscriptTurn;
 enum CloudState {
   starting('Starting'),
   running('Running'),
+
+  /// Stopped on the person (#991). Not over: it goes on once claude.ai is answered.
+  waiting('Waiting for you'),
   finished('Finished'),
   unknown('Not known yet'),
   failed('Not started');
@@ -29,6 +32,67 @@ enum CloudState {
 String? _text(Object? v) => v is String && v.isNotEmpty ? v : null;
 int? _ms(Object? v) => v is num ? v.toInt() : null;
 
+/// What a waiting session waits for (#991). It is answered in claude.ai, never from here.
+sealed class CloudWaiting {
+  const CloudWaiting();
+
+  /// Null for a kind this app does not know, or content it cannot read in full: no card then.
+  static CloudWaiting? fromJson(Object? j) {
+    if (j is! Map) return null;
+    switch (j['kind']) {
+      case 'question':
+        final list = j['questions'];
+        if (list is! List || list.isEmpty) return null;
+        final questions = [for (final q in list) ?CloudQuestion.fromJson(q)];
+        return questions.length == list.length ? CloudQuestionWaiting(questions) : null;
+      case 'approval':
+        final tool = _text(j['tool']);
+        return tool == null ? null : CloudApprovalWaiting(tool);
+      default:
+        return null;
+    }
+  }
+}
+
+class CloudQuestionWaiting extends CloudWaiting {
+  const CloudQuestionWaiting(this.questions);
+
+  final List<CloudQuestion> questions;
+}
+
+/// A tool call that may be waiting for approval: a read cannot tell that from one still running.
+class CloudApprovalWaiting extends CloudWaiting {
+  const CloudApprovalWaiting(this.tool);
+
+  final String tool;
+}
+
+typedef CloudOption = ({String label, String? description});
+
+class CloudQuestion {
+  const CloudQuestion({required this.text, this.header, this.multiSelect = false, this.options = const []});
+
+  final String text;
+  final String? header;
+  final bool multiSelect;
+  final List<CloudOption> options;
+
+  /// Null when the question or one of its options cannot be read.
+  static CloudQuestion? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final text = _text(j['question']);
+    final Object raw = j['options'] ?? const <Object>[];
+    if (text == null || raw is! List) return null;
+    final options = <CloudOption>[
+      for (final o in raw)
+        if (o is Map && _text(o['label']) != null) (label: _text(o['label'])!, description: _text(o['description'])),
+    ];
+    if (options.length != raw.length) return null;
+    return CloudQuestion(
+        text: text, header: _text(j['header']), multiSelect: j['multiSelect'] == true, options: options);
+  }
+}
+
 class CloudSession {
   const CloudSession({
     required this.id,
@@ -44,6 +108,7 @@ class CloudSession {
     this.readError,
     this.prompt,
     this.copy = false,
+    this.waiting,
   });
 
   final String id;
@@ -72,6 +137,12 @@ class CloudSession {
   /// Another server started it and reads it in the background; this one holds a copy (#988).
   final bool copy;
 
+  /// What it waits for; null unless [state] is waiting, and from a server that did not say.
+  final CloudWaiting? waiting;
+
+  /// The word for [state]. An approval is only ever a "may be".
+  String get stateLabel => waiting is CloudApprovalWaiting ? 'May be waiting for approval' : state.label;
+
   /// Is [other], from any server's list, this same cloud session?
   bool sameAs(CloudSession other) => id == other.id || (url != null && url == other.url);
 
@@ -81,6 +152,7 @@ class CloudSession {
     final id = _text(j['id']);
     if (id == null) return null;
     final project = _text(j['project']) ?? '';
+    final state = CloudState.parse(j['state']);
     return CloudSession(
       id: id,
       title: _text(j['title']) ?? (project.isEmpty ? 'Cloud session' : project),
@@ -88,7 +160,8 @@ class CloudSession {
       environment: _text(j['environment']),
       createdAt: _ms(j['createdAt']),
       url: _text(j['url']),
-      state: CloudState.parse(j['state']),
+      state: state,
+      waiting: state == CloudState.waiting ? CloudWaiting.fromJson(j['waiting']) : null,
       stateReason: _text(j['stateReason']),
       readAt: _ms(j['readAt']),
       reading: j['reading'] == true,

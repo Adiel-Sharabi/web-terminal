@@ -359,7 +359,6 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
         session: s,
         // Named only when it matters: no other server can open it.
         serverName: several && alone ? server.name : null,
-        serverColor: colorFromHex(SessionRepository.instance.serverColor(server.baseUrl)),
         onTap: () => _openCloud(server, s, showServer: several),
       ));
     }

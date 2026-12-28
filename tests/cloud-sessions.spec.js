@@ -206,7 +206,7 @@ test.describe('#975 edge 1: state comes from the last real line', () => {
     expect(ended([said('hi'), toolUse()], true).ended).toBe(false);
     expect(ended([said('hi'), toolUse(), toolResult()], true).ended).toBe(false);
     expect(ended([said('hi'), reply('done'), said('more')], true).ended).toBe(false);
-    expect(ended([])).toEqual({ messages: [], ended: false });
+    expect(ended([])).toEqual({ messages: [], ended: false, waiting: null, young: false });
   });
 
   test('the fake answer never finishes a turn, and nothing the teleport added is shown', () => {
@@ -1123,12 +1123,12 @@ test.describe('#975 edge 12: background reads', () => {
     const r = rig({ background: true });
     r.state.conversation = [said('hi'), toolUse()];
     const id = await r.started();
-    expect(await minutes(r, 90)).toEqual([5, 10, 15, 20, 50, 80]);
+    expect(await minutes(r, 90)).toEqual([1, 3, 8, 13, 18, 48, 78]);
     const later = await minutes(r, 24 * 60);
     expect(later.length).toBeGreaterThan(40);
     expect(await minutes(r, 120)).toEqual([]);
     await r.service.send(id, { text: 'wake up', requestId: r.rid() });
-    expect(await minutes(r, 10)).toEqual([5, 10]);
+    expect(await minutes(r, 10)).toEqual([1, 3, 8]);
     r.service.shutdown();
     expect(await minutes(r, 120)).toEqual([]);
   });
@@ -1137,7 +1137,7 @@ test.describe('#975 edge 12: background reads', () => {
     const r = rig({ background: true });
     r.state.conversation = [said('hi'), reply('done')];
     const id = await r.started();
-    expect(await minutes(r, 60)).toEqual([5]);
+    expect(await minutes(r, 60)).toEqual([1]);
     expect(r.one(id).state).toBe('finished');
 
     r.state.autoStart = false;
@@ -1149,13 +1149,13 @@ test.describe('#975 edge 12: background reads', () => {
     r.state.autoStart = true;
     r.state.onRead = () => ({ err: 'offline', code: 1 });
     await r.started({ project: 'two' });
-    expect(await minutes(r, 12)).toEqual([5, 10]);
+    expect(await minutes(r, 12)).toEqual([1, 3, 8]);
 
     // One that HAS been read and then failed (a passing fault) comes back by itself.
     const f = rig({ background: true });
     f.state.conversation = [said('hi')];
     const fid = await f.started();
-    expect(await minutes(f, 6)).toEqual([5]);
+    expect(await minutes(f, 6)).toEqual([1, 3]);
     expect(f.one(fid).state).toBe('running');
     const good = f.state.onRead;
     f.state.onRead = () => ({ err: 'offline', code: 1 });
@@ -1483,7 +1483,7 @@ test.describe('#975 edge 16: the routes', () => {
     const { session } = await json(await ctx.post('/api/cloud/sessions', { data: first }), 202);
     expect(session).toMatchObject({ state: 'starting', project: 'one', environment: 'Default', url: null, title: 'first prompt' });
     expect(session.id).toMatch(/^local-[0-9a-f]{16}$/);
-    expect(Object.keys(session).sort()).toEqual(['createdAt', 'environment', 'id', 'lastText', 'project', 'readAt', 'readError', 'reading', 'state', 'stateReason', 'title', 'url']);
+    expect(Object.keys(session).sort()).toEqual(['createdAt', 'environment', 'id', 'lastText', 'project', 'readAt', 'readError', 'reading', 'state', 'stateReason', 'title', 'url', 'waiting']);
     expect((await json(await ctx.post('/api/cloud/sessions', { data: first }), 200)).session.id).toBe(session.id);
 
     await expect.poll(async () => (await (await ctx.get('/api/cloud')).json()).sessions[0].state, { timeout: 30000 }).toBe('unknown');
@@ -2014,3 +2014,567 @@ test('#988 two real servers: what one started, the other lists and reads after t
     await Promise.all([one.dispose(), two.dispose(), ...servers.map((s) => s.stop())]);
   }
 });
+
+// ---- #991: a session that waits for the user ------------------------------------------------------
+
+test.describe('#991: a cloud session that waits for the user', () => {
+  const STAND_IN = '[Tool call result not in this copy: it was not sent]';
+  const call = (id, name, input = {}, { mid = 'm1', at = T(0) } = {}) => line('assistant', [{ type: 'tool_use', id, name, input }], { at, id: mid, stop_reason: 'tool_use' });
+  const result = (id, content = 'ok') => line('user', [{ type: 'tool_result', tool_use_id: id, content }]);
+  const standIn = (id) => result(id, STAND_IN);
+  const queued = (prompt) => JSON.stringify({ type: 'attachment', timestamp: new Date(T(0)).toISOString(), attachment: { type: 'queued_command', commandMode: 'prompt', prompt } });
+  const QUESTIONS = [{ question: 'Which fruit?', header: 'Fruit', multiSelect: false, options: [{ label: 'Apple', description: 'red' }, { label: 'Pear', description: 'green' }] }];
+  const ask = (o, id = 'q1') => call(id, 'AskUserQuestion', { questions: QUESTIONS }, o);
+  const asking = [said('pick', { at: T(0) }), ask(), standIn('q1')];
+  const QUESTION = { kind: 'question', id: 'q1', questions: QUESTIONS };
+  const waitingOf = (lines, now = T(10)) => conv.readConversation(teleported(lines, true), now).waiting;
+
+  /** A rig whose alerts land in `told`; `fail` makes the next ones not go out. */
+  function alerting(opts = {}) {
+    const told = opts.told || [];
+    const mode = { fail: false, gate: null };
+    const alert = async (a) => {
+      told.push(a);
+      const failed = mode.fail || (mode.failOver && a.over);
+      if (mode.gate) await mode.gate;
+      return { ok: !failed };
+    };
+    const r = rig({ ...opts, deps: { alert, ...(opts.deps || {}) } });
+    const read = async (id, lines) => { r.state.conversation = lines; const body = await r.refresh(id); await flush(); return body; };
+    return { ...r, told, mode, read };
+  }
+  const brief = (told) => told.map((a) => [a.key.split('|').pop(), a.over, a.message]);
+
+  test('the stand-in is never a result, and a queued message answers nothing', () => {
+    const got = conv.readConversation(teleported([...asking, queued('Pear')], true), T(10));
+    expect(got.messages.find((t) => t.toolUses.length).toolUses[0]).not.toHaveProperty('result');
+    expect(got.waiting).toEqual(QUESTION);
+    expect(got.ended).toBe(false);
+    expect(waitingOf([...asking, JSON.stringify({ type: 'system' })])).toEqual(QUESTION);
+  });
+
+  test('a stand-in saved before is dropped when the file is read', () => {
+    const dir = tmp('standin');
+    const msgs = disk.createMessageStore(path.join(dir, 'cloud-sessions.json'), () => {});
+    const id = 'local-00000000000000aa';
+    const turn = { role: 'assistant', text: '', ts: null, toolUses: [{ id: 'q1', name: 'AskUserQuestion', result: STAND_IN }, { id: 'r1', name: 'Bash', result: 'real' }] };
+    msgs.write(id, [turn]);
+    expect(msgs.read(id)[0].toolUses).toEqual([{ id: 'q1', name: 'AskUserQuestion' }, { id: 'r1', name: 'Bash', result: 'real' }]);
+  });
+
+  test('an older peer\'s stand-in is dropped, and its revision is fetched once', async () => {
+    const p = pair();
+    const id = await p.A.started();
+    p.A.state.conversation = asking;
+    await p.A.refresh(id);
+    const old = [{ role: 'assistant', text: '', ts: new Date(T(0)).toISOString(), toolUses: [{ id: 'q1', name: 'AskUserQuestion', result: STAND_IN }] }];
+    p.link.A = (pathname, body) => {
+      if (pathname.endsWith('/transcript')) return { ...body, messages: old };
+      for (const s of body.sessions) { s.revision = disk.revisionOf(old); delete s.waiting; }
+      return body;
+    };
+    await p.B.service.sync();
+    await p.B.service.sync();
+    expect((await p.B.service.transcript(id, false)).body.messages[0].toolUses).toEqual([{ id: 'q1', name: 'AskUserQuestion' }]);
+    expect(p.fetched()).toBe(1);
+  });
+
+  test('an older peer\'s newer copy never puts its stand-in over an output we hold', async () => {
+    const p = pair();
+    const id = await p.A.started();
+    p.A.state.conversation = [said('pick', { at: T(0) }), ask(), result('q1', 'Apple')];
+    await p.A.refresh(id);
+    await p.B.service.sync();
+    const mine = (await p.B.service.transcript(id, false)).body.messages;
+    const theirs = mine.map((t) => ({ ...t, toolUses: t.toolUses.map((u) => ({ ...u, result: STAND_IN })) }));
+    p.clock.advance(MIN);
+    await p.A.refresh(id);
+    p.link.A = (pathname, body) => {
+      if (pathname.endsWith('/transcript')) return { ...body, messages: theirs };
+      for (const x of body.sessions) x.revision = disk.revisionOf(theirs);
+      return body;
+    };
+    await p.B.service.sync();
+    expect((await p.B.service.transcript(id, false)).body.messages.find((t) => t.toolUses.length).toolUses[0].result).toBe('Apple');
+  });
+
+  test('every call of the last message counts; a sibling\'s result closes only its own', () => {
+    const two = [ask(), call('a1', 'mcp__x__send', {}), result('a1')];
+    expect(waitingOf(two)).toEqual(QUESTION);
+    expect(waitingOf([call('a1', 'mcp__x__send'), ask(), standIn('a1'), standIn('q1')])).toEqual(QUESTION);
+    expect(waitingOf([call('a1', 'mcp__x__send'), call('b1', 'Read'), result('b1')])).toEqual({ kind: 'approval', id: 'a1', tool: 'mcp__x__send' });
+  });
+
+  test('a call is closed by its result, a later message, a prompt or an interrupt, not by the fake answer', () => {
+    const open = [ask(), standIn('q1')];
+    expect(waitingOf([...open, result('q1', 'Apple')])).toBeNull();
+    expect(waitingOf([...open, line('assistant', [{ type: 'text', text: 'on we go' }], { id: 'm2', stop_reason: 'end_turn' })])).toBeNull();
+    expect(waitingOf([...open, said('never mind')])).toBeNull();
+    expect(waitingOf([...open, said('[Request interrupted by user for tool use]')])).toBeNull();
+    expect(waitingOf([...open, said('<system-reminder>a note</system-reminder>', { meta: true })])).toEqual(QUESTION);
+    // The fake answer that is not the last turn line, so nothing cut it.
+    expect(waitingOf([...open, FAKE_ANSWER, said('a note', { meta: true })])).toEqual(QUESTION);
+  });
+
+  test('the question comes from the call itself, capped; a broken one is no card', () => {
+    const long = 'x'.repeat(3000);
+    const many = Array.from({ length: 6 }, (_, i) => ({ question: `${i}${long}`, header: long, multiSelect: true,
+      options: Array.from({ length: 10 }, () => ({ label: long, description: long })) }));
+    const got = waitingOf([call('q1', 'AskUserQuestion', { questions: many })]);
+    expect(got.questions).toHaveLength(4);
+    const [q] = got.questions;
+    expect([q.question.length, q.header.length, q.options.length, q.options[0].label.length, q.options[0].description.length, q.multiSelect])
+      .toEqual([500, 100, 8, 200, 500, true]);
+    for (const input of [{}, { questions: 'no' }, { questions: [] }, { questions: [null] }, { questions: [{ question: 'q', options: [null] }] },
+      { questions: [{ question: 5, options: [] }] }]) {
+      expect(waitingOf([call('q1', 'AskUserQuestion', input)]), JSON.stringify(input)).toBeNull();
+    }
+  });
+
+  test('a possible approval: only a connector call, from 3 minutes on, and a question comes first', () => {
+    const mcp = [call('a1', 'mcp__mail__send', {}, { at: T(0) }), standIn('a1')];
+    const approval = { kind: 'approval', id: 'a1', tool: 'mcp__mail__send' };
+    expect(conv.readConversation(teleported(mcp), T(3) - 1)).toMatchObject({ waiting: null, young: true });
+    expect(conv.readConversation(teleported(mcp), T(3))).toMatchObject({ waiting: approval, young: false });
+    for (const name of ['Bash', 'Agent', 'Read']) {
+      expect(conv.readConversation(teleported([call('b1', name)]), T(60)), name).toMatchObject({ waiting: null, young: false });
+      expect(conv.readConversation(teleported([call('b1', name)]), T(1)), `young ${name}`).toMatchObject({ waiting: null, young: false });
+    }
+    expect(waitingOf([call('a1', 'mcp__mail__send'), ask(), standIn('q1')])).toEqual(QUESTION);
+  });
+
+  test('state waiting beats a sent message and a failed read, and a good read with nothing open clears it', async () => {
+    const r = alerting();
+    const id = await r.started();
+    const body = await r.read(id, asking);
+    expect(body.session).toMatchObject({ state: 'waiting', stateReason: null, waiting: QUESTION });
+    await r.service.send(id, { text: 'Pear', requestId: r.rid() });
+    expect(r.one(id), 'a message does not answer it').toMatchObject({ state: 'waiting', waiting: QUESTION });
+    r.state.onRead = () => ({ err: 'offline', code: 1 });
+    await r.refresh(id);
+    expect(r.one(id)).toMatchObject({ state: 'waiting', waiting: QUESTION, readError: 'offline' });
+    r.state.onRead = null;
+    await r.read(id, [...asking.slice(0, 2), result('q1', 'Apple'), reply('noted', 'end_turn', { id: 'm2' })]);
+    expect(r.one(id).waiting).toBeNull();
+    expect(r.one(id).state).not.toBe('waiting');
+  });
+
+  test('an approval says it only may be waiting', async () => {
+    const r = alerting();
+    const id = await r.started();
+    const body = await r.read(id, [said('send it'), call('a1', 'mcp__mail__send', {}, { at: T(-10) })]);
+    expect(body.session).toMatchObject({ state: 'waiting', stateReason: 'may be waiting for your approval: mcp__mail__send',
+      waiting: { kind: 'approval', id: 'a1', tool: 'mcp__mail__send' } });
+    expect(brief(r.told)).toEqual([['a1', false, 'may be waiting for your approval: mcp__mail__send']]);
+  });
+
+  test('a waiting session is never taken to make room', async () => {
+    const dir = tmp('full');
+    const first = alerting({ dir });
+    const id = await first.started();
+    await first.read(id, asking);
+    first.state.onRead = () => ({ err: 'offline', code: 1 });
+    await first.refresh(id);
+    first.service.shutdown();
+    const data = JSON.parse(fs.readFileSync(first.file, 'utf8'));
+    const kept = data.sessions[0];
+    for (let i = 1; i < svc.MAX_SESSIONS; i++) {
+      data.sessions.push({ ...kept, id: `local-${String(i).padStart(16, '0')}`, requestId: `r${i}`, sessionId: `session_X${i}`, createdAt: kept.createdAt + i, waiting: null, alert: null, readError: null, ended: true });
+    }
+    fs.writeFileSync(first.file, JSON.stringify(data));
+    const r = alerting({ dir, clock: first.clock });
+    await r.started({ project: 'two' });
+    expect(r.one(id)).toMatchObject({ state: 'waiting' });
+  });
+
+  test('background reads go on while it waits, slower when nothing moves, for 7 days', async () => {
+    const r = alerting({ background: true });
+    r.state.conversation = asking;
+    await r.started();
+    const at = [];
+    const run = async (n) => {
+      for (let i = 1; i <= n; i++) { const seen = r.reads().length; r.clock.advance(MIN); await flush(); if (r.reads().length > seen) at.push(i); }
+    };
+    await run(60);
+    expect(at).toEqual([1, 3, 8, 13, 18, 48]);
+    await run(24 * 60);
+    at.length = 0;
+    await run(120); // a day of silence is normal for a wait
+    expect(at).toHaveLength(4);
+    expect(at.slice(1).map((m, i) => m - at[i])).toEqual([30, 30, 30]);
+    await run(6 * 24 * 60);
+    at.length = 0;
+    await run(120);
+    expect(at).toEqual([]);
+  });
+
+  test('a young connector call does not slow the next read', async () => {
+    const r = alerting({ background: true });
+    r.state.conversation = [said('hi')];
+    const id = await r.started();
+    const at = [];
+    const run = async (n) => {
+      for (let i = 1; i <= n; i++) { const seen = r.reads().length; r.clock.advance(MIN); await flush(); if (r.reads().length > seen) at.push(i); }
+    };
+    await run(18);
+    expect(at).toEqual([1, 3, 8, 13, 18]);
+    // Dated ahead, as by a cloud clock: young at every one of these reads, and nothing else moves.
+    r.state.conversation = [said('hi'), call('a1', 'mcp__mail__send', {}, { at: r.clock.now() + 24 * 60 * MIN })];
+    at.length = 0;
+    await run(60);
+    expect(at).toEqual([30, 35, 40, 45, 50, 55, 60]);
+    expect(r.one(id).state).toBe('running');
+  });
+
+  test('a new session and a sent message are read after 1 and 3 minutes; an empty early read slows nothing', async () => {
+    const r = alerting({ background: true });
+    const id = await r.started();
+    const at = [];
+    const run = async (n) => {
+      for (let i = 1; i <= n; i++) { const seen = r.reads().length; r.clock.advance(MIN); await flush(); if (r.reads().length > seen) at.push(i); }
+    };
+    await run(28); // nothing in it yet; had the two early reads counted, the third would have been the last for 30 min
+    expect(at).toEqual([1, 3, 8, 13, 18]);
+    await r.service.send(id, { text: 'hello', requestId: r.rid() });
+    at.length = 0;
+    await run(8);
+    expect(at).toEqual([1, 3, 8]);
+    // A failed early read finds nothing either.
+    r.state.onRead = () => ({ err: 'offline', code: 1 });
+    await r.service.send(id, { text: 'still there?', requestId: r.rid() });
+    at.length = 0;
+    await run(18);
+    expect(at).toEqual([1, 3, 8, 13, 18]);
+  });
+
+  test('a message sent through the copy is read soon by the one that started it', async () => {
+    const p = pair({ background: true });
+    p.talk([said('hi', { at: T(0) }), reply('done', 'end_turn', { at: T(1) })]);
+    const id = await p.A.started();
+    const run = async (n) => {
+      const at = [];
+      for (let i = 1; i <= n; i++) { const seen = p.A.reads().length; p.clock.advance(MIN); await flush(); if (p.A.reads().length > seen) at.push(i); }
+      return at;
+    };
+    expect(await run(20)).toEqual([1]); // finished: not read again
+    await p.B.service.sync();
+    expect((await p.B.service.send(id, { text: 'go on', requestId: p.B.rid() })).status).toBe(200);
+    await p.A.service.sync();
+    expect(await run(4)).toEqual([1, 3]);
+    p.A.service.shutdown();
+    p.B.service.shutdown();
+  });
+
+  test('one alert for a call, however often it is read, also after a restart; taken back once answered', async () => {
+    const dir = tmp('alert');
+    const r = alerting({ dir });
+    const id = await r.started();
+    await r.read(id, asking);
+    await r.read(id, asking);
+    const [first] = r.told;
+    expect(first).toMatchObject({ key: 'cloud|session_TEST1|q1', title: 'A title', message: 'waits for your answer', url: 'https://claude.ai/code/session_TEST1', over: false });
+    expect(r.told).toHaveLength(1);
+    r.service.shutdown();
+    const again = alerting({ dir, clock: r.clock, told: r.told });
+    await again.read(id, asking);
+    expect(r.told).toHaveLength(1);
+    const answered = [...asking, result('q1', 'Apple')];
+    await again.read(id, answered);
+    await again.read(id, answered);
+    expect(brief(r.told)).toEqual([['q1', false, 'waits for your answer'], ['q1', true, 'no longer waiting']]);
+    expect(r.told[1].key).toBe(first.key);
+    // The same call seen open again is not told twice.
+    await again.read(id, asking);
+    expect(r.told).toHaveLength(2);
+  });
+
+  test('an alert that did not go out is tried at the next read, and nothing is taken back for it', async () => {
+    const r = alerting();
+    const id = await r.started();
+    r.mode.fail = true;
+    await r.read(id, asking);
+    await r.read(id, asking);
+    expect(r.told).toHaveLength(2);
+    await r.read(id, [...asking, result('q1', 'Apple')]);
+    expect(r.told).toHaveLength(2);
+  });
+
+  test('a wait that ends while its alert is still going out is taken back after it, not before', async () => {
+    const r = alerting();
+    const id = await r.started();
+    let open;
+    r.mode.gate = new Promise((resolve) => { open = resolve; });
+    await r.read(id, asking);
+    await r.read(id, asking);
+    expect(r.told, 'read again while it is going out').toHaveLength(1);
+    await r.read(id, [...asking, result('q1', 'Apple')]);
+    expect(r.told).toHaveLength(1);
+    r.mode.gate = null;
+    open();
+    await flush();
+    expect(brief(r.told).map((a) => a[1])).toEqual([false, true]);
+  });
+
+  test('a wait that ends while its alert is failing takes nothing back', async () => {
+    const r = alerting();
+    const id = await r.started();
+    let open;
+    r.mode.gate = new Promise((resolve) => { open = resolve; });
+    r.mode.fail = true;
+    await r.read(id, asking);
+    await r.read(id, [...asking, result('q1', 'Apple')]);
+    r.mode.gate = null;
+    open();
+    await flush();
+    expect(brief(r.told).map((a) => a[1])).toEqual([false]);
+  });
+
+  test('cut by a restart while it was told: told again (the gate drops a repeat)', async () => {
+    const dir = tmp('cut');
+    const r = alerting({ dir });
+    const id = await r.started();
+    r.mode.gate = new Promise(() => {});
+    await r.read(id, asking);
+    r.service.shutdown();
+    const again = alerting({ dir, clock: r.clock, told: r.told });
+    await again.read(id, asking);
+    expect(r.told).toHaveLength(2);
+    expect(r.told[1].key).toBe(r.told[0].key);
+  });
+
+  test('cut by a restart while it was told, and answered meanwhile: it is still taken back', async () => {
+    const dir = tmp('cutover');
+    const r = alerting({ dir });
+    const id = await r.started();
+    r.mode.gate = new Promise(() => {});
+    await r.read(id, asking);
+    r.service.shutdown();
+    const again = alerting({ dir, clock: r.clock, told: r.told });
+    await again.read(id, [...asking, result('q1', 'Apple')]);
+    expect(brief(r.told).map((a) => a[1])).toEqual([false, true]);
+  });
+
+  test('cut by a restart, and telling it again fails: the take-back is still owed', async () => {
+    const dir = tmp('cutfail');
+    const r = alerting({ dir });
+    const id = await r.started();
+    r.mode.gate = new Promise(() => {});
+    await r.read(id, asking);
+    r.service.shutdown();
+    const again = alerting({ dir, clock: r.clock, told: r.told });
+    again.mode.fail = true;
+    await again.read(id, asking);
+    again.mode.fail = false;
+    await again.read(id, [...asking, result('q1', 'Apple')]);
+    expect(brief(r.told).map((a) => a[1])).toEqual([false, false, true]);
+  });
+
+  test('a take-back that did not go out is kept and tried again, also after a restart and by the timer', async () => {
+    const dir = tmp('over');
+    const r = alerting({ dir });
+    const id = await r.started();
+    await r.read(id, asking);
+    r.mode.failOver = true;
+    const answered = [...asking, result('q1', 'Apple'), reply('noted', 'end_turn', { id: 'm2' })];
+    await r.read(id, answered);
+    await r.read(id, answered);
+    expect(brief(r.told).map((a) => a[1])).toEqual([false, true, true]);
+    r.service.shutdown();
+    const again = alerting({ dir, clock: r.clock, told: r.told });
+    r.clock.advance(svc.BG_EVERY_MS);
+    await Promise.all(again.service.tick()); // the session is finished: nothing reads it
+    await flush();
+    expect(r.told).toHaveLength(4);
+    expect(r.told[3]).toMatchObject({ key: r.told[0].key, over: true });
+    r.clock.advance(svc.BG_EVERY_MS);
+    again.service.tick();
+    await flush();
+    expect(r.told, 'ok: not sent again').toHaveLength(4);
+    expect(again.stored(id)).not.toHaveProperty('overs');
+  });
+
+  test('reads failing for a day: not claimed to wait, taken back, and back again without a second alert', async () => {
+    const r = alerting();
+    const id = await r.started();
+    await r.read(id, asking);
+    r.state.onRead = () => ({ err: 'offline', code: 1 });
+    r.clock.advance(svc.BG_STOP_MS - 60 * MIN);
+    await r.refresh(id);
+    await flush();
+    expect(r.one(id)).toMatchObject({ state: 'waiting' });
+    r.clock.advance(60 * MIN);
+    await r.refresh(id);
+    await flush();
+    expect(r.one(id)).toMatchObject({ state: 'unknown', waiting: null, readError: 'offline' });
+    expect(brief(r.told).map((a) => a[1])).toEqual([false, true]);
+    r.state.onRead = null;
+    await r.read(id, asking);
+    expect(r.one(id)).toMatchObject({ state: 'waiting', waiting: QUESTION });
+    expect(r.told).toHaveLength(2);
+  });
+
+  test('a newer copy from an older peer that calls it ended ends the wait', async () => {
+    const p = pair();
+    const id = await p.A.started();
+    p.A.state.conversation = asking;
+    await p.A.refresh(id);
+    await p.B.service.sync();
+    expect(p.B.one(id)).toMatchObject({ state: 'waiting' });
+    p.clock.advance(MIN);
+    await p.A.refresh(id);
+    p.link.A = (pathname, body) => {
+      if (!pathname.endsWith('/transcript')) for (const x of body.sessions) { delete x.waiting; x.ended = true; }
+      return body;
+    };
+    await p.B.service.sync();
+    expect(p.B.one(id)).toMatchObject({ state: 'finished', waiting: null });
+  });
+
+  test('a cap never leaves half a surrogate pair', () => {
+    const face = String.fromCodePoint(0x1f600);
+    const label = `${'x'.repeat(198)}${face}tail`;
+    const got = conv.readWaiting({ kind: 'question', id: 'q1', questions: [{ question: 'q', options: [{ label }] }] });
+    expect(got.questions[0].options[0].label).toBe(`${'x'.repeat(198)}${String.fromCodePoint(0x2026)}`);
+  });
+
+  test('a removed session takes its alert back', async () => {
+    const r = alerting();
+    const id = await r.started();
+    await r.read(id, asking);
+    r.service.remove(id);
+    await flush();
+    expect(brief(r.told).map((a) => a[1])).toEqual([false, true]);
+  });
+
+  test('a copy shows the wait and tells it under the same key; an answer and a removal reach it', async () => {
+    const clock = fakeClock();
+    const told = { A: [], B: [] };
+    const sides = {};
+    const fetch = (name) => async (_peer, p) => {
+      const m = /sessions\/([^/]+)\/transcript$/.exec(p);
+      const r = m ? await sides[name].service.transcript(m[1], false) : sides[name].service.shared();
+      return JSON.parse(JSON.stringify(sides.tamper && !m && name === 'A' ? sides.tamper(r.body) : r.body));
+    };
+    for (const [me, other] of [['A', 'B'], ['B', 'A']]) {
+      sides[me] = alerting({ clock, told: told[me], config: { ...CONFIG, peers: [other] }, deps: { fetchPeer: fetch(other) } });
+    }
+    const { A, B } = sides;
+    const sync = async () => { await B.service.sync(); await flush(); };
+    const id = await A.started();
+    await A.read(id, asking);
+    await sync();
+    expect(B.one(id)).toMatchObject({ state: 'waiting', waiting: QUESTION, copy: true });
+    expect(told.B.map((a) => a.key)).toEqual(told.A.map((a) => a.key));
+    expect(told.B).toHaveLength(1);
+
+    // An older peer says nothing of it, and a broken word is no word: ours stays.
+    for (const broken of [undefined, 'yes', { kind: 'question', id: 'q1', questions: [{}] }, { kind: 'approval', id: 'a', tool: 'Bash' }]) {
+      clock.advance(MIN);
+      await A.read(id, asking);
+      sides.tamper = (body) => ({ ...body, sessions: body.sessions.map((s) => { const c = { ...s }; if (broken === undefined) delete c.waiting; else c.waiting = broken; return c; }) });
+      await sync();
+      expect(B.one(id).waiting, JSON.stringify(broken)).toEqual(QUESTION);
+    }
+    // "None" without a newer read is not taken.
+    sides.tamper = (body) => ({ ...body, sessions: body.sessions.map((s) => ({ ...s, waiting: null, readAt: 1 })) });
+    await sync();
+    expect(B.one(id).waiting).toEqual(QUESTION);
+    sides.tamper = null;
+
+    await A.read(id, [...asking, result('q1', 'Apple')]);
+    await sync();
+    expect(B.one(id).waiting).toBeNull();
+    expect(brief(told.B).map((a) => a[1])).toEqual([false, true]);
+
+    await A.read(id, [...asking, result('q1', 'Apple'), ask({ mid: 'm3' }, 'q2'), standIn('q2')]);
+    await sync();
+    A.service.remove(id);
+    await sync();
+    expect(B.service.overview().body.sessions).toEqual([]);
+    expect(brief(told.B).slice(2).map((a) => [a[0], a[1]])).toEqual([['q2', false], ['q2', true]]);
+  });
+});
+
+test('#991 a server with nowhere to send the alert says no-topic once', async () => {
+  test.setTimeout(90000);
+  const g = remote();
+  const dir = tmp('notopic');
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    ntfy: { topic: 'made-up-topic', server: 'http://relay.invalid' }, cloud: { enabled: true, projects: [{ name: 'one', repo: 'acme/one' }] },
+  }));
+  const port = await new Promise((resolve) => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+  });
+  const server = await startServer(dir, port, 'notopic', {
+    WT_CLOUD_COMMAND: JSON.stringify([process.execPath, FAKE]), FAKE_CLOUD_DIR: dir, WT_NTFY_TEST: '1',
+    WT_CLOUD_PROJECTS_DIR: path.join(dir, 'projects'), WT_CLOUD_REMOTE_BASE: g.base,
+    WT_USAGE_FREEZE_FILE: path.join(dir, 'freeze.json'), WT_USAGE_FREEZE_STATE_FILE: path.join(dir, 'freeze-state.json'),
+  });
+  const anon = await pwRequest.newContext({ baseURL: server.base });
+  let auth = null;
+  try {
+    const login = await anon.post('/login', { form: { user: 'testuser', password: 'testpass:colon' }, maxRedirects: 0 });
+    auth = await pwRequest.newContext({ baseURL: server.base, extraHTTPHeaders: { Cookie: login.headers()['set-cookie'].split(';')[0] } });
+    fs.writeFileSync(path.join(dir, 'ask.flag'), '');
+    const { session } = await (await auth.post('/api/cloud/sessions', { data: { project: 'one', prompt: 'first prompt', requestId: 's-1' } })).json();
+    await expect.poll(async () => (await (await auth.get('/api/cloud')).json()).sessions[0].url, { timeout: 30000 }).not.toBeNull();
+    const url = `/api/cloud/sessions/${session.id}/transcript?refresh=1`;
+    const said = () => server.log().split('alert not sent: no-topic').length - 1;
+    expect((await (await auth.get(url)).json()).session).toMatchObject({ state: 'waiting' });
+    await expect.poll(said, { timeout: 10000 }).toBe(1);
+    await new Promise((r) => setTimeout(r, svc.REFRESH_FRESH_MS + 1000));
+    await auth.get(url); // told again, and refused again
+    expect(said()).toBe(1);
+  } finally {
+    if (auth) await auth.dispose();
+    await anon.dispose();
+    await server.stop();
+  }
+});
+
+for (const [quiet, block] of [[false, 'alerts'], [true, 'alerts'], [false, 'main block at our gate']]) {
+  test(`#991 a real server tells a waiting session through the owner-alert gate, and takes it back (${quiet ? 'quiet hours' : 'by day'}, ${block})`, async () => {
+    test.setTimeout(90000);
+    const g = remote();
+    const dir = tmp('waitsrv');
+    const port = await new Promise((resolve) => {
+      const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+    });
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+      ...(block === 'alerts' ? { claudeAccountAutoSwitch: { ntfy: { topic: 'made-up-topic' } } }
+        : { ntfy: { topic: 'made-up-topic', server: `http://127.0.0.1:${port}/ntfy-gate` } }),
+      cloud: { enabled: true, projects: [{ name: 'one', repo: 'acme/one' }] },
+    }));
+    const server = await startServer(dir, port, 'waiting', {
+      WT_CLOUD_COMMAND: JSON.stringify([process.execPath, FAKE]), FAKE_CLOUD_DIR: dir, WT_NTFY_TEST: '1', WT_QUIET_FORCE: quiet ? '1' : '0',
+      WT_CLOUD_PROJECTS_DIR: path.join(dir, 'projects'), WT_CLOUD_REMOTE_BASE: g.base,
+      WT_USAGE_FREEZE_FILE: path.join(dir, 'freeze.json'), WT_USAGE_FREEZE_STATE_FILE: path.join(dir, 'freeze-state.json'),
+    });
+    const anon = await pwRequest.newContext({ baseURL: server.base });
+    let auth = null;
+    try {
+      const login = await anon.post('/login', { form: { user: 'testuser', password: 'testpass:colon' }, maxRedirects: 0 });
+      auth = await pwRequest.newContext({ baseURL: server.base, extraHTTPHeaders: { Cookie: login.headers()['set-cookie'].split(';')[0] } });
+      fs.writeFileSync(path.join(dir, 'ask.flag'), '');
+      const { session } = await (await auth.post('/api/cloud/sessions', { data: { project: 'one', prompt: 'first prompt', requestId: 's-1' } })).json();
+      const one = async () => (await (await auth.get('/api/cloud')).json()).sessions[0];
+      await expect.poll(async () => (await one()).url, { timeout: 30000 }).not.toBeNull();
+      const url = `/api/cloud/sessions/${session.id}/transcript?refresh=1`;
+      const read = await (await auth.get(url)).json();
+      expect(read.session).toMatchObject({ state: 'waiting', waiting: { kind: 'question', id: 'toolu_fake1' } });
+      const gate = async () => (await (await auth.get('/api/owner-alerts')).json());
+      const recent = async () => (await gate()).recent.map((a) => [a.title, a.state]);
+      await expect.poll(recent, { timeout: 10000 }).toEqual([['Fake title', quiet ? 'held' : 'sent']]);
+      expect((await gate()).held.map((h) => h.title)).toEqual(quiet ? ['Fake title'] : []);
+      fs.writeFileSync(path.join(dir, 'answered.flag'), '');
+      await new Promise((r) => setTimeout(r, svc.REFRESH_FRESH_MS + 1000));
+      expect((await (await auth.get(url)).json()).session.waiting).toBeNull();
+      await expect.poll(recent, { timeout: 10000 }).toEqual([['Cloud session', quiet ? 'dropped' : 'sent'], ['Fake title', quiet ? 'held' : 'sent']]);
+      expect((await gate()).held).toEqual([]);
+    } finally {
+      if (auth) await auth.dispose();
+      await anon.dispose();
+      await server.stop();
+    }
+  });
+}

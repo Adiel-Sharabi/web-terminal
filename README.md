@@ -102,6 +102,9 @@ Removing a session removes it on both. Both must be signed in to the account tha
 on another account and automatic account switching never touches it. Sign in there once with `CLAUDE_CONFIG_DIR=<folder> claude`; never copy a
 login between folders (each renewal ends the other copy).
 
+A session that stops on a question (or on a connector's tool for 3 minutes, which **may** be an approval) is listed as `waiting`, and you
+are alerted once through your ntfy alerts topic (#991). You answer at claude.ai: a message does not answer a question.
+
 `model`, `environment` and `cloneRoot` (where the server keeps its own throwaway clones; default: `.web-terminal/cloud-clones/`
 in the home folder) are optional. An invalid field switches the feature off and the log names it. A usage freeze refuses start and send. A session that failed to
 start keeps its `prompt`, so it can be sent again.

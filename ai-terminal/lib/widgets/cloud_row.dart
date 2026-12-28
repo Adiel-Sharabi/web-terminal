@@ -6,24 +6,50 @@ import 'package:flutter/material.dart';
 import '../api/cloud_models.dart';
 import '../theme/app_theme.dart';
 import '../theme/status_colors.dart';
-import 'machine_stripe.dart';
-import 'server_badge.dart';
 import 'status_dot.dart';
 
-/// When the state was read. A clock reading, not "2m ago": it stays true between polls.
-String cloudAsOf(int? readAt, {DateTime? now}) {
-  if (readAt == null) return 'not read yet';
+/// The time of a read, with its date once that is not today.
+String cloudClock(int readAt, {DateTime? now}) {
   final t = DateTime.fromMillisecondsSinceEpoch(readAt);
   final today = now ?? DateTime.now();
   String pad(int n) => n.toString().padLeft(2, '0');
   final time = '${pad(t.hour)}:${pad(t.minute)}';
   return t.year == today.year && t.month == today.month && t.day == today.day
-      ? 'as of $time'
-      : 'as of ${t.year}-${pad(t.month)}-${pad(t.day)} $time';
+      ? time
+      : '${t.year}-${pad(t.month)}-${pad(t.day)} $time';
 }
+
+/// When the state was read. A clock reading, not "2m ago": it stays true between polls.
+String cloudAsOf(int? readAt, {DateTime? now}) =>
+    readAt == null ? 'not read yet' : 'as of ${cloudClock(readAt, now: now)}';
+
+/// A "Running" read longer ago than this is not stated as current (#991).
+const Duration kCloudRunningStale = Duration(minutes: 10);
+
+/// What is said of the state and of when it was read: the state then "as of", or for an old
+/// "Running" only when it was last read.
+List<String> cloudStateWords(CloudSession session, {DateTime? now}) {
+  final at = session.readAt;
+  final time = now ?? DateTime.now();
+  if (cloudRunningIsStale(session, now: time)) return ['Last read ${cloudClock(at!, now: time)}'];
+  return [session.stateLabel, cloudAsOf(at, now: time)];
+}
+
+/// A "Running" too old to be stated as current; never true without a read.
+bool cloudRunningIsStale(CloudSession session, {DateTime? now}) {
+  final at = session.readAt;
+  return session.state == CloudState.running &&
+      at != null &&
+      (now ?? DateTime.now()).difference(DateTime.fromMillisecondsSinceEpoch(at)) > kCloudRunningStale;
+}
+
+/// The session's dot: a stale "Running" is muted, like a state not known.
+Widget cloudSessionDot(CloudSession session, {DateTime? now}) =>
+    cloudStateDot(cloudRunningIsStale(session, now: now) ? CloudState.unknown : session.state);
 
 Widget cloudStateDot(CloudState state) => switch (state) {
       CloudState.starting || CloudState.running => const StatusDot(status: SessionStatus.working),
+      CloudState.waiting => const StatusDot(status: SessionStatus.waiting),
       CloudState.finished => const StatusDot(status: SessionStatus.idle),
       CloudState.unknown => const StatusDot(status: SessionStatus.idle, color: AppColors.onSurfaceVariant),
       CloudState.failed => const StatusDot(status: SessionStatus.idle, color: StatusColor.apiError),
@@ -61,14 +87,13 @@ class CloudGroupHeader extends StatelessWidget {
 }
 
 class CloudRow extends StatelessWidget {
-  const CloudRow({super.key, required this.session, required this.onTap, this.serverName, this.serverColor});
+  const CloudRow({super.key, required this.session, required this.onTap, this.serverName});
 
   final CloudSession session;
   final VoidCallback onTap;
 
-  /// Which server's list it is from; null while only one has a cloud list.
+  /// The one server it can be opened through; null when that need not be said. It does not run there.
   final String? serverName;
-  final Color? serverColor;
 
   @override
   Widget build(BuildContext context) {
@@ -82,46 +107,41 @@ class CloudRow extends StatelessWidget {
         border: Border.all(color: AppColors.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
-      child: MachineStripe(
-        color: serverName == null ? null : serverColor,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.listRowHorizontal,
-              vertical: AppSpacing.listRowVertical,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.listRowHorizontal,
+            vertical: AppSpacing.listRowVertical,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  cloudSessionDot(session),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(session.title,
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.only(left: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    cloudStateDot(session.state),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(session.title,
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium),
-                    ),
-                    if (serverName != null) ...[
-                      const SizedBox(width: 8),
-                      ServerBadge(name: serverName!, color: serverColor),
-                    ],
+                    Text('${session.project} · ${session.environment ?? 'Account default'}',
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+                    Text(cloudStateWords(session).join(' · '), style: muted),
+                    if (serverName != null)
+                      Text('via $serverName', maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Padding(
-                  padding: const EdgeInsets.only(left: 20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('${session.project} · ${session.environment ?? 'Account default'}',
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
-                      Text('${session.state.label} · ${cloudAsOf(session.readAt)}', style: muted),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
