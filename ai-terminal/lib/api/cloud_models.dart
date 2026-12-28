@@ -94,6 +94,9 @@ class CloudQuestion {
   }
 }
 
+/// The longest name the server takes (`MAX_NAME`, lib/cloud-marks.js), in UTF-16 units.
+const int kCloudNameMax = 100;
+
 class CloudSession {
   const CloudSession({
     required this.id,

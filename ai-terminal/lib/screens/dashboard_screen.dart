@@ -556,6 +556,17 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
   ) async {
     final changes = permutedRanks(ordered, oldIndex, newIndex, (i) => i.rank);
     final cloudServers = _usableServers(_cloudServers(AppConfig.servers));
+    // #992 - a cloud row nobody can save refuses the whole order: saving the others would leave equal ranks.
+    final unsavable = {
+      for (final c in changes)
+        if (c.item case CloudFavorite(:final session))
+          if (CloudFeed.instance.writeTo(cloudServers, session) == null)
+            for (final e in CloudFeed.instance.holders(cloudServers, session)) e.server.name,
+    };
+    if (unsavable.isNotEmpty) {
+      _showOrderRefused(unsavable);
+      return;
+    }
     final sessions = SessionRepository.instance.saveFavoriteRanks([
       for (final c in changes)
         if (c.item case SessionFavorite(:final session)) FavoriteRankChange(session, c.rank),
@@ -566,11 +577,14 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
           CloudFeed.instance.mark(cloudServers, session, favorite: true, rank: c.rank),
     ]);
     final refused = {...await sessions, for (final r in await cloud) ?r?.server};
-    if (refused.isEmpty || !mounted) return;
+    if (refused.isNotEmpty && mounted) _showOrderRefused(refused);
+  }
+
+  void _showOrderRefused(Set<String> servers) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Could not save the new order on ${refused.join(', ')} — '
+          'Could not save the new order on ${servers.join(', ')} — '
           'showing what the servers hold',
         ),
       ),

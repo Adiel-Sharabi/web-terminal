@@ -104,7 +104,9 @@ login between folders (each renewal ends the other copy).
 
 **Star and rename (#992).** A cloud session can be starred, so it shows in Favorites, and given a name of your own. The name
 is kept on your servers only, not on claude.ai. Both travel to the other server of the pair, and of two changes the later
-one wins. A starred session is never dropped to make room in the list (100 at most).
+one wins. A server never drops a session it holds as starred to make room in its list (100 at
+most). The other server can still drop its own copy if it does not have the star yet (the link is down or not yet synced, or
+it runs an older version), and that removal then takes the starred session off both.
 
 A session that stops on a question (or on a connector's tool for 3 minutes, which **may** be an approval) is listed as `waiting`, and you
 are alerted once through your ntfy alerts topic (#991). You answer at claude.ai: a message does not answer a question.

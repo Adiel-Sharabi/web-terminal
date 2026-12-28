@@ -437,6 +437,34 @@ void main() {
     await _close(tester);
   });
 
+  testWidgets('a name too long as the server counts it cannot be sent, and the words stay', (tester) async {
+    cloud.sessions = [cloudJson(state: 'finished', favorite: false)];
+    cloud.session = cloudJson(state: 'finished', favorite: false);
+    await feed.refresh([cloudTestServer]);
+    await _open(tester, state: 'finished');
+    await tester.tap(find.byKey(const ValueKey('cloud-rename')));
+    await _settle(tester);
+    final field = find.byKey(const ValueKey('cloud-rename-field'));
+    final confirm = find.byKey(const ValueKey('cloud-rename-confirm'));
+    // 60 characters to the eye, 120 units to the server.
+    final long = String.fromCharCode(0xD83D) + String.fromCharCode(0xDE00);
+    await tester.enterText(field, long * 60);
+    await tester.pump();
+    expect(find.text('120/100'), findsOneWidget);
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _settle(tester);
+    expect(find.text(long * 60), findsOneWidget);
+    expect(cloud.patches, isEmpty);
+
+    await tester.enterText(field, long * 50);
+    await tester.pump();
+    await tester.tap(confirm);
+    await _settle(tester);
+    expect(cloud.patches, hasLength(1));
+    await _close(tester);
+  });
+
   testWidgets('remove asks first, says it stays in claude.ai, then forgets the row', (tester) async {
     await _open(tester, state: 'finished');
     cloud.session = cloudJson(state: 'finished');

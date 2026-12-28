@@ -565,3 +565,5 @@ third found the finished turn; a follow-up over stdin was answered; no transcrip
   before anything about messages, so a transcript that cannot be fetched does not hold them back.
 - A starred session is never evicted at the 100 cap; with nothing else to drop, the start is refused. A removal still wins
   over a star.
+- **Limit of that protection:** it is per server. A peer that holds its copy unstarred (link down, not yet synced, or an older
+  version) can still evict it, and its removal mark then removes the starred record here too.

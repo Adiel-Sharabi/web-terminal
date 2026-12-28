@@ -393,31 +393,41 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     var typed = old;
     final name = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rename cloud session'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextFormField(
-              key: const ValueKey('cloud-rename-field'),
-              initialValue: old,
-              autofocus: true,
-              maxLength: 100,
-              onChanged: (v) => typed = v,
-              onFieldSubmitted: (v) => Navigator.pop(context, v),
-            ),
-            const Text('This renames it here only, not on claude.ai.'),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(
-            key: const ValueKey('cloud-rename-confirm'),
-            onPressed: () => Navigator.pop(context, typed),
-            child: const Text('Rename'),
+      builder: (context) => StatefulBuilder(builder: (context, setState) {
+        // Counted as the server counts (UTF-16 units, so an emoji is two): refused here, the words are kept.
+        final length = typed.trim().length;
+        final fits = length <= kCloudNameMax;
+        return AlertDialog(
+          title: const Text('Rename cloud session'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                key: const ValueKey('cloud-rename-field'),
+                initialValue: old,
+                autofocus: true,
+                decoration: InputDecoration(
+                  counterText: '$length/$kCloudNameMax',
+                  errorText: fits ? null : 'Too long: an emoji counts as 2 or more',
+                ),
+                onChanged: (v) => setState(() => typed = v),
+                onFieldSubmitted: (v) {
+                  if (v.trim().length <= kCloudNameMax) Navigator.pop(context, v);
+                },
+              ),
+              const Text('This renames it here only, not on claude.ai.'),
+            ],
           ),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            FilledButton(
+              key: const ValueKey('cloud-rename-confirm'),
+              onPressed: fits ? () => Navigator.pop(context, typed) : null,
+              child: const Text('Rename'),
+            ),
+          ],
+        );
+      }),
     );
     final title = name?.trim();
     if (title == null || title.isEmpty || title == old || !mounted) return;

@@ -2759,13 +2759,20 @@ test.describe('#992: a star and a name on a cloud session', () => {
     const before = raw(r);
     for (const body of [undefined, null, {}, [], { after: 5 }, { name: 'x' }, { favorite: 'yes' }, { favorite: 1 }, { favorite: true, rank: '1' },
       { favorite: true, rank: Infinity }, { favorite: true, rank: null }, { rank: 1 }, { favorite: false, rank: 1 },
-      { favorite: true, after: 'now' }, { favorite: true, after: -1 }, { favorite: true, after: NaN }]) {
+      { favorite: true, after: 'now' }, { favorite: true, after: -1 }, { favorite: true, after: NaN }, { favorite: true, after: 1e300 }, { title: 'x', after: 8.64e15 + 2 }]) {
       expect(r.service.update(id, body).status, JSON.stringify(body)).toBe(400);
     }
     expect(r.service.update('local-0000000000000000', { favorite: true }).status).toBe(404);
     expect(r.service.update('../x', { favorite: true }).status).toBe(404);
     expect(raw(r)).toBe(before);
     expect(patch(r, id, { favorite: true, after: null }).favorite).toBe(true);
+  });
+
+  test('a time no clock can reach says nothing, from a peer too: it would freeze the mark', () => {
+    const marks = require('../lib/cloud-marks');
+    expect(marks.readStar({ rank: 1, at: 1e300 })).toBeNull();
+    expect(marks.readName({ text: 'x', at: 1e300 })).toBeNull();
+    expect(marks.readStar({ rank: 1, at: 8.64e15 })).toEqual({ rank: 1, at: 8.64e15 });
   });
 
   test('a save that fails leaves the old values, and says so', async () => {

@@ -2,6 +2,7 @@
 // starred from a row, dragged among them, each new rank saved where it belongs.
 // One test per file: SessionRepository/ServerStore are singletons whose init futures bind to the
 // first test's FakeAsync zone (see dashboard_favorites_handle_test).
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -134,6 +135,34 @@ void main() {
         expect(find.textContaining('Could not save the new order on Home'), findsOneWidget);
         expect(CloudFeed.instance.rows([cloudTestServer]).firstWhere((r) => r.session.id == 'local-1')
             .session.favoriteRank, 10);
+
+        // Its list cannot be read: nowhere to save the cloud rank, so no rank is saved at all.
+        cloud.down.add(Uri.parse(cloudTestServer.baseUrl).host);
+        await CloudFeed.instance.refresh([cloudTestServer]);
+        tester.state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger)).removeCurrentSnackBar();
+        await settle();
+        cloud.requests.clear();
+        final again = await tester.startGesture(tester.getCenter(pinned('cloud-local-1')),
+            kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 100));
+        for (var i = 0; i < 4; i++) {
+          await again.moveBy(Offset(0, (step + 20) / 4));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await again.up();
+        await settle();
+        expect(cloud.patches, isEmpty);
+        expect(find.textContaining('Could not save the new order on Home'), findsOneWidget);
+        expect(order(), ['cloud-local-1', 'alpha', 'bravo']);
+
+        // Confirmed away: the starred row leaves Favorites (#66), and stays in the Cloud group.
+        for (var i = 0; i < SessionRepository.offlineAfterFailures; i++) {
+          unawaited(SessionRepository.instance.refresh());
+          await settle();
+        }
+        expect(SessionRepository.instance.serverUsable[cloudTestServer.baseUrl], isFalse);
+        expect(pinned('cloud-local-1'), findsNothing);
+        expect(find.byKey(const ValueKey('cloud-local-1')), findsOneWidget);
         await tester.pumpWidget(const SizedBox());
         await settle();
       }, () => MockClient(cloud.handle));
