@@ -59,6 +59,7 @@ import '../widgets/session_card.dart';
 import 'mission_control/session_cards_chip.dart' show McSessionCardsBadge;
 import '../widgets/session_family.dart';
 import '../widgets/status_dot.dart';
+import 'cloud_archived_screen.dart';
 import 'cloud_session_screen.dart';
 import 'journal_screen.dart';
 import 'supervisor_screen.dart' show supervisorStateLine;
@@ -81,6 +82,9 @@ const String _kCloudFilter = '\u0000cloud';
 
 /// #975 - the collapse-state key of the Cloud group.
 const String kCloudGroupKey = '__cloud__';
+
+/// #1003 - the collapse-state key of the Cloud group's finished sessions, closed until opened.
+const String kCloudFinishedKey = '__cloud_finished__';
 
 /// The [SharedPreferences] key prefix for a group's persisted collapse state
 /// (`wt.collapsed.<key>`). Exposed for tests.
@@ -254,10 +258,10 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
     if (mounted) setState(() => _collapsed = loaded);
   }
 
-  bool _isCollapsed(String key) => _collapsed[key] ?? false;
+  bool _isCollapsed(String key, {bool byDefault = false}) => _collapsed[key] ?? byDefault;
 
-  Future<void> _toggleCollapsed(String key) async {
-    final next = !_isCollapsed(key);
+  Future<void> _toggleCollapsed(String key, {bool byDefault = false}) async {
+    final next = !_isCollapsed(key, byDefault: byDefault);
     setState(() => _collapsed = {..._collapsed, key: next});
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('$kCollapsedKeyPrefix$key', next);
@@ -412,8 +416,20 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
   }
 
   /// The Cloud group: its header, then what each server's list holds or why it could not be read.
+  /// #1003 - sessions finished more than a day ago are folded under "Finished", and the ones
+  /// claude.ai archived are only counted.
   List<Widget> _cloudGroup(List<ServerConfig> cloudServers) {
-    final rows = _cloudRows(cloudServers);
+    final feed = CloudFeed.instance;
+    final all = feed.rows(cloudServers);
+    final oldBefore = DateTime.now().subtract(kCloudFinishedRecent).millisecondsSinceEpoch;
+    final current = <CloudListRow>[], finished = <CloudListRow>[];
+    for (final row in all) {
+      final since = feed.finishedSince(row.session);
+      (since != null && since <= oldBefore ? finished : current).add(row);
+    }
+    final archived = feed.archived(cloudServers).length;
+    final finishedCollapsed = _isCollapsed(kCloudFinishedKey, byDefault: true);
+    Widget rowOf(CloudListRow row) => _cloudRow(row, cloudServers, key: 'cloud-${row.session.id}');
     final collapsed = _isCollapsed(kCloudGroupKey);
     final theme = Theme.of(context);
     Widget note(String text) => Padding(
@@ -421,16 +437,31 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
           child: Text(text, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         );
     return [
-      CloudGroupHeader(count: rows.length, collapsed: collapsed, onToggle: () => _toggleCollapsed(kCloudGroupKey)),
+      CloudGroupHeader(count: all.length, collapsed: collapsed, onToggle: () => _toggleCollapsed(kCloudGroupKey)),
       if (!collapsed) ...[
         for (final s in cloudServers)
           if (CloudFeed.instance.errorFor(s.baseUrl) case final error?)
             note(cloudServers.length > 1
                 ? 'Could not read the list of ${s.name}: $error'
                 : 'Could not read the list: $error'),
-        ...rows,
-        if (rows.isEmpty && cloudServers.every((s) => CloudFeed.instance.listingFor(s.baseUrl) != null))
+        ...current.map(rowOf),
+        if (finished.isNotEmpty) ...[
+          CloudFinishedHeader(
+            key: const ValueKey('cloud-finished'),
+            count: finished.length,
+            collapsed: finishedCollapsed,
+            onToggle: () => _toggleCollapsed(kCloudFinishedKey, byDefault: true),
+          ),
+          if (!finishedCollapsed) ...finished.map(rowOf),
+        ],
+        if (all.isEmpty && cloudServers.every((s) => feed.listingFor(s.baseUrl) != null))
           note('No cloud sessions. Start one from the + button.'),
+        if (archived > 0)
+          CloudArchivedLine(
+            key: const ValueKey('cloud-archived-line'),
+            count: archived,
+            onTap: () => Navigator.of(context).push(cloudArchivedRoute(cloudServers)),
+          ),
       ],
     ];
   }

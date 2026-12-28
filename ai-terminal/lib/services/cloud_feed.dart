@@ -36,21 +36,79 @@ class CloudFeed extends ChangeNotifier {
   /// Moves on every local write, so a read that started before it is not believed.
   final Map<String, int> _writes = {};
 
+  final Map<String, int> _finishedAt = {};
+
   /// The last listing read from the server at [baseUrl]; kept when a later read fails.
   CloudListing? listingFor(String baseUrl) => _listings[baseUrl];
 
   /// Why the last read of the server at [baseUrl] failed, or null when it did not.
   String? errorFor(String baseUrl) => _errors[baseUrl];
 
+  /// #1003 - is [session] archived at claude.ai? A server that answers is believed; what one whose last
+  /// read failed still holds counts only while no answering server lists the session.
+  bool isArchived(Iterable<ServerConfig> servers, CloudSession session) {
+    bool marks(ServerConfig s) => _listings[s.baseUrl]?.archived.any((m) => m.covers(session)) ?? false;
+    final answering = servers.where((s) => !_errors.containsKey(s.baseUrl));
+    if (answering.any(marks)) return true;
+    if (answering.any((s) => _listings[s.baseUrl]?.sessions.any(session.sameAs) ?? false)) return false;
+    return servers.any(marks);
+  }
+
+  /// Ids taken off any of [servers]' lists.
+  Set<String> removedFrom(Iterable<ServerConfig> servers) =>
+      {for (final s in servers) ...?_listings[s.baseUrl]?.removed};
+
+  /// The archived sessions once each, with the servers that keep them, the one to use first.
+  List<({CloudArchivedMark mark, List<ServerConfig> servers})> archived(Iterable<ServerConfig> servers) {
+    final removed = removedFrom(servers);
+    final found = <({CloudArchivedMark mark, List<ServerConfig> servers})>[];
+    final ordered = [
+      ...servers.where((s) => !_errors.containsKey(s.baseUrl)),
+      ...servers.where((s) => _errors.containsKey(s.baseUrl)),
+    ];
+    for (final server in ordered) {
+      for (final mark in _listings[server.baseUrl]?.archived ?? const <CloudArchivedMark>[]) {
+        if (removed.contains(mark.id)) continue;
+        // An errored server's stale mark for a session that is listed again.
+        if (_errors.containsKey(server.baseUrl) &&
+            ordered.any((s) =>
+                !_errors.containsKey(s.baseUrl) &&
+                (_listings[s.baseUrl]?.sessions.any(mark.covers) ?? false))) {
+          continue;
+        }
+        final known = found
+            .where((f) => f.mark.id == mark.id || (mark.url != null && f.mark.url == mark.url))
+            .firstOrNull;
+        known == null ? found.add((mark: mark, servers: [server])) : known.servers.add(server);
+      }
+    }
+    return found;
+  }
+
+  /// When a session finished (ms epoch), null for one that did not: its last change. From a server that
+  /// sends none, the earliest `readAt` seen stays, so that opening an old session does not make it new.
+  int? finishedSince(CloudSession session) {
+    if (session.state != CloudState.finished) {
+      _finishedAt.remove(session.id);
+      return null;
+    }
+    final changed = session.lastChangeAt;
+    if (changed != null) return changed;
+    final at = session.readAt;
+    // Finished with no time of any read: not known to be old, so it stays where it is seen.
+    if (at == null) return null;
+    return _finishedAt[session.id] = min(at, _finishedAt[session.id] ?? at);
+  }
+
   /// Every cloud session once, newest first (#988): servers can hold copies of each other's, and a row is
   /// opened through the one that serves it best - [_rank]. `alone`: only one server has it. Its star and
   /// name are the newest any of them holds (#992).
   List<CloudListRow> rows(Iterable<ServerConfig> servers) {
-    final removed = {for (final s in servers) ...?_listings[s.baseUrl]?.removed};
+    final removed = removedFrom(servers);
     final groups = <List<CloudEntry>>[];
     for (final server in servers) {
       for (final session in _listings[server.baseUrl]?.sessions ?? const <CloudSession>[]) {
-        if (removed.contains(session.id)) continue;
+        if (removed.contains(session.id) || isArchived(servers, session)) continue;
         final entry = (server: server, session: session);
         final known = groups.where((g) => g.any((e) => e.session.sameAs(session))).firstOrNull;
         known == null ? groups.add([entry]) : known.add(entry);
@@ -165,15 +223,43 @@ class CloudFeed extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Puts [session] on [server]'s list, or replaces the row it already has.
+  /// Puts [session] on [server]'s list, or replaces the row it already has. An archived one (#1003)
+  /// is never a row: it is taken off the list and counted with the archived.
   void put(ServerConfig server, CloudSession session) {
     final base = server.baseUrl;
     final listing = _listings[base] ?? const CloudListing();
     final known = listing.sessions.any((s) => s.id == session.id);
-    _write(base, listing.copyWith(sessions: [
-      if (!known) session,
-      for (final s in listing.sessions) s.id == session.id ? session : s,
-    ]));
+    final mark = listing.archived.where((m) => m.covers(session)).firstOrNull;
+    final others = [
+      for (final m in listing.archived)
+        if (!m.covers(session)) m,
+    ];
+    if (session.archived) {
+      _write(
+        base,
+        listing.copyWith(
+          sessions: [
+            for (final s in listing.sessions)
+              if (!session.sameAs(s)) s,
+          ],
+          archived: [
+            ...others,
+            mark ?? CloudArchivedMark(id: session.id, url: session.url, at: DateTime.now().millisecondsSinceEpoch),
+          ],
+        ),
+      );
+      return;
+    }
+    _write(
+      base,
+      listing.copyWith(
+        sessions: [
+          if (!known) session,
+          for (final s in listing.sessions) s.id == session.id ? session : s,
+        ],
+        archived: others,
+      ),
+    );
   }
 
   /// Takes [session] off every list held here, and keeps it off until each server has heard (#988).
@@ -187,6 +273,10 @@ class CloudFeed extends ChangeNotifier {
               if (!session.sameAs(s)) s,
           ],
           removed: {...listing.removed, session.id},
+          archived: [
+            for (final m in listing.archived)
+              if (!m.covers(session)) m,
+          ],
         ),
       );
     }
@@ -205,6 +295,7 @@ class CloudFeed extends ChangeNotifier {
     _asked.clear();
     _inFlight.clear();
     _writes.clear();
+    _finishedAt.clear();
     clientBuilder = ApiClient.new;
   }
 }

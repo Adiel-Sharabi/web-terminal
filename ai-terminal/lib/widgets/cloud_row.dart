@@ -10,6 +10,9 @@ import '../theme/app_theme.dart';
 import '../theme/status_colors.dart';
 import 'status_dot.dart';
 
+/// A session finished longer ago than this is kept in the closed "Finished" group (#1003).
+const Duration kCloudFinishedRecent = Duration(hours: 24);
+
 /// The time of a read, with its date once that is not today.
 String cloudClock(int readAt, {DateTime? now}) {
   final t = DateTime.fromMillisecondsSinceEpoch(readAt);
@@ -81,6 +84,64 @@ class CloudGroupHeader extends StatelessWidget {
             const Spacer(),
             Text('$count', style: style),
             Icon(collapsed ? Icons.chevron_right : Icons.expand_more, size: 18, color: muted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The header of the finished sessions inside the Cloud group (#1003).
+class CloudFinishedHeader extends StatelessWidget {
+  const CloudFinishedHeader({super.key, required this.count, required this.collapsed, required this.onToggle});
+
+  final int count;
+  final bool collapsed;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) => _CloudLine(
+        label: 'Finished',
+        count: count,
+        icon: collapsed ? Icons.chevron_right : Icons.expand_more,
+        onTap: onToggle,
+      );
+}
+
+/// Where the sessions archived at claude.ai are found (#1003).
+class CloudArchivedLine extends StatelessWidget {
+  const CloudArchivedLine({super.key, required this.count, required this.onTap});
+
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) =>
+      _CloudLine(label: 'Archived ($count)', icon: Icons.chevron_right, onTap: onTap);
+}
+
+class _CloudLine extends StatelessWidget {
+  const _CloudLine({required this.label, required this.icon, required this.onTap, this.count});
+
+  final String label;
+  final int? count;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final style = theme.textTheme.labelMedium?.copyWith(color: muted);
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screenPadding, vertical: 8),
+        child: Row(
+          children: [
+            Expanded(child: Text(label, style: style)),
+            if (count != null) Text('$count', style: style),
+            Icon(icon, size: 18, color: muted),
           ],
         ),
       ),
