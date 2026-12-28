@@ -544,6 +544,22 @@ void main() {
       expect(find.textContaining('Answered: Nothing needed'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
+
+    testWidgets('a case reply box keeps its words when the list is built again (#1028)', (tester) async {
+      final server = _Server()
+        ..cards = []
+        ..cases = [_case()];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      Finder box() => find.descendant(of: _k('sup-card-sup-case:c1'), matching: _k('sup-reply'));
+      await tester.enterText(box(), 'half typed');
+      await tester.pumpWidget(const SizedBox());
+      await _pump(tester, feed);
+      expect(tester.widget<TextField>(box()).controller!.text, 'half typed');
+      expect(server.posts, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 
   test('the session\'s "not taken" report, about words this app typed, leaves an answered supervisor card alone', () async {

@@ -97,19 +97,6 @@ class McCardContextSheet extends StatefulWidget {
 }
 
 class _McCardContextSheetState extends State<McCardContextSheet> {
-  late final Future<McContextReply> _reply = _safe(
-      () => widget.port.reply(widget.card), const McContextReply(problem: 'Its reply could not be read.'));
-  late final Future<List<McContextItem>> _items = _safe(() => widget.port.items(widget.card), const <McContextItem>[]);
-
-  /// A reader that throws is an empty section, never a sheet that does not open.
-  static Future<T> _safe<T>(Future<T> Function() read, T fallback) async {
-    try {
-      return await read();
-    } catch (_) {
-      return fallback;
-    }
-  }
-
   McCard get _card => widget.card;
 
   /// Closes the sheet, then runs [then]: the answer and the session open over what was under it.
@@ -154,8 +141,12 @@ class _McCardContextSheetState extends State<McCardContextSheet> {
           if (c.sessionId != null) NotifyLevelRow(sessionId: c.sessionId, serverName: c.server),
           const SizedBox(height: 12),
           McSheetSection(title: _askTitle(c), child: _asking(context)),
-          McSheetSection(title: 'Work items it names', child: _itemsBody(context)),
-          McSheetSection(title: 'Its last reply', child: _replyBody(context)),
+          McContextItemsSection(
+              key: ValueKey('mc-ctx-items-section-${c.id}'),
+              card: c,
+              read: widget.port.items,
+              onOpen: (key) => _leaveTo(() => widget.port.openSubject(key))),
+          McContextReplySection(key: ValueKey('mc-ctx-reply-section-${c.id}'), card: c, read: widget.port.reply, now: widget.now),
         ]),
       ),
       bottomNavigationBar: _actions(context),
@@ -226,94 +217,6 @@ class _McCardContextSheetState extends State<McCardContextSheet> {
     ]);
   }
 
-  // --- 2. the work items ----------------------------------------------------------------
-
-  Widget _itemsBody(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    return FutureBuilder<List<McContextItem>>(
-      future: _items,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
-          return const LinearProgressIndicator(key: ValueKey('mc-ctx-items-loading'));
-        }
-        final items = snap.data ?? const <McContextItem>[];
-        if (items.isEmpty) {
-          return Text('It names no work item.', key: const ValueKey('mc-ctx-items-none'), style: muted);
-        }
-        return Column(key: const ValueKey('mc-ctx-items'), crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (var i = 0; i < items.length; i++) _itemRow(context, items[i], i),
-        ]);
-      },
-    );
-  }
-
-  Widget _itemRow(BuildContext context, McContextItem it, int i) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    final where = it.where;
-    return InkWell(
-      key: ValueKey('mc-ctx-item-$i'),
-      borderRadius: BorderRadius.circular(6),
-      onTap: it.key == null ? null : () => _leaveTo(() => widget.port.openSubject(it.key!)),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text([it.ref, ?it.title].join('  '), style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-              if (where != null || it.state != null)
-                Wrap(spacing: 10, children: [
-                  if (where != null)
-                    Text(where, key: ValueKey('mc-ctx-item-where-$i'), style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
-                  if (it.state != null) Text('reported: ${it.state}', key: ValueKey('mc-ctx-item-state-$i'), style: muted),
-                ]),
-              if (it.note != null) Text(it.note!, style: muted),
-            ]),
-          ),
-          const Icon(Icons.chevron_right, size: 20, color: AppColors.onSurfaceVariant),
-        ]),
-      ),
-    );
-  }
-
-  // --- 3. its last reply ----------------------------------------------------------------
-
-  Widget _replyBody(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
-    return FutureBuilder<McContextReply>(
-      future: _reply,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
-          return const LinearProgressIndicator(key: ValueKey('mc-ctx-reply-loading'));
-        }
-        final r = snap.data ?? const McContextReply();
-        final text = r.text;
-        if (text == null || text.trim().isEmpty) {
-          return Text(r.problem ?? 'It has not written a reply yet.',
-              key: ValueKey(r.problem == null ? 'mc-ctx-reply-none' : 'mc-ctx-reply-problem'),
-              style: r.problem == null ? muted : TextStyle(color: theme.colorScheme.error));
-        }
-        final at = r.at;
-        final ago = at == null ? null : mcAge((widget.now ?? DateTime.now()).difference(at).abs());
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (ago != null)
-            Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text(ago == 'just now' ? 'Written just now' : 'Written $ago ago', key: const ValueKey('mc-ctx-reply-age'), style: muted)),
-          if (!r.whole)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text('Only the short form of the reply: this server cannot send the whole text yet.',
-                  key: const ValueKey('mc-ctx-reply-short'), style: muted),
-            ),
-          KeyedSubtree(key: const ValueKey('mc-ctx-reply'), child: leadUpMarkdown(theme, text)),
-        ]);
-      },
-    );
-  }
-
   // --- Answer / Open session ------------------------------------------------------------
 
   Widget? _actions(BuildContext context) {
@@ -362,6 +265,153 @@ class McSheetSection extends StatelessWidget {
         const Divider(height: 10),
         child,
       ]),
+    );
+  }
+}
+
+/// A reader that throws is an empty section, never a sheet that does not open.
+Future<T> _safe<T>(Future<T> Function() read, T fallback) async {
+  try {
+    return await read();
+  } catch (_) {
+    return fallback;
+  }
+}
+
+/// The work items the card's session names, each a tap to its page ([onOpen]). ONE loader for the context
+/// sheet and the pane (#1028): read once while it is on screen, scrolled out of view or not.
+class McContextItemsSection extends StatefulWidget {
+  const McContextItemsSection({super.key, required this.card, required this.read, required this.onOpen});
+
+  final McCard card;
+  final Future<List<McContextItem>> Function(McCard card) read;
+  final void Function(String key) onOpen;
+
+  @override
+  State<McContextItemsSection> createState() => _McContextItemsSectionState();
+}
+
+class _McContextItemsSectionState extends State<McContextItemsSection> with AutomaticKeepAliveClientMixin {
+  late final Future<List<McContextItem>> _items = _safe(() => widget.read(widget.card), const <McContextItem>[]);
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return McSheetSection(title: 'Work items it names', child: _body(context));
+  }
+
+  Widget _body(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
+    return FutureBuilder<List<McContextItem>>(
+      future: _items,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const LinearProgressIndicator(key: ValueKey('mc-ctx-items-loading'));
+        }
+        final items = snap.data ?? const <McContextItem>[];
+        if (items.isEmpty) {
+          return Text('It names no work item.', key: const ValueKey('mc-ctx-items-none'), style: muted);
+        }
+        return Column(key: const ValueKey('mc-ctx-items'), crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (var i = 0; i < items.length; i++) _itemRow(context, items[i], i),
+        ]);
+      },
+    );
+  }
+
+  Widget _itemRow(BuildContext context, McContextItem it, int i) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
+    final where = it.where;
+    return InkWell(
+      key: ValueKey('mc-ctx-item-$i'),
+      borderRadius: BorderRadius.circular(6),
+      onTap: it.key == null ? null : () => widget.onOpen(it.key!),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text([it.ref, ?it.title].join('  '), style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+              if (where != null || it.state != null)
+                Wrap(spacing: 10, children: [
+                  if (where != null)
+                    Text(where, key: ValueKey('mc-ctx-item-where-$i'), style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+                  if (it.state != null) Text('reported: ${it.state}', key: ValueKey('mc-ctx-item-state-$i'), style: muted),
+                ]),
+              if (it.note != null) Text(it.note!, style: muted),
+            ]),
+          ),
+          const Icon(Icons.chevron_right, size: 20, color: AppColors.onSurfaceVariant),
+        ]),
+      ),
+    );
+  }
+}
+
+/// The card's session's last reply in full. The other loader of the context sheet and the pane (#1028).
+class McContextReplySection extends StatefulWidget {
+  const McContextReplySection({super.key, required this.card, required this.read, this.now});
+
+  final McCard card;
+  final Future<McContextReply> Function(McCard card) read;
+
+  /// Injectable for tests: the clock ages are read against.
+  final DateTime? now;
+
+  @override
+  State<McContextReplySection> createState() => _McContextReplySectionState();
+}
+
+class _McContextReplySectionState extends State<McContextReplySection> with AutomaticKeepAliveClientMixin {
+  late final Future<McContextReply> _reply =
+      _safe(() => widget.read(widget.card), const McContextReply(problem: 'Its reply could not be read.'));
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return McSheetSection(title: 'Its last reply', child: _body(context));
+  }
+
+  Widget _body(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
+    return FutureBuilder<McContextReply>(
+      future: _reply,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const LinearProgressIndicator(key: ValueKey('mc-ctx-reply-loading'));
+        }
+        final r = snap.data ?? const McContextReply();
+        final text = r.text;
+        if (text == null || text.trim().isEmpty) {
+          return Text(r.problem ?? 'It has not written a reply yet.',
+              key: ValueKey(r.problem == null ? 'mc-ctx-reply-none' : 'mc-ctx-reply-problem'),
+              style: r.problem == null ? muted : TextStyle(color: theme.colorScheme.error));
+        }
+        final at = r.at;
+        final ago = at == null ? null : mcAge((widget.now ?? DateTime.now()).difference(at).abs());
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (ago != null)
+            Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(ago == 'just now' ? 'Written just now' : 'Written $ago ago', key: const ValueKey('mc-ctx-reply-age'), style: muted)),
+          if (!r.whole)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text('Only the short form of the reply: this server cannot send the whole text yet.',
+                  key: const ValueKey('mc-ctx-reply-short'), style: muted),
+            ),
+          KeyedSubtree(key: const ValueKey('mc-ctx-reply'), child: leadUpMarkdown(theme, text)),
+        ]);
+      },
     );
   }
 }

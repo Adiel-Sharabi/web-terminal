@@ -16,11 +16,14 @@ import '../../services/mc_card_life.dart';
 import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
+import '../../services/question_drafts.dart';
+import '../../widgets/directional_text.dart';
 import '../../widgets/format_utils.dart';
 import '../../widgets/notify_bell.dart';
+import '../../widgets/question_answer_panel.dart';
 import '../../widgets/question_overlay.dart' show buildAnswerFrames;
 import '../../widgets/timed_snack_bar.dart';
-import 'answer_sheet.dart' show McAnswerPort;
+import 'answer_sheet.dart' show McAnswerPort, mcElsewhereWords;
 import 'card_context_sheet.dart' show McCardContextSheet;
 import 'card_decision.dart';
 import 'card_focus.dart';
@@ -127,6 +130,8 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
         bool held = false,
         bool roomy = false,
         bool phone = false,
+        bool pane = false,
+        double? paneHeight,
         String? slotKey}) =>
     // #702 - any card may be the one a notification tap asked for. Keyed like the card, so a list
     // of cards still matches each one by its key.
@@ -142,6 +147,8 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
           held: held,
           roomy: roomy,
           phone: phone,
+          pane: pane,
+          paneHeight: paneHeight,
           slotKey: slotKey),
     );
 
@@ -154,6 +161,8 @@ Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
     bool held = false,
     bool roomy = false,
     bool phone = false,
+    bool pane = false,
+    double? paneHeight,
     String? slotKey}) {
   final sessionId = card.sessionId;
   final open = sessionId == null ? null : () => onOpenSession(sessionId);
@@ -174,6 +183,7 @@ Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
       lives: feed.lives,
       onBringBack: feed.canBringBack ? () => feed.bringBack(card) : null,
       onOpenSession: open,
+      pane: pane,
     );
   }
   return McAnswerCard(
@@ -190,9 +200,11 @@ Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
     state: state,
     old: old,
     // #649 - a held screen (the home): the Answered row stays, and a card the server dropped says so.
-    holdAnswered: held,
+    holdAnswered: held || pane,
     roomy: roomy,
     phone: phone,
+    pane: pane,
+    paneHeight: paneHeight,
   );
 }
 
@@ -258,6 +270,8 @@ class McAnswerCard extends StatefulWidget {
     this.holdAnswered = false,
     this.roomy = false,
     this.phone = false,
+    this.pane = false,
+    this.paneHeight,
   });
 
   final McCard card;
@@ -279,6 +293,13 @@ class McAnswerCard extends StatefulWidget {
   /// The full context, every option and the reply box are one expand away (Show all); every target is
   /// 48 dp. Off: a roomy card opens on its first build, as on the desktop.
   final bool phone;
+
+  /// #1028 - the card in full in the pane beside the list: opened and roomy, its question whole, the question
+  /// panel itself (also for a simple question) and the reply box. It opens no sheet: everything is here.
+  final bool pane;
+
+  /// The most a pane's question panel may stand, in logical pixels; null: the window's height.
+  final double? paneHeight;
 
   /// #649/#661 - what the server's latest answer says of this card ([McHold.held]). A gone card is
   /// dimmed (never a line more: nothing below may move), says why and takes no answer; one whose server
@@ -360,6 +381,14 @@ class _McAnswerCardState extends State<McAnswerCard> {
   }
 
   void _openRoomyOnce() {
+    if (widget.pane) {
+      // A pane card is always open; a gone one never reads the screen (what is there now is another question).
+      _open = true;
+      if (_roomyOpened || _gone) return;
+      _roomyOpened = true;
+      _pending = _readPending();
+      return;
+    }
     if (!widget.roomy || _roomyOpened || _gone || !_expandable) return;
     _roomyOpened = true;
     // #662 - the phone face starts folded; it still reads a question's options, for its one-tap answer.
@@ -370,7 +399,9 @@ class _McAnswerCardState extends State<McAnswerCard> {
   static final _recommendedSuffix = RegExp(r'\s*\(recommended\)', caseSensitive: false);
 
   /// #662 - the phone's face of a roomy card ([McAnswerCard.phone]).
-  bool get _phoneFace => widget.roomy && widget.phone;
+  bool get _phoneFace => _roomy && widget.phone && !widget.pane;
+
+  bool get _roomy => widget.roomy || widget.pane;
 
   /// Reads the AskUserQuestion on the card's session's screen; null when the card is not one.
   Future<(PendingQuestion?, Object?)>? _readPending() =>
@@ -383,6 +414,10 @@ class _McAnswerCardState extends State<McAnswerCard> {
     // Another question under this State starts empty; the same one renamed keeps its words.
     if (old.card.id != widget.card.id || old.card.askedWords != widget.card.askedWords) {
       mcShowDraft(_text, _lives?.peekDraft(widget.card));
+      if (widget.pane) {
+        _pending = null;
+        _roomyOpened = false;
+      }
     }
     _openRoomyOnce();
     // #662 - folded on the phone, then the window widened: the wide roomy card has no Show all, so it opens.
@@ -429,7 +464,9 @@ class _McAnswerCardState extends State<McAnswerCard> {
   McReply? get _reply {
     final c = widget.card;
     if (c.sessionId == null) return null;
-    if (!(c.isAsk || c.isPossibleAsk || (c.kind == 'decision' && c.decision != null))) return null;
+    // The pane has no sheet to open: a reported wait is replied to on the card itself.
+    final typedHere = widget.pane && (c.kind == 'wait' || c.kind == 'decision');
+    if (!(typedHere || c.isAsk || c.isPossibleAsk || (c.kind == 'decision' && c.decision != null))) return null;
     return widget.onReply ?? McQuestionScope.maybeOf(context)?.answerPort?.send;
   }
 
@@ -696,11 +733,13 @@ class _McAnswerCardState extends State<McAnswerCard> {
     final phone = _phoneFace;
     // #662 - on the phone face Show all opens the card's own answer (options, reply box): Answer, which
     // would open the same in a sheet, moves under More, so Show all and Later share a 48 dp row.
+    // #1028 - the pane answers on the card: there is no Answer to open.
+    final answerable = c.answerable && !widget.pane;
     final answerInMore = inline || (phone && answersInPlace && _expandable);
     final more = <(String, String, VoidCallback?)>[
       // #662 - on the phone face Open session moves here, so the row keeps room for 48 dp targets.
       if (phone && widget.onOpenSession != null) ('mc-card-open', 'Open session', widget.onOpenSession),
-      if (c.answerable && answerInMore) ('mc-card-answer', 'Answer', answer),
+      if (answerable && answerInMore) ('mc-card-answer', 'Answer', answer),
       if (_onTell != null) ('mc-card-tell', 'Tell it', gone ? null : _onTell),
       if (questions != null) ('mc-card-ask', 'Ask about this', gone ? null : () => questions.open(context, c, askFirst: true)),
       if (questions != null) ('mc-card-context', 'More context', gone ? null : () => questions.open(context, c)),
@@ -750,7 +789,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
       Expanded(
         child: Text(session, key: const ValueKey('mc-card-session'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
       ),
-      if (c.answerable && !inline)
+      if (answerable && !inline)
         TextButton.icon(
           key: const ValueKey('mc-card-answer'),
           onPressed: answer,
@@ -802,6 +841,76 @@ class _McAnswerCardState extends State<McAnswerCard> {
     );
   }
 
+  /// #1028 - the pane's question: the whole panel (options, Other, notes, previews, chat), for a simple one
+  /// too. A gone or unreadable one says what was asked, and what was typed stays readable and selectable.
+  Widget _paneQuestion(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(color: AppColors.onSurfaceVariant);
+    final c = widget.card;
+    Widget asked(List<Widget> below) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          McCardQuestions(questions: c.questions),
+          const SizedBox(height: 4),
+          ...below,
+        ]);
+    if (_gone) {
+      final d = _lives?.peekDraft(c)?.question;
+      final typed = [...?d?.other, ...?d?.note].nonNulls.map((w) => w.trim()).where((w) => w.isNotEmpty);
+      return asked([
+        if (typed.isNotEmpty) ...[
+          Text('You typed, not sent:', style: muted),
+          SelectableText(typed.join('\n'), key: const ValueKey('mc-card-typed')),
+        ],
+      ]);
+    }
+    final port = _port;
+    if (port == null || _pending == null) {
+      return asked([Text(mcElsewhereWords(c.kind), key: const ValueKey('mc-card-elsewhere'), style: muted)]);
+    }
+    return FutureBuilder<(PendingQuestion?, Object?)>(
+      future: _pending,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done || snap.data == null) {
+          return const LinearProgressIndicator(key: ValueKey('mc-card-q-loading'));
+        }
+        final (q, e) = snap.data!;
+        if (e != null) {
+          return asked([
+            Text(e is ApiException ? e.message : 'The question could not be read ($e)',
+                key: const ValueKey('mc-card-q-error'), style: TextStyle(color: theme.colorScheme.error)),
+          ]);
+        }
+        if (q == null) {
+          return asked([
+            Text('This question is no longer on its screen: it was answered, or the session moved on.',
+                key: const ValueKey('mc-card-q-gone'), style: muted),
+          ]);
+        }
+        // Built only while the card's face is shown, so an answered card (its draft spent) makes no new one.
+        final lives = _lives;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: widget.paneHeight ?? MediaQuery.sizeOf(context).height),
+          child: QuestionAnswerPanel(
+            key: ValueKey('mc-pane-panel-${questionSignature(q)}'),
+            question: q,
+            elsewhereLabel: 'Open session',
+            drafts: lives?.draftOf(c).question,
+            draftKey: questionSignature(q),
+            onDismiss: () => widget.onOpenSession?.call(),
+            onSend: (frames) => unawaited(_sendAnswer(port, q, frames)),
+          ),
+        );
+      },
+    );
+  }
+
+  /// The panel's answer, as the card's life while it travels, so no second one can go.
+  Future<void> _sendAnswer(McAnswerPort port, PendingQuestion q, List<AnswerFrame> frames) async {
+    final lives = _lives;
+    if (lives == null || _busy || _gone) return;
+    final card = widget.card;
+    await lives.deliver(card, null, () => port.answerQuestion(card, q, frames), say: _say);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -822,7 +931,8 @@ class _McAnswerCardState extends State<McAnswerCard> {
     final gone = _gone;
     final held = mcHeldTag(widget.state, c);
     final oldWords = widget.old?.askedWords;
-    final roomy = widget.roomy;
+    final roomy = _roomy;
+    final pane = widget.pane;
     // #961 - what a [McTag] adds around its text: the header is as high without a tag as with one.
     const tagHigh = EdgeInsets.symmetric(vertical: 2);
     // #662 - the phone face, folded: the question, the reason line, the recommended option and Later.
@@ -850,7 +960,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
         onSecondaryTapUp: c.sessionId == null
             ? null
             : (d) => openNotifyControl(context, sessionId: c.sessionId, serverName: c.server, at: d.globalPosition),
-        onTap: gone
+        onTap: gone || pane
             ? null
             : _phoneFace && _expandable
                 ? _toggle
@@ -931,26 +1041,32 @@ class _McAnswerCardState extends State<McAnswerCard> {
             // for a heading - never a title borrowed from another item - and the session's name
             // stands beneath it (the line below); the question is then not printed a second time.
             // A question card's own words ("answer a question") say nothing: its questions follow.
-            Text(asked,
-                key: const ValueKey('mc-card-heading'),
-                // A question for a heading can run to 240 characters: folded, a few lines of it.
-                maxLines: whole ? null : 4,
-                overflow: whole ? TextOverflow.visible : TextOverflow.ellipsis,
-                style: roomy
-                    ? theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)
-                    : theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+            if (pane)
+              DirectionalText(asked, key: const ValueKey('mc-card-heading'), style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600))
+            else
+              Text(asked,
+                  key: const ValueKey('mc-card-heading'),
+                  // A question for a heading can run to 240 characters: folded, a few lines of it.
+                  maxLines: whole ? null : 4,
+                  overflow: whole ? TextOverflow.visible : TextOverflow.ellipsis,
+                  style: roomy
+                      ? theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)
+                      : theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
             // #531: a question card shows the questions themselves; its own words ("answer a
-            // question") say nothing about what is asked.
-            if (c.kind == 'question') ...[
+            // question") say nothing about what is asked. The pane's panel shows them whole, below.
+            if (c.kind == 'question' && !pane) ...[
               const SizedBox(height: 4),
               McCardQuestions(questions: c.questions),
-            ] else if (roomy ? roomyWhat && !folded : (c.what != null && heading.isNotEmpty)) ...[
+            ] else if (c.kind != 'question' && (roomy ? roomyWhat && !folded : (c.what != null && heading.isNotEmpty))) ...[
               const SizedBox(height: 4),
-              Text(c.what!,
-                  key: const ValueKey('mc-card-what'),
-                  maxLines: _open ? null : 3,
-                  overflow: _open ? TextOverflow.visible : TextOverflow.ellipsis,
-                  style: c.maybeAnswered ? muted : null),
+              if (pane)
+                DirectionalText(c.what!, key: const ValueKey('mc-card-what'), style: c.maybeAnswered ? muted : null)
+              else
+                Text(c.what!,
+                    key: const ValueKey('mc-card-what'),
+                    maxLines: _open ? null : 3,
+                    overflow: _open ? TextOverflow.visible : TextOverflow.ellipsis,
+                    style: c.maybeAnswered ? muted : null),
             ],
             // #541: the decision's own question only when the line above does not already say it.
             if (decisionQuestion != null && !roomy) ...[
@@ -974,18 +1090,27 @@ class _McAnswerCardState extends State<McAnswerCard> {
                   onPick: onPick,
                   onSend: reply == null ? null : _sendTyped,
                   // The whole context is a tap away, on the context sheet; on the phone it is this expand.
-                  contextMaxLines: roomy && !_phoneFace ? 3 : null,
+                  contextMaxLines: roomy && !_phoneFace && !pane ? 3 : null,
                   minRowHeight: _phoneFace ? 48 : 0,
+                  boxLines: pane ? 5 : null,
                 )
               else
                 McCardOptionChips(decision: decision, onPick: onPick, enabled: !_busy && !gone),
             ] else if (_open && reply != null) ...[
               const SizedBox(height: 4),
-              McCardDetail(decision: null, controller: _text, enabled: !_busy && !gone, onPick: null, onSend: _sendTyped),
+              McCardDetail(decision: null, controller: _text, enabled: !_busy && !gone, onPick: null, onSend: _sendTyped, boxLines: pane ? 5 : null),
+            ],
+            // #1028 - nothing answers it here: say why. Open session is in the footer. Never an approve button.
+            if (pane && c.kind != 'question' && reply == null && decision == null) ...[
+              const SizedBox(height: 4),
+              Text(mcElsewhereWords(c.kind), key: const ValueKey('mc-card-elsewhere'), style: muted),
             ],
             if (folded) ?_phoneAnswer(context, onPick: onPick),
             // #541: a pending AskUserQuestion, read when the card was opened.
-            if (_open && _pending != null) ...[
+            if (pane && c.kind == 'question') ...[
+              const SizedBox(height: 4),
+              _paneQuestion(context),
+            ] else if (_open && _pending != null) ...[
               const SizedBox(height: 4),
               _questionBody(context),
             ],
@@ -1458,9 +1583,13 @@ class McActionCard extends StatelessWidget {
     this.old,
     this.lives,
     this.onBringBack,
+    this.pane = false,
   });
 
   final McCard card;
+
+  /// #1028 - in the pane beside the list: a tap opens no sheet (its context is below the card).
+  final bool pane;
 
   /// #718 - as [McAnswerCard.lives] and [McAnswerCard.onBringBack]. With neither a lifecycle nor a scope
   /// that has one, nothing folds the card (a fresh one of its own would hold nothing).
@@ -1514,7 +1643,7 @@ class McActionCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         // #571: a tap opens the card's full context.
-        onTap: ctx == null || gone ? null : () => McCardContextSheet.open(context, card: c, port: ctx, now: now),
+        onTap: ctx == null || gone || pane ? null : () => McCardContextSheet.open(context, card: c, port: ctx, now: now),
         // #823 - long-press / right-click: the session's notify level, as on a Sessions row.
         onLongPress: c.sessionId == null ? null : () => openNotifyControl(context, sessionId: c.sessionId, serverName: c.server),
         onSecondaryTapUp: c.sessionId == null
