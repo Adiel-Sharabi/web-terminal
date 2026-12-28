@@ -79,6 +79,18 @@ void main() {
     expect(cloudAsOf(null), 'not read yet');
   });
 
+  test('marks of the very same time are settled as the servers settle them (#992)', () {
+    CloudSession of(String title, {required bool favorite, int? rank}) => CloudSession.fromJson(
+        cloudJson(title: title, titleAt: 5, favorite: favorite, favoriteRank: rank, favoriteAt: 7))!;
+    // The greater name; a star over none; of two stars the lower rank - whichever list is read first.
+    final none = of('b', favorite: false), high = of('a', favorite: true, rank: 9), low = of('a', favorite: true, rank: 3);
+    for (final (mine, theirs, rank) in [(none, high, 9), (high, none, 9), (high, low, 3), (low, high, 3)]) {
+      final marked = mine.withMarksOf([theirs]);
+      expect((marked.favorite, marked.favoriteRank), (true, rank));
+      expect(marked.title, mine.title == 'b' || theirs.title == 'b' ? 'b' : 'a');
+    }
+  });
+
   for (final has in [true, false]) {
     test('supportsCloud follows the cloud-sessions capability ($has)', () async {
       SharedPreferences.setMockInitialValues({

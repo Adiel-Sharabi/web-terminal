@@ -97,6 +97,55 @@ void main() {
     });
   });
 
+  group('a star and a name (#992)', () {
+    CloudSession row() => feed.rows(_both).single.session;
+
+    test('only the server not opened through has them: one row, starred and named', () async {
+      a().sessions = [cloudJson(favorite: false)];
+      b().sessions = [
+        cloudJson(copy: true, title: 'My name', titleAt: 50, favorite: true, favoriteRank: -7, favoriteAt: 60),
+      ];
+      await feed.refresh(_both);
+      expect(feed.rows(_both).single.server.name, 'Home');
+      expect([row().title, row().favorite, row().favoriteRank], ['My name', true, -7]);
+    });
+
+    test('a newer unstar wins over a star another server still holds', () async {
+      a().sessions = [cloudJson(favorite: true, favoriteRank: -7, favoriteAt: 60)];
+      b().sessions = [cloudJson(copy: true, favorite: false, favoriteAt: 90)];
+      await feed.refresh(_both);
+      expect(row().favorite, isFalse);
+    });
+
+    test('older servers: neither starred nor writable', () async {
+      a().sessions = [cloudJson()];
+      b().sessions = [cloudJson(copy: true)];
+      await feed.refresh(_both);
+      expect(row().favorite, isNull);
+      expect(feed.writeTo(_both, row()), isNull);
+    });
+
+    test('written to a server that can save it and answers, after the time shown', () async {
+      a().sessions = [cloudJson()];
+      b().sessions = [cloudJson(copy: true, title: 'Old name', titleAt: 50, favorite: true, favoriteRank: -7, favoriteAt: 60)];
+      await feed.refresh(_both);
+      expect(await feed.mark(_both, row(), title: 'New name'), isNull);
+      expect(a().patches, isEmpty, reason: 'an older server has no such route');
+      // No `favorite`: that would move a starred session to the top.
+      expect(b().patches, ['/api/cloud/sessions/local-1 {"title":"New name","after":50}']);
+      expect(row().title, 'New name');
+    });
+
+    test('a refused move is taken back and names the server', () async {
+      a().sessions = [cloudJson(favorite: true, favoriteRank: -7, favoriteAt: 60)];
+      a().onPatch = (_) => FakeCloud.json({'error': 'the list could not be saved'}, 503);
+      await feed.refresh([_a]);
+      final refused = await feed.mark([_a], row(), favorite: true, rank: -99);
+      expect(refused, (server: 'Home', why: 'the list could not be saved'));
+      expect(feed.rows([_a]).single.session.favoriteRank, -7);
+    });
+  });
+
   group('an open chat', () {
     Future<void> open(WidgetTester tester) async {
       a().sessions = [cloudJson()];
@@ -141,6 +190,36 @@ void main() {
       expect(find.byKey(const ValueKey('cloud-read-error')), findsNothing);
       await send(tester, 'hi Lab');
       expect(b().bodies('/message').single['text'], 'hi Lab');
+      await close(tester);
+    });
+
+    testWidgets('renamed from the app bar, through the server that can; it says it is here only', (tester) async {
+      a().sessions = [cloudJson()];
+      b().sessions = [cloudJson(copy: true, title: 'Given on Lab', titleAt: 50, favorite: false)];
+      await feed.refresh(_both);
+      a().session = cloudJson(state: 'running');
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.dark,
+        home: CloudSessionScreen(
+          server: _a,
+          session: _s(cloudJson(state: 'running')),
+          clientBuilder: (s) => clouds[s.baseUrl]!.client(s),
+          feed: feed,
+          servers: _both,
+        ),
+      ));
+      await _settle(tester);
+      Finder title(String t) => find.descendant(of: find.byType(AppBar), matching: find.text(t));
+      // Read through a server that does not know the name.
+      expect(title('Given on Lab'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('cloud-rename')));
+      await _settle(tester);
+      expect(find.text('This renames it here only, not on claude.ai.'), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('cloud-rename-field')), '  Mine  ');
+      await tester.tap(find.byKey(const ValueKey('cloud-rename-confirm')));
+      await _settle(tester);
+      expect(b().patches, ['/api/cloud/sessions/local-1 {"title":"Mine","after":50}']);
+      expect(title('Mine'), findsOneWidget);
       await close(tester);
     });
 
