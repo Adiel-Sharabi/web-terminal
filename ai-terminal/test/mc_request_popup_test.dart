@@ -295,6 +295,32 @@ void main() {
     expect(server.posts.map((p) => p.$1), ['r1']);
   });
 
+  // A covered window stays "inactive" on Windows: what appeared under another one was not seen.
+  testWidgets('one that appeared out of focus waits the delay again when the focus comes back with no press', (tester) async {
+    final server = _Server([]);
+    final h = await _pump(tester, server);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    server.cards = [_request()];
+    await h.feed.checkRequests();
+    await tester.pumpAndSettle();
+    await _arm(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(kRequestFocusPress + const Duration(milliseconds: 50));
+    expect(_action(tester, 'req-approve'), isNull);
+    await _arm(tester);
+    expect(_action(tester, 'req-approve'), isNotNull);
+  });
+
+  testWidgets('one that was there before the focus left is never disarmed by its return', (tester) async {
+    await _pump(tester, _Server([_request()]));
+    await _arm(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(kRequestFocusPress + const Duration(milliseconds: 50));
+    expect(_action(tester, 'req-approve'), isNotNull);
+  });
+
   testWidgets('coming back from off the screen disarms it again', (tester) async {
     await _pump(tester, _Server([_request()]));
     await _arm(tester);

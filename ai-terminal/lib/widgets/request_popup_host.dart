@@ -6,7 +6,9 @@
 //  - a touch outside it goes to the app;
 //  - its buttons are dead for [kRequestArmDelay] after anything on it changes, and after the app comes back from
 //    off the screen, so a finger or a click already on its way can not approve what the person has not seen.
-//    A window that only lost the focus was on screen all along: the click that focuses it is taken (#1022).
+//    A window that only lost the focus stayed armed: the click that focuses it is taken (#1022). It may have been
+//    covered all the same, so what appeared or changed meanwhile takes only a press that comes with the focus
+//    ([kRequestFocusPress]), and else waits the delay again once the focus is back.
 // There is no Overlay up here: no tooltips, menus or selectable text.
 
 import 'dart:async';
@@ -23,6 +25,9 @@ import 'request_facts.dart';
 
 /// How long the buttons stay dead after the pop-up appears or changes.
 const Duration kRequestArmDelay = Duration(seconds: 1);
+
+/// How soon after the focus comes back a press counts as the one that brought it.
+const Duration kRequestFocusPress = Duration(milliseconds: 200);
 
 class RequestPopupHost extends StatefulWidget {
   const RequestPopupHost({super.key, required this.child, this.popup});
@@ -42,6 +47,11 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
   String? _stamp;
   bool _armed = false;
   bool _wasAway = false;
+  bool _unfocused = false;
+
+  /// It appeared or changed while the window had no focus: the person may not have seen it.
+  bool _unseen = false;
+  Timer? _focusPress;
   Timer? _arm;
   Timer? _tick;
 
@@ -57,6 +67,7 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _popup.removeListener(_changed);
+    _focusPress?.cancel();
     _arm?.cancel();
     _tick?.cancel();
     super.dispose();
@@ -73,15 +84,29 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
       case AppLifecycleState.inactive || AppLifecycleState.resumed:
         break;
     }
+    _unfocused = state == AppLifecycleState.inactive;
+    if (_unfocused) _focusPress?.cancel();
     // Back in view: a phone's split screen can say only "inactive" (services/app_foreground.dart).
     if (_wasAway) {
       _wasAway = false;
+      _unseen = false;
       _stamp = null;
       _changed();
     }
     // On a desktop "resumed" is the focus coming back, said before the click that brought it arrives: it
     // must not disarm.
     if (state != AppLifecycleState.resumed) return;
+    // Only live buttons are a risk: dead ones are in their delay already.
+    if (_unseen && _armed) {
+      _focusPress?.cancel();
+      _focusPress = Timer(kRequestFocusPress, () {
+        _unseen = false;
+        _stamp = null;
+        _changed();
+      });
+    } else {
+      _unseen = false;
+    }
     _popup.release();
     unawaited(_popup.checkRequests());
   }
@@ -92,6 +117,7 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
     final stamp = p.visible ? '${c == null ? '' : requestStampOf(c)}|${p.sending != null}|${p.gone}' : null;
     if (stamp != _stamp) {
       _stamp = stamp;
+      _unseen = stamp != null && _unfocused;
       _armed = false;
       p.armed = false;
       _arm?.cancel();
@@ -148,7 +174,12 @@ class _RequestPopupHostState extends State<RequestPopupHost> with WidgetsBinding
                   child: ExcludeFocus(
                     // #966 - what is under a finger stands still until it lifts.
                     child: Listener(
-                      onPointerDown: (_) => _popup.hold(true),
+                      onPointerDown: (_) {
+                        // The press that came with the focus: it is taken, and nothing disarms under it.
+                        _focusPress?.cancel();
+                        _unseen = false;
+                        _popup.hold(true);
+                      },
                       onPointerUp: (_) => _popup.hold(false),
                       onPointerCancel: (_) => _popup.hold(false),
                       child: _card(context),

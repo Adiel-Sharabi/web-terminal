@@ -81,7 +81,11 @@ class _McWaitingSendsState extends State<McWaitingSends> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         DirectionalText('To $target', key: ValueKey('mc-sends-to-$id'), style: theme.textTheme.labelLarge),
         DirectionalText(message, key: ValueKey('mc-sends-text-$id'), style: theme.textTheme.bodyMedium),
-        DirectionalText(r.said ?? '', key: ValueKey('mc-sends-why-$id'), style: muted),
+        // Room for two lines: why it waits changes while the row is open, and the rows below should stay put.
+        ConstrainedBox(
+          constraints: BoxConstraints(minHeight: MediaQuery.textScalerOf(context).scale(muted?.fontSize ?? 12) * (muted?.height ?? 1.33) * 2),
+          child: DirectionalText(r.said ?? '', key: ValueKey('mc-sends-why-$id'), style: muted),
+        ),
         if (refused != null)
           DirectionalText(refused,
               key: ValueKey('mc-sends-refused-$id'), style: theme.textTheme.bodySmall?.copyWith(color: AppColors.caution)),

@@ -339,13 +339,14 @@ class McHomeViewState extends State<McHomeView> {
                   SliverToBoxAdapter(
                     key: const ValueKey('mc-home-below'),
                     child: _across(bottom: 24, [
-                      // #1023 - below what needs the person: messages that only wait for their session.
-                      if (!_searching) McWaitingSends(feed: widget.feed),
                       // The person's own held to-dos.
                       if (todo) ...[
                         McTodoSection(feed: widget.feed, todos: nowData.todo, onOpenSession: widget.onOpenSession, now: widget.now),
                         const SizedBox(height: 8),
                       ],
+                      // #1023 - messages that only wait for their session: below all that needs the person, so that
+                      // the line coming and going moves no to-do's button. Keyed: it stays open when the to-dos go.
+                      if (!_searching) McWaitingSends(key: const ValueKey('mc-home-sends'), feed: widget.feed),
                       if (cards.isNotEmpty || todo) const SizedBox(height: 8),
                       ..._inProgress(context, live, liveHome),
                       const SizedBox(height: 12),

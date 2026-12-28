@@ -38,7 +38,7 @@ Future<SupervisorAnswer?> takeBackSupervisorRequest(McFeed feed, McCard card) as
 Future<SupervisorAnswer> sendSupervisorAnswer(McFeed feed, String cardId, String failed, Future<Object?> Function() ask) async {
   feed.supervisorRefused.remove(cardId);
   SupervisorAnswer refused(String say, {bool retired = false}) {
-    feed.supervisorRefused[cardId] = say;
+    feed.refuseSupervisor(cardId, say);
     return (ok: false, say: say, retired: retired);
   }
 

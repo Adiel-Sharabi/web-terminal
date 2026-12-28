@@ -189,6 +189,32 @@ class McFeed extends ChangeNotifier {
   /// #763 - why the server refused the last answer to a card that still waits, by card id: the card keeps
   /// saying it, since a card that only comes back reads as a button that does nothing.
   final Map<String, String> supervisorRefused = {};
+
+  /// #1022 - what each refused request said of itself when it was refused ([_requestSaid]): a later read that
+  /// says otherwise is newer than the refusal, which is then dropped.
+  final Map<String, String> _refusedOver = {};
+
+  /// Keeps why the server refused [cardId], until the card is answered again or a read changes it.
+  void refuseSupervisor(String cardId, String why) {
+    supervisorRefused[cardId] = why;
+    final said = _requestSaid(cardId);
+    said == null ? _refusedOver.remove(cardId) : _refusedOver[cardId] = said;
+  }
+
+  /// The server's stamp and state of the request [cardId]; null when the last answer lists no such request.
+  String? _requestSaid(String cardId) {
+    final p = allRequests.where((c) => c.id == cardId).firstOrNull?.proposal;
+    return p == null ? null : '${p.at}|${p.request?.state}';
+  }
+
+  void _dropOldRefusals() {
+    _refusedOver.removeWhere((id, over) {
+      final said = _requestSaid(id);
+      if (said == null || said == over) return false;
+      supervisorRefused.remove(id);
+      return true;
+    });
+  }
   ServerConfig? _servedBy;
   String? _message;
   DateTime? _at;
@@ -771,6 +797,7 @@ class McFeed extends ChangeNotifier {
       _supervisor = state;
       _supervisorMessage = null;
       _supervisorReadGen = gen;
+      _dropOldRefusals();
     } else if (unsupported) {
       _supervisor = null;
       _supervisorMessage = null;

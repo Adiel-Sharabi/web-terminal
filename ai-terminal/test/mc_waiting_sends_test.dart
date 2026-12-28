@@ -49,6 +49,7 @@ Map<String, dynamic> _message(String id, {String? said, String? state, String na
 class _Server {
   _Server(this.cards);
   List<Map<String, dynamic>> cards;
+  List<Map<String, dynamic>> todos = const [];
   final posts = <(String, Map<String, dynamic>)>[];
   Future<http.Response> Function()? decide;
 
@@ -56,7 +57,7 @@ class _Server {
     servers: () => const [_a],
     client: (sv) => ApiClient(sv, httpClient: MockClient((req) async {
       final path = req.url.path;
-      if (path == '/api/mc/now') return http.Response(jsonEncode({'answerNow': const [], 'actions': const [], 'todo': const []}), 200);
+      if (path == '/api/mc/now') return http.Response(jsonEncode({'answerNow': const [], 'actions': const [], 'todo': todos}), 200);
       if (path == '/api/mc/home') {
         return http.Response(jsonEncode({'order': const [], 'projects': const [], 'now': {'rows': const [], 'counts': {'owed': 0}}}), 200);
       }
@@ -210,6 +211,7 @@ void main() {
     await _done(tester);
   });
 
+  // It pins behaviour the pop-up already had (a request under way never pops up), so it passes without #1023 too.
   testWidgets('a waiting one raises no pop-up and no toast', (tester) async {
     final server = _Server([_message('a', said: _busy)]);
     final popup = RequestPopup();
@@ -240,7 +242,7 @@ void main() {
     expect(server.posts, hasLength(1));
     answer.complete(http.Response('{"reason":"This card is already being acted on."}', 409));
     await _settle(tester);
-    expect(find.textContaining('already being acted on'), findsOneWidget);
+    expect(find.descendant(of: _k('mc-card-status'), matching: find.textContaining('already being acted on'), matchRoot: true), findsOneWidget);
     expect(tester.widget<OutlinedButton>(_k('sup-dismiss')).onPressed, isNotNull);
     await _done(tester);
   });
@@ -256,6 +258,25 @@ void main() {
     await _settle(tester);
     expect(find.text(said), findsOneWidget);
     expect(find.descendant(of: _k('mc-card-refused'), matching: find.textContaining('already being acted on'), matchRoot: true), findsOneWidget);
+    // A read that says something newer of the card: the old refusal goes.
+    server.cards = [_message('c', said: 'Not closed: it is working.', state: 'stopped', cls: 'close-request', order: 5)];
+    await _read(tester, server);
+    expect(find.text('Not closed: it is working.'), findsOneWidget);
+    expect(find.textContaining('already being acted on'), findsNothing);
+    await _done(tester);
+  });
+
+  testWidgets('the line coming and going moves no to-do button', (tester) async {
+    final server = _Server([])..todos = [{'id': 't1', 'cardId': 'c-t1', 'title': 'Fix login', 'createdAt': 1000, 'park': {'state': 'none'}}];
+    await _pump(tester, server);
+    final before = tester.getTopLeft(_k('mc-todo-done-t1'));
+    server.cards = [_message('a', said: _busy)];
+    await _read(tester, server);
+    expect(_k('mc-sends-line'), findsOneWidget);
+    expect(tester.getTopLeft(_k('mc-todo-done-t1')), before);
+    server.cards = [];
+    await _read(tester, server);
+    expect(tester.getTopLeft(_k('mc-todo-done-t1')), before);
     await _done(tester);
   });
 }
