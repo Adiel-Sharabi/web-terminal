@@ -16,6 +16,11 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.167.0', [
+    'A cloud session that stopped to ask you something now says "Waiting for you" and shows the question with its options, and a button to answer it in claude.ai. A message sent from here does not answer it. When it may be waiting for you to approve a tool, it says so. (It needs a newer server.)',
+    'On a cloud session, the computer\'s name is now written as "via ..." with no badge or colour stripe: the session does not run on that computer.',
+    'A "Running" that was read more than 10 minutes ago now shows only when it was last read.',
+  ]),
   WhatsNewEntry('1.166.0', [
     'Cloud sessions can now be kept on two computers. Each session is still one row, and it opens through whichever computer answers. If that computer goes away while you read, the chat moves to the other one.',
     'A message or a start that got no answer is never repeated through the other computer by itself: the app says so first. (It needs a newer server on both, set up to share cloud sessions.)',

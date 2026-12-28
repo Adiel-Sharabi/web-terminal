@@ -26,6 +26,7 @@ Map<String, dynamic> cloudJson({
   String? prompt,
   int createdAt = 1000,
   bool copy = false,
+  Object? waiting,
 }) =>
     {
       'id': id,
@@ -41,6 +42,7 @@ Map<String, dynamic> cloudJson({
       'readError': readError,
       'lastText': null,
       'prompt': ?prompt,
+      'waiting': ?waiting,
       if (copy) 'copy': true,
     };
 

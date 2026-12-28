@@ -23,6 +23,7 @@ import '../theme/app_theme.dart';
 import '../util/session_draft.dart';
 import '../widgets/cloud_row.dart';
 import '../widgets/cloud_start_form.dart';
+import '../widgets/cloud_waiting_card.dart';
 import '../widgets/compose_bar.dart';
 import '../widgets/conversation_view.dart';
 import '../widgets/empty_state.dart';
@@ -440,6 +441,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
   Widget build(BuildContext context) => UiScreen(name: 'cloud', child: _buildScreen(context));
 
   Widget _buildScreen(BuildContext context) {
+    final waiting = _gone ? null : _session.waiting;
     return Scaffold(
       appBar: AppBar(
         title: Text(_session.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -473,7 +475,24 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
         child: Column(
           children: [
             _header(context),
-            Expanded(child: _body()),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) => Column(
+                  children: [
+                    Expanded(child: _body()),
+                    // Capped and scrolling: a long question must not overflow a phone.
+                    if (waiting != null)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: box.maxHeight * 0.6),
+                        child: CloudWaitingCard(
+                          waiting: waiting,
+                          onAnswer: isClaudeAiUrl(_session.url) ? _openInClaude : null,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
             if (!_gone && _session.state != CloudState.failed) ...[
               if (_sending) const LinearProgressIndicator(),
               ComposeBar(
@@ -481,7 +500,11 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
                 focusNode: _inputFocus,
                 onSend: _send,
                 isLive: false,
-                hint: 'Message',
+                hint: switch (waiting) {
+                  CloudQuestionWaiting() => 'Message - not an answer',
+                  CloudApprovalWaiting() => 'Message - not an approval',
+                  null => 'Message',
+                },
                 agentReady: _session.state != CloudState.starting,
                 blockedReason:
                     _session.state == CloudState.starting ? 'Starting - you can send once it has started' : null,
@@ -498,7 +521,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
   ({String text, bool failed})? _freshness() {
     if (_messages == null || _messages!.isEmpty) return null;
     final at = _session.readAt;
-    final last = at == null ? 'Saved messages' : 'Last updated ${cloudAsOf(at).substring('as of '.length)}';
+    final last = at == null ? 'Saved messages' : 'Last updated ${cloudClock(at)}';
     if (_reading || _serverReading) return (text: '$last - updating now', failed: false);
     // An older server says it only as the reason of a state it does not know.
     final why = _readError ?? _session.readError ?? (_session.state == CloudState.unknown ? _session.stateReason : null);
@@ -512,6 +535,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     // Said once: with messages on screen the line below carries it.
     final reason = freshness?.failed ?? false ? null : _session.stateReason;
     final unsent = _unsent;
+    final words = cloudStateWords(_session);
     return Container(
       width: double.infinity,
       color: theme.colorScheme.surfaceContainer,
@@ -526,11 +550,11 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
               Expanded(
                 child: Text(
                   [
-                    _session.state.label,
+                    words.first,
                     _session.project,
                     _session.environment ?? 'Account default',
-                    cloudAsOf(_session.readAt),
-                    if (widget.showServer) _at.name,
+                    ...words.skip(1),
+                    if (widget.showServer) 'via ${_at.name}',
                   ].join(' · '),
                   key: const ValueKey('cloud-header'),
                   style: muted,

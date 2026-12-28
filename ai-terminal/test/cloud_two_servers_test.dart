@@ -137,7 +137,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('cloud-refresh')));
       await _settle(tester);
       expect(find.text('read by Lab'), findsOneWidget);
-      expect(find.textContaining('· Lab'), findsOneWidget);
+      expect(find.textContaining('· via Lab'), findsOneWidget);
       expect(find.byKey(const ValueKey('cloud-read-error')), findsNothing);
       await send(tester, 'hi Lab');
       expect(b().bodies('/message').single['text'], 'hi Lab');
