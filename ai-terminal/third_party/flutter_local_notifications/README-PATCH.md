@@ -29,6 +29,7 @@ checked 2026-12-29).
   halfway through a send. It ends when Dart calls `actionHandled(id, actionId)`, else after 9 s.
 - A broadcast action's intent carries its own data URI (payload and action), so
   `FLAG_UPDATE_CURRENT` cannot rebind a press in flight to the next notification's payload.
+- The plugin's `ACTION_ID` is package-visible (was private), for the receiver to read.
 - `androidx.core` 1.9.0 (was 1.3.0), for `setAuthenticationRequired`.
 
 The app's manifest must declare

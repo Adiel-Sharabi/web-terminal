@@ -204,7 +204,8 @@ public class FlutterLocalNotificationsPlugin
   private static final String EXACT_ALARMS_PERMISSION_ERROR_CODE = "exact_alarms_not_permitted";
   private static final String CANCEL_ID = "id";
   private static final String CANCEL_TAG = "tag";
-  private static final String ACTION_ID = "actionId";
+  // WEB-TERMINAL PATCH (#1026): read by ActionBroadcastReceiver to end a held press.
+  static final String ACTION_ID = "actionId";
   private static final String INPUT_RESULT = "FlutterLocalNotificationsPluginInputResult";
   private static final String INPUT = "input";
   private static final String NOTIFICATION_RESPONSE_TYPE = "notificationResponseType";
