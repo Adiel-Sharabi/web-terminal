@@ -567,7 +567,13 @@ test.describe('#993 the spaced drawing', () => {
     const nbsp = String.fromCodePoint(0x00a0);
     expect(matchBlockingPrompt(withRow(6, ` ${sgr}${CARET}${nbsp}${at(4)}No, exit${ESC}[m`), CFG)).toBeNull();
     expect(matchBlockingPrompt(withRow(6, ` ${sgr}${CARET} No, exit${ESC}[m`), CFG)).toBeNull();
+    expect(matchBlockingPrompt(withRow(6, ` ${sgr}${CARET}  ${at(4)}No, exit${ESC}[m`), CFG)).toBeNull();    // two spaces
     expect(matchBlockingPrompt(withRow(6, SPACED_LINES[6]), CFG)).not.toBeNull();    // control
+  });
+
+  test('colour before the indent, and a blank line written as spaces, change nothing', () => {
+    expect(matchBlockingPrompt(withRow(7, `${ESC}[m   Yes, I trust this folder`), CFG).key).toBe(DOWN);
+    expect(matchBlockingPrompt(withRow(8, '   '), CFG).key).toBe(DOWN);
   });
 
   test('NEGATIVE - a neighbour one column off, or blank, is not a sibling', () => {
