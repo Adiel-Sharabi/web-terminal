@@ -109,8 +109,51 @@ void main() {
     await _tap(tester, _choose(3));
     await _tap(tester, _chip(0));
     await _tap(tester, _chip(1));
-    expect(_shown(4), [0, 1], reason: 'the pick does not hold a column');
-    expect(find.textContaining('4. D ✓'), findsOneWidget, reason: 'and still shows on its chip');
+    await _tap(tester, _chip(2));
+    expect(_shown(4), [2, 3], reason: 'what Send would send never leaves the screen');
+    expect(find.textContaining('✓ 4. D'), findsOneWidget);
+    await _tap(tester, _choose(2));
+    await _tap(tester, _chip(0));
+    expect(_shown(4), [0, 2], reason: 'the column follows the new pick, not the old one');
+  });
+
+  testWidgets('Enter on a focused Choose presses it, it does not send the earlier pick', (tester) async {
+    final sent = <List<AnswerFrame>>[];
+    await _mount(tester, _pq([_item(['A', 'B'])]), onSend: sent.add, autofocus: true);
+    await _tap(tester, _choose(0));
+    Focus.of(tester.element(find.descendant(of: _choose(1), matching: find.text('Choose')))).requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
+    await tester.pumpAndSettle();
+    expect(sent, isEmpty);
+    expect(find.descendant(of: _choose(1), matching: find.text('Chosen')), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('a long preview under the did-not-land notice leaves Send on the card', (tester) async {
+    final q = _pq([
+      PendingQuestionItem(header: 'H', question: 'Which?', multiSelect: false, hasPreview: true, options: [
+        QuestionOption(label: 'A', preview: List.generate(40, (i) => 'line $i').join('\n')),
+        const QuestionOption(label: 'B', preview: 'short'),
+      ])
+    ]);
+    final drafts = QuestionDrafts()
+      ..key = 'sig'
+      ..notLanded = true
+      ..sentWords = ['why this one', 'and more', 'and more again'];
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = _open;
+    addTearDown(tester.view.reset);
+    var dismissed = 0;
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.dark,
+      home: Scaffold(
+          body: QuestionAnswerPanel(
+              question: q, drafts: drafts, draftKey: 'sig', onSend: (_) {}, onDismiss: () => dismissed++)),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Answer in terminal'));
+    expect(dismissed, 1);
   });
 
   testWidgets('a digit key brings its option into view and picks it', (tester) async {
@@ -211,6 +254,7 @@ void main() {
     addTearDown(tester.view.resetViewInsets);
     await tester.pumpAndSettle();
     expect(_view, findsOneWidget);
+    expect(find.byType(TextField).hitTestable(), findsOneWidget, reason: 'the note stays typable');
     expect(tester.takeException(), isNull);
   });
 
@@ -230,6 +274,7 @@ void main() {
           size: size, textScale: 2.0);
       expect(_view, findsOneWidget);
       expect(tester.takeException(), isNull, reason: '$size');
+      expect(tester.getSize(_view).height, greaterThan(100), reason: '$size: the options keep room');
       final label = tester.widget<Text>(find.descendant(of: _column(0), matching: find.text(long)));
       expect(label.textDirection, TextDirection.rtl);
       await tester.pumpWidget(const SizedBox());

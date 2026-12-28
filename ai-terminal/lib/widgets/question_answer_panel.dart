@@ -72,6 +72,8 @@ Widget leadUpMarkdown(ThemeData theme, String text) => directionalBlock(
 
 /// Which two options a question shows side by side (#1027). A third one asked for
 /// takes the column that has shown its option longest, and the other stays put.
+/// The column holding the pick is never taken: what Send would send, and what a
+/// note goes with, stays on screen.
 class _ComparePair {
   _ComparePair(this.left, this.right);
   int left;
@@ -80,14 +82,16 @@ class _ComparePair {
 
   bool shows(int i) => i == left || i == right;
 
-  void show(int i) {
+  void show(int i, {Set<int> picked = const {}}) {
     if (shows(i)) return;
-    if (_leftIsOlder) {
+    final takeLeft =
+        !picked.contains(left) && (picked.contains(right) || _leftIsOlder);
+    if (takeLeft) {
       left = i;
     } else {
       right = i;
     }
-    _leftIsOlder = !_leftIsOlder;
+    _leftIsOlder = !takeLeft;
   }
 }
 
@@ -736,13 +740,8 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
             // In the wide shape the lead-up is beside the options, not
             // above them, so it is not part of this subtraction at all.
             final tabs = questions.length > 1 ? kTabStripH : 0.0;
-            // Large text grows the header and the footer past their measured
-            // heights, and the card's border takes two more: without both, a
-            // full card overflowed its own column.
-            final textScale = math.max(
-                1.0, MediaQuery.textScalerOf(context).scale(14) / 14);
-            final chrome = (kHeaderH + kFooterH) * textScale + 2;
-            final fixed = chrome +
+            final fixed = kHeaderH +
+                kFooterH +
                 tabs +
                 (_keysShown && widget.onKey != null && !_textEntryActive
                     ? kKeysRowH
@@ -770,7 +769,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
             // The lead-up's own column runs the full height between the
             // header and the footer, so it needs no share of `shared`.
             final ctxColumnH =
-                (cardMax - chrome - kCtxChrome)
+                (cardMax - kHeaderH - kFooterH - kCtxChrome)
                     .clamp(kCtxMinUseful, 4000.0);
             // Dropping the lead-up while a text field has focus buys room
             // back from a SOFT keyboard. That is a platform fact, not a
@@ -780,14 +779,6 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
                 _textEntryActive &&
                     composeUsesSoftKeyboard(defaultTargetPlatform);
             final showCtx = hasContext && !hideCtxForTyping;
-            // [qa] lays out the tab strip itself, so its cap leaves the
-            // strip IN: charging it here as well took 38px off the options
-            // of every multi-question prompt (on a 360x640 phone, one whole
-            // row and a sliced second - the #94 shape).
-            final qaMax = (cardMax -
-                    (fixed - tabs) -
-                    (!wide && showCtx ? kCtxChrome + ctxFloor : 0.0))
-                .clamp(0.0, double.infinity);
             // The question and its options. Pinned question first (#94):
             // it used to be the first child of the option scroll view, so
             // the moment you scrolled down to reach an option the question
@@ -830,41 +821,69 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
                   // deselected.
                   // Stacked (a phone, a narrow pane): the lead-up above the
                   // question, in the room the question block leaves. Laid
-                  // out AFTER that block, which is inflexible and capped at
-                  // [qaMax], so it is the lead-up that yields.
-                  if (!wide && showCtx)
+                  // out AFTER that block, which is inflexible and capped, so
+                  // it is the lead-up that yields.
+                  //
+                  // [room] is what the header and the footer REALLY leave, and
+                  // caps the estimated budget: large text, the card's border and
+                  // the did-not-land notice grow them past it, and the block
+                  // overflowed the card. Under that cap the budget is as it
+                  // was, so the lead-up's frame is still what gives way first.
+                  if (!wide)
                     Flexible(
                       child: LayoutBuilder(builder: (context, room) {
-                        if (room.maxHeight < kCtxChrome) {
-                          // Less room than its own frame: its heading,
-                          // clipped, rather than an overflow.
-                          return SizedBox(
-                            height: room.maxHeight,
-                            child: ClipRect(
-                              child: OverflowBox(
-                                alignment: Alignment.topCenter,
-                                minHeight: 0,
-                                maxHeight: double.infinity,
-                                child: _contextPanel(theme, 0.0, false),
-                              ),
-                            ),
-                          );
-                        }
-                        final body = (room.maxHeight - kCtxChrome)
+                        // [qa] lays out the tab strip itself, so its cap
+                        // leaves the strip IN: charging it here as well took
+                        // 38px off the options of every multi-question prompt
+                        // (on a 360x640 phone, one whole row and a sliced
+                        // second - the #94 shape).
+                        final qaMax = math
+                            .min(
+                                room.maxHeight,
+                                cardMax -
+                                    (fixed - tabs) -
+                                    (showCtx ? kCtxChrome + ctxFloor : 0.0))
                             .clamp(0.0, double.infinity);
-                        // Open by default only when the panel can show
-                        // enough to be worth its frame. Null means "decide
-                        // from the room".
-                        final expanded = _ctxExpandedOverride ??
-                            (body >= kCtxMinUseful);
-                        return _contextPanel(
-                            theme, expanded ? body : 0.0, expanded);
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                        if (showCtx)
+                          Flexible(
+                            child: LayoutBuilder(builder: (context, room) {
+                              if (room.maxHeight < kCtxChrome) {
+                                // Less room than its own frame: its heading,
+                                // clipped, rather than an overflow.
+                                return SizedBox(
+                                  height: room.maxHeight,
+                                  child: ClipRect(
+                                    child: OverflowBox(
+                                      alignment: Alignment.topCenter,
+                                      minHeight: 0,
+                                      maxHeight: double.infinity,
+                                      child: _contextPanel(theme, 0.0, false),
+                                    ),
+                                  ),
+                                );
+                              }
+                              final body = (room.maxHeight - kCtxChrome)
+                                  .clamp(0.0, double.infinity);
+                              // Open by default only when the panel can show
+                              // enough to be worth its frame. Null means "decide
+                              // from the room".
+                              final expanded = _ctxExpandedOverride ??
+                                  (body >= kCtxMinUseful);
+                              return _contextPanel(
+                                  theme, expanded ? body : 0.0, expanded);
+                            }),
+                          ),
+                            ConstrainedBox(
+                              constraints:
+                                  BoxConstraints(maxHeight: qaMax),
+                              child: qa,
+                            ),
+                          ],
+                        );
                       }),
-                    ),
-                  if (!wide)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: qaMax),
-                      child: qa,
                     )
                   else
                     // Wide: the lead-up stands beside the question and the
@@ -1582,7 +1601,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
             if (q.options.length > 2)
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
-                child: Wrap(
+                child: _enterPresses(Wrap(
                   spacing: 6,
                   runSpacing: 4,
                   children: [
@@ -1591,16 +1610,18 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
                         key: ValueKey('compare-pick-$i'),
                         selected: pair.shows(i),
                         showCheckmark: false,
-                        onSelected: (_) => setState(() => pair.show(i)),
+                        onSelected: (_) =>
+                            setState(() => pair.show(i, picked: chosen)),
                         label: Text(
-                          '${i + 1}. ${withoutRecommendedMark(q.options[i].label)}'
-                          '${chosen.contains(i) ? ' ✓' : ''}',
+                          // The tick leads, so a long label cannot cut it off.
+                          '${chosen.contains(i) ? '✓ ' : ''}'
+                          '${i + 1}. ${withoutRecommendedMark(q.options[i].label)}',
                           overflow: TextOverflow.ellipsis,
                           textDirection: textDirectionFor(q.options[i].label),
                         ),
                       ),
                   ],
-                ),
+                )),
               ),
             // Its room is held before a pick, so choosing never pushes the two
             // columns down.
@@ -1628,6 +1649,16 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
       ),
     );
   }
+
+  /// Enter on a focused chip or Choose button presses THAT control. Without
+  /// this the card's own Enter (#64) wins and sends the option picked earlier.
+  Widget _enterPresses(Widget child) => Shortcuts(
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+        },
+        child: child,
+      );
 
   Widget _compareColumn(ThemeData theme, PendingQuestionItem q, int i) {
     final opt = q.options[i];
@@ -1672,7 +1703,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
-            child: selected
+            child: _enterPresses(selected
                 ? FilledButton.icon(
                     key: ValueKey('compare-choose-$i'),
                     onPressed: () => _toggle(q, i),
@@ -1683,7 +1714,7 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
                     key: ValueKey('compare-choose-$i'),
                     onPressed: () => _toggle(q, i),
                     child: const Text('Choose'),
-                  ),
+                  )),
           ),
           const SizedBox(height: 8),
           if (opt.preview.isEmpty)
@@ -1692,7 +1723,8 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
                     ?.copyWith(color: theme.colorScheme.onSurfaceVariant))
           else
             KeyedSubtree(
-              key: ValueKey('compare-preview-$_tab-$i'),
+              key: ValueKey(
+                  'compare-preview-${widget.question.toolUseId}-$_tab-$i'),
               child: _previewBlock(theme, opt.preview, sideways: true),
             ),
         ],
