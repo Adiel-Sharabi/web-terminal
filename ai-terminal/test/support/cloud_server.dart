@@ -10,6 +10,9 @@ import 'package:ai_terminal/api/models.dart';
 
 const cloudTestServer = ServerConfig(name: 'Home', baseUrl: 'http://home.example:7681', bearerToken: 't');
 
+/// A second server with the same cloud sessions (#988).
+const cloudTestPeer = ServerConfig(name: 'Lab', baseUrl: 'http://lab.example:7681', bearerToken: 't');
+
 Map<String, dynamic> cloudJson({
   String id = 'local-1',
   String title = 'Fix the build',
@@ -21,13 +24,15 @@ Map<String, dynamic> cloudJson({
   bool reading = false,
   String? readError,
   String? prompt,
+  int createdAt = 1000,
+  bool copy = false,
 }) =>
     {
       'id': id,
       'title': title,
       'project': 'demo',
       'environment': environment,
-      'createdAt': 1000,
+      'createdAt': createdAt,
       'url': url,
       'state': state,
       'stateReason': stateReason,
@@ -36,6 +41,7 @@ Map<String, dynamic> cloudJson({
       'readError': readError,
       'lastText': null,
       'prompt': ?prompt,
+      if (copy) 'copy': true,
     };
 
 Map<String, dynamic> turn(String role, String text) => {'role': role, 'text': text, 'toolUses': <Object>[], 'ts': null};
@@ -50,6 +56,10 @@ class FakeCloud {
   ];
   List<String> environments = ['Default', 'Other'];
   List<Map<String, dynamic>> sessions = [];
+
+  /// The hosts that do not answer at all.
+  final Set<String> down = {};
+  List<String> removed = [];
 
   Map<String, dynamic> session = cloudJson(state: 'running');
   List<Map<String, dynamic>> messages = [turn('user', 'hello cloud'), turn('assistant', 'hello back')];
@@ -74,9 +84,10 @@ class FakeCloud {
 
   Future<http.Response> handle(http.Request r) async {
     requests.add(r);
+    if (down.contains(r.url.host)) throw http.ClientException('no route', r.url);
     final path = r.url.path;
     if (path == '/api/cloud') {
-      return json({'projects': projects, 'environments': environments, 'sessions': sessions});
+      return json({'projects': projects, 'environments': environments, 'sessions': sessions, 'removed': removed});
     }
     if (path == '/api/cloud/sessions') {
       return onStart != null ? await onStart!(r) : json({'session': cloudJson(state: 'starting', url: null)}, 202);

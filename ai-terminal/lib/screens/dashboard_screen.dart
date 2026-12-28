@@ -347,24 +347,21 @@ class _DashboardScreenState extends State<DashboardScreen> with SupervisorListWa
     );
   }
 
-  /// #975 - one row per cloud session, server by server, newest first; [query] as the title filter.
+  /// #975 - one row per cloud session, newest first, whichever servers list it (#988); [query] as the title filter.
   List<Widget> _cloudRows(List<ServerConfig> cloudServers, [String query = '']) {
     final q = query.trim().toLowerCase();
     final several = cloudServers.length > 1;
     final rows = <Widget>[];
-    for (final server in cloudServers) {
-      final sessions = [...?CloudFeed.instance.listingFor(server.baseUrl)?.sessions]
-        ..sort((a, b) => (b.createdAt ?? 0).compareTo(a.createdAt ?? 0));
-      for (final s in sessions) {
-        if (q.isNotEmpty && !s.title.toLowerCase().contains(q)) continue;
-        rows.add(CloudRow(
-          key: ValueKey('cloud-${server.baseUrl}-${s.id}'),
-          session: s,
-          serverName: several ? server.name : null,
-          serverColor: colorFromHex(SessionRepository.instance.serverColor(server.baseUrl)),
-          onTap: () => _openCloud(server, s, showServer: several),
-        ));
-      }
+    for (final (:server, session: s, :alone) in CloudFeed.instance.rows(cloudServers)) {
+      if (q.isNotEmpty && !s.title.toLowerCase().contains(q)) continue;
+      rows.add(CloudRow(
+        key: ValueKey('cloud-${s.id}'),
+        session: s,
+        // Named only when it matters: no other server can open it.
+        serverName: several && alone ? server.name : null,
+        serverColor: colorFromHex(SessionRepository.instance.serverColor(server.baseUrl)),
+        onTap: () => _openCloud(server, s, showServer: several),
+      ));
     }
     return rows;
   }

@@ -9,6 +9,9 @@ import '../api/api_client.dart';
 import '../api/cloud_models.dart';
 import '../api/models.dart';
 
+/// A cloud session as one server lists it.
+typedef CloudEntry = ({ServerConfig server, CloudSession session});
+
 class CloudFeed extends ChangeNotifier {
   CloudFeed({ApiClient Function(ServerConfig server)? clientBuilder}) : clientBuilder = clientBuilder ?? ApiClient.new;
 
@@ -30,6 +33,45 @@ class CloudFeed extends ChangeNotifier {
 
   /// Why the last read of the server at [baseUrl] failed, or null when it did not.
   String? errorFor(String baseUrl) => _errors[baseUrl];
+
+  /// Every cloud session once, newest first (#988): servers can hold copies of each other's, and a row is
+  /// opened through the one that serves it best - [_rank]. `alone`: only one server has it.
+  List<({ServerConfig server, CloudSession session, bool alone})> rows(Iterable<ServerConfig> servers) {
+    final removed = {for (final s in servers) ...?_listings[s.baseUrl]?.removed};
+    final groups = <List<CloudEntry>>[];
+    for (final server in servers) {
+      for (final session in _listings[server.baseUrl]?.sessions ?? const <CloudSession>[]) {
+        if (removed.contains(session.id)) continue;
+        final entry = (server: server, session: session);
+        final known = groups.where((g) => g.any((e) => e.session.sameAs(session))).firstOrNull;
+        known == null ? groups.add([entry]) : known.add(entry);
+      }
+    }
+    final rows = [
+      for (final g in groups)
+        if (g.reduce((a, b) => _rank(b) < _rank(a) ? b : a) case final best)
+          (server: best.server, session: best.session, alone: g.length == 1),
+    ];
+    return rows..sort((a, b) => (b.session.createdAt ?? 0).compareTo(a.session.createdAt ?? 0));
+  }
+
+  /// Lower is better: a server that answers, then one whose last read worked, then the one that started it.
+  int _rank(CloudEntry e) =>
+      (_errors.containsKey(e.server.baseUrl) ? 4 : 0) + (e.session.readError != null ? 2 : 0) + (e.session.copy ? 1 : 0);
+
+  /// Where else [session] can be opened: the best of [servers] outside [not] (base URLs), or null.
+  CloudEntry? elsewhere(Iterable<ServerConfig> servers, CloudSession session, Set<String> not) {
+    CloudEntry? best;
+    for (final server in servers) {
+      if (not.contains(server.baseUrl)) continue;
+      for (final s in _listings[server.baseUrl]?.sessions ?? const <CloudSession>[]) {
+        if (!s.sameAs(session)) continue;
+        final entry = (server: server, session: s);
+        if (best == null || _rank(entry) < _rank(best)) best = entry;
+      }
+    }
+    return best;
+  }
 
   /// Reads the servers not asked before. Safe to call while building.
   void askNew(Iterable<ServerConfig> servers) {
@@ -71,13 +113,20 @@ class CloudFeed extends ChangeNotifier {
     ]));
   }
 
-  void remove(ServerConfig server, String id) {
-    final listing = _listings[server.baseUrl];
-    if (listing == null) return;
-    _write(server.baseUrl, listing.copyWith(sessions: [
-      for (final s in listing.sessions)
-        if (s.id != id) s,
-    ]));
+  /// Takes [session] off every list held here, and keeps it off until each server has heard (#988).
+  void remove(CloudSession session) {
+    for (final MapEntry(key: base, value: listing) in _listings.entries.toList()) {
+      _write(
+        base,
+        listing.copyWith(
+          sessions: [
+            for (final s in listing.sessions)
+              if (!session.sameAs(s)) s,
+          ],
+          removed: {...listing.removed, session.id},
+        ),
+      );
+    }
   }
 
   void _write(String base, CloudListing listing) {

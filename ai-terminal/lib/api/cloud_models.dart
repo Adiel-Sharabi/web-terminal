@@ -43,6 +43,7 @@ class CloudSession {
     this.reading = false,
     this.readError,
     this.prompt,
+    this.copy = false,
   });
 
   final String id;
@@ -68,6 +69,12 @@ class CloudSession {
   /// What it was to do - sent only for a start that failed, so the words are not lost with it.
   final String? prompt;
 
+  /// Another server started it and reads it in the background; this one holds a copy (#988).
+  final bool copy;
+
+  /// Is [other], from any server's list, this same cloud session?
+  bool sameAs(CloudSession other) => id == other.id || (url != null && url == other.url);
+
   /// Null for anything without an id: there is nothing that could be opened.
   static CloudSession? fromJson(Object? j) {
     if (j is! Map) return null;
@@ -87,6 +94,7 @@ class CloudSession {
       reading: j['reading'] == true,
       readError: _text(j['readError']),
       prompt: _text(j['prompt']),
+      copy: j['copy'] == true,
     );
   }
 }
@@ -102,14 +110,18 @@ class CloudProject {
 
 /// One server's answer to `GET /api/cloud`.
 class CloudListing {
-  const CloudListing({this.projects = const [], this.environments = const [], this.sessions = const []});
+  const CloudListing(
+      {this.projects = const [], this.environments = const [], this.sessions = const [], this.removed = const {}});
 
   final List<CloudProject> projects;
   final List<String> environments;
   final List<CloudSession> sessions;
 
-  CloudListing copyWith({List<CloudSession>? sessions}) =>
-      CloudListing(projects: projects, environments: environments, sessions: sessions ?? this.sessions);
+  /// Ids taken off this server's list. Another server that was down meanwhile may still list them (#988).
+  final Set<String> removed;
+
+  CloudListing copyWith({List<CloudSession>? sessions, Set<String>? removed}) => CloudListing(
+      projects: projects, environments: environments, sessions: sessions ?? this.sessions, removed: removed ?? this.removed);
 
   /// Null when the body is not a listing: that is a failure, never "no sessions".
   static CloudListing? fromJson(Object? j) {
@@ -131,6 +143,10 @@ class CloudListing {
       sessions: [
         for (final s in j['sessions'] as List) ?CloudSession.fromJson(s),
       ],
+      removed: {
+        if (j['removed'] case final List removed)
+          for (final id in removed) ?_text(id),
+      },
     );
   }
 }

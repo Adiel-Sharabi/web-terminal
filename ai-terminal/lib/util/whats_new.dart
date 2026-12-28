@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.166.0', [
+    'Cloud sessions can now be kept on two computers. Each session is still one row, and it opens through whichever computer answers. If that computer goes away while you read, the chat moves to the other one.',
+    'A message or a start that got no answer is never repeated through the other computer by itself: the app says so first. (It needs a newer server on both, set up to share cloud sessions.)',
+  ]),
   WhatsNewEntry('1.165.1', [
     'A cloud session now shows its whole conversation. Before, a long one could fail to load, and when Claude shortened its own memory the earlier messages were gone here.',
     'The saved messages open at once. While newer ones are being fetched, or when that failed, a line at the top says when they were last updated. (It needs a newer server.)',

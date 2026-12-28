@@ -445,10 +445,11 @@ class ApiClient {
 
   /// The conversation of a cloud session; [read] says whether to read the cloud for it, which
   /// takes several seconds.
-  Future<CloudTranscript> cloudTranscript(String id, {CloudRead read = CloudRead.stored, String? have}) async {
+  Future<CloudTranscript> cloudTranscript(String id,
+      {CloudRead read = CloudRead.stored, String? have, Duration timeout = const Duration(seconds: 60)}) async {
     final refresh = read.refresh;
     final res = await _send('GET', '/api/cloud/sessions/${Uri.encodeComponent(id)}/transcript',
-        query: {'refresh': ?refresh, 'have': ?have}, timeout: const Duration(seconds: 60));
+        query: {'refresh': ?refresh, 'have': ?have}, timeout: timeout);
     final transcript = CloudTranscript.fromJson(_decode(res));
     if (transcript == null) throw const ApiException(0, malformedMessage);
     return transcript;

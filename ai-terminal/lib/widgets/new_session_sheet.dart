@@ -225,9 +225,10 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
   /// #975 - the server whose cloud is picked; null while a machine is.
   late ServerConfig? _cloud = !widget.startOnCloud
       ? null
-      : widget.cloudServers.contains(widget.initialServer)
-          ? widget.initialServer
-          : widget.cloudServers.firstOrNull;
+      : [if (widget.cloudServers.contains(widget.initialServer)) widget.initialServer, ...widget.cloudServers]
+              .where((s) => CloudFeed.instance.errorFor(s.baseUrl) == null) // one that answers, if any (#988)
+              .firstOrNull ??
+          widget.cloudServers.firstOrNull;
 
   /// The picker's "Cloud" entry for [server]: its address cannot be a configured server's.
   static ServerConfig _cloudEntry(ServerConfig server) =>
