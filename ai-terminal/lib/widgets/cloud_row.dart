@@ -1,9 +1,11 @@
 // #975 - a cloud session in the session list: the group's header and one row. A row is not a
-// terminal session: it has no menu, no kill, no rename - a tap opens its conversation.
+// terminal session: it has no menu and no kill - a tap opens its conversation, where it is renamed.
+// It can be starred into Favorites (#992).
 
 import 'package:flutter/material.dart';
 
 import '../api/cloud_models.dart';
+import '../services/favorite_toggle.dart';
 import '../theme/app_theme.dart';
 import '../theme/status_colors.dart';
 import 'status_dot.dart';
@@ -87,7 +89,20 @@ class CloudGroupHeader extends StatelessWidget {
 }
 
 class CloudRow extends StatelessWidget {
-  const CloudRow({super.key, required this.session, required this.onTap, this.serverName});
+  const CloudRow({
+    super.key,
+    required this.session,
+    required this.onTap,
+    this.serverName,
+    this.onToggleFavorite,
+    this.dragHandle,
+  });
+
+  /// Stars or unstars it (#992); null where no server can save that, and the star is not shown.
+  final VoidCallback? onToggleFavorite;
+
+  /// The grab target of a pinned row on touch. Outside the row's tap area (#169).
+  final Widget? dragHandle;
 
   final CloudSession session;
   final VoidCallback onTap;
@@ -107,7 +122,7 @@ class CloudRow extends StatelessWidget {
         border: Border.all(color: AppColors.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: _withDragHandle(InkWell(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(
@@ -125,6 +140,17 @@ class CloudRow extends StatelessWidget {
                     child: Text(session.title,
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium),
                   ),
+                  if (onToggleFavorite != null)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                      iconSize: 18,
+                      tooltip: favoriteStarTooltip(session.favorite == true),
+                      color: session.favorite == true ? AppColors.favorite : theme.colorScheme.onSurfaceVariant,
+                      icon: Icon(favoriteStarIcon(session.favorite == true)),
+                      onPressed: onToggleFavorite,
+                    ),
                 ],
               ),
               const SizedBox(height: 4),
@@ -144,7 +170,14 @@ class CloudRow extends StatelessWidget {
             ],
           ),
         ),
-      ),
+      )),
     );
   }
+
+  Widget _withDragHandle(Widget row) => dragHandle == null
+      ? row
+      : Row(children: [
+          Expanded(child: row),
+          Padding(padding: const EdgeInsetsDirectional.only(end: 8), child: dragHandle),
+        ]);
 }

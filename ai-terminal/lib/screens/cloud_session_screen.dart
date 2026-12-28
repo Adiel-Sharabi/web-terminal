@@ -124,6 +124,13 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
   List<ServerConfig> get _servers => widget.servers ?? AppConfig.servers;
   ServerConfig get _server => _configured(_at.baseUrl) ?? _at;
 
+  /// [_session] with the newest name any server holds (#992): the one read from may not have it yet.
+  CloudSession get _shown => _feed.marked(_servers, _session);
+  CloudEntry get _opened => (server: _server, session: _session);
+  void _onFeed() {
+    if (mounted) setState(() {});
+  }
+
   ApiClient _apiOf(ServerConfig server) => (widget.clientBuilder ?? ApiClient.new)(server);
   ApiClient get _api => _apiOf(_server);
 
@@ -144,6 +151,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _feed.addListener(_onFeed);
     final state = WidgetsBinding.instance.lifecycleState;
     _foreground = state == null || uiForegroundFor(state) != false;
     unawaited(_restoreDraft());
@@ -379,6 +387,46 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     if (!opened && mounted) showTimedSnackBar(context, 'Could not open the browser');
   }
 
+  /// #992 - the name is this app's and its servers' only.
+  Future<void> _rename() async {
+    final old = _shown.title;
+    var typed = old;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Rename cloud session'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              key: const ValueKey('cloud-rename-field'),
+              initialValue: old,
+              autofocus: true,
+              maxLength: 100,
+              onChanged: (v) => typed = v,
+              onFieldSubmitted: (v) => Navigator.pop(context, v),
+            ),
+            const Text('This renames it here only, not on claude.ai.'),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(
+            key: const ValueKey('cloud-rename-confirm'),
+            onPressed: () => Navigator.pop(context, typed),
+            child: const Text('Rename'),
+          ),
+        ],
+      ),
+    );
+    final title = name?.trim();
+    if (title == null || title.isEmpty || title == old || !mounted) return;
+    final refused = await _feed.mark(_servers, _session, title: title, opened: _opened);
+    if (refused != null && mounted) {
+      showTimedSnackBar(context, 'Could not rename it on ${refused.server}: ${refused.why}');
+    }
+  }
+
   Future<void> _remove() async {
     final yes = await showDialog<bool>(
       context: context,
@@ -411,6 +459,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _feed.removeListener(_onFeed);
     _timer?.cancel();
     _sentPrompts.close();
     _input.dispose();
@@ -427,7 +476,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
   /// What [ConversationView] reads of a session. The id cannot be a terminal session's.
   Session get _asSession => Session(
         id: 'cloud:${widget.session.id}',
-        name: _session.title,
+        name: _shown.title,
         cwd: '',
         status: 'idle',
         claudeSessionId: null,
@@ -444,8 +493,15 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     final waiting = _gone ? null : _session.waiting;
     return Scaffold(
       appBar: AppBar(
-        title: Text(_session.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(_shown.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          if (!_gone && _feed.writeTo(_servers, _session, opened: _opened) != null)
+            IconButton(
+              key: const ValueKey('cloud-rename'),
+              tooltip: 'Rename',
+              onPressed: _rename,
+              icon: const Icon(Icons.edit_outlined),
+            ),
           IconButton(
             key: const ValueKey('cloud-refresh'),
             tooltip: 'Read it now',

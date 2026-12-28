@@ -1,6 +1,7 @@
 // #975 - cloud sessions: Claude Code sessions on Anthropic's machines, as one server lists them
 // (`GET /api/cloud`). They are not terminal sessions and never become a [Session] row: no PTY,
-// no kill, no rename. Parsing is tolerant: a field this app does not understand never drops a list.
+// no kill. A star and a name can be put on one (#992), here and on the servers, never on
+// claude.ai. Parsing is tolerant: a field this app does not understand never drops a list.
 
 import 'dart:math';
 
@@ -109,10 +110,28 @@ class CloudSession {
     this.prompt,
     this.copy = false,
     this.waiting,
+    this.titleAt,
+    this.favorite,
+    this.favoriteRank,
+    this.favoriteAt,
   });
 
   final String id;
+
+  /// The name the person gave it (#992), else the one it was started with.
   final String title;
+
+  /// When [title] was given by hand (ms epoch); null when it never was.
+  final int? titleAt;
+
+  /// Starred (#992). Null from an older server, which can neither star nor rename.
+  final bool? favorite;
+
+  /// Its place among the favorites; see [Session.favoriteRank].
+  final int? favoriteRank;
+
+  /// When it was last starred, unstarred or moved (ms epoch); null when never.
+  final int? favoriteAt;
   final String project;
 
   /// The environment's name; null is the account's default.
@@ -146,6 +165,49 @@ class CloudSession {
   /// Is [other], from any server's list, this same cloud session?
   bool sameAs(CloudSession other) => id == other.id || (url != null && url == other.url);
 
+  /// This session with the newest star and the newest name among it and [copies], other servers'
+  /// records of it. Ties are broken by the values, as the servers break them (#992).
+  CloudSession withMarksOf(Iterable<CloudSession> copies) {
+    var name = this, star = this;
+    for (final c in copies) {
+      final at = c.titleAt, had = name.titleAt;
+      if (at != null && (had == null || at > had || (at == had && c.title.compareTo(name.title) > 0))) name = c;
+      if (c.favorite == null) continue;
+      final starAt = c.favoriteAt ?? 0, starHad = star.favoriteAt ?? 0;
+      final rank = c.favoriteRank, rankHad = star.favoriteRank;
+      if (star.favorite == null ||
+          starAt > starHad ||
+          (starAt == starHad && rank != null && (rankHad == null || rank < rankHad))) {
+        star = c;
+      }
+    }
+    return _marked(name.title, name.titleAt, star.favorite, star.favoriteRank, star.favoriteAt);
+  }
+
+  /// This session starred at [rank] as of [at]: what a drag shows until the server answers.
+  CloudSession starredAt(int rank, int at) => _marked(title, titleAt, true, rank, at);
+
+  CloudSession _marked(String title, int? titleAt, bool? favorite, int? favoriteRank, int? favoriteAt) => CloudSession(
+        id: id,
+        title: title,
+        project: project,
+        state: state,
+        environment: environment,
+        createdAt: createdAt,
+        url: url,
+        stateReason: stateReason,
+        readAt: readAt,
+        reading: reading,
+        readError: readError,
+        prompt: prompt,
+        copy: copy,
+        waiting: waiting,
+        titleAt: titleAt,
+        favorite: favorite,
+        favoriteRank: favoriteRank,
+        favoriteAt: favoriteAt,
+      );
+
   /// Null for anything without an id: there is nothing that could be opened.
   static CloudSession? fromJson(Object? j) {
     if (j is! Map) return null;
@@ -168,6 +230,10 @@ class CloudSession {
       readError: _text(j['readError']),
       prompt: _text(j['prompt']),
       copy: j['copy'] == true,
+      titleAt: _ms(j['titleAt']),
+      favorite: j['favorite'] is bool ? j['favorite'] as bool : null,
+      favoriteRank: _ms(j['favoriteRank']),
+      favoriteAt: _ms(j['favoriteAt']),
     );
   }
 }

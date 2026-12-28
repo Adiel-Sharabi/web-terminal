@@ -1,7 +1,7 @@
 /// Pinned "★ Favorites" section shown at the very top of the dashboard,
 /// mirroring the web sidebar's `renderFavoritesGroup`: renders every
-/// favorited session (across all servers), in the DERIVED pinned order (#60
-/// — `Session.pinnedOrder`, sorted by `(favoriteRank, id)`), silently
+/// favorited session (across all servers) and every starred cloud session
+/// (#992), in the DERIVED pinned order (#60 — sorted by `(rank, id)`), silently
 /// dropping any session that isn't currently present (offline or killed)
 /// rather than showing a placeholder for it.
 ///
@@ -21,6 +21,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api/models.dart';
+import '../services/cloud_feed.dart';
+import '../services/favorites_order.dart';
 import '../theme/app_theme.dart';
 
 class FavoritesGroup extends StatelessWidget {
@@ -31,7 +33,15 @@ class FavoritesGroup extends StatelessWidget {
     required this.collapsed,
     required this.onToggleCollapsed,
     required this.onReorder,
+    this.cloud = const [],
+    this.cloudBuilder,
   });
+
+  /// #992 - cloud sessions; the starred ones are listed among [sessions].
+  final List<CloudListRow> cloud;
+
+  /// [cardBuilder] for a cloud row.
+  final Widget Function(BuildContext context, CloudListRow row, int? reorderIndex)? cloudBuilder;
 
   /// The current merged session list (all servers). Each session's own
   /// `favorite`/`favoriteRank` fields (server truth) decide membership and
@@ -61,7 +71,7 @@ class FavoritesGroup extends StatelessWidget {
 
   /// Called when a pinned row is dragged to a new slot (#124). `newIndex` is the
   /// FINAL index (`onReorderItem` semantics — already adjusted for the removed
-  /// item), which is what `reorderedFavoriteRanks` expects. The caller persists
+  /// item), which is what `permutedRanks` expects. The caller persists
   /// the new ranks.
   ///
   /// This widget owns the LIST and decides where the grab target lives; on
@@ -70,7 +80,7 @@ class FavoritesGroup extends StatelessWidget {
   /// silently yields a group that cannot be reordered on a phone at all. That
   /// join is covered by `dashboard_favorites_handle_test.dart`, which drives
   /// the real dashboard rather than a stand-in card.
-  final void Function(List<Session> ordered, int oldIndex, int newIndex) onReorder;
+  final void Function(List<FavoriteItem> ordered, int oldIndex, int newIndex) onReorder;
 
   /// Whether a pinned row is grabbed by a HANDLE the card renders at its
   /// trailing edge (touch) or by the WHOLE ROW (pointer devices).
@@ -138,7 +148,7 @@ class FavoritesGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final favorites = Session.pinnedOrder(sessions);
+    final favorites = favoriteItems(sessions, cloudBuilder == null ? const [] : cloud);
     if (favorites.isEmpty) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
@@ -197,14 +207,19 @@ class FavoritesGroup extends StatelessWidget {
             buildDefaultDragHandles: false,
             itemCount: favorites.length,
             // onReorderItem, not onReorder: it delivers newIndex ALREADY adjusted
-            // for the removed item, which is what [reorderedFavoriteRanks] expects
+            // for the removed item, which is what [permutedRanks] expects
             // and what the per-server reorder next door already uses.
             onReorderItem: (oldIndex, newIndex) =>
                 onReorder(favorites, oldIndex, newIndex),
-            itemBuilder: (context, i) => KeyedSubtree(
+            itemBuilder: (context, i) {
+              Widget row(int? index) => switch (favorites[i]) {
+                SessionFavorite(:final session) => cardBuilder(context, session, index),
+                CloudFavorite(row: final cloudRow) => cloudBuilder!(context, cloudRow, index),
+              };
+              return KeyedSubtree(
               // ReorderableListView needs a stable key per row, and the card's own
               // key is the caller's business — so key the wrapper by session id.
-              key: ValueKey('fav-reorder-${favorites[i].id}'),
+              key: ValueKey('fav-reorder-${favorites[i].key}'),
               // Touch: hand the index to the card so its own handle starts the
               // drag, and put NO listener around the row — a wrapper here is what
               // raced the card's long-press (#169). Pointer: the whole row is the
@@ -216,16 +231,13 @@ class FavoritesGroup extends StatelessWidget {
               // the row) keeps the plumbing identical — the list still has one
               // item at index 0, it simply has no grab target.
               child: _grabByHandle
-                  ? cardBuilder(
-                      context,
-                      favorites[i],
-                      favorites.length > 1 ? i : null,
-                    )
+                  ? row(favorites.length > 1 ? i : null)
                   : ReorderableDragStartListener(
                       index: i,
-                      child: cardBuilder(context, favorites[i], null),
+                      child: row(null),
                     ),
-            ),
+              );
+            },
           ),
           const Divider(height: 16),
         ],

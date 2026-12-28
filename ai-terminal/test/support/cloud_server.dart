@@ -27,8 +27,19 @@ Map<String, dynamic> cloudJson({
   int createdAt = 1000,
   bool copy = false,
   Object? waiting,
+  bool? favorite,
+  int? favoriteRank,
+  int? favoriteAt,
+  int? titleAt,
 }) =>
     {
+      // #992 - an older server sends none of these.
+      if (favorite != null) ...{
+        'favorite': favorite,
+        'favoriteRank': favoriteRank,
+        'favoriteAt': favoriteAt,
+        'titleAt': titleAt,
+      },
       'id': id,
       'title': title,
       'project': 'demo',
@@ -58,6 +69,15 @@ class FakeCloud {
   ];
   List<String> environments = ['Default', 'Other'];
   List<Map<String, dynamic>> sessions = [];
+
+  /// Non-null: what `PATCH /api/cloud/sessions/:id` answers with instead of saving.
+  FutureOr<http.Response> Function(http.Request)? onPatch;
+
+  /// The bodies of every PATCH, of both kinds of session, as `path body`.
+  List<String> get patches => [
+        for (final r in requests)
+          if (r.method == 'PATCH') '${r.url.path} ${r.body}',
+      ];
 
   /// The hosts that do not answer at all.
   final Set<String> down = {};
@@ -91,6 +111,7 @@ class FakeCloud {
     if (path == '/api/cloud') {
       return json({'projects': projects, 'environments': environments, 'sessions': sessions, 'removed': removed});
     }
+    if (r.method == 'PATCH') return onPatch != null ? await onPatch!(r) : _patch(r);
     if (path == '/api/cloud/sessions') {
       return onStart != null ? await onStart!(r) : json({'session': cloudJson(state: 'starting', url: null)}, 202);
     }
@@ -104,6 +125,25 @@ class FakeCloud {
     }
     if (r.method == 'DELETE') return json({'ok': true});
     return json({'error': 'not found'}, 404);
+  }
+
+  /// Saves as the server does (#992); a terminal session's favorite is only accepted.
+  http.Response _patch(http.Request r) {
+    if (!r.url.path.startsWith('/api/cloud/sessions/')) return json({'ok': true});
+    final i = sessions.indexWhere((s) => s['id'] == r.url.pathSegments.last);
+    if (i < 0) return json({'error': 'no such cloud session'}, 404);
+    final body = jsonDecode(r.body) as Map<String, dynamic>;
+    final at = ((body['after'] as int?) ?? 0) + 1;
+    sessions[i] = {
+      ...sessions[i],
+      if (body['title'] != null) ...{'title': body['title'], 'titleAt': at},
+      if (body['favorite'] != null) ...{
+        'favorite': body['favorite'],
+        'favoriteRank': body['favorite'] == true ? body['rank'] ?? -at : null,
+        'favoriteAt': at,
+      },
+    };
+    return json({'session': sessions[i]});
   }
 
   ApiClient client(ServerConfig server) => ApiClient(server, httpClient: MockClient(handle));

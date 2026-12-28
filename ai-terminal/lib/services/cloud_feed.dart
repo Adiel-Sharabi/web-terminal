@@ -1,7 +1,9 @@
 // #975 - each cloud-capable server's cloud list, as last read. The dashboard asks, the start form
 // and the cloud screen write what they learn, so a row never lags behind what was just done.
+// #992 - a star or a name is read from every list and written to one; the servers copy it.
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -11,6 +13,12 @@ import '../api/models.dart';
 
 /// A cloud session as one server lists it.
 typedef CloudEntry = ({ServerConfig server, CloudSession session});
+
+/// One row of the session list: the entry it is opened through, and whether only that server has it.
+typedef CloudListRow = ({ServerConfig server, CloudSession session, bool alone});
+
+/// A star, a rank or a name that was not saved: the server that refused it, and why.
+typedef CloudRefusal = ({String server, String why});
 
 class CloudFeed extends ChangeNotifier {
   CloudFeed({ApiClient Function(ServerConfig server)? clientBuilder}) : clientBuilder = clientBuilder ?? ApiClient.new;
@@ -35,8 +43,9 @@ class CloudFeed extends ChangeNotifier {
   String? errorFor(String baseUrl) => _errors[baseUrl];
 
   /// Every cloud session once, newest first (#988): servers can hold copies of each other's, and a row is
-  /// opened through the one that serves it best - [_rank]. `alone`: only one server has it.
-  List<({ServerConfig server, CloudSession session, bool alone})> rows(Iterable<ServerConfig> servers) {
+  /// opened through the one that serves it best - [_rank]. `alone`: only one server has it. Its star and
+  /// name are the newest any of them holds (#992).
+  List<CloudListRow> rows(Iterable<ServerConfig> servers) {
     final removed = {for (final s in servers) ...?_listings[s.baseUrl]?.removed};
     final groups = <List<CloudEntry>>[];
     for (final server in servers) {
@@ -50,7 +59,11 @@ class CloudFeed extends ChangeNotifier {
     final rows = [
       for (final g in groups)
         if (g.reduce((a, b) => _rank(b) < _rank(a) ? b : a) case final best)
-          (server: best.server, session: best.session, alone: g.length == 1),
+          (
+            server: best.server,
+            session: best.session.withMarksOf([for (final e in g) e.session]),
+            alone: g.length == 1,
+          ),
     ];
     return rows..sort((a, b) => (b.session.createdAt ?? 0).compareTo(a.session.createdAt ?? 0));
   }
@@ -71,6 +84,56 @@ class CloudFeed extends ChangeNotifier {
       }
     }
     return best;
+  }
+
+  /// Every list of [servers] that holds [session].
+  List<CloudEntry> holders(Iterable<ServerConfig> servers, CloudSession session) => [
+        for (final server in servers)
+          for (final s in _listings[server.baseUrl]?.sessions ?? const <CloudSession>[])
+            if (s.sameAs(session)) (server: server, session: s),
+      ];
+
+  /// [session] with the newest star and name that any of [servers] holds.
+  CloudSession marked(Iterable<ServerConfig> servers, CloudSession session) =>
+      session.withMarksOf([for (final e in holders(servers, session)) e.session]);
+
+  /// Where a star or a name of [session] is saved: the best of [servers] that can and whose list was
+  /// read, or null. [opened] stands in for a session no list here holds.
+  CloudEntry? writeTo(Iterable<ServerConfig> servers, CloudSession session, {CloudEntry? opened}) {
+    var known = holders(servers, session);
+    if (known.isEmpty && opened != null) known = [opened];
+    CloudEntry? best;
+    for (final e in known) {
+      if (e.session.favorite == null || _errors.containsKey(e.server.baseUrl)) continue;
+      if (best == null || _rank(e) < _rank(best)) best = e;
+    }
+    return best;
+  }
+
+  /// Stars, renames or (with [rank]) moves [session] on one of [servers]; null when saved. A move shows
+  /// at once and is taken back when refused, as a terminal session's is.
+  Future<CloudRefusal?> mark(Iterable<ServerConfig> servers, CloudSession session,
+      {String? title, bool? favorite, int? rank, CloudEntry? opened}) async {
+    final to = writeTo(servers, session, opened: opened);
+    if (to == null) {
+      final names = {for (final e in holders(servers, session)) e.server.name};
+      return (server: names.isEmpty ? 'the server' : names.join(', '), why: 'it does not answer');
+    }
+    final shown = marked(servers, session);
+    final times = [if (title != null) ?shown.titleAt, if (favorite != null) ?shown.favoriteAt];
+    final after = times.isEmpty ? null : times.reduce(max);
+    if (rank != null) put(to.server, to.session.starredAt(rank, (after ?? 0) + 1));
+    try {
+      put(
+        to.server,
+        await clientBuilder(to.server)
+            .cloudEdit(to.session.id, title: title, favorite: favorite, rank: rank, after: after),
+      );
+      return null;
+    } on ApiException catch (e) {
+      if (rank != null) put(to.server, to.session);
+      return (server: to.server.name, why: e.message);
+    }
   }
 
   /// Reads the servers not asked before. Safe to call while building.
