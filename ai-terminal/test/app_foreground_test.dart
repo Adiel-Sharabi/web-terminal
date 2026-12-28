@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:ai_terminal/services/app_foreground.dart';
+import 'package:ai_terminal/services/resource_monitor.dart';
 import 'package:ai_terminal/services/session_repository.dart';
 
 void main() {
@@ -42,6 +43,23 @@ void main() {
     expect(repo.isForeground, isTrue);
     applyAppLifecycle(AppLifecycleState.paused);
     expect(repo.isForeground, isFalse);
+  });
+
+  test('back on view without the focus (split screen): the list loads', () {
+    startAppForeground(AppLifecycleState.paused);
+    applyAppLifecycle(AppLifecycleState.hidden);
+    expect(repo.isForeground, isFalse);
+    applyAppLifecycle(AppLifecycleState.inactive);
+    expect(repo.isForeground, isTrue);
+  });
+
+  test('a start off screen stops the load readings too', () {
+    var told = 0;
+    void heard() => told++;
+    ResourceMonitor.instance.addListener(heard); // it says so each time it stops
+    addTearDown(() => ResourceMonitor.instance.removeListener(heard));
+    startAppForeground(AppLifecycleState.paused);
+    expect(told, 1);
   });
 
   test('main.dart starts from the state the app is in, and nothing there starts the polls by itself', () {

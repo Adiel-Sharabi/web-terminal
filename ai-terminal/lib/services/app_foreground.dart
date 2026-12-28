@@ -6,15 +6,20 @@ import 'resource_monitor.dart';
 import 'session_repository.dart';
 import 'ui_events.dart';
 
+/// Whether [state] is off the screen, where nothing polls (null: none reported yet).
+bool _offScreen(AppLifecycleState? state) =>
+    state == AppLifecycleState.paused || state == AppLifecycleState.detached;
+
+/// Whether the app is on screen now: what a widget's own poll asks before each read.
+bool get appOnScreen => !_offScreen(WidgetsBinding.instance.lifecycleState);
+
 /// At start, with the state the app is in [now] (null: none reported yet).
 ///
 /// Android can pause the app milliseconds after creating it (opened with the screen off), before
 /// anything here listens. That pause is never reported again, so it is read: counting as on screen
 /// kept every poll running until the app was next opened and left.
-void startAppForeground(AppLifecycleState? now) => applyAppLifecycle(switch (now) {
-      AppLifecycleState.paused || AppLifecycleState.detached => now!,
-      _ => AppLifecycleState.resumed,
-    });
+void startAppForeground(AppLifecycleState? now) =>
+    applyAppLifecycle(now != null && _offScreen(now) ? now : AppLifecycleState.resumed);
 
 /// At every change of state.
 void applyAppLifecycle(AppLifecycleState state) {
@@ -32,6 +37,8 @@ void applyAppLifecycle(AppLifecycleState state) {
       SessionRepository.instance.stopForeground();
       ResourceMonitor.instance.stopForeground();
     case AppLifecycleState.inactive:
+      // On view without the focus: a split screen can come back like this and never say resumed.
+      SessionRepository.instance.startForeground();
     case AppLifecycleState.hidden:
       break;
   }
