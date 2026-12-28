@@ -266,13 +266,62 @@ void main() {
     expect(_action(tester, 'req-approve'), isNotNull);
   });
 
-  testWidgets('coming back to the app disarms it again', (tester) async {
-    await _pump(tester, _Server([_request()]));
+  // #1022 - on a desktop the click that brings the window to the front says "resumed" before the press arrives.
+  testWidgets('one click is enough when the window was only out of focus', (tester) async {
+    final server = _Server([_request()]);
+    await _pump(tester, server);
     await _arm(tester);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.tap(_key('req-approve'));
+    await tester.pump();
+    expect(_text(tester, 'req-sending'), 'Answering: Approved');
+    await _send(tester);
+    expect(server.posts.map((p) => '${p.$1} ${p.$2['decision']}'), ['r1 approve']);
+  });
+
+  testWidgets('one that appeared while the window was out of focus takes the first click too', (tester) async {
+    final server = _Server([]);
+    final h = await _pump(tester, server);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    server.cards = [_request()];
+    await h.feed.checkRequests();
+    await tester.pumpAndSettle();
+    await _arm(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.tap(_key('req-approve'));
+    await _send(tester);
+    expect(server.posts.map((p) => p.$1), ['r1']);
+  });
+
+  testWidgets('coming back from off the screen disarms it again', (tester) async {
+    await _pump(tester, _Server([_request()]));
+    await _arm(tester);
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused, AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
     await tester.pump();
     expect(_action(tester, 'req-approve'), isNull);
+    await _arm(tester);
+    expect(_action(tester, 'req-approve'), isNotNull);
+  });
+
+  // A split screen on a phone can come back into view and never say resumed.
+  testWidgets('back in view without the focus, its delay starts then and the tap that focuses it is taken', (tester) async {
+    final server = _Server([_request()]);
+    await _pump(tester, server);
+    await _arm(tester);
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.inactive]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    await tester.pump();
+    expect(_action(tester, 'req-approve'), isNull);
+    await _arm(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.tap(_key('req-approve'));
+    await _send(tester);
+    expect(server.posts.map((p) => p.$1), ['r1']);
   });
 
   testWidgets('it takes no key: typing goes on, and Enter, Space or Esc decide nothing', (tester) async {
