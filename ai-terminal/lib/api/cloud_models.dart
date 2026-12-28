@@ -118,6 +118,7 @@ class CloudSession {
     this.favoriteRank,
     this.favoriteAt,
     this.archived = false,
+    this.lastChangeAt,
   });
 
   final String id;
@@ -139,6 +140,9 @@ class CloudSession {
 
   /// Archived at claude.ai (#1003): kept, but on no list. False from an older server.
   final bool archived;
+
+  /// When what was said, or its state, last changed (ms epoch); null from a server that does not say.
+  final int? lastChangeAt;
   final String project;
 
   /// The environment's name; null is the account's default.
@@ -219,6 +223,7 @@ class CloudSession {
         favoriteRank: favoriteRank,
         favoriteAt: favoriteAt,
         archived: archived ?? this.archived,
+        lastChangeAt: lastChangeAt,
       );
 
   /// Null for anything without an id: there is nothing that could be opened.
@@ -248,6 +253,7 @@ class CloudSession {
       favoriteRank: _ms(j['favoriteRank']),
       favoriteAt: _ms(j['favoriteAt']),
       archived: j['archived'] == true,
+      lastChangeAt: _ms(j['lastChangeAt']),
     );
   }
 }

@@ -85,14 +85,15 @@ class CloudFeed extends ChangeNotifier {
     return found;
   }
 
-  /// When a finished session was first seen finished (ms epoch), null for one that is not. The server
-  /// sends no time of finishing, and every look at a session moves its `readAt`: the earliest one seen
-  /// stays, so that opening an old session does not make it new again.
+  /// When a session finished (ms epoch), null for one that did not: its last change. From a server that
+  /// sends none, the earliest `readAt` seen stays, so that opening an old session does not make it new.
   int? finishedSince(CloudSession session) {
     if (session.state != CloudState.finished) {
       _finishedAt.remove(session.id);
       return null;
     }
+    final changed = session.lastChangeAt;
+    if (changed != null) return changed;
     final at = session.readAt;
     // Finished with no time of any read: not known to be old, so it stays where it is seen.
     if (at == null) return null;

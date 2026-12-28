@@ -26,8 +26,9 @@ void main() {
     });
     final now = DateTime.now().millisecondsSinceEpoch;
     final old = now - const Duration(days: 3).inMilliseconds;
-    Map<String, dynamic> one(String id, String title, {String state = 'finished', int? readAt, bool favorite = false}) =>
+    Map<String, dynamic> one(String id, String title, {String state = 'finished', int? readAt, int? lastChangeAt, bool favorite = false}) =>
         cloudJson(
+            lastChangeAt: lastChangeAt,
             id: id,
             url: 'u-$id',
             title: title,
@@ -42,6 +43,8 @@ void main() {
         one('local-3', 'Old failed', state: 'failed'),
         one('local-4', 'Old unknown', state: 'unknown'),
         one('local-5', 'Old starred', favorite: true),
+        // A server's time of the last change wins over a read made just now.
+        one('local-6', 'Read today, old', readAt: now, lastChangeAt: old),
       ]
       ..archived = [archivedMark('local-9')];
     CloudFeed.instance.clientBuilder = cloud.client;
@@ -76,9 +79,10 @@ void main() {
 
     // 23, 24: closed by default; only old finished ones are in it.
     expect(header, findsOneWidget);
-    expect(find.descendant(of: header, matching: find.text('2')), findsOneWidget);
+    expect(find.descendant(of: header, matching: find.text('3')), findsOneWidget);
     expect(row('local-1'), findsNothing);
     expect(row('local-5'), findsNothing);
+    expect(row('local-6'), findsNothing);
     for (final id in ['local-2', 'local-3', 'local-4']) {
       expect(row(id), findsOneWidget, reason: id);
     }
