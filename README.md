@@ -106,6 +106,8 @@ login between folders (each renewal ends the other copy).
 is kept on your servers only, not on claude.ai. Both travel to the other server of the pair, and of two changes the later
 one wins.
 
+**Finished and archived in the app (#1003).** Sessions finished more than a day ago are folded into a *Finished* group, closed by default; the search still finds them. An *Archived (n)* line opens the hidden ones, each with Open and Remove. The Remove question offers *also archive it at claude.ai*, off each time.
+
 **Archived at claude.ai (#1003).** A session you archive at claude.ai leaves the list within a few minutes. It is only hidden:
 the saved copy of its conversation stays, can still be read (`GET /api/cloud?archived=1` lists the hidden ones), and it comes
 back if you unarchive it there. It takes no new messages while archived. Removing a session can also archive it at claude.ai.
