@@ -67,7 +67,8 @@ Widget mcSectionTitle(BuildContext context, String text, {Key? key, String? hint
   return Padding(
     padding: const EdgeInsets.only(bottom: 8),
     child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-      Text(text, key: key, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+      // #1028 - beside the pane the list can be 240 wide, with large text.
+      Flexible(child: Text(text, key: key, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600))),
       if (hint != null) ...[
         const SizedBox(width: 8),
         Flexible(
@@ -607,34 +608,30 @@ class _McAnswerCardState extends State<McAnswerCard> {
   Widget? _foldedRow(BuildContext context) {
     final life = _life;
     if (life == null) return null;
-    final w = life.shown ?? '';
     switch (life.state) {
       case McLife.answered:
         if (_hidden) return const SizedBox.shrink();
+        final said = mcLifeLabel(widget.card, life)!;
         return AnimatedOpacity(
           opacity: _faded ? 0 : 1,
           duration: kMcAnsweredFade,
           child: mcFoldedRow(context, widget.card,
-              icon: Icons.check_circle_outline,
-              label: w.isEmpty ? 'Answered' : 'Answered: $w',
-              labelKey: const ValueKey('mc-card-answered'),
-              onTap: _openContext),
+              icon: said.icon, label: said.label, labelKey: const ValueKey('mc-card-answered'), onTap: _openContext),
         );
       case McLife.answering:
-        return mcFoldedRow(context, widget.card,
-            icon: Icons.schedule_send_outlined,
-            label: 'Answering: $w',
-            labelKey: const ValueKey('mc-card-answering'),
-            trailing: TextButton(
-              key: const ValueKey('mc-card-undo'),
-              onPressed: () => _lives?.undo(widget.card, life.pick),
-              child: const Text('Take it back'),
-            ));
       case McLife.sending:
+        final said = mcLifeLabel(widget.card, life)!;
         return mcFoldedRow(context, widget.card,
-            icon: Icons.schedule_send_outlined,
-            label: w.isEmpty ? 'Sending your answer' : 'Sending: $w',
-            labelKey: const ValueKey('mc-card-answering'));
+            icon: said.icon,
+            label: said.label,
+            labelKey: const ValueKey('mc-card-answering'),
+            trailing: life.state == McLife.sending
+                ? null
+                : TextButton(
+                    key: const ValueKey('mc-card-undo'),
+                    onPressed: () => _lives?.undo(widget.card, life.pick),
+                    child: const Text('Take it back'),
+                  ));
       case McLife.open:
       case McLife.later:
       case McLife.todo:
@@ -785,10 +782,8 @@ class _McAnswerCardState extends State<McAnswerCard> {
         ]),
       ]);
     }
-    return Row(children: [
-      Expanded(
-        child: Text(session, key: const ValueKey('mc-card-session'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
-      ),
+    final where = Text(session, key: const ValueKey('mc-card-session'), maxLines: 1, overflow: TextOverflow.ellipsis, style: muted);
+    final buttons = <Widget>[
       if (answerable && !inline)
         TextButton.icon(
           key: const ValueKey('mc-card-answer'),
@@ -805,7 +800,15 @@ class _McAnswerCardState extends State<McAnswerCard> {
         ),
       _later(gone),
       moreButton,
-    ]);
+    ];
+    // #1028 - the pane is narrow and takes large text: the buttons wrap under where it runs.
+    if (widget.pane) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (session.isNotEmpty) where,
+        Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: buttons),
+      ]);
+    }
+    return Row(children: [Expanded(child: where), ...buttons]);
   }
 
   /// What an opened question card shows of its question: the options of a simple one, to answer
@@ -1241,6 +1244,28 @@ Widget mcFoldedRow(BuildContext context, McCard c,
   );
 }
 
+/// #718 / #1028 - what a card's [life] says in one line: its folded row here and on a supervisor card, and its
+/// short row beside the pane. Null: nothing was done with it.
+({IconData icon, String label})? mcLifeLabel(McCard c, McCardLife life) {
+  final w = life.shown ?? '';
+  return switch (life.state) {
+    McLife.open => null,
+    McLife.answered => (icon: Icons.check_circle_outline, label: w.isEmpty ? 'Answered' : 'Answered: $w'),
+    McLife.answering => (icon: Icons.schedule_send_outlined, label: 'Answering: $w'),
+    McLife.sending => (icon: Icons.schedule_send_outlined, label: w.isEmpty ? 'Sending your answer' : 'Sending: $w'),
+    McLife.later => (
+        icon: Icons.snooze,
+        label: life.hours == kMcRequestLater
+            ? 'Later: back within ${c.proposal?.request?.later ?? 15} minutes'
+            : life.hours == 1
+                ? 'Later: hidden for an hour'
+                : 'Later: hidden for ${life.hours} hours',
+      ),
+    McLife.todo => (icon: Icons.playlist_add_check, label: 'On your to-do list'),
+    McLife.donePending => (icon: Icons.check_circle_outline, label: w.isNotEmpty ? w : (life.checking ? 'Done - checking' : 'Done: told the session')),
+  };
+}
+
 /// #718 - the row of a card folded by a step that is not an answer ([McCardLives]): put off with Later,
 /// moved to the to-do list, or Done and waiting to be told it held. Null for any other state (the card's
 /// own row, or the whole card). [onBringBack] ends a Later started from this app; [onOpen] opens the
@@ -1251,14 +1276,12 @@ Widget? mcLifeRow(BuildContext context, McCard c, McCardLife life,
     case McLife.later:
       return mcPutOffRow(context, c, life, bringBack: onBringBack);
     case McLife.todo:
-      return mcFoldedRow(context, c,
-          icon: Icons.playlist_add_check, label: 'On your to-do list', labelKey: const ValueKey('mc-card-todo-row'));
+      final said = mcLifeLabel(c, life)!;
+      return mcFoldedRow(context, c, icon: said.icon, label: said.label, labelKey: const ValueKey('mc-card-todo-row'));
     case McLife.donePending:
+      final said = mcLifeLabel(c, life)!;
       return mcFoldedRow(context, c,
-          icon: Icons.check_circle_outline,
-          label: life.shown ?? (life.checking ? 'Done - checking' : 'Done: told the session'),
-          labelKey: const ValueKey('mc-card-done-pending'),
-          onTap: onOpen);
+          icon: said.icon, label: said.label, labelKey: const ValueKey('mc-card-done-pending'), onTap: onOpen);
     case McLife.open:
     case McLife.answering:
     case McLife.sending:
@@ -1269,12 +1292,14 @@ Widget? mcLifeRow(BuildContext context, McCard c, McCardLife life,
 
 /// The row of a card put off with Later ([McCardLives.later]). A tap opens the card with a way to bring
 /// it back now (#712), once the server took the Later and where it was started from this app.
-Widget mcPutOffRow(BuildContext context, McCard c, McCardLife life, {Future<String> Function()? bringBack}) =>
-    mcFoldedRow(context, c,
-        icon: Icons.snooze,
-        label: life.hours == 1 ? 'Later: hidden for an hour' : 'Later: hidden for ${life.hours} hours',
-        labelKey: const ValueKey('mc-card-put-off'),
-        onTap: bringBack == null || life.pending ? null : () => mcPutOffDialog(context, c, life.hours, bringBack));
+Widget mcPutOffRow(BuildContext context, McCard c, McCardLife life, {Future<String> Function()? bringBack}) {
+  final said = mcLifeLabel(c, life)!;
+  return mcFoldedRow(context, c,
+      icon: said.icon,
+      label: said.label,
+      labelKey: const ValueKey('mc-card-put-off'),
+      onTap: bringBack == null || life.pending ? null : () => mcPutOffDialog(context, c, life.hours, bringBack));
+}
 
 /// #712 - the card put off, as far as the row knows it (its words and session), with Bring it back now.
 Future<void> mcPutOffDialog(BuildContext context, McCard c, int hours, Future<String> Function() bringBack) {

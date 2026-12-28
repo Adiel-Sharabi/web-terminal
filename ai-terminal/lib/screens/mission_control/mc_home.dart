@@ -54,6 +54,7 @@ import 'card_context_sheet.dart' show McCardContextPort;
 import 'card_focus.dart';
 import 'home_view.dart';
 import 'machines_view.dart';
+import 'now_pane.dart';
 import 'project_view.dart';
 import 'question_panel.dart';
 import 'start_work_sheet.dart';
@@ -256,6 +257,9 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
     }());
   }
 
+  /// #1028 - the card beside Now's list: kept across a fold and a tab away.
+  final McNowSelection _nowSelection = McNowSelection();
+
   /// #707 - the phone's New session button hides while a list scrolls down.
   final ValueNotifier<bool> _fabShown = ValueNotifier<bool>(true);
 
@@ -425,6 +429,7 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
   @override
   void dispose() {
     _fabShown.dispose();
+    _nowSelection.dispose();
     WidgetsBinding.instance.removeObserver(this);
     SessionSelection.instance.asked.removeListener(_onAsked);
     _feed.active = false;
@@ -620,7 +625,8 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
                 onMessage: _message,
                 onRemedy: _remedy,
                 phone: !wide,
-                missions: _nowMissions),
+                missions: _nowMissions,
+                selection: _nowSelection),
           ),
         McTab.projects => McProjectsNavigator(
             key: _projects,
@@ -701,8 +707,15 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
     );
   }
 
-  /// The bar's buttons for the tab SHOWN.
-  List<Widget> _actions(McTab shown) => [
+  /// The bar's buttons for the tab SHOWN; [newSession]: New session is one of them (#1028).
+  List<Widget> _actions(McTab shown, {bool newSession = false}) => [
+        if (newSession)
+          IconButton(
+            key: const ValueKey('mc-new-session'),
+            tooltip: 'New session',
+            icon: const Icon(Icons.add),
+            onPressed: _newSession,
+          ),
         if (shown == McTab.browse && _browse == McBrowse.board)
           IconButton(
             key: const ValueKey('mc-board-refresh'),
@@ -796,6 +809,10 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
       final index = tabs.indexOf(shown == McTab.projects ? _exitTo : shown);
       final sessionsShown = shown == McTab.browse && _browse == McBrowse.sessions;
       if (sessionsShown) _sessionsBuilt = true;
+      // #1028 - beside Now's pane a floating button would cover its Send: it is in the bar instead.
+      final barNew = !wide &&
+          shown == McTab.now &&
+          splitsNow(window: MediaQuery.sizeOf(context), width: box.maxWidth, platform: defaultTargetPlatform);
       // The Projects navigator brings its own bars; Browse's bar is its switch.
       final page = sessionsShown
           ? const SizedBox.shrink()
@@ -809,7 +826,7 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
                     : shown == McTab.browse
                     ? _browseSwitch()
                     : Text(shown.label),
-                actions: _actions(shown),
+                actions: _actions(shown, newSession: barNew),
               ),
               body: _body(shown, wide: wide),
             );
@@ -869,7 +886,7 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
         // #707, #970 - one New session button on every tab. It steps aside while a list scrolls down
         // (so it never covers the last card's buttons) and returns on a scroll up. Browse's Sessions
         // has the list's own in the same corner: never two.
-        floatingActionButton: sessionsShown ? null : ValueListenableBuilder<bool>(
+        floatingActionButton: sessionsShown || barNew ? null : ValueListenableBuilder<bool>(
           valueListenable: _fabShown,
           builder: (_, shown, child) => ExcludeSemantics(
             excluding: !shown,

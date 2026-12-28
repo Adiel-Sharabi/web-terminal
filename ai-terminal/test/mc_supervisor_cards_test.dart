@@ -130,7 +130,7 @@ class _Server {
 Finder _k(String key) => find.byKey(ValueKey(key));
 
 Future<void> _pump(WidgetTester tester, McFeed feed) async {
-  tester.view.physicalSize = const Size(1000, 4000);
+  tester.view.physicalSize = const Size(599, 4000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MaterialApp(

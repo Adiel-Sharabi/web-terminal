@@ -245,11 +245,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         return mcFoldedRow(context, c,
             icon: Icons.schedule_send_outlined, label: 'Sending: $w', labelKey: const ValueKey('mc-card-answering'));
       case McLife.later:
-        final said = life.hours == kMcRequestLater
-            ? 'Later: back within ${c.proposal?.request?.later ?? 15} minutes'
-            : life.hours == 1
-                ? 'Later: hidden for an hour'
-                : 'Later: hidden for ${life.hours} hours';
+        final said = mcLifeLabel(c, life)!.label;
         return mcFoldedRow(context, c,
             icon: Icons.snooze,
             label: said,

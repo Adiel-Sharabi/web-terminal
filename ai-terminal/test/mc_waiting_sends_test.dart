@@ -81,7 +81,7 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 Future<void> _pump(WidgetTester tester, _Server server) async {
-  tester.view.physicalSize = const Size(1000, 4000);
+  tester.view.physicalSize = const Size(599, 4000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   addTearDown(server.feed.dispose);

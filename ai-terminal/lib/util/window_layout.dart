@@ -49,6 +49,11 @@ bool splitsListAndSession({required Size window, required double width, required
         ? window.width >= kMediumWidth && window.height >= kMinSplitHeight && width >= kMediumWidth
         : width >= kDesktopSplitWidth;
 
+/// #1028 - whether Mission Control's Now shows its card list beside the selected card: the touch split
+/// only, so the desktop's Now is as it was.
+bool splitsNow({required Size window, required double width, required TargetPlatform platform}) =>
+    isTouchPlatform(platform) && splitsListAndSession(window: window, width: width, platform: platform);
+
 /// The rail's width for a [wanted] one (saved, or dragged). On touch it leaves
 /// the session [kMinSessionWidth]; a half-open [crease] (its x measured from the
 /// rail's left edge) takes the divider. The caller shows this and keeps [wanted]:
