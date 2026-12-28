@@ -37,6 +37,9 @@ const Duration kCloudReadEvery = Duration(seconds: 60);
 /// While it is being created the server is only asked what it already knows, so it can be often.
 const Duration kCloudStartingEvery = Duration(seconds: 5);
 
+/// While the server reads the conversation: it is only asked whether that read is done.
+const Duration kCloudReadingEvery = Duration(seconds: 5);
+
 Route<void> cloudSessionRoute(ServerConfig server, CloudSession session, {bool showServer = false}) =>
     MaterialPageRoute<void>(builder: (_) => CloudSessionScreen(server: server, session: session, showServer: showServer));
 
@@ -69,6 +72,9 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
   late final CloudFeed _feed = widget.feed ?? CloudFeed.instance;
   List<TranscriptTurn>? _messages;
   int _revision = 0;
+
+  /// The server's name for [_messages], so they are not sent again while they stand.
+  String? _have;
   String? _readError;
   bool _reading = false;
 
@@ -102,6 +108,9 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
       AppConfig.servers.where((s) => s.baseUrl == widget.server.baseUrl).firstOrNull ?? widget.server;
 
   ApiClient get _api => (widget.clientBuilder ?? ApiClient.new)(_server);
+
+  /// The server said a read runs, and still answers: one that went away is not "updating".
+  bool get _serverReading => _session.reading && _readError == null;
 
   bool get _visible => _tickerOn && _foreground;
 
@@ -184,7 +193,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     if (was == _visible) return;
     if (!_visible) {
       _timer?.cancel();
-    } else if (!_session.state.isOver) {
+    } else if (_session.reading || !_session.state.isOver) {
       // Not during the build that changed the ticker mode.
       scheduleMicrotask(() {
         if (mounted) unawaited(_read(CloudRead.auto));
@@ -201,11 +210,14 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     _timer?.cancel();
     setState(() => _reading = true);
     try {
-      final t = await _api.cloudTranscript(widget.session.id, read: kind);
+      final t = await _api.cloudTranscript(widget.session.id, read: kind, have: _have);
       if (!mounted) return;
       setState(() {
-        _messages = t.messages;
-        _revision++;
+        if (!t.unchanged || _messages == null) {
+          _messages = t.messages;
+          _have = t.revision;
+          _revision++;
+        }
         _readError = null;
         _session = t.session ?? _session;
       });
@@ -234,7 +246,13 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
 
   void _schedule() {
     _timer?.cancel();
-    if (!_visible || _gone || _session.state.isOver) return;
+    if (!_visible || _gone) return;
+    // Answered with the read before while a new one runs: ask for its result, also when the work was over.
+    if (_serverReading) {
+      _timer = Timer(kCloudReadingEvery, () => unawaited(_read(CloudRead.stored)));
+      return;
+    }
+    if (_session.state.isOver && !_session.reading) return;
     final starting = _session.state == CloudState.starting;
     _timer = Timer(starting ? kCloudStartingEvery : kCloudReadEvery,
         () => unawaited(_read(starting ? CloudRead.stored : CloudRead.auto)));
@@ -409,10 +427,24 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     );
   }
 
+  /// Which messages these are, said whenever they may not be the newest: a read is running, or the
+  /// last one failed. Null when there is nothing to add to the header's "as of".
+  ({String text, bool failed})? _freshness() {
+    if (_messages == null || _messages!.isEmpty) return null;
+    final at = _session.readAt;
+    final last = at == null ? 'Saved messages' : 'Last updated ${cloudAsOf(at).substring('as of '.length)}';
+    if (_reading || _serverReading) return (text: '$last - updating now', failed: false);
+    // An older server says it only as the reason of a state it does not know.
+    final why = _readError ?? _session.readError ?? (_session.state == CloudState.unknown ? _session.stateReason : null);
+    return why == null ? null : (text: '$last - could not update: $why', failed: true);
+  }
+
   Widget _header(BuildContext context) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final reason = _session.stateReason;
+    final freshness = _freshness();
+    // Said once: with messages on screen the line below carries it.
+    final reason = freshness?.failed ?? false ? null : _session.stateReason;
     final unsent = _unsent;
     return Container(
       width: double.infinity,
@@ -445,7 +477,11 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
                 key: const ValueKey('cloud-reason'),
                 style: theme.textTheme.bodySmall?.copyWith(
                     color: _session.state == CloudState.failed ? theme.colorScheme.error : kWarnAmber)),
-          if (_readError != null && _messages != null)
+          if (freshness != null)
+            Text(freshness.text,
+                key: const ValueKey('cloud-freshness'),
+                style: freshness.failed ? theme.textTheme.bodySmall?.copyWith(color: kWarnAmber) : muted)
+          else if (_readError != null && _messages != null)
             Text('Could not refresh: $_readError',
                 key: const ValueKey('cloud-read-error'),
                 style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
@@ -539,6 +575,20 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     }
     if (_session.state == CloudState.failed && _messages!.isEmpty) {
       return const EmptyState(icon: Icons.cloud_off, title: 'Not started');
+    }
+    // Nothing saved yet and the first read is still running: that is not "No messages yet".
+    if (_messages!.isEmpty && _session.reading) {
+      return const Center(
+        child: Column(
+          key: ValueKey('cloud-first-read'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text('Reading the conversation. This can take a minute.'),
+          ],
+        ),
+      );
     }
     return ConversationView(
       key: ValueKey('cloud-chat-${widget.session.id}'),

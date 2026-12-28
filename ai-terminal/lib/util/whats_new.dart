@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.165.1', [
+    'A cloud session now shows its whole conversation. Before, a long one could fail to load, and when Claude shortened its own memory the earlier messages were gone here.',
+    'The saved messages open at once. While newer ones are being fetched, or when that failed, a line at the top says when they were last updated. (It needs a newer server.)',
+  ]),
   WhatsNewEntry('1.165.0', [
     'New: Claude sessions that run in the cloud. The session list has a Cloud group, and in New session you can pick "Cloud" as the server, choose a project and write what to do.',
     'A cloud session opens as a chat. You can send it messages, open it in claude.ai, or remove it from the list here. Its state is checked every few minutes, so it shows the time it was last read. (It needs a newer server with cloud sessions turned on.)',

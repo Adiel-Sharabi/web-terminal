@@ -482,6 +482,16 @@ store `cloud-sessions.json` (`WT_CLOUD_FILE`) with one file of messages per sess
   Never accepted: the pty is killed.
 - **Send needs no TTY:** text on stdin to `claude -p --cloud <id> --output-format json` → `{ok,session_id,url|error}`, about 2 s,
   no wait for the reply.
+- **What a read costs in time (#985, 2026-12-28, a machine with 4-6 GB free of 32):** the conversation itself is fetched in
+  0.5-0.8 s (`GET .../teleport-events`); in a clone the CLI then spent 41 s fetching and checking out the session's branch, 60 s
+  in all. In a repo with only an origin address it still fetched the whole branch (over 60 s). With `protocol.allow never` in that repo the
+  fetch is refused at once, the CLI prints `Branch '...' wasn't checked out` and goes on: 23 s, exit 0, cost 0, the same transcript.
+- **A read returns only what the session still holds:** after a compaction, the last message or two before it, the
+  summary and what came later (`teleport-events` starts there too). 104 saved messages became 4, none with a word of Claude's in it.
+- The CLI's built-in read-only tool `list_events` (server `claude-code-remote`) pages back to the first prompt, also past a
+  compaction, but only a model can call it (about $0.006 a page with Haiku), it cuts long rows and gives times to the minute, and it sees only the
+  sessions of the account signed in on that machine. Good for a one-off recovery, not for the server's reads.
+- Probing a read from Git Bash: `/cost` becomes a Windows path and the read turns into a paid model call. Spawn it from node.
 - **Read:** `claude -p "/cost" --teleport <id> --strict-mcp-config --setting-sources "" --output-format json`: 5-10 s,
   `total_cost_usd` 0, `num_turns` 0. The conversation is `<projects root>/*/<the NEW local session_id>.jsonl` (deleted after
   parsing). It may check out the session's branch in the clone, or warn that it could not. Just after a start it is empty.
@@ -493,8 +503,10 @@ store `cloud-sessions.json` (`WT_CLOUD_FILE`) with one file of messages per sess
 background reads until a restart, and the app's timer reads (`refresh=auto`) are then answered from the store; only
 the person's own `refresh=1` still reads. A failed session carries its `prompt`, so it can be sent again. A turn has
 ended on `end_turn`, `max_tokens`, `refusal`, `stop_sequence`, an API error line or the interrupt marker. Before a
-start the clone's stale `*.lock` files are removed; a read that is cut deletes the transcripts new in that clone's own
-project folder. The CLI's own git gets `core.hooksPath` pointed at an empty folder (`GIT_CONFIG_*`). The
+start the clone's stale `*.lock` files are removed; a read that is cut deletes the transcripts new in its own
+project folder. **#985:** reads run one at a time (so a start or a send always has a slot), have 3 min, and a request waits 20 s for one,
+then gets the saved messages with `reading: true`. `mergeConversation` (`lib/cloud-transcript.js`) keeps every saved turn; two
+reads with nothing in common get a line between them that says messages may be missing. The CLI's own git gets `core.hooksPath` pointed at an empty folder (`GIT_CONFIG_*`). The
 clones live outside this checkout (`~/.web-terminal/cloud-clones`), so this repo's `CLAUDE.md` is not above them; should the CLI
 still ask about external CLAUDE.md imports, Enter is pressed only on the refusing row.
 

@@ -165,6 +165,7 @@ function rig(opts = {}) {
   };
   const clones = {
     async ensure(root, repo) { state.clones.push(['ensure', repo]); return path.join(root, repo.replace('/', '__')); },
+    async reader(root, repo) { state.clones.push(['reader', repo]); return path.join(root, `.read-${repo.replace('/', '__')}`); },
     async restore(root, repo) { state.clones.push(['restore', repo]); fs.mkdirSync(root, { recursive: true }); return path.join(root, repo.replace('/', '__')); },
   };
   const file = path.join(dir, 'cloud-sessions.json');
@@ -287,6 +288,158 @@ test.describe('#975 edge 1: state comes from the last real line', () => {
     r.clock.advance(15 * 1000);
     await r.service.transcript(id, true);
     expect(r.reads()).toHaveLength(2);
+  });
+});
+
+// ---- #985: what is saved is shown, and never shrinks ----
+
+test.describe('#985: a conversation is merged, never replaced', () => {
+  const T0 = Date.parse('2030-01-01T08:00:00Z');
+  const q = (i) => said(`q${i}`, { at: T0 + i * MIN });
+  const a = (i, stop) => reply(`a${i}`, stop, { at: T0 + i * MIN + 1000, id: `msg_${i}` });
+  const talk = (from, to) => Array.from({ length: to - from }, (_, i) => [q(from + i), a(from + i)]).flat();
+  const summary = (at) => JSON.stringify({
+    type: 'user', timestamp: new Date(at).toISOString(), isCompactSummary: true, message: { role: 'user', content: 'This session is being continued from a previous conversation' },
+  });
+  const texts = (t) => t.messages.map((m) => m.text);
+
+  test('the cloud session compacted: the earlier part stays, the new part is added, nothing twice', async () => {
+    const r = rig();
+    const id = await r.started();
+    r.state.conversation = talk(0, 52);
+    expect((await r.refresh(id)).messages).toHaveLength(104);
+    // What a read returns after a compaction: the last turn, the summary, and what came after.
+    r.state.conversation = [a(51), summary(T0 + 52 * MIN), q(53), a(53)];
+    const t = await r.refresh(id);
+    expect(t.messages).toHaveLength(107);
+    expect(texts(t).slice(0, 104)).toEqual(Array.from({ length: 52 }, (_, i) => [`q${i}`, `a${i}`]).flat());
+    expect([t.messages[104].compactSummary, texts(t).slice(105)]).toEqual([true, ['q53', 'a53']]);
+    expect(t.messages.some((m) => m.gap)).toBe(false);
+    expect((await r.refresh(id)).messages).toHaveLength(107);
+    expect(r.stored(id)).toMatchObject({ count: 107, lastText: 'a53' });
+  });
+
+  test('two reads with nothing in common: both are kept, and the place says something may be missing', async () => {
+    const r = rig();
+    const id = await r.started();
+    r.state.conversation = talk(0, 3);
+    await r.refresh(id);
+    r.state.conversation = [summary(T0 + 20 * MIN), ...talk(21, 23)];
+    let t = await r.refresh(id);
+    expect(t.messages).toHaveLength(6 + 1 + 5);
+    expect(t.messages[6]).toMatchObject({ gap: true, userKind: 'system', text: conv.GAP_TEXT });
+    t = await r.refresh(id);
+    expect(t.messages.filter((m) => m.gap)).toHaveLength(1); // said once
+  });
+
+  test('saved messages that cannot be opened for a moment are never written over', async () => {
+    const r = rig();
+    const id = await r.started();
+    r.state.conversation = talk(0, 10);
+    await r.refresh(id);
+    r.state.conversation = [a(9), summary(T0 + 10 * MIN)];
+    const real = fs.readFileSync;
+    fs.readFileSync = (p, ...rest) => {
+      if (String(p).endsWith(`${id}.json`)) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      return real(p, ...rest);
+    };
+    let t;
+    try { t = await r.refresh(id); } finally { fs.readFileSync = real; }
+    expect(t.session.readError).toContain('could not be opened');
+    expect((await r.refresh(id)).messages).toHaveLength(21);
+  });
+
+  test('without the marker line the fake answer still never enters the conversation, however often it is read', () => {
+    const read = (at) => conv.readConversation([q(1), toolUse(), reply('No response requested.', 'stop_sequence', { model: '<synthetic>', at }), ...AFTER].join('\n')).messages;
+    const twice = conv.mergeConversation(read(T0 + MIN), read(T0 + 2 * MIN));
+    expect(twice.map((m) => m.text)).toEqual(['q1', '']);
+  });
+
+  test('a tool call gets the output a later read brings, and keeps it when a still later one has none', () => {
+    const turn = (result) => ({ role: 'assistant', text: '', ts: 't1', messageId: 'm', toolUses: [{ id: 'u1', name: 'Bash', ...(result ? { result } : {}) }] });
+    expect(conv.mergeConversation([turn()], [turn('out')])).toEqual([turn('out')]);
+    expect(conv.mergeConversation([turn('out')], [turn()])).toEqual([turn('out')]);
+  });
+
+  test('turns with the same time are told apart, and an older one only the new read has goes in its place', () => {
+    const u = (text, ts) => ({ role: 'user', text, ts, toolUses: [] });
+    const list = [u('x', 't1'), u('y', 't1'), u('y', 't1')];
+    expect(conv.mergeConversation(list, list)).toEqual(list);
+    expect(conv.mergeConversation(list, list.slice(1))).toEqual(list);
+    expect(conv.mergeConversation([u('b', 't2'), u('c', 't3')], [u('a', 't1'), u('c', 't3'), u('d', 't4')]).map((t) => t.text)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  test('a long conversation is kept whole, each output with its call, and sent once', async () => {
+    const r = rig();
+    const id = await r.started();
+    const tool = (i) => [
+      line('assistant', [{ type: 'tool_use', id: `u${i}`, name: 'Bash', input: { command: 'ls' } }], { stop_reason: 'tool_use', at: T0 + i * 1000 }),
+      line('user', [{ type: 'tool_result', tool_use_id: `u${i}`, content: `out ${i}` }], { at: T0 + i * 1000 + 500 }),
+    ];
+    r.state.conversation = Array.from({ length: 1500 }, (_, i) => tool(i)).flat();
+    const t = await r.refresh(id);
+    expect(t.messages).toHaveLength(1500);
+    expect(t.messages.every((m, i) => m.toolUses[0].result === `out ${i}`)).toBe(true);
+    const same = (await r.service.transcript(id, false, t.revision)).body;
+    expect([same.unchanged, same.messages, same.revision]).toEqual([true, [], t.revision]);
+    expect((await r.service.transcript(id, false, 'older')).body).toMatchObject({ unchanged: false, revision: t.revision });
+  });
+});
+
+test.describe('#985: a slow read holds nobody up', () => {
+  async function slow() {
+    const r = rig();
+    const id = await r.started();
+    r.state.conversation = [said('hi'), reply('the answer')];
+    await r.refresh(id);
+    const quick = r.state.onRead;
+    r.state.onRead = () => 'hang';
+    r.clock.advance(MIN);
+    return { r, id, quick };
+  }
+
+  test('the saved messages come after 20 s at most, and `reading` says more is coming', async () => {
+    const { r, id } = await slow();
+    let body = null;
+    const asked = r.service.transcript(id, true).then((x) => { body = x.body; });
+    await flush();
+    expect(body).toBe(null);
+    expect(r.one(id).reading).toBe(true);
+    r.clock.advance(svc.READ_WAIT_MS);
+    await asked;
+    expect(body.messages.map((m) => m.text)).toEqual(['hi', 'the answer']);
+    expect(body.session).toMatchObject({ reading: true, state: 'finished' });
+    expect((await r.service.transcript(id, false)).body.session.reading).toBe(true);
+    expect(r.reads()).toHaveLength(2); // the same read goes on
+    expect(r.reads()[1].opts.env.GIT_ALLOW_PROTOCOL).toBe('none');
+    r.service.shutdown();
+  });
+
+  test('a read that never finishes is stopped: the messages and the time they were read stay, with the reason', async () => {
+    const { r, id, quick } = await slow();
+    const readAt = r.one(id).readAt;
+    const asked = r.service.transcript(id, true);
+    await flush();
+    r.clock.advance(cliLib.TIMINGS.readMs);
+    await asked;
+    await flush();
+    const t = (await r.service.transcript(id, false)).body;
+    expect(t.messages).toHaveLength(2);
+    expect(t.session).toMatchObject({ reading: false, readAt, stateReason: 'the read did not finish in time' });
+    r.state.onRead = quick;
+    expect((await r.refresh(id)).session).toMatchObject({ reading: false, stateReason: null, state: 'finished' });
+  });
+
+  test('a message still goes out while one read hangs and another waits', async () => {
+    const { r, id } = await slow();
+    const other = await r.started({ project: 'two' });
+    const asked = [r.service.transcript(id, true), r.service.transcript(other, true)];
+    await flush();
+    expect(r.reads()).toHaveLength(2); // one before, one hanging; the other session's waits
+    expect((await r.service.send(id, { text: 'more', requestId: r.rid() })).status).toBe(200);
+    r.service.shutdown();
+    r.clock.advance(svc.READ_WAIT_MS);
+    await Promise.all(asked);
   });
 });
 
@@ -663,6 +816,19 @@ test.describe('#975 edge 7: nothing a cloud branch wrote runs here', () => {
     expect([env.GIT_DIR, env.CLAUDECODE]).toEqual([undefined, undefined]);
   });
 
+  test('#985: a read runs in a repo of ours that may not reach its origin, and holds no file of any branch', async () => {
+    const g = remote();
+    const dir = await g.clones.reader(g.root, 'acme/one');
+    expect(dir).toBe(path.join(g.root, '.read-acme__one'));
+    expect(fs.readdirSync(dir)).toEqual(['.git']);
+    expect(git(dir, 'remote', 'get-url', 'origin')).toBe(git(await g.clones.ensure(g.root, 'acme/one'), 'remote', 'get-url', 'origin'));
+    const fetched = spawnSync('git', ['fetch', 'origin'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+    expect([fetched.status === 0, fetched.stderr]).toEqual([false, expect.stringContaining('not allowed')]);
+    expect(await g.clones.reader(g.root, 'acme/one')).toBe(dir); // made once
+    git(dir, 'config', '--local', 'protocol.allow', 'always');
+    await expect(g.clones.reader(g.root, 'acme/one')).rejects.toThrow('may reach its origin');
+  });
+
   test('a start restores first and only then starts the CLI', async () => {
     const r = rig();
     r.state.autoStart = false;
@@ -881,7 +1047,9 @@ test.describe('#975 edge 10: a read that is cut leaves no transcript', () => {
   test('by the timeout: what is new in this clone\'s own folder, and nothing else', async () => {
     const r = cut();
     await flush();
-    r.clock.advance(60 * 1000);
+    r.clock.advance(cliLib.TIMINGS.readMs - 1);
+    expect(left(r)).toEqual([true, true, true, true]);
+    r.clock.advance(1);
     await expect(r.result).resolves.toMatchObject({ ok: false });
     expect(left(r)).toEqual([true, false, true, true]);
   });
@@ -1055,12 +1223,12 @@ test.describe('#975 edge 14: the store', () => {
     r.service.shutdown();
   });
 
-  test('the last 200 turns are kept, written whole; delete forgets it here only', async () => {
+  test('every turn is kept, written whole; delete forgets it here only', async () => {
     const r = rig();
     const id = await r.started();
     r.state.conversation = Array.from({ length: 150 }, (_, i) => [said(`q${i}`), reply(`a${i}`)]).flat();
     const t = await r.refresh(id);
-    expect([t.messages.length, t.messages.at(-1).text, t.cursor, t.hasMore, t.taskList, t.agent]).toEqual([200, 'a149', null, false, null, 'claude']);
+    expect([t.messages.length, t.messages.at(-1).text, t.cursor, t.hasMore, t.taskList, t.agent]).toEqual([300, 'a149', null, false, null, 'claude']);
     expect(fs.readdirSync(r.dir).filter((f) => f.includes('.tmp'))).toEqual([]);
     const before = r.child.calls.length;
     expect(r.service.remove(id)).toEqual({ status: 200, body: { ok: true } });
@@ -1310,7 +1478,7 @@ test.describe('#975 edge 16: the routes', () => {
     const { session } = await json(await ctx.post('/api/cloud/sessions', { data: first }), 202);
     expect(session).toMatchObject({ state: 'starting', project: 'one', environment: 'Default', url: null, title: 'first prompt' });
     expect(session.id).toMatch(/^local-[0-9a-f]{16}$/);
-    expect(Object.keys(session).sort()).toEqual(['createdAt', 'environment', 'id', 'lastText', 'project', 'readAt', 'state', 'stateReason', 'title', 'url']);
+    expect(Object.keys(session).sort()).toEqual(['createdAt', 'environment', 'id', 'lastText', 'project', 'readAt', 'readError', 'reading', 'state', 'stateReason', 'title', 'url']);
     expect((await json(await ctx.post('/api/cloud/sessions', { data: first }), 200)).session.id).toBe(session.id);
 
     await expect.poll(async () => (await (await ctx.get('/api/cloud')).json()).sessions[0].state, { timeout: 30000 }).toBe('unknown');

@@ -18,6 +18,8 @@ Map<String, dynamic> cloudJson({
   String? url = 'https://claude.ai/code/session_made-up',
   String? stateReason,
   int? readAt,
+  bool reading = false,
+  String? readError,
   String? prompt,
 }) =>
     {
@@ -30,6 +32,8 @@ Map<String, dynamic> cloudJson({
       'state': state,
       'stateReason': stateReason,
       'readAt': readAt,
+      'reading': reading,
+      'readError': readError,
       'lastText': null,
       'prompt': ?prompt,
     };
@@ -49,6 +53,9 @@ class FakeCloud {
 
   Map<String, dynamic> session = cloudJson(state: 'running');
   List<Map<String, dynamic>> messages = [turn('user', 'hello cloud'), turn('assistant', 'hello back')];
+
+  /// Non-null: what a newer server (#985) names [messages] with; a request that has it gets none.
+  String? revision;
 
   /// Non-null: the transcript route answers with this failure.
   http.Response? transcriptFailure;
@@ -78,8 +85,9 @@ class FakeCloud {
       return onMessage != null ? await onMessage!(r) : json({'ok': true, 'session': cloudJson(state: 'running')});
     }
     if (path.endsWith('/transcript')) {
+      final unchanged = revision != null && r.url.queryParameters['have'] == revision;
       return transcriptFailure ??
-          json({'messages': messages, 'agent': 'claude', 'cursor': null, 'hasMore': false, 'taskList': null, 'session': session});
+          json({'messages': unchanged ? const <Object>[] : messages, 'revision': ?revision, 'unchanged': unchanged, 'agent': 'claude', 'cursor': null, 'hasMore': false, 'taskList': null, 'session': session});
     }
     if (r.method == 'DELETE') return json({'ok': true});
     return json({'error': 'not found'}, 404);
