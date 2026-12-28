@@ -503,9 +503,9 @@ test.describe('#835 the lower-case footer of claude 2.1.355', () => {
   });
 });
 
-// #993 - claude 2.1.358 draws the same screen with SPACES: a space between the caret and its CHA, and
-// the sibling row indented with plain spaces, no CHA at all. Measured off a real PTY, 2026-12-28; the
-// folder path is replaced.
+// #993 - the same screen drawn with SPACES: a space between the caret and its CHA, and the sibling row
+// indented with plain spaces, no CHA at all. Measured off a real PTY on one machine (claude 2.1.358,
+// 2026-12-28), while others draw the form above with the same version; the folder path is replaced.
 const SPACED_LINES = [
   ` ${ESC}[38;2;255;193;7m${ESC}[1mTrust this folder?${ESC}[m`,
   '',
@@ -519,11 +519,22 @@ const SPACED_LINES = [
   ` ${ESC}[38;2;168;168;168menter to confirm ${String.fromCodePoint(0x00b7)} ${at(21)}esc to cancel${ESC}[m`,
 ];
 const SPACED = SPACED_LINES.join(CR + LF) + `${CR}${LF}${at(2)}${mv(4, 'A')}`;
+/** Measured: what answering does to this drawing - every row erased, from the top. */
+const SPACED_ERASED = `${mv(3, 'B')}${CR}${ESC}[K${mv(12, 'A')}` + `${ESC}[K${CR}${LF}`.repeat(11) + `${ESC}[K${mv(11, 'A')}`;
+/** The external-imports member in this drawing: one column further in. */
+const SPACED_IMPORTS = [
+  `  ${ESC}[38;2;255;193;7;1mAllow external CLAUDE.md file imports?${ESC}[m`,
+  '',
+  `  ${sgr}${CARET} ${at(5)}No, disable external imports${ESC}[m`,
+  '    Yes, allow external imports',
+  '',
+  `  ${ESC}[38;2;168;168;168menter to confirm ${String.fromCodePoint(0x00b7)} ${at(22)}esc to disable${ESC}[m`,
+].join(CR + LF) + `${CR}${LF}${at(3)}${mv(4, 'A')}`;
 /** Measured after Down, then after Up: both rows rewritten, on two lines. */
 const SPACED_ON_YES = `${mv(4, 'B')}${CR}${mv(4, 'A')}   No, exit${CR}${LF} ${sgr}${CARET} ${at(4)}Yes, I trust this folder${ESC}[m${at(2)}`;
 const SPACED_BACK_ON_NO = `${mv(3, 'B')}${CR}${mv(4, 'A')} ${sgr}${CARET} ${at(4)}No, exit${CR}${LF}   ${ESC}[mYes, I trust this folder${at(2)}${ESC}[A`;
 
-test.describe('#993 the spaced drawing of claude 2.1.358', () => {
+test.describe('#993 the spaced drawing', () => {
   /** SPACED with one row replaced. */
   const withRow = (i, row) => SPACED_LINES.map((l, n) => (n === i ? row : l)).join(CR + LF);
 
@@ -542,9 +553,14 @@ test.describe('#993 the spaced drawing of claude 2.1.358', () => {
   test('NEGATIVE - erased, or gone to a shell: no key', () => {
     const onYes = SPACED + SPACED_ON_YES;
     expect(matchBlockingPrompt(onYes, CFG).key).toBe(CR);    // control
-    for (const after of [ERASED, SHELL_PROMPT, `${CR}${LF}${sgr}${CARET} No, exit${off}`]) {
+    for (const after of [SPACED_ERASED, SHELL_PROMPT, `${CR}${LF}${sgr}${CARET} No, exit${off}`]) {
       expect(matchBlockingPrompt(onYes + after, CFG).key).toBeNull();
     }
+  });
+
+  test('the external-imports screen drawn after it is the one answered', () => {
+    expect(matchBlockingPrompt(SPACED + SPACED_ON_YES + SPACED_ERASED + SPACED_IMPORTS, CFG))
+      .toMatchObject({ id: 'external-imports', cursor: 0, target: 1, live: true, key: DOWN });
   });
 
   test('NEGATIVE - the composer caret (U+00A0 after it), or a caret with no CHA, is not a cursor row', () => {
