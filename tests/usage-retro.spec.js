@@ -568,7 +568,7 @@ test.describe('#675 where the week went', () => {
   test('the units split into disjoint groups that add up to the window', () => {
     const w = where();
     expect(w.groups.map((g) => [g.id, g.sharePct, g.sessions])).toEqual([
-      ['bug-hunter', 15, 2], ['review', 10, 1], ['automation', 5, 1], ['routine', 20, 2], ['driven', 50, 2],
+      ['bug-hunter', 15, 2], ['review', 10, 1], ['automation', 5, 1], ['routine', 20, 2], ['cloud', 0, 0], ['driven', 50, 2],
     ]);
     expect(w.groups.reduce((n, g) => n + g.sharePct, 0)).toBe(100);
     expect(w.groups.reduce((n, g) => n + g.sessions, 0)).toBe(buildReport(mix, { now: NOW, days: 7 }).totals.sessions);

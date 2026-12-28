@@ -58,11 +58,11 @@ test.describe('the settings a session ran under', () => {
   test('the snapshot reads Claude\'s settings and the hand-off thresholds; a change is a change, the same is not', () => {
     fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ autoCompactWindow: 400000, effortLevel: 'xhigh', model: 'opus[1m]', hooks: { secret: 1 } }));
     const a = settings.readSettings({ claudeDir: dir, config: { handoff: { ctxThreshold: 200000, auto: true, note: 'text is dropped', nested: { x: 1 } } } });
-    expect(a).toEqual({ autoCompactWindow: 400000, effort: 'xhigh', defaultModel: 'opus[1m]', handoff: { ctxThreshold: 200000, auto: true } });
+    expect(a).toEqual({ autoCompactWindow: 400000, effort: 'xhigh', effortByModel: null, defaultModel: 'opus[1m]', handoff: { ctxThreshold: 200000, auto: true } });
     expect(settings.sameSettings(a, { ...a, handoff: { auto: true, ctxThreshold: 200000 } })).toBe(true);
     expect(settings.sameSettings(a, { ...a, autoCompactWindow: 150000 })).toBe(false);
     expect(settings.sameSettings(a, null)).toBe(false);
-    expect(settings.readSettings({ claudeDir: path.join(dir, 'missing'), config: null })).toEqual({ autoCompactWindow: null, effort: null, defaultModel: null, handoff: {} });
+    expect(settings.readSettings({ claudeDir: path.join(dir, 'missing'), config: null })).toEqual({ autoCompactWindow: null, effort: null, effortByModel: null, defaultModel: null, handoff: {} });
     expect(settings.regimeLabel(a)).toBe('400k compact / xhigh / opus[1m] / hand-off 200k');
     expect(settings.settingsDraft({ origin: 'Home', at: 'T', snapshot: a })).toMatchObject({ type: 'settings', key: 'Home|settings|T', autoCompactWindow: 400000 });
   });

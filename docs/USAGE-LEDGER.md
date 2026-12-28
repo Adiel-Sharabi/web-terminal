@@ -14,6 +14,8 @@ under the Claude home, read by a worker thread so the server never waits on it:
 |---|---|
 | `tok`, `units`, `byDay` | Tokens by kind and **weighted units** `in + cacheWrite*1.25 (2 for 1-hour) + cacheRead*0.1 + out*5` (`lib/usage-weights.js`, the same weights as the account's usage meter), per local day |
 | `cls: external`, `usd` | A chat in the cloud that reports its own use (`POST /api/usage/external`, the `wt_usage` tool; `lib/usage-tokens.js`): its key is source + id and its record holds the totals so far, so a repeat replaces. What was added since the last report counts on the day it was reported (all of it, when another server takes the report before it has copied the last one); it holds one model, the last one reported; at most 60 changing reports an hour; its cache writes count as 1-hour ones. `usd` is the cost it gave, used only for a model the price table lacks |
+| `cls: cloud`, `cloud` | (#997) A Claude Code cloud session, counted from what each read of it showed: see "Cloud sessions" below. `cloud.partial` says some of its calls were never seen, `cloud.agents` how many subagents it started (their usage is not in it) |
+| `efforts` | (#998) Calls and units per model and **effort level**, `main` the part that was the session's own and not a subagent's: see "Effort level" below |
 | `models`, `sub` | Calls and units per model; subagents' count, units and units by agent type |
 | `time` | Active time (gaps up to `activeGapMin`), time waiting on a person (a longer gap ending in a human prompt after the agent finished), idle time, and each individual wait (minutes, capped at 200) |
 | `wakes` | A **wake-up** is the first main-agent call after more than an hour idle; its cost is the cache re-write it caused. `auto` counts those an automation caused; `by` (#680) breaks them down by cause, whether the woken turn changed anything and the idle time before it: see "Wake-ups by cause" below |
@@ -30,7 +32,7 @@ under the Claude home, read by a worker thread so the server never waits on it:
 
 Other record types: `bh-item` (one per bug-hunter work item: outcome, band, attempts, gate and review
 verdict counts, measured complexity, the worker sessions), `inventory` (the project names found on a machine)
-and `settings` (the context/effort regime in force: auto-compact window, effort, default model, hand-off
+and `settings` (the context/effort regime in force: auto-compact window, the general effort level and those set per model, default model, hand-off
 thresholds), `classify` (a work/private override), `monitor` (below), and `week` / `work-item` (the server's own
 logs rolled up, see "How I work").
 
@@ -108,6 +110,42 @@ bug-hunter name re-class); a changed class changes the record's fingerprint, so 
 the newest record of a session wins in the report. Every read then stamps `ev`, so nothing is re-read for it
 again. Each machine re-classes its own history when it runs this version. A session recorded under any other
 class is never re-read for this, because the entrypoint cannot change it.
+
+### Cloud sessions (`cloud`, #997)
+
+A cloud session (#975) runs on Anthropic's machine and leaves no transcript here. Each read of it (`lib/cloud-cli.js`) brings its transcript
+for a moment; `lib/cloud-usage.js` counts it with the same accumulator as every other session (`lib/usage-session.js`), without the lines the
+teleport adds, before it is deleted. **No read is made for this**: the list already reads a session until it is finished. The record's session
+id is `cloud:<cloud session id>`, its project the repository's name, and each message counts on the day it was written.
+
+- **Never twice.** A call is known by its message and request id, so a second read adds only what is new. Two servers that read the same
+  session each write a record, and the report counts the one with more in it. A copy of the messages from a peer (#988) brings no usage.
+- **Never less.** After the cloud session compacts, a read holds only the last call before that and what follows. So the calls of every read
+  are kept on the server that read them (`logs/usage/cloud/<id>.json`: ids, times, models, token counts, never text), and a total never goes down.
+- **What stays missing:** a session started on claude.ai or in the app that is not on the cloud list; every subagent a cloud session ran (a read
+  does not bring them; `cloud.agents` counts how many it started); and the calls made before a compaction when no read came before it, or
+  between two compactions no read saw. Such a record is marked (`cloud.partial`) and the report says how many there are.
+- **A read's own transcript is no session.** The collector passes over the project folders of the cloud clones. Before that, a few reads were
+  counted as `headless` sessions; a record of the same project that starts at the very millisecond a read does is written over with a
+  `cloud-copy` record that counts nothing.
+
+Measured 2026-12-28 on 9 real sessions: every message has its usage and effort level, two reads of one session gave the same totals, no
+subagent line in any of them, and three had compacted before the first read.
+
+### Effort level (`efforts`, #998)
+
+Claude writes `effort` on every assistant line, and **that is the only source** (`lib/usage-effort.js`). Measured on one machine over 6 days
+(58,806 calls, a bit over half of them by subagents): every call has it, a subagent's equals the level in its own `.meta.json` wherever that names one,
+and after `/effort` in the middle of a session the next call carries the new level. The settings are not what ran: the general `effortLevel` is
+overridden per model (`modelSettings`), and sessions ran at levels neither of them names. The status line shows only the main session, now.
+
+A call that names no level is `unknown`, and so is a whole record from before this: neither is guessed. A session recorded before it is read
+once more while its transcript is still there (`EFFORT_REV`, the state entry's `xv`). A session's own level is the one that 80% of its own
+units ran at, else `mixed`.
+
+The report gives units, share, calls and sessions by level and by model and level; the bug hunter's first-pass yield by the level its workers
+ran at; and what a landed fix took by the level of the sessions that wrote it, under the same limits as the table by model (n, "too few"). A
+level is not compared at equal work or on the same model: a difference is a lead, not proof.
 
 ## Who started it
 
@@ -191,7 +229,7 @@ own family and the report reads as before. Work or private still follows the pro
 
 ```
 node scripts/usage-report.js [--days 7] [--work | --private] [--machine <name>] [--json]
-                             [--server <url|name>] [--remote]
+                             [--server <url|name>] [--remote | --cloud | --effort]
 ```
 
 Reads this machine's copy of the ledger directly (read-only, so it works with the server stopped);
@@ -202,6 +240,9 @@ compactions; where the time goes (active / waiting on you / idle, median and 90t
 the most expensive sessions; the **bug hunter** (per item: outcome, attempts, gate failures, worker units,
 the orchestrator's overhead); **quality by context**; and **what a landed fix took, by model** (below).
 `--remote` prints only the Remote Control lines (the Duet bridge), with `--json` only that object.
+`--cloud` prints only the cloud sessions and `--effort` only the effort levels, in the same way. In the whole report's JSON they are `cloud`
+(`unitsM`, `sessions`, `incomplete`, `subagentCalls`, `byDay`, `models`, `projects`) and `effort` (`levels`, `rows`, `bugHunter`), with
+`landed.efforts` beside `landed.models`.
 
 ### Wake-ups by cause (#680)
 
@@ -403,7 +444,7 @@ compacted; a record is capped at 64 KB.
   again every round: update the machines together.** A machine rolled back to an older server cuts its OWN file at the
   first such record (a `.corrupt-*` copy is kept) and gets the rest back from its peers once updated again.
 - A Remote Control session is counted on the machine it runs on; the cloud side (Claude Duet's own model, claude.ai)
-  is not in the ledger.
+  is not in the ledger. A cloud session on the server's list is (#997, what it misses is under "Cloud sessions").
 - A bug-hunter item run twice is two records (one per run); each carries only its own run's events.
 - (#632) A record written before it, whose transcript is gone, has no commits and, with two models, no per-model
   tokens: its item reads as `not attributed` and its price is left out.
