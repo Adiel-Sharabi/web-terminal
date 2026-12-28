@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../api/api_client.dart';
 import '../api/cloud_models.dart';
+import '../api/models.dart';
 import '../services/cloud_feed.dart';
 import '../services/session_repository.dart';
 import '../theme/app_theme.dart';
