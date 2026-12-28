@@ -130,9 +130,38 @@ void main() {
         state: 'unknown', readAt: DateTime.now().millisecondsSinceEpoch, stateReason: 'the read did not finish in time');
     await _open(tester);
     expect(find.text('hello back'), findsOneWidget);
-    expect(find.textContaining(RegExp(r'^Last updated \d\d:\d\d - could not update: the read did not finish in time$')),
+    expect(find.textContaining(RegExp(r'^Last updated (\d{4}-\d\d-\d\d )?\d\d:\d\d - could not update: the read did not finish in time$')),
         findsOneWidget);
     expect(find.byKey(const ValueKey('cloud-reason')), findsNothing, reason: 'said once');
+    await _close(tester);
+  });
+
+  testWidgets('the server went away while it was reading: that is an error, asked again every 60 s', (tester) async {
+    cloud.session = cloudJson(state: 'finished', readAt: DateTime.now().millisecondsSinceEpoch, reading: true);
+    await _open(tester);
+    cloud.transcriptFailure = FakeCloud.json({'error': 'no answer'}, 500);
+    await tester.pump(const Duration(seconds: 6));
+    await _settle(tester);
+    expect(find.textContaining('could not update: no answer'), findsOneWidget);
+    expect(find.textContaining('updating now'), findsNothing);
+    final reads = cloud.reads;
+    await tester.pump(const Duration(seconds: 30));
+    expect(cloud.reads, reads);
+    cloud
+      ..transcriptFailure = null
+      ..session = cloudJson(state: 'finished');
+    await tester.pump(const Duration(seconds: 31));
+    await _settle(tester);
+    expect(cloud.reads, reads + 1);
+    expect(find.byKey(const ValueKey('cloud-freshness')), findsNothing);
+    await _close(tester);
+  });
+
+  testWidgets('a note about a running session is not a failed read', (tester) async {
+    cloud.session = cloudJson(state: 'running', stateReason: 'background reads are stopped');
+    await _open(tester);
+    expect(find.text('background reads are stopped'), findsOneWidget);
+    expect(find.textContaining('could not update'), findsNothing);
     await _close(tester);
   });
 

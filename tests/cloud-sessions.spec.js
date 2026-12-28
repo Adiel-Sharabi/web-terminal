@@ -332,6 +332,29 @@ test.describe('#985: a conversation is merged, never replaced', () => {
     expect(t.messages.filter((m) => m.gap)).toHaveLength(1); // said once
   });
 
+  test('saved messages that cannot be opened for a moment are never written over', async () => {
+    const r = rig();
+    const id = await r.started();
+    r.state.conversation = talk(0, 10);
+    await r.refresh(id);
+    r.state.conversation = [a(9), summary(T0 + 10 * MIN)];
+    const real = fs.readFileSync;
+    fs.readFileSync = (p, ...rest) => {
+      if (String(p).endsWith(`${id}.json`)) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      return real(p, ...rest);
+    };
+    let t;
+    try { t = await r.refresh(id); } finally { fs.readFileSync = real; }
+    expect(t.session.readError).toContain('could not be opened');
+    expect((await r.refresh(id)).messages).toHaveLength(21);
+  });
+
+  test('without the marker line the fake answer still never enters the conversation, however often it is read', () => {
+    const read = (at) => conv.readConversation([q(1), toolUse(), reply('No response requested.', 'stop_sequence', { model: '<synthetic>', at }), ...AFTER].join('\n')).messages;
+    const twice = conv.mergeConversation(read(T0 + MIN), read(T0 + 2 * MIN));
+    expect(twice.map((m) => m.text)).toEqual(['q1', '']);
+  });
+
   test('a tool call gets the output a later read brings, and keeps it when a still later one has none', () => {
     const turn = (result) => ({ role: 'assistant', text: '', ts: 't1', messageId: 'm', toolUses: [{ id: 'u1', name: 'Bash', ...(result ? { result } : {}) }] });
     expect(conv.mergeConversation([turn()], [turn('out')])).toEqual([turn('out')]);
@@ -388,6 +411,7 @@ test.describe('#985: a slow read holds nobody up', () => {
     expect(body.session).toMatchObject({ reading: true, state: 'finished' });
     expect((await r.service.transcript(id, false)).body.session.reading).toBe(true);
     expect(r.reads()).toHaveLength(2); // the same read goes on
+    expect(r.reads()[1].opts.env.GIT_ALLOW_PROTOCOL).toBe('none');
     r.service.shutdown();
   });
 
@@ -1454,7 +1478,7 @@ test.describe('#975 edge 16: the routes', () => {
     const { session } = await json(await ctx.post('/api/cloud/sessions', { data: first }), 202);
     expect(session).toMatchObject({ state: 'starting', project: 'one', environment: 'Default', url: null, title: 'first prompt' });
     expect(session.id).toMatch(/^local-[0-9a-f]{16}$/);
-    expect(Object.keys(session).sort()).toEqual(['createdAt', 'environment', 'id', 'lastText', 'project', 'readAt', 'reading', 'state', 'stateReason', 'title', 'url']);
+    expect(Object.keys(session).sort()).toEqual(['createdAt', 'environment', 'id', 'lastText', 'project', 'readAt', 'readError', 'reading', 'state', 'stateReason', 'title', 'url']);
     expect((await json(await ctx.post('/api/cloud/sessions', { data: first }), 200)).session.id).toBe(session.id);
 
     await expect.poll(async () => (await (await ctx.get('/api/cloud')).json()).sessions[0].state, { timeout: 30000 }).toBe('unknown');

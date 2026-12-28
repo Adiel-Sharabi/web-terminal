@@ -109,6 +109,9 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
 
   ApiClient get _api => (widget.clientBuilder ?? ApiClient.new)(_server);
 
+  /// The server said a read runs, and still answers: one that went away is not "updating".
+  bool get _serverReading => _session.reading && _readError == null;
+
   bool get _visible => _tickerOn && _foreground;
 
   @override
@@ -245,11 +248,11 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     _timer?.cancel();
     if (!_visible || _gone) return;
     // Answered with the read before while a new one runs: ask for its result, also when the work was over.
-    if (_session.reading) {
+    if (_serverReading) {
       _timer = Timer(kCloudReadingEvery, () => unawaited(_read(CloudRead.stored)));
       return;
     }
-    if (_session.state.isOver) return;
+    if (_session.state.isOver && !_session.reading) return;
     final starting = _session.state == CloudState.starting;
     _timer = Timer(starting ? kCloudStartingEvery : kCloudReadEvery,
         () => unawaited(_read(starting ? CloudRead.stored : CloudRead.auto)));
@@ -430,8 +433,9 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     if (_messages == null || _messages!.isEmpty) return null;
     final at = _session.readAt;
     final last = at == null ? 'Saved messages' : 'Last updated ${cloudAsOf(at).substring('as of '.length)}';
-    if (_reading || _session.reading) return (text: '$last - updating now', failed: false);
-    final why = _readError ?? (_session.state == CloudState.failed ? null : _session.stateReason);
+    if (_reading || _serverReading) return (text: '$last - updating now', failed: false);
+    // An older server says it only as the reason of a state it does not know.
+    final why = _readError ?? _session.readError ?? (_session.state == CloudState.unknown ? _session.stateReason : null);
     return why == null ? null : (text: '$last - could not update: $why', failed: true);
   }
 
@@ -440,7 +444,7 @@ class _CloudSessionScreenState extends State<CloudSessionScreen> with WidgetsBin
     final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final freshness = _freshness();
     // Said once: with messages on screen the line below carries it.
-    final reason = freshness == null ? _session.stateReason : null;
+    final reason = freshness?.failed ?? false ? null : _session.stateReason;
     final unsent = _unsent;
     return Container(
       width: double.infinity,

@@ -19,6 +19,7 @@ Map<String, dynamic> cloudJson({
   String? stateReason,
   int? readAt,
   bool reading = false,
+  String? readError,
   String? prompt,
 }) =>
     {
@@ -32,6 +33,7 @@ Map<String, dynamic> cloudJson({
       'stateReason': stateReason,
       'readAt': readAt,
       'reading': reading,
+      'readError': readError,
       'lastText': null,
       'prompt': ?prompt,
     };
