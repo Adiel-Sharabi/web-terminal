@@ -1703,18 +1703,29 @@ class _QuestionAnswerPanelState extends State<QuestionAnswerPanel> {
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
-            child: _enterPresses(selected
-                ? FilledButton.icon(
-                    key: ValueKey('compare-choose-$i'),
-                    onPressed: () => _toggle(q, i),
-                    icon: const Icon(Icons.check, size: 18),
-                    label: const Text('Chosen'),
-                  )
-                : OutlinedButton(
-                    key: ValueKey('compare-choose-$i'),
-                    onPressed: () => _toggle(q, i),
-                    child: const Text('Choose'),
-                  )),
+            // ONE button type in both states: swapping types destroys the focused
+            // element, and focus jumps back to the button focused before, where
+            // the next Enter would pick that option instead.
+            child: _enterPresses(OutlinedButton(
+              key: ValueKey('compare-choose-$i'),
+              style: selected
+                  ? OutlinedButton.styleFrom(
+                      backgroundColor: theme.colorScheme.primary,
+                      foregroundColor: theme.colorScheme.onPrimary,
+                    )
+                  : null,
+              onPressed: () => _toggle(q, i),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (selected) ...const [
+                    Icon(Icons.check, size: 18),
+                    SizedBox(width: 6),
+                  ],
+                  Flexible(child: Text(selected ? 'Chosen' : 'Choose')),
+                ],
+              ),
+            )),
           ),
           const SizedBox(height: 8),
           if (opt.preview.isEmpty)

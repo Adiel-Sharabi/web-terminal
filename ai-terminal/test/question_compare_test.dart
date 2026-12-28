@@ -127,6 +127,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent, isEmpty);
     expect(find.descendant(of: _choose(1), matching: find.text('Chosen')), findsOneWidget);
+    // Focus stays on the button pressed: a second Enter cannot move the pick.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
+    await tester.pumpAndSettle();
+    expect(sent, isEmpty);
+    expect(find.descendant(of: _choose(1), matching: find.text('Chosen')), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('a long preview under the did-not-land notice leaves Send on the card', (tester) async {
