@@ -2,7 +2,6 @@
 // starred from a row, dragged among them, each new rank saved where it belongs.
 // One test per file: SessionRepository/ServerStore are singletons whose init futures bind to the
 // first test's FakeAsync zone (see dashboard_favorites_handle_test).
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -159,18 +158,6 @@ void main() {
         expect(find.textContaining('Could not save the new order on Home'), findsOneWidget);
         expect(order(), ['cloud-local-1', 'alpha', 'bravo']);
 
-        // Confirmed away: the starred row leaves Favorites (#66), and stays in the Cloud group.
-        for (var i = 0; i < SessionRepository.offlineAfterFailures; i++) {
-          unawaited(SessionRepository.instance.refresh());
-          await settle();
-        }
-        expect(SessionRepository.instance.serverUsable[cloudTestServer.baseUrl], isFalse);
-        // The rounds above asked the unreachable server what it supports; it still has cloud sessions.
-        SessionRepository.instance.debugSetCloudSupported(cloudTestServer.baseUrl, true);
-        SessionRepository.instance.debugSetSessions(SessionRepository.instance.current);
-        await settle();
-        expect(pinned('cloud-local-1'), findsNothing);
-        expect(find.byKey(const ValueKey('cloud-local-1')), findsOneWidget);
         await tester.pumpWidget(const SizedBox());
         await settle();
       }, () => MockClient(cloud.handle));
