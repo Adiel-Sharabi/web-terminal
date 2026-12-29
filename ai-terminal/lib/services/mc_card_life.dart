@@ -419,6 +419,19 @@ class McCardLives extends ChangeNotifier {
   final Map<String, Timer> _undo = {};
   final Map<String, McCardDraft> _drafts = {};
 
+  /// Card id -> the id its question is listed under now ([moveDraft]).
+  final Map<String, String> _renamed = {};
+
+  /// Where [card]'s draft is kept: under its new name, unless another question's draft is there.
+  String _draftId(McCard card) {
+    var id = card.id;
+    while (_renamed.containsKey(id)) {
+      id = _renamed[id]!;
+    }
+    final d = _drafts[id];
+    return d == null || d.asked == (card.askedWords ?? '') ? id : card.id;
+  }
+
   /// Card id -> the reads started when the person brought its Later back: a read numbered up to that was already
   /// on its way and may still list the Later, which says nothing of what the person just did (#724).
   final Map<String, int> _laterEnded = {};
@@ -435,11 +448,11 @@ class McCardLives extends ChangeNotifier {
 
   /// What is typed for [card]'s question, made empty on first ask. A draft of another question under
   /// this id is let go. A keystroke writes into it and tells nobody.
-  McCardDraft draftOf(McCard card) => peekDraft(card) ?? (_drafts[card.id] = McCardDraft(card.askedWords ?? ''));
+  McCardDraft draftOf(McCard card) => peekDraft(card) ?? (_drafts[_draftId(card)] = McCardDraft(card.askedWords ?? ''));
 
   /// The draft of [card]'s question, or null when nothing was ever typed for it.
   McCardDraft? peekDraft(McCard card) {
-    final d = _drafts[card.id];
+    final d = _drafts[_draftId(card)];
     return d != null && d.asked == (card.askedWords ?? '') ? d : null;
   }
 
@@ -451,6 +464,9 @@ class McCardLives extends ChangeNotifier {
 
   /// The same question's card was renamed (an older server renames it at every report).
   void moveDraft(String fromId, String toId) {
+    // The new name ends the chain (no loop when a server goes back to an earlier id).
+    _renamed.remove(toId);
+    _renamed[fromId] = toId;
     final d = _drafts.remove(fromId);
     if (d != null) _drafts[toId] = d;
   }
@@ -476,7 +492,7 @@ class McCardLives extends ChangeNotifier {
     final before = _lives[card.id];
     final step = mcCardStep(before, ev);
     // The answer was taken: what was typed for it is spent. A refusal, an Undo and a Later keep it.
-    if (step != null && (ev is McSentOk || ev is McAnsweredElsewhere)) _drafts.remove(card.id);
+    if (step != null && (ev is McSentOk || ev is McAnsweredElsewhere)) _drafts.remove(_draftId(card));
     if (step == null) return;
     final after = step.life;
     if (after == null) {

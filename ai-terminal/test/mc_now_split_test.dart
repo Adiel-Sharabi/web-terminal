@@ -35,9 +35,9 @@ Map<String, dynamic> _wait(String n, {String? what, String kind = 'wait'}) => {
       'askedAt': _t0,
     };
 
-Map<String, dynamic> _home(List<Map<String, dynamic>> cards) => {
+Map<String, dynamic> _home(List<Map<String, dynamic>> cards, [List<Map<String, dynamic>> rows = const []]) => {
       'now': {
-        'rows': <dynamic>[],
+        'rows': rows,
         'owed': [for (final c in cards) c['id']],
         'todo': <dynamic>[],
         'rest': {'finished': 0, 'waitsTest': 0, 'notStarted': 0, 'stranded': 0, 'closedSessions': 0},
@@ -56,6 +56,7 @@ class _Server {
   _Server(this.cards);
   List<Map<String, dynamic>> cards;
   final List<String> posts = [];
+  List<Map<String, dynamic>> rows = [];
 
   /// Cards put off, as the server lists them until Bring back.
   final Map<String, Map<String, dynamic>> later = {};
@@ -82,7 +83,7 @@ class _Server {
               return http.Response('{}', 200);
             }
             final body = switch (req.url.path) {
-              '/api/mc/home' => _home(cards),
+              '/api/mc/home' => _home(cards, rows),
               '/api/mc/now' => {
                   'answerNow': cards,
                   'order': <String>[],
@@ -128,8 +129,14 @@ void main() {
   late McFeed feed;
   late McNowSelection selection;
   late List<String> opened;
+  late List<String> sent;
+  Completer<bool>? sending;
   PendingQuestion? pending;
-  setUp(() => pending = null);
+  setUp(() {
+    pending = null;
+    sending = null;
+    sent = [];
+  });
 
   Future<void> pump(WidgetTester tester, List<Map<String, dynamic>> cards, {Size size = const Size(752, 835), double scale = 1}) async {
     tester.view.physicalSize = size;
@@ -152,7 +159,10 @@ void main() {
         answerPort: McAnswerPort(
           pendingQuestion: (_) async => pending,
           answerQuestion: (_, _, _) async => false,
-          send: (_, _) async => true,
+          send: (_, text) async {
+            sent.add(text);
+            return sending?.future ?? Future.value(true);
+          },
           openSession: (_) {},
           lives: feed.lives,
         ),
@@ -336,6 +346,44 @@ void main() {
     addTearDown(tester.view.resetDisplayFeatures);
     await pump(tester, [_wait('1')]);
     expect(tester.getRect(_k('mc-now-pane')).left, 380);
+  });
+
+  testWidgets('a card renamed while its answer travels takes no second one', (tester) async {
+    await pump(tester, [_wait('1')]);
+    sending = Completer<bool>();
+    await tester.enterText(_k('mc-card-reply-field'), 'go on');
+    await tester.pump();
+    await tester.tap(_k('mc-card-reply-send'));
+    await tester.pump();
+    server.cards = [_wait('1')..['id'] = 'Alpha|s-1|you:again'];
+    await feed.refresh();
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: _k('mc-now-pane'), matching: _k('mc-card-answering')), findsOneWidget);
+    expect(_k('mc-card-reply-send'), findsNothing);
+    sending!.complete(true);
+    await tester.pumpAndSettle();
+    expect(sent, ['go on']);
+  });
+
+  testWidgets('a work row in the narrow list with large text does not overflow', (tester) async {
+    await pump(tester, [_wait('1')], size: const Size(600, 480), scale: 2);
+    server.rows = [
+      {
+        'key': 'acme/widgets#41',
+        'ref': '#41',
+        'title': 'Login loops after a token refresh',
+        'doing': 'Waiting for the fix choice',
+        'stage': 'fixing',
+        'session': {'id': 's-9', 'name': 'Session nine', 'server': 'Alpha', 'status': 'idle', 'waitOn': 'you'},
+        'pill': 'you',
+      },
+    ];
+    await read(tester, show: true);
+    final row = _k('mc-home-row-acme/widgets#41', );
+    await tester.scrollUntilVisible(row, 120, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    expect(row, findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('large text, Hebrew and the smallest split window: no overflow, Send reachable', (tester) async {

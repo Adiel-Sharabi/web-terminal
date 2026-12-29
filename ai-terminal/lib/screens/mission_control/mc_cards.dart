@@ -249,6 +249,13 @@ bool mcPutAway(McCardLives lives, String id) {
   return s == McLife.later || s == McLife.todo;
 }
 
+/// #1028 - card [id]'s answer is inside its Undo window or on its way: a renamed copy of it, listed beside
+/// it, would look open and take a second one.
+bool mcInFlight(McCardLives lives, String id) {
+  final s = lives.of(id)?.state;
+  return s == McLife.answering || s == McLife.sending;
+}
+
 /// One Answer-now card: project, ref + title, why it ranks, age, the options, and what
 /// can be done with it.
 ///
@@ -892,6 +899,13 @@ class _McAnswerCardState extends State<McAnswerCard> {
     if (port == null || _pending == null) {
       return asked([Text(mcElsewhereWords(c.kind), key: const ValueKey('mc-card-elsewhere'), style: muted)]);
     }
+    // A read that failed or found nothing is not for good: the pane has no other button that asks again.
+    final again = TextButton.icon(
+      key: const ValueKey('mc-card-q-retry'),
+      onPressed: _readAgain,
+      icon: const Icon(Icons.refresh, size: 18),
+      label: const Text('Try again'),
+    );
     return FutureBuilder<(PendingQuestion?, Object?)>(
       future: _pending,
       builder: (context, snap) {
@@ -903,12 +917,14 @@ class _McAnswerCardState extends State<McAnswerCard> {
           return asked([
             Text(e is ApiException ? e.message : 'The question could not be read ($e)',
                 key: const ValueKey('mc-card-q-error'), style: TextStyle(color: theme.colorScheme.error)),
+            again,
           ]);
         }
         if (q == null) {
           return asked([
             Text('This question is no longer on its screen: it was answered, or the session moved on.',
                 key: const ValueKey('mc-card-q-gone'), style: muted),
+            again,
           ]);
         }
         // Built only while the card's face is shown, so an answered card (its draft spent) makes no new one.
@@ -934,8 +950,14 @@ class _McAnswerCardState extends State<McAnswerCard> {
     final lives = _lives;
     if (lives == null || _busy || _gone) return;
     final card = widget.card;
-    await lives.deliver(card, null, () => port.answerQuestion(card, q, frames), say: _say);
+    final sent = await lives.deliver(card, null, () => port.answerQuestion(card, q, frames), say: _say);
+    // Refused: what is on its screen may have changed (only its options, say), so it is read again.
+    if (!sent && mounted && widget.card.id == card.id && !_gone) _readAgain();
   }
+
+  void _readAgain() => setState(() {
+        _pending = _readPending();
+      });
 
   @override
   Widget build(BuildContext context) {

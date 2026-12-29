@@ -66,7 +66,27 @@ void main() {
       hold.take([_wait('a|1')], 0);
       hold.take([_wait('a|2')], 0);
       expect(lives.peekDraft(_wait('a|2'))!.words, 'half typed');
-      expect(lives.peekDraft(_wait('a|1')), isNull);
+    });
+
+    test('a sheet still holding the old card writes to the renamed one', () {
+      final lives = McCardLives(log: (_, _, _, _) {});
+      lives.type(_wait('a|1'), 'half');
+      lives.moveDraft('a|1', 'a|2');
+      lives.moveDraft('a|2', 'a|3');
+      lives.type(_wait('a|1'), 'half and the rest');
+      expect(lives.peekDraft(_wait('a|3'))!.words, 'half and the rest');
+      // A server that goes back to an earlier id makes no loop.
+      lives.moveDraft('a|3', 'a|1');
+      expect(lives.peekDraft(_wait('a|3'))!.words, 'half and the rest');
+    });
+
+    test('an old id reused by another question never takes the renamed draft', () {
+      final lives = McCardLives(log: (_, _, _, _) {});
+      lives.type(_wait('a|1'), 'for the first');
+      lives.moveDraft('a|1', 'a|2');
+      lives.type(_wait('a|1', what: 'Which port?'), 'for the second');
+      expect(lives.peekDraft(_wait('a|2'))!.words, 'for the first');
+      expect(lives.peekDraft(_wait('a|1', what: 'Which port?'))!.words, 'for the second');
     });
 
     test('is spent when the answer is taken; kept on a refusal, an Undo and a Later', () async {

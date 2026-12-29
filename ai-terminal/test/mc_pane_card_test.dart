@@ -38,17 +38,28 @@ void main() {
   late List<String> sends;
   late List<String> reads;
   Completer<bool>? answer;
+  var failReads = 0;
+  var emptyReads = 0;
 
   setUp(() {
     lives = McCardLives(log: (_, _, _, _) {});
     sends = [];
     reads = [];
     answer = null;
+    failReads = emptyReads = 0;
   });
 
   McAnswerPort port() => McAnswerPort(
         pendingQuestion: (c) async {
           reads.add(c.id);
+          if (failReads > 0) {
+            failReads--;
+            throw StateError('no network');
+          }
+          if (emptyReads > 0) {
+            emptyReads--;
+            return null;
+          }
           return _pq();
         },
         answerQuestion: (_, _, _) async {
@@ -110,6 +121,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(key('mc-card-answered'), findsOneWidget);
     expect(lives.peekDraft(card), isNull, reason: 'no new draft made after the answer was taken');
+  });
+
+  testWidgets('a read that failed, or found nothing, can be asked again', (tester) async {
+    failReads = 1;
+    emptyReads = 1;
+    await mount(tester, _card('question', what: 'answer a question', questions: const [McCardQuestion(text: 'Pick a color')]));
+    expect(key('mc-card-q-error'), findsOneWidget);
+    await tester.tap(key('mc-card-q-retry'));
+    await tester.pumpAndSettle();
+    expect(key('mc-card-q-gone'), findsOneWidget);
+    await tester.tap(key('mc-card-q-retry'));
+    await tester.pumpAndSettle();
+    expect(find.byType(QuestionAnswerPanel), findsOneWidget);
+    expect(sends, isEmpty);
+  });
+
+  testWidgets('a refused answer reads the screen again', (tester) async {
+    await mount(tester, _card('question', what: 'answer a question', questions: const [McCardQuestion(text: 'Pick a color')]));
+    await tester.tap(find.text('Blue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send answer'));
+    await tester.pumpAndSettle();
+    expect(reads, hasLength(1));
+    answer!.complete(false);
+    await tester.pumpAndSettle();
+    expect(reads, hasLength(2));
+    expect(find.byType(QuestionAnswerPanel), findsOneWidget);
+    expect(sends, ['frames']);
   });
 
   testWidgets('a permission card offers no answer, only why and Open session', (tester) async {

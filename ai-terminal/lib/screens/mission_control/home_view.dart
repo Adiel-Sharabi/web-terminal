@@ -23,6 +23,7 @@
 // either way: what waits on the person never moves below what runs on its own.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
@@ -252,7 +253,8 @@ class McHomeViewState extends State<McHomeView> {
       McHold(
           cards: (h) => h.allCards,
           silent: (h) => h.silent,
-          answered: (id) => widget.feed.wasAnswered(id) || mcPutAway(widget.feed.lives, id),
+          answered: (id) =>
+              widget.feed.wasAnswered(id) || mcPutAway(widget.feed.lives, id) || mcInFlight(widget.feed.lives, id),
           renamed: (from, to) => widget.feed.lives.moveDraft(from, to));
 
   /// #961 - how often the person closed the since strip: its place closes with it.
@@ -788,7 +790,7 @@ class McHomeViewState extends State<McHomeView> {
         onTap: open,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: LayoutBuilder(builder: (context, box) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Padding(
               padding: const EdgeInsets.only(top: 6, left: 2, right: 10),
               child: Container(width: 9, height: 9, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
@@ -809,7 +811,11 @@ class McHomeViewState extends State<McHomeView> {
             const SizedBox(width: 8),
             Padding(
               padding: const EdgeInsets.only(top: 3),
-              child: McTag(mcNowPillLabel(r.pill), key: ValueKey('mc-home-row-pill-$id'), color: color),
+              // #1028 - in the narrow list with large text the pill shortens, so the row never overflows.
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: math.max(48, box.maxWidth - 140)),
+                child: McTag(mcNowPillLabel(r.pill), key: ValueKey('mc-home-row-pill-$id'), color: color),
+              ),
             ),
             if (menu.isNotEmpty)
               PopupMenuButton<int>(
@@ -824,7 +830,7 @@ class McHomeViewState extends State<McHomeView> {
               )
             else
               const SizedBox(width: 40),
-          ]),
+          ])),
         ),
       ),
       if (remedy)

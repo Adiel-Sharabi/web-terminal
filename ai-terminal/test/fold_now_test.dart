@@ -125,7 +125,9 @@ void main() {
   late List<String> posts;
 
   Future<void> pump(WidgetTester tester, List<Map<String, dynamic>> cards,
-      {Size size = _closed, List<Map<String, dynamic>> proposals = const []}) async {
+      {Size size = _closed,
+      List<Map<String, dynamic>> proposals = const [],
+      List<Map<String, dynamic>> cases = const []}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -138,12 +140,12 @@ void main() {
             return http.Response('{"ok":true}', 200);
           }
           final body = switch (req.url.path) {
-            '/api/supervisor/state' when proposals.isNotEmpty => {
+            '/api/supervisor/state' when proposals.isNotEmpty || cases.isNotEmpty => {
                 'role': 'authority',
                 'enabled': true,
                 'now': _t0,
                 'cards': proposals,
-                'cases': <dynamic>[],
+                'cases': cases,
               },
             '/api/mc/home' => _home(cards),
             '/api/mc/now' => {'answerNow': cards, 'order': <String>[], 'todo': <dynamic>[], 'generatedAt': _t0},
@@ -283,6 +285,52 @@ void main() {
     picks.gate!.complete(true);
     await tester.pumpAndSettle();
     expect(picks.sent, ['Alpha|s-1|you:1 from the pane']);
+    await end(tester);
+  });
+
+  testWidgets('refused after a send from the pane and a fold: the card is open again with the words', (tester) async {
+    await pump(tester, [_card('1'), _card('2')], size: _open);
+    picks.gate = Completer<bool>();
+    await tester.enterText(_k('mc-card-reply-field'), 'from the pane');
+    await tester.pump();
+    await tester.tap(_k('mc-card-reply-send'));
+    await tester.pump();
+    tester.view.physicalSize = _closed;
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    picks.gate!.complete(false);
+    await tester.pumpAndSettle();
+    expect(_k('mc-card-answering'), findsNothing);
+    await shape(tester, _open);
+    expect(_words(tester, 'mc-card-reply-field'), 'from the pane');
+    expect(picks.sent, hasLength(1));
+    await end(tester);
+  });
+
+  testWidgets('a case asked again under the same id: the box starts empty', (tester) async {
+    Map<String, dynamic> asks(String q) => {
+          'id': 'c1',
+          'rule': 'R2',
+          'sessionId': 's-2',
+          'server': 'Alpha',
+          'name': 'Docs',
+          'line': 'idle for two hours',
+          'openedAt': _t0 - 7200000,
+          'escalated': {'question': q, 'at': _t0 - 120000, 'auto': false},
+          'resolvedAt': null,
+          'laterUntil': null,
+          'owner': {'kind': 'question', 'title': 'The supervisor asks', 'ask': q, 'whyYou': 'It asks you.', 'checking': false},
+        };
+    final cases = [asks('Merge to main?')];
+    await pump(tester, [], size: _open, cases: cases);
+    await tester.enterText(_k('sup-reply'), 'yes, do it');
+    await tester.pump();
+    cases[0] = asks('Delete the branch?');
+    await feed.refresh(show: true);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: _pane, matching: find.textContaining('Delete the branch?')), findsWidgets);
+    expect(_words(tester, 'sup-reply'), '');
+    expect(posts.where((p) => p.startsWith('/api/supervisor/')), isEmpty);
     await end(tester);
   });
 

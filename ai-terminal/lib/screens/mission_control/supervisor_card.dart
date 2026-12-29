@@ -87,9 +87,14 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   @override
   void didUpdateWidget(McSupervisorCard old) {
     super.didUpdateWidget(old);
-    if (identical(old.feed.lives, _lives)) return;
-    old.feed.lives.removeListener(_changed);
-    _lives.addListener(_changed);
+    if (!identical(old.feed.lives, _lives)) {
+      old.feed.lives.removeListener(_changed);
+      _lives.addListener(_changed);
+    }
+    // #1028 - a case keeps its id for good: asked again in other words, its box starts empty.
+    if (old.card.id != widget.card.id || old.card.askedWords != widget.card.askedWords) {
+      mcShowDraft(_reply, _lives.peekDraft(widget.card));
+    }
   }
 
   @override
