@@ -396,9 +396,12 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
     final seq = ++_focusSeq;
     _cardFocus.value = null;
     if (req.toSession) {
-      _openTapped(req.sessionId); // #830 - no wait for a read of Now
+      _openSession(req.sessionId); // #830 - no wait for a read of Now
       return;
     }
+    // #1025 - another session's screen, held after a fold, must not come up over the answer.
+    final selection = SessionSelection.instance;
+    if (selection.heldId != req.sessionId) selection.releaseHeld(req.sessionId);
     if (_tab != McTab.now) setState(() => _tab = McTab.now);
     final fresh = await _feed.readFresh().timeout(kMcFocusReadWait, onTimeout: () => false);
     if (!mounted || seq != _focusSeq) return;
@@ -412,7 +415,7 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
       case McFocusSession(:final sessionId):
         // The read can take 8 s: do not pull the person out of a session they opened meanwhile.
         if (ModalRoute.of(context)?.isCurrent == false) return;
-        _openTapped(sessionId);
+        _openSession(sessionId);
       case McFocusNow():
         break; // #763 - no session to open, and no request waits any more: Now is on screen.
     }
@@ -437,10 +440,19 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
     super.dispose();
   }
 
-  void _openSession(String id, {Session? initial}) =>
+  /// Every session Mission Control opens (a card, a sheet, New session, a tapped notification):
+  /// beside the list while a touch window is split (#76, #1025), else over Mission Control.
+  void _openSession(String id, {Session? initial}) {
+    if (!_touchSplit) {
       // #792 - the session screen is pushed above Mission Control's tree: it carries the scope, so it can show
       // this session's cards. Taken now, so the pushed route never reads this State after it is gone.
       openSessionOnStack(context, id, initialSession: initial, scope: _scope(const SizedBox.shrink()));
+      return;
+    }
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    _showSessions();
+    SessionSelection.instance.select(id, initial: initial);
+  }
 
   /// Whether this window now shows the list beside the session, on a touch device (#1025).
   bool get _touchSplit {
@@ -476,16 +488,21 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
     final routes = SessionRoute.allOn(navigator);
     if (routes.isEmpty) return;
     final route = routes.last;
+    // A page under a session cannot stay over the split and must not be lost: the session
+    // keeps its route, and the person goes back the way they came.
+    if (routes.any((r) => !(r.below?.isFirst ?? true) && r.below is! SessionRoute)) return;
     // A page over the session (Settings, a full-screen sheet) stays: try again when it goes.
     Route<dynamic>? top;
     navigator.popUntil((r) {
       top = r;
       return true;
     });
-    final over = top;
-    if (over is PageRoute && over is! SessionRoute) {
-      unawaited(over.popped.then((_) => _moveSessionIntoPane()));
-      return;
+    // Both the route right over the session and the top one: a dialog may hide the page under it.
+    for (final over in [route.above, top]) {
+      if (over is PageRoute && over is! SessionRoute) {
+        unawaited(over.popped.then((_) => _moveSessionIntoPane()));
+        return;
+      }
     }
     _showSessions();
     SessionSelection.instance.adoptPaneKey(route.sessionId, route.screenKey);
@@ -502,17 +519,6 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
         _browse = McBrowse.sessions;
         _sessionsBuilt = true;
       });
-
-  /// #76 / #1025 - a tapped notification's session: in the pane while the window is split,
-  /// else over Mission Control.
-  void _openTapped(String id) {
-    if (!_touchSplit) {
-      _openSession(id);
-      return;
-    }
-    _showSessions();
-    SessionSelection.instance.select(id);
-  }
 
   /// An ask (#526) is no wait - its session is moving on - so it is answered by a reply typed
   /// from its card, as is a possible unreported question. A wait (#531) is answered in place,

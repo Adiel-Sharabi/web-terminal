@@ -124,6 +124,7 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
     // A torn-down split can no longer show a selection, so the notification
     // path must go back to pushing a route.
     _selection.splitMounted = false;
+    _selection.heldId = null;
     super.dispose();
   }
 
@@ -132,6 +133,9 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
     setState(() {
       if (_held != null && _held!.id != _selection.selectedId) _held = null;
       if (_hint?.id != _selection.selectedId) _hint = null;
+      _selection.heldId = _held?.id;
+      // A closed list belongs to the session beside it: with none, the next tap starts open.
+      if (_selection.selectedId == null) _listClosed = false;
     });
   }
 
@@ -151,6 +155,7 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
       final scope = McQuestionScope.maybeOf(context);
       final navigator = Navigator.of(context);
       setState(() => _held = null);
+      _selection.heldId = null;
       navigator.push(SessionRoute(
         sessionId: held.id,
         screenKey: held.key,
@@ -219,11 +224,12 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
           _held = null;
         } else {
           if (_wasSplit && touch && shownId != null) {
-            _held = (id: shownId, key: _selection.paneKeyFor(shownId), hint: _hint);
+            _held = (id: shownId, key: _selection.paneKeyFor(shownId), hint: _hint ?? _selection.initialFor(shownId));
           }
           _listClosed = false;
         }
         _wasSplit = split;
+        _selection.heldId = _held?.id;
         if (_held != null && (ModalRoute.isCurrentOf(context) ?? true)) _pushHeldAfterFrame();
         // Android Back with a session in a touch split: open the closed list, then
         // close the session. It never leaves the app from a session.
@@ -274,6 +280,8 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
     // A side rail to the left of this screen shifts the crease the same way.
     final crease = halfOpenCrease(features)?.shift(Offset(constraints.maxWidth - window.width, 0));
     final rail = railWidthFor(_railWidth, width: constraints.maxWidth, platform: platform, crease: crease);
+    // Half open, the divider sits on the crease: a drag there would save a width nobody saw.
+    final pinned = crease != null;
     final listHidden = touch && _listClosed && _paneSessionId != null;
     final pane = !widget.showPane
         ? const SizedBox.shrink()
@@ -293,7 +301,7 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
         : SessionScreen(
             key: _selection.paneKeyFor(selectedId),
             sessionId: selectedId,
-            initialSession: _hint,
+            initialSession: _hint ?? _selection.initialFor(selectedId),
             embedded: true,
           );
     return Row(
@@ -320,9 +328,15 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
           _RailResizeHandle(
             key: const Key('rail-resize-handle'),
             // A drag starts from the width on screen, which the window may have narrowed.
-            onDragStart: () => _railWidth = rail,
-            onDrag: _onRailDrag,
-            onDragEnd: _persistRailWidth,
+            onDragStart: () {
+              if (!pinned) _railWidth = rail;
+            },
+            onDrag: (dx) {
+              if (!pinned) _onRailDrag(dx);
+            },
+            onDragEnd: () {
+              if (!pinned) _persistRailWidth();
+            },
           ),
         Expanded(
           child: touch ? SplitListScope(closed: _listClosed, toggle: _toggleList, child: pane) : pane,

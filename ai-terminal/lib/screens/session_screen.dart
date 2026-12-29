@@ -1259,6 +1259,8 @@ void openSessionOnStack(BuildContext context, String sessionId, {Session? initia
     nav.popUntil((route) => route.isFirst);
     return;
   }
+  // #1025 - a screen still held off stage after a fold moves here; another session's lets go.
+  final held = SessionSelection.instance.releaseHeld(sessionId);
   final name = sessionRouteName(sessionId);
   var alreadyOpen = false;
   nav.popUntil((route) {
@@ -1270,7 +1272,10 @@ void openSessionOnStack(BuildContext context, String sessionId, {Session? initia
   // let go before the push, or the Back from this session refocuses it and opens
   // the keyboard.
   FocusManager.instance.primaryFocus?.unfocus();
-  nav.push(_sessionRoute(sessionId, initialSession, scope));
+  nav.push(held == null
+      ? _sessionRoute(sessionId, initialSession, scope)
+      : SessionRoute(
+          sessionId: sessionId, screenKey: held, initialSession: initialSession, scope: scope, instant: true));
 }
 
 /// Pushes [sessionId]'s screen over [context] without closing the screens above the root (a fork, a list
@@ -1310,6 +1315,28 @@ class SessionRoute extends MaterialPageRoute<void> {
   /// frame, or the split that held the screen never lets go of its key.
   @override
   Duration get transitionDuration => instant ? const Duration(milliseconds: 1) : super.transitionDuration;
+
+  /// The routes right under and over this one, as the navigator announces them: what a move
+  /// into the split's pane has to know before it takes this screen off the stack (#1025).
+  Route<dynamic>? below, above;
+
+  @override
+  void didChangePrevious(Route<dynamic>? previousRoute) {
+    below = previousRoute;
+    super.didChangePrevious(previousRoute);
+  }
+
+  @override
+  void didChangeNext(Route<dynamic>? nextRoute) {
+    above = nextRoute;
+    super.didChangeNext(nextRoute);
+  }
+
+  @override
+  void didPopNext(Route<dynamic> nextRoute) {
+    above = null;
+    super.didPopNext(nextRoute);
+  }
 
   static final List<SessionRoute> _open = <SessionRoute>[];
 

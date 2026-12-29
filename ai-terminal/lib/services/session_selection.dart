@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import '../api/models.dart';
+
 /// What the detail pane of the wide split shows: one session, the sessions board
 /// (#337), the supervisor's journal (#466) or the Supervisor (#475).
 ///
@@ -92,8 +94,15 @@ class SessionSelection {
   /// Whether the split view's detail pane shows the board (#337).
   bool get boardShown => pane.value.isBoard;
 
+  Session? _initial;
+
+  /// What the opener knew about session [id], for the screen's first frame only (a
+  /// session just created is not in the repository yet). The id stays the truth.
+  Session? initialFor(String id) => _initial?.id == id ? _initial : null;
+
   /// Shows session [id] in the pane, replacing whatever was there (the board too).
-  void select(String id) {
+  void select(String id, {Session? initial}) {
+    _initial = initial;
     pane.value = DetailPane.session(id);
     asked.value++;
   }
@@ -138,6 +147,21 @@ class SessionSelection {
   /// The screen under the pane's key left for a route: the next pane starts a new one.
   void dropPaneKey() => _paneKey = null;
 
+  /// #1025 - the session whose screen waits off stage after a fold ([AdaptiveHome] keeps it).
+  String? heldId;
+
+  /// Lets the held screen go, for whoever is about to show session [opening]: its key when it
+  /// is that session, so it moves to the new route and no second copy of it starts.
+  GlobalKey? releaseHeld(String opening) {
+    final id = heldId;
+    if (id == null) return null;
+    final key = id == opening ? paneKeyFor(id) : null;
+    heldId = null;
+    dropPaneKey();
+    clear();
+    return key;
+  }
+
   /// True while a **wide** `AdaptiveHome` is mounted — i.e. while selecting is
   /// a real alternative to pushing a route.
   ///
@@ -157,5 +181,7 @@ class SessionSelection {
     asked.value = 0;
     splitMounted = false;
     _paneKey = null;
+    _initial = null;
+    heldId = null;
   }
 }
