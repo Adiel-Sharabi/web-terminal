@@ -1332,6 +1332,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   mission opens as its own page. **Browse** holds **Sessions** (the session list, with its split pane on a
   wide window: what used to be the separate sessions home, built once and kept) and **Board** (the work
   items' board). Settings "Open on" picks Now or Sessions at launch. Server routes are unchanged.
+- **Open foldable and tablet (#1025, companion):** on a touch window at least 600 wide and 480 high the
+  session list sits beside the session, and a button at the top of the session hides it. Folding and
+  unfolding keeps you in the same session.
 - **The homes hold still while you answer (#649, companion):** Now and a mission's page
   keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
   its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a
