@@ -42,6 +42,10 @@ Full instructions: **[docs/INSTALL.md](docs/INSTALL.md)**.
   about this* to talk the question over instead of answering it. The server types the
   answer (`POST /api/sessions/:id/answer`, the keys and the gaps between them), so a phone
   that pauses or reconnects halfway through an answer no longer loses its last keys.
+  On Android 12 or later, the notification of a single-choice question with up to four options
+  carries them as buttons, so it can be answered without opening the app (the phone must be
+  unlocked). A press whose question has meanwhile been answered or replaced types nothing and
+  says so.
 - **It waits out the 5-hour cap for you.** When an agent hits its usage limit it blocks on a
   question ("stop and wait, or upgrade?"). The worker answers *wait*, the row shows when the
   window reopens, and the session picks itself back up a minute after it does — so a limit

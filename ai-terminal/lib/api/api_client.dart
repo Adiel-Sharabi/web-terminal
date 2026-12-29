@@ -933,9 +933,13 @@ class ApiClient {
   /// answer that lets the caller fall back to typing over its socket: any other failure
   /// may already have reached the server, and typing it a second time would put the keys
   /// into the selector twice.
-  Future<int?> postAnswer(String sessionId, List<Map<String, Object>> frames) async {
+  ///
+  /// [expect] (#1026) names the question this answers (its `toolUseId`): the server types only
+  /// while that one is on screen, and answers 409 with why when it is not.
+  Future<int?> postAnswer(String sessionId, List<Map<String, Object>> frames, {String? expect}) async {
     final res = await _send('POST', '/api/sessions/$sessionId/answer',
-        body: {'frames': frames}, alsoAccept: const {404});
+        body: {'frames': frames, if (expect != null) 'expect': {'toolUseId': expect}},
+        alsoAccept: const {404});
     if (res.statusCode == 404) {
       Object? body;
       try {

@@ -43,6 +43,7 @@ import '../services/session_repository.dart';
 import '../services/session_selection.dart';
 import '../services/speech_service.dart';
 import '../theme/app_theme.dart';
+import '../util/question_signature.dart';
 import '../util/terminal_write.dart';
 import '../theme/status_colors.dart';
 import '../util/agent_turn.dart';
@@ -70,6 +71,8 @@ import '../widgets/app_bottom_sheet.dart';
 import '../widgets/session_family.dart' show FamilyStrip;
 import '../widgets/split_list_scope.dart';
 import '../services/ui_events.dart';
+
+export '../util/question_signature.dart';
 
 /// #194 Part 1 -- how often the chat lens's terminal-tail strip may recompute.
 /// A ceiling on a hot path, not a delay anyone can perceive: the strip exists
@@ -1002,40 +1005,6 @@ String? blockedPromptMessage(BlockedPrompt? b) {
   final shown = opts.take(2).join(' / ');
   final more = opts.length > 2 ? ', ...' : '';
   return 'Answer in the Terminal lens: $shown$more';
-}
-
-/// A STABLE identity for a pending question, derived from its CONTENT (headers,
-/// question text, multiSelect, option labels) instead of the volatile
-/// `toolUseId`.
-///
-/// The server reports a synthetic `hook-<session>-<seq>` id while the question is
-/// LIVE (captured from the PreToolUse hook), but the real `toolu_…` id once it
-/// falls back to scanning the transcript — and that `seq` changes on every hook
-/// event. Keying "already answered / dismissed" on the id therefore made the SAME
-/// question look brand-new: the dismissal was cleared, the overlay re-appeared,
-/// and the user answered a SECOND time. Claude had already closed the selector by
-/// then, so that second frame set was typed as literal text onto the prompt line
-/// — needing a manual Enter/clear. Content is stable across both id forms.
-/// Pure so the identity rule is enforceable.
-String questionSignature(PendingQuestion? q) {
-  if (q == null) return '';
-  final b = StringBuffer();
-  for (final item in q.questions) {
-    b
-      ..write(item.header)
-      ..write('\u0001')
-      ..write(item.question)
-      ..write('\u0001')
-      ..write(item.multiSelect ? '1' : '0')
-      ..write('\u0001');
-    for (final o in item.options) {
-      b
-        ..write(o.label)
-        ..write('\u0002');
-    }
-    b.write('\u0003');
-  }
-  return b.toString();
 }
 
 /// After verifying a submitted answer, whether the overlay must be re-shown: the

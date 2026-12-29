@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.171.0', [
+    'On Android, the notification of a waiting question now has its answers as buttons, so you can answer from the lock screen or the cover screen without opening the app. The phone asks you to unlock it first. (It needs Android 12 or later and a newer server.)',
+    'If the question was answered or changed meanwhile, nothing is sent and the notification says so. Questions with several parts, several picks or more than four options still open the app.',
+  ]),
   WhatsNewEntry('1.170.0', [
     'On a foldable phone or a tablet, the session list now sits beside the session when the screen is open. The button at the top of the session hides the list, so the session gets the whole screen, and brings it back.',
     'Folding and unfolding keeps you in the same session: what you typed, where you scrolled and the Chat or Terminal view stay as they were.',

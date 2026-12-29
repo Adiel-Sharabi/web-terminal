@@ -2492,7 +2492,12 @@ class PendingQuestion {
   final String toolUseId;
   final List<PendingQuestionItem> questions;
 
-  const PendingQuestion({required this.toolUseId, required this.questions});
+  /// #1026 - `POST /answer` takes `expect` for this question now: the server holds it from
+  /// Claude's own hook and no other permission is open. False from an older server, and for a
+  /// question read back from the transcript: a notification offers no answer buttons then.
+  final bool answerExpect;
+
+  const PendingQuestion({required this.toolUseId, required this.questions, this.answerExpect = false});
 
   /// Parses the endpoint body; returns `null` when nothing is pending (so the
   /// caller can treat "no question" and "malformed" identically — hide it).
@@ -2511,6 +2516,7 @@ class PendingQuestion {
     return PendingQuestion(
       toolUseId: (q['toolUseId'] ?? '').toString(),
       questions: list,
+      answerExpect: json['answerExpect'] == true,
     );
   }
 
