@@ -814,6 +814,7 @@ class _NewSessionSheetState extends State<_NewSessionSheet> {
             // "Auto" never blocks session creation.
             DropdownButtonFormField<String?>(
               initialValue: _agent,
+              isExpanded: true,
               decoration: const InputDecoration(labelText: 'AI agent'),
               items: [
                 const DropdownMenuItem<String?>(

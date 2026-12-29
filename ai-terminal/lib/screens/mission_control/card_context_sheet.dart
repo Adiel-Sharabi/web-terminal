@@ -15,19 +15,20 @@
 // Answer and Open session are here too, through the SAME paths as on the card ([McCardContextPort]
 // is the home's `_answer` and `openSession`): the sheet sends nothing and decides nothing.
 //
-// A phone (narrower than [AdaptiveHome.splitBreakpoint]) gets it full screen, a desktop a dialog.
+// A phone ([splitsListAndSession] is false) gets it full screen, a wider window a dialog.
 // Every section degrades to a line saying why it is empty; none can fail the sheet.
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../../api/mc_models.dart';
 import '../../services/mc_card_context.dart';
 import '../../theme/app_theme.dart';
+import '../../util/window_layout.dart';
 import '../../widgets/notify_bell.dart';
 import '../../widgets/question_answer_panel.dart' show leadUpMarkdown;
-import '../adaptive_home.dart' show AdaptiveHome;
 import 'card_decision.dart';
 import 'mc_cards.dart' show mcAge, mcReasonLine, mcCardAge, McTag;
 
@@ -59,11 +60,11 @@ class McCardContextPort {
   final void Function(McCard card) openSession;
 }
 
-/// Opens a Mission Control sheet: full screen on a phone (narrower than [AdaptiveHome.splitBreakpoint]), a
-/// dialog on a desktop. The card's context sheet (#571) and the verdict's why sheet (#588) open this way.
+/// Opens a Mission Control sheet: full screen on a phone ([splitsListAndSession] is false), a
+/// dialog on a desktop, a tablet or an unfolded foldable. The card's context sheet (#571) and the verdict's why sheet (#588) open this way.
 Future<void> mcOpenSheet(BuildContext context, WidgetBuilder sheet) {
   final size = MediaQuery.sizeOf(context);
-  if (size.width >= AdaptiveHome.splitBreakpoint) {
+  if (splitsListAndSession(window: size, width: size.width, platform: defaultTargetPlatform)) {
     return showDialog<void>(
       context: context,
       builder: (_) => Dialog(

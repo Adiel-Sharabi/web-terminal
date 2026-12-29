@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.170.0', [
+    'On a foldable phone or a tablet, the session list now sits beside the session when the screen is open. The button at the top of the session hides the list, so the session gets the whole screen, and brings it back.',
+    'Folding and unfolding keeps you in the same session: what you typed, where you scrolled and the Chat or Terminal view stay as they were.',
+  ]),
   WhatsNewEntry('1.169.0', [
     'One click on a yellow request pop-up is now enough. Before, the click that brought the window to the front did nothing.',
     'Messages that only wait for their session to be free are no longer yellow cards. Now shows one small line with their number; tap it to see each one and to cancel it. They raise no alert and are not counted as waiting on you.',

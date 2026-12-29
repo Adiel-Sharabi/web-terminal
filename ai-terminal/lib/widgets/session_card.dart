@@ -296,7 +296,11 @@ class SessionCard extends StatelessWidget {
               const SizedBox(height: 4),
               Padding(
                 padding: const EdgeInsets.only(left: 20),
-                child: Row(
+                // #1025 - a row of fixed marks: past 1.5x text it cannot fit a narrow
+                // card (the split's rail), so its own text stops growing there.
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.5,
+                  child: Row(
                   children: [
                     // #313: WHY a non-working session is not working replaces the
                     // bare status word; no reason keeps the word exactly as before.
@@ -428,6 +432,7 @@ class SessionCard extends StatelessWidget {
                       ),
                     ),
                   ],
+                ),
                 ),
               ),
               if (familyLabel != null && onFamilyTap != null) ...[

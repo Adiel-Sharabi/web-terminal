@@ -9,15 +9,16 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../api/mc_models.dart';
 import '../../services/mc_board_feed.dart';
 import '../../theme/app_theme.dart';
+import '../../util/window_layout.dart';
 import '../../theme/status_vocabulary.dart';
 import '../../widgets/format_utils.dart' show relativeTime;
-import '../adaptive_home.dart' show AdaptiveHome;
 import 'mc_cards.dart' show mcAge, McTag;
 
 /// The heading of the candidates column.
@@ -104,7 +105,8 @@ class _McBoardViewState extends State<McBoardView> {
           _Notes(feed: f, board: board, now: widget.now),
           Expanded(
             child: LayoutBuilder(builder: (context, box) {
-              final wide = box.maxWidth >= AdaptiveHome.splitBreakpoint;
+              final wide = splitsListAndSession(
+                  window: MediaQuery.sizeOf(context), width: box.maxWidth, platform: defaultTargetPlatform);
               final cols = _columns(board);
               return wide ? _wide(cols, box.maxWidth) : _narrow(cols);
             }),

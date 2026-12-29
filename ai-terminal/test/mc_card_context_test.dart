@@ -284,8 +284,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a phone gets it full screen, a desktop a dialog', (tester) async {
-      await _open(tester, _card(), _Port(), size: const Size(600, 1600));
+    testWidgets('a phone gets it full screen, a desktop or an unfolded phone a dialog', (tester) async {
+      await _open(tester, _card(), _Port(), size: const Size(420, 1600));
       expect(find.byType(Dialog), findsNothing);
       expect(find.byKey(const ValueKey('mc-ctx-sheet')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mc-ctx-close')));
@@ -295,6 +295,11 @@ void main() {
       await _open(tester, _card(), _Port(), size: const Size(1300, 1000));
       expect(find.byType(Dialog), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-ctx-sheet')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('mc-ctx-close')));
+      await tester.pumpAndSettle();
+      await _open(tester, _card(), _Port(), size: const Size(752, 835)); // #1025
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 

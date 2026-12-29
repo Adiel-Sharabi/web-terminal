@@ -1,4 +1,6 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+
+import '../api/models.dart';
 
 /// What the detail pane of the wide split shows: one session, the sessions board
 /// (#337), the supervisor's journal (#466) or the Supervisor (#475).
@@ -92,8 +94,20 @@ class SessionSelection {
   /// Whether the split view's detail pane shows the board (#337).
   bool get boardShown => pane.value.isBoard;
 
+  Session? _initial;
+
+  /// What the opener knew about session [id], for the screen's first frame only (a
+  /// session just created is not in the repository yet). The id stays the truth.
+  Session? initialFor(String id) => _initial?.id == id ? _initial : null;
+
+  /// Where Back goes once it closes the pane's session: the place it was opened from, when
+  /// that was not the list itself. Any other pick forgets it.
+  VoidCallback? back;
+
   /// Shows session [id] in the pane, replacing whatever was there (the board too).
-  void select(String id) {
+  void select(String id, {Session? initial, VoidCallback? back}) {
+    _initial = initial;
+    this.back = back;
     pane.value = DetailPane.session(id);
     asked.value++;
   }
@@ -120,6 +134,39 @@ class SessionSelection {
   /// No session open any more (it ended): back to the board.
   void clear() => pane.value = DetailPane.board;
 
+  ({String id, GlobalKey key})? _paneKey;
+
+  /// #1025 - the key of the pane's screen for session [id]. The same one while the pane
+  /// keeps showing it, so the screen's State can move to a route and back.
+  GlobalKey paneKeyFor(String id) {
+    final kept = _paneKey;
+    if (kept != null && kept.id == id) return kept.key;
+    final key = GlobalKey(debugLabel: 'session $id');
+    _paneKey = (id: id, key: key);
+    return key;
+  }
+
+  /// The pane takes over a screen that was on a route of its own.
+  void adoptPaneKey(String id, GlobalKey key) => _paneKey = (id: id, key: key);
+
+  /// The screen under the pane's key left for a route: the next pane starts a new one.
+  void dropPaneKey() => _paneKey = null;
+
+  /// #1025 - the session whose screen waits off stage after a fold ([AdaptiveHome] keeps it).
+  String? heldId;
+
+  /// Lets the held screen go, for whoever is about to show session [opening]: its key when it
+  /// is that session, so it moves to the new route and no second copy of it starts.
+  GlobalKey? releaseHeld(String opening) {
+    final id = heldId;
+    if (id == null) return null;
+    final key = id == opening ? paneKeyFor(id) : null;
+    heldId = null;
+    dropPaneKey();
+    clear();
+    return key;
+  }
+
   /// True while a **wide** `AdaptiveHome` is mounted — i.e. while selecting is
   /// a real alternative to pushing a route.
   ///
@@ -138,5 +185,9 @@ class SessionSelection {
     pane.value = DetailPane.board;
     asked.value = 0;
     splitMounted = false;
+    _paneKey = null;
+    _initial = null;
+    back = null;
+    heldId = null;
   }
 }
