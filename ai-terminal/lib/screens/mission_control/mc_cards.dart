@@ -133,7 +133,8 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
         bool phone = false,
         bool pane = false,
         double? paneHeight,
-        String? slotKey}) =>
+        String? slotKey,
+        VoidCallback? onOpened}) =>
     // #702 - any card may be the one a notification tap asked for. Keyed like the card, so a list
     // of cards still matches each one by its key.
     McFocusable(
@@ -150,7 +151,8 @@ Widget mcWaitCard(BuildContext context, McFeed feed, McCard card,
           phone: phone,
           pane: pane,
           paneHeight: paneHeight,
-          slotKey: slotKey),
+          slotKey: slotKey,
+          onOpened: onOpened),
     );
 
 Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
@@ -164,7 +166,8 @@ Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
     bool phone = false,
     bool pane = false,
     double? paneHeight,
-    String? slotKey}) {
+    String? slotKey,
+    VoidCallback? onOpened}) {
   final sessionId = card.sessionId;
   final open = sessionId == null ? null : () => onOpenSession(sessionId);
   // #729 - the supervisor's cards and cases are answered by its own routes, never typed from here.
@@ -206,6 +209,7 @@ Widget _mcWaitCard(BuildContext context, McFeed feed, McCard card,
     phone: phone,
     pane: pane,
     paneHeight: paneHeight,
+    onOpened: onOpened,
   );
 }
 
@@ -273,6 +277,7 @@ class McAnswerCard extends StatefulWidget {
     this.phone = false,
     this.pane = false,
     this.paneHeight,
+    this.onOpened,
   });
 
   final McCard card;
@@ -298,6 +303,9 @@ class McAnswerCard extends StatefulWidget {
   /// #1028 - the card in full in the pane beside the list: opened and roomy, its question whole, the question
   /// panel itself (also for a simple question) and the reply box. It opens no sheet: everything is here.
   final bool pane;
+
+  /// #1028 - the person opened the card with Show all.
+  final VoidCallback? onOpened;
 
   /// The most a pane's question panel may stand, in logical pixels; null: the window's height.
   final double? paneHeight;
@@ -365,6 +373,9 @@ class _McAnswerCardState extends State<McAnswerCard> {
   /// open: a card whose options arrive on a later poll opens then ([didUpdateWidget]).
   bool _roomyOpened = false;
 
+  /// The focus target that already opened this card ([McCardFocusTarget.open]).
+  int? _openedFor;
+
   @override
   void initState() {
     super.initState();
@@ -379,6 +390,17 @@ class _McAnswerCardState extends State<McAnswerCard> {
     _listen();
     mcShowDraft(_text, _lives?.peekDraft(widget.card));
     _openRoomyOnce();
+    _openWhenAsked();
+  }
+
+  /// #1028 - a fold took this card out of the pane: it stays open in the list. Once per target.
+  void _openWhenAsked() {
+    final target = McCardFocus.of(context);
+    if (target == null || !target.open || target.cardId != widget.card.id || target.seq == _openedFor) return;
+    _openedFor = target.seq;
+    if (_open || _gone || !_expandable) return;
+    _open = true;
+    _pending ??= _readPending();
   }
 
   void _openRoomyOnce() {
@@ -503,6 +525,7 @@ class _McAnswerCardState extends State<McAnswerCard> {
         // A gone card never reads the screen: what is there now is another question. Opened, it reads
         // the question afresh; folded, the phone face keeps the read its one-tap answer was drawn from.
         _pending = _gone ? null : (_open ? _readPending() : (_phoneFace ? _pending : null));
+        if (_open) widget.onOpened?.call();
       });
 
   /// A decision or ask option tapped: its text is the reply.

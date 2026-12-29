@@ -12,9 +12,12 @@ import '../../theme/app_theme.dart';
 /// scrolls to it again).
 @immutable
 class McCardFocusTarget {
-  const McCardFocusTarget(this.cardId, this.seq);
+  const McCardFocusTarget(this.cardId, this.seq, {this.open = false});
   final String cardId;
   final int seq;
+
+  /// #1028 - the card is also opened in full (a fold took it out of the pane).
+  final bool open;
 
   @override
   bool operator ==(Object other) => other is McCardFocusTarget && other.cardId == cardId && other.seq == seq;

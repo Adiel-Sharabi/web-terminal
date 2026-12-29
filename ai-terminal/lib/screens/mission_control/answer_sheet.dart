@@ -21,6 +21,7 @@ import '../../services/question_drafts.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/question_answer_panel.dart';
 import '../../widgets/timed_snack_bar.dart';
+import 'card_route.dart';
 
 /// What the answer sheet may do, every one a callback so Mission Control's home gives it the
 /// real writers and a test gives it fakes.
@@ -81,7 +82,7 @@ class McAnswerSheet extends StatefulWidget {
 
   /// Opens the sheet as a page over the current one.
   static Future<void> open(BuildContext context, {required McCard card, required McAnswerPort port}) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => McAnswerSheet(card: card, port: port)));
+      Navigator.of(context).push(McCardRoute(card: card, builder: (_) => McAnswerSheet(card: card, port: port)));
 
   @override
   State<McAnswerSheet> createState() => _McAnswerSheetState();
@@ -134,7 +135,8 @@ class _McAnswerSheetState extends State<McAnswerSheet> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (ok && mounted) Navigator.of(context).pop();
+    // #1028 - an unfold may have taken this page away: a pop then would take the one under it.
+    if (ok && mounted && (ModalRoute.of(context)?.isActive ?? false)) Navigator.of(context).pop();
   }
 
   Future<void> _sendText() async {

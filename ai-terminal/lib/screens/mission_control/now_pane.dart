@@ -19,8 +19,12 @@ class McNowSelection extends ChangeNotifier {
   String? _slot;
   String? _key;
   bool _chosen = false;
+  McHeldState _state = McHeldState.live;
 
   McCard? get card => _card;
+
+  /// What the pane last drew of it ([McHeld.state]).
+  McHeldState get state => _state;
 
   /// The card's place in the held list: the id it had when its answer was taken ([McHold]).
   String? get slot => _slot;
@@ -43,12 +47,14 @@ class McNowSelection extends ChangeNotifier {
     _slot = slot;
     _key = null;
     _chosen = chosen;
+    _state = McHeldState.live;
   }
 
   /// What the pane drew: a renamed or changed card is followed. No notice: set while building.
   void follow(McHeld held) {
     _card = held.card;
     _key = held.key;
+    _state = held.state;
   }
 
   /// No card: set while building.
@@ -71,7 +77,7 @@ McHeld mcSelectedCard(McNowSelection selection,
     if (c.id == selection.slot) return held(c);
   }
   for (final c in shown) {
-    if (c.id == card.id) return held(c);
+    if (held(c).card.id == card.id) return held(c);
   }
   for (final c in latest.cardsInOrder) {
     if (c.id == card.id) return McHeld(c, key: selection.key ?? c.id);

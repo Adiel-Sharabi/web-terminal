@@ -30,6 +30,7 @@ import '../../util/window_layout.dart';
 import '../../widgets/notify_bell.dart';
 import '../../widgets/question_answer_panel.dart' show leadUpMarkdown;
 import 'card_decision.dart';
+import 'card_route.dart';
 import 'mc_cards.dart' show mcAge, mcReasonLine, mcCardAge, McTag;
 
 /// What the sheet reads and may do, every one a callback so Mission Control's home gives it the
@@ -62,7 +63,8 @@ class McCardContextPort {
 
 /// Opens a Mission Control sheet: full screen on a phone ([splitsListAndSession] is false), a
 /// dialog on a desktop, a tablet or an unfolded foldable. The card's context sheet (#571) and the verdict's why sheet (#588) open this way.
-Future<void> mcOpenSheet(BuildContext context, WidgetBuilder sheet) {
+/// [card]: the card the full-screen page is about (#1028), so an unfold can move it into Now's pane.
+Future<void> mcOpenSheet(BuildContext context, WidgetBuilder sheet, {McCard? card}) {
   final size = MediaQuery.sizeOf(context);
   if (splitsListAndSession(window: size, width: size.width, platform: defaultTargetPlatform)) {
     return showDialog<void>(
@@ -76,7 +78,9 @@ Future<void> mcOpenSheet(BuildContext context, WidgetBuilder sheet) {
       ),
     );
   }
-  return Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: sheet));
+  return Navigator.of(context).push(card == null
+      ? MaterialPageRoute<void>(fullscreenDialog: true, builder: sheet)
+      : McCardRoute(card: card, fullscreenDialog: true, builder: sheet));
 }
 
 class McCardContextSheet extends StatefulWidget {
@@ -90,7 +94,7 @@ class McCardContextSheet extends StatefulWidget {
 
   /// Opens the sheet: full screen on a phone, a dialog on a desktop.
   static Future<void> open(BuildContext context, {required McCard card, required McCardContextPort port, DateTime? now}) =>
-      mcOpenSheet(context, (_) => McCardContextSheet(card: card, port: port, now: now));
+      mcOpenSheet(context, (_) => McCardContextSheet(card: card, port: port, now: now), card: card);
 
   @override
   State<McCardContextSheet> createState() => _McCardContextSheetState();

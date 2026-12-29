@@ -30,6 +30,8 @@ import '../../services/mc_card_context.dart';
 import '../../api/models.dart';
 import '../../services/app_config.dart';
 import '../../services/mc_board_feed.dart';
+import '../../services/mc_card_life.dart';
+import '../../services/mc_hold.dart';
 import '../../services/mc_feed.dart';
 import '../../services/mc_focus.dart';
 import '../../services/mc_pick_sender.dart';
@@ -52,6 +54,7 @@ import 'ask_reply_dialog.dart';
 import 'board_view.dart';
 import 'card_context_sheet.dart' show McCardContextPort;
 import 'card_focus.dart';
+import 'card_route.dart';
 import 'home_view.dart';
 import 'machines_view.dart';
 import 'now_pane.dart';
@@ -390,6 +393,9 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
   /// #702 - the card a tap asked for, handed to every card ([McCardFocus]).
   final ValueNotifier<McCardFocusTarget?> _cardFocus = ValueNotifier<McCardFocusTarget?>(null);
   int _focusSeq = 0;
+
+  /// The newest tap wins; apart from [_focusSeq], so a fold never drops a tap still being read.
+  int _tapSeq = 0;
   Timer? _focusFade;
 
   /// #702 - a notification tap asked for a session's card ([McFocus]): Now is shown and read again,
@@ -398,7 +404,7 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
   Future<void> _onFocus() async {
     final req = _focus.take();
     if (req == null || !mounted) return;
-    final seq = ++_focusSeq;
+    final seq = ++_tapSeq;
     _cardFocus.value = null;
     if (req.toSession) {
       _openSession(req.sessionId); // #830 - no wait for a read of Now
@@ -409,14 +415,10 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
     if (selection.heldId != req.sessionId) selection.releaseHeld(req.sessionId);
     if (_tab != McTab.now) setState(() => _tab = McTab.now);
     final fresh = await _feed.readFresh().timeout(kMcFocusReadWait, onTimeout: () => false);
-    if (!mounted || seq != _focusSeq) return;
+    if (!mounted || seq != _tapSeq) return;
     switch (planMcFocus(req.sessionId, fresh: fresh, card: fresh ? _feed.cardForSession(req.sessionId) : null)) {
       case McFocusCard(:final card):
-        _cardFocus.value = McCardFocusTarget(card.id, seq);
-        _focusFade?.cancel();
-        _focusFade = Timer(kMcFocusOutline, () {
-          if (mounted && _cardFocus.value?.seq == seq) _cardFocus.value = null;
-        });
+        _outline(card.id);
       case McFocusSession(:final sessionId):
         // The read can take 8 s: do not pull the person out of a session they opened meanwhile.
         if (ModalRoute.of(context)?.isCurrent == false) return;
@@ -424,6 +426,16 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
       case McFocusNow():
         break; // #763 - no session to open, and no request waits any more: Now is on screen.
     }
+  }
+
+  /// Scrolls the list to card [cardId] and outlines it for a moment; [open]: opens it too.
+  void _outline(String cardId, {bool open = false}) {
+    final seq = ++_focusSeq;
+    _cardFocus.value = McCardFocusTarget(cardId, seq, open: open);
+    _focusFade?.cancel();
+    _focusFade = Timer(kMcFocusOutline, () {
+      if (mounted && _cardFocus.value?.seq == seq) _cardFocus.value = null;
+    });
   }
 
   @override
@@ -508,7 +520,61 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
     final split = _touchSplit;
     final was = _wasTouchSplit;
     _wasTouchSplit = split;
-    if (split && !was) _moveSessionIntoPane();
+    if (split && !was) {
+      // #1028 - a session over the list comes first; else a card opened on Now.
+      if (SessionRoute.allOn(Navigator.of(context)).isNotEmpty) {
+        _moveSessionIntoPane();
+      } else {
+        _moveCardIntoPane();
+      }
+    } else if (!split && was) {
+      _moveCardOutOfPane();
+    }
+  }
+
+  static Route<dynamic>? _topRoute(NavigatorState navigator) {
+    Route<dynamic>? top;
+    navigator.popUntil((r) {
+      top = r;
+      return true;
+    });
+    return top;
+  }
+
+  /// #1028 - unfolding with a card's page open on Now: it becomes the pane's card. The page goes; what was
+  /// typed or picked on it is the card's draft, and a send it started runs on. Nothing is sent here.
+  void _moveCardIntoPane() {
+    if (!mounted || !_touchSplit || _tab != McTab.now) return;
+    final navigator = Navigator.of(context);
+    final routes = McCardRoute.allOn(navigator);
+    if (routes.isEmpty) return;
+    final top = _topRoute(navigator);
+    if (top is! McCardRoute) {
+      // A page or dialog over the card stays: try again when it goes.
+      if (top != null) unawaited(top.popped.then((_) => _moveCardIntoPane()));
+      return;
+    }
+    _nowSelection.select(top.card);
+    for (final r in routes) {
+      navigator.removeRoute(r);
+    }
+  }
+
+  /// #1028 - folding with a card the person chose beside the list: its answer sheet when words or picks wait
+  /// on a question or a wait, else its place in the list. Nothing is sent, picked or approved.
+  void _moveCardOutOfPane() {
+    final card = _nowSelection.card;
+    // Under a page or dialog nothing is pushed or scrolled.
+    if (!mounted || _tab != McTab.now || card == null || ModalRoute.of(context)?.isCurrent == false) return;
+    final lives = _feed.lives;
+    final typed = !(lives.peekDraft(card)?.isBlank ?? true);
+    if (!_nowSelection.chosen && !typed) return;
+    final open = _nowSelection.state != McHeldState.gone && (lives.of(card.id)?.state ?? McLife.open) == McLife.open;
+    if (open && typed && (card.kind == 'question' || card.kind == 'wait')) {
+      McAnswerSheet.open(context, card: card, port: _answerPort);
+    } else {
+      _outline(card.id, open: open);
+    }
   }
 
   /// Unfolding with a session open over the list: it becomes the pane's session, same State.
@@ -522,11 +588,7 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
     // keeps its route, and the person goes back the way they came.
     if (routes.any((r) => !(r.below?.isFirst ?? true) && r.below is! SessionRoute)) return;
     // A page over the session (Settings, a full-screen sheet) stays: try again when it goes.
-    Route<dynamic>? top;
-    navigator.popUntil((r) {
-      top = r;
-      return true;
-    });
+    final top = _topRoute(navigator);
     // Both the route right over the session and the top one: a dialog may hide the page under it.
     for (final over in [route.above, top]) {
       if (over is PageRoute && over is! SessionRoute) {

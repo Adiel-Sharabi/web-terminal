@@ -266,7 +266,7 @@ class McHomeViewState extends State<McHomeView> {
   McNowSelection? _ownSelection;
   McNowSelection get _selection => widget.selection ?? (_ownSelection ??= McNowSelection());
 
-  /// The selection met this view's first read.
+  /// The selection met this view's first read ([_forgetSpent]).
   bool _checkedSelection = false;
 
   /// The list is closed beside the pane. Every unfold starts open.
@@ -317,6 +317,7 @@ class McHomeViewState extends State<McHomeView> {
 
   /// #1028 - one column, or on an open touch screen the list beside the selected card.
   Widget _page(BuildContext context, McHome? latest, McHome sent, double width) {
+    _forgetSpent(sent, latest ?? sent);
     final window = MediaQuery.sizeOf(context);
     final platform = defaultTargetPlatform;
     final splits = splitsNow(window: window, width: width, platform: platform);
@@ -351,18 +352,22 @@ class McHomeViewState extends State<McHomeView> {
 
   void _toggleList() => setState(() => _listClosed = !_listClosed);
 
+  /// Left on a card since dealt with, with nothing typed: start afresh. Judged once, when this view first
+  /// reads, so a card an unfold brings with it later is never dropped (its answer may still be going out).
+  void _forgetSpent(McHome sent, McHome latest) {
+    if (_checkedSelection) return;
+    _checkedSelection = true;
+    final card = _selection.card;
+    if (card == null || !(widget.feed.lives.peekDraft(card)?.isBlank ?? true)) return;
+    final held = mcSelectedCard(_selection, shown: sent.cardsInOrder, latest: latest, held: _hold.held);
+    if (!mcStillOpen(held, widget.feed.lives)) _selection.forget();
+  }
+
   /// The card the pane shows: a tapped notification's, the one already selected, else the first still open.
   McHeld? _selected(McHome sent, McHome latest) {
     final selection = _selection;
     final lives = widget.feed.lives;
     final shown = sent.cardsInOrder;
-    McHeld drawn() => mcSelectedCard(selection, shown: shown, latest: latest, held: _hold.held);
-    if (!_checkedSelection) {
-      _checkedSelection = true;
-      // #1028 - left on a card since dealt with, with nothing typed: start afresh.
-      final card = selection.card;
-      if (card != null && (lives.peekDraft(card)?.isBlank ?? true) && !mcStillOpen(drawn(), lives)) selection.forget();
-    }
     final wanted = _focusWanted;
     if (wanted != null) {
       for (final c in shown) {
@@ -378,7 +383,7 @@ class McHomeViewState extends State<McHomeView> {
       }
     }
     if (selection.card == null) return null;
-    final held = drawn();
+    final held = mcSelectedCard(selection, shown: shown, latest: latest, held: _hold.held);
     selection.follow(held);
     return held;
   }
@@ -670,7 +675,9 @@ class McHomeViewState extends State<McHomeView> {
           old: held.old,
           held: true,
           roomy: true,
-          phone: widget.phone),
+          phone: widget.phone,
+          // #1028 - a card opened on the closed screen is the one an unfold shows.
+          onOpened: () => _selection.select(held.card, slot: c.id)),
     );
   }
 
