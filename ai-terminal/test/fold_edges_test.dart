@@ -19,6 +19,7 @@ import 'package:ai_terminal/screens/adaptive_home.dart';
 import 'package:ai_terminal/screens/dashboard_screen.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/home_view.dart';
+import 'package:ai_terminal/screens/mission_control/machines_view.dart';
 import 'package:ai_terminal/screens/session_screen.dart';
 import 'package:ai_terminal/screens/work_board_screen.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
@@ -247,6 +248,35 @@ void main() {
     expect(SessionSelection.instance.selectedId, 'alpha-one');
     expect(screens, findsOneWidget);
     expect(list, findsOneWidget);
+
+    // Back closes it and returns to Now, where it was opened from.
+    await tester.binding.handlePopRoute();
+    await settle();
+    expect(screens, findsNothing);
+    expect(find.byType(McHomeView), findsOneWidget);
+
+    // From the machines page it goes over the page, so one Back is that page again.
+    await tester.tap(find.text('Machines').last);
+    await settle();
+    tester.widget<McMachinesView>(find.byType(McMachinesView)).onOpenSession!(_s('alpha-one'));
+    await settle();
+    expect(navigator().canPop(), isTrue);
+    await pop();
+    expect(find.byType(McMachinesView), findsOneWidget);
+
+    // A session picked from a sheet while the screen waits off stage takes that screen.
+    await tester.tap(find.text('Browse').last);
+    await settle();
+    await tester.tap(row('alpha-one'));
+    await settle();
+    final Object fourth = state() as Object;
+    dialog();
+    await settle();
+    await shape(_closed);
+    pushSessionScreen(tester.element(find.text('a question')), 'alpha-one');
+    await settle();
+    expect(screens, findsOneWidget, reason: 'never two sockets on one session');
+    expect(identical(state(), fourth), isTrue);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox()); // dispose -> cancel timers

@@ -241,7 +241,10 @@ class _AdaptiveHomeState extends State<AdaptiveHome> {
             if (_listClosed) {
               _toggleList();
             } else {
+              final back = _selection.back;
+              _selection.back = null;
               _selection.clear();
+              back?.call();
             }
           },
           child: split

@@ -100,9 +100,14 @@ class SessionSelection {
   /// session just created is not in the repository yet). The id stays the truth.
   Session? initialFor(String id) => _initial?.id == id ? _initial : null;
 
+  /// Where Back goes once it closes the pane's session: the place it was opened from, when
+  /// that was not the list itself. Any other pick forgets it.
+  VoidCallback? back;
+
   /// Shows session [id] in the pane, replacing whatever was there (the board too).
-  void select(String id, {Session? initial}) {
+  void select(String id, {Session? initial, VoidCallback? back}) {
     _initial = initial;
+    this.back = back;
     pane.value = DetailPane.session(id);
     asked.value++;
   }
@@ -182,6 +187,7 @@ class SessionSelection {
     splitMounted = false;
     _paneKey = null;
     _initial = null;
+    back = null;
     heldId = null;
   }
 }

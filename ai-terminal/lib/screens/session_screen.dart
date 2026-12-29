@@ -1272,20 +1272,26 @@ void openSessionOnStack(BuildContext context, String sessionId, {Session? initia
   // let go before the push, or the Back from this session refocuses it and opens
   // the keyboard.
   FocusManager.instance.primaryFocus?.unfocus();
-  nav.push(held == null
-      ? _sessionRoute(sessionId, initialSession, scope)
-      : SessionRoute(
-          sessionId: sessionId, screenKey: held, initialSession: initialSession, scope: scope, instant: true));
+  nav.push(_sessionRoute(sessionId, initialSession, scope, held));
 }
 
 /// Pushes [sessionId]'s screen over [context] without closing the screens above the root (a fork, a list
 /// row): the same route as [openSessionOnStack], so it carries the same card scope.
 void pushSessionScreen(BuildContext context, String sessionId, {Session? initialSession, McQuestionScope? scope}) {
-  Navigator.of(context).push(_sessionRoute(sessionId, initialSession, scope ?? McQuestionScope.maybeOf(context)));
+  final held = SessionSelection.instance.releaseHeld(sessionId);
+  Navigator.of(context)
+      .push(_sessionRoute(sessionId, initialSession, scope ?? McQuestionScope.maybeOf(context), held));
 }
 
-Route<void> _sessionRoute(String sessionId, Session? initialSession, McQuestionScope? scope) =>
-    SessionRoute(sessionId: sessionId, screenKey: GlobalKey(), initialSession: initialSession, scope: scope);
+/// [held] is the key of a screen waiting off stage after a fold (#1025): the route takes it over.
+Route<void> _sessionRoute(String sessionId, Session? initialSession, McQuestionScope? scope, GlobalKey? held) =>
+    SessionRoute(
+      sessionId: sessionId,
+      screenKey: held ?? GlobalKey(),
+      initialSession: initialSession,
+      scope: scope,
+      instant: held != null,
+    );
 
 /// The route of a pushed [SessionScreen]. It holds the screen's key, so that when the
 /// window changes shape (#1025) the screen's State - its socket, draft, scroll and lens -

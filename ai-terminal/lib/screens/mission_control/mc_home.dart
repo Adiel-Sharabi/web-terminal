@@ -440,18 +440,42 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
     super.dispose();
   }
 
+  /// A page the person drills into: a session opened from it goes over it, so Back keeps the place.
+  bool get _onDeepPage =>
+      _tab == McTab.projects || _tab == McTab.machines || (_tab == McTab.browse && _browse == McBrowse.board);
+
   /// Every session Mission Control opens (a card, a sheet, New session, a tapped notification):
-  /// beside the list while a touch window is split (#76, #1025), else over Mission Control.
+  /// beside the list while a touch window is split (#76, #1025), else - and from a project page,
+  /// the board or the machines - over Mission Control.
   void _openSession(String id, {Session? initial}) {
-    if (!_touchSplit) {
+    if (!_touchSplit || _onDeepPage) {
       // #792 - the session screen is pushed above Mission Control's tree: it carries the scope, so it can show
       // this session's cards. Taken now, so the pushed route never reads this State after it is gone.
       openSessionOnStack(context, id, initialSession: initial, scope: _scope(const SizedBox.shrink()));
       return;
     }
     Navigator.of(context).popUntil((r) => r.isFirst);
+    _showInPane(id, initial: initial);
+  }
+
+  /// Puts session [id] beside the list; Back returns to the tab it was opened from.
+  void _showInPane(String id, {Session? initial}) {
+    final from = _tab;
+    final browse = _browse;
+    final fromList = from == McTab.browse && browse == McBrowse.sessions;
     _showSessions();
-    SessionSelection.instance.select(id, initial: initial);
+    SessionSelection.instance.select(id,
+        initial: initial,
+        back: fromList
+            ? null
+            : () {
+                if (mounted) {
+                  setState(() {
+                    _tab = from;
+                    _browse = browse;
+                  });
+                }
+              });
   }
 
   /// Whether this window now shows the list beside the session, on a touch device (#1025).
@@ -504,9 +528,8 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
         return;
       }
     }
-    _showSessions();
     SessionSelection.instance.adoptPaneKey(route.sessionId, route.screenKey);
-    SessionSelection.instance.select(route.sessionId);
+    _showInPane(route.sessionId);
     // Gone in this same frame, so the pane can take the screen's key.
     for (final r in routes) {
       navigator.removeRoute(r);
