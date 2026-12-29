@@ -1339,6 +1339,9 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
 - **Open foldable and tablet (#1025, companion):** on a touch window at least 600 wide and 480 high the
   session list sits beside the session, and a button at the top of the session hides it. Folding and
   unfolding keeps you in the same session.
+- **Two columns for Now (#1028, companion):** on that same open screen the waiting cards sit on the left and the
+  selected one opens in full on the right, with its answer box, last reply and work items. An answer offers the
+  next card; folding and unfolding keeps the card and what you typed.
 - **The homes hold still while you answer (#649, companion):** Now and a mission's page
   keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
   its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a
