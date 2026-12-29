@@ -72,8 +72,6 @@ import '../widgets/app_bottom_sheet.dart';
 import '../widgets/session_family.dart' show FamilyStrip;
 import '../widgets/split_list_scope.dart';
 import '../services/ui_events.dart';
-export '../services/question_drafts.dart' show questionSignature;
-
 export '../util/question_signature.dart';
 
 /// #194 Part 1 -- how often the chat lens's terminal-tail strip may recompute.
