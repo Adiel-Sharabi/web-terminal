@@ -527,7 +527,7 @@ void main() {
       expect(find.descendant(of: find.byKey(const ValueKey('mc-answer-sheet')), matching: find.textContaining('Tidy the readme')), findsOneWidget,
           reason: 'the sheet of the card that was tapped');
       await tester.pumpWidget(const SizedBox());
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
     testWidgets('#513 phone: a bottom bar of Now, Browse, Machines; Browse holds Sessions and Board', (tester) async {
       await pump(tester, const Size(400, 860));

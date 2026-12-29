@@ -23,7 +23,9 @@
 // either way: what waits on the person never moves below what runs on its own.
 
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'card_focus.dart';
 
@@ -32,6 +34,7 @@ import '../../services/mc_feed.dart';
 import '../../services/mc_hold.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/status_vocabulary.dart';
+import '../../util/window_layout.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/format_utils.dart';
 import '../../widgets/steady_sliver.dart';
@@ -40,6 +43,8 @@ import '../../services/mc_sessions_actions.dart';
 import '../../services/mc_sessions_feed.dart';
 import 'mc_cards.dart';
 import 'home_parts.dart';
+import 'now_pane.dart';
+import 'question_panel.dart' show McQuestionScope;
 import 'sessions_home_view.dart' show McMissionRows;
 import 'since_strip.dart';
 import 'waiting_sends.dart';
@@ -192,7 +197,12 @@ class McHomeView extends StatefulWidget {
     this.now,
     this.phone = false,
     this.missions,
+    this.selection,
   });
+
+  /// #1028 - the card the pane shows beside the list, kept by whoever owns it across a fold or a tab.
+  /// Null: the view keeps its own.
+  final McNowSelection? selection;
 
   final McFeed feed;
   final void Function(McCard card) onAnswer;
@@ -243,12 +253,29 @@ class McHomeViewState extends State<McHomeView> {
       McHold(
           cards: (h) => h.allCards,
           silent: (h) => h.silent,
-          answered: (id) => widget.feed.wasAnswered(id) || mcPutAway(widget.feed.lives, id));
+          answered: (id) =>
+              widget.feed.wasAnswered(id) || mcPutAway(widget.feed.lives, id) || mcInFlight(widget.feed.lives, id),
+          renamed: (from, to) => widget.feed.lives.moveDraft(from, to));
 
   /// #961 - how often the person closed the since strip: its place closes with it.
   int _dismissed = 0;
 
   int? _clearedFor;
+
+  /// #1028 - a notification tap's card, to select once the list is beside its pane.
+  String? _focusWanted;
+
+  McNowSelection? _ownSelection;
+  McNowSelection get _selection => widget.selection ?? (_ownSelection ??= McNowSelection());
+
+  /// The selection met this view's first read ([_forgetSpent]).
+  bool _checkedSelection = false;
+
+  /// The list is closed beside the pane. Every unfold starts open.
+  bool _listClosed = false;
+
+  /// The list's own state (scroll, the strips) moves with it between one column and two.
+  final GlobalKey _listKey = GlobalKey(debugLabel: 'mc-now-list');
 
   /// #702 - a notification tap looks its card up in the whole home, so a search left in the box would
   /// hide it: the search is cleared for the tap.
@@ -258,6 +285,7 @@ class McHomeViewState extends State<McHomeView> {
     final t = McCardFocus.of(context);
     if (t != null && t.seq != _clearedFor) {
       _clearedFor = t.seq;
+      _focusWanted = t.cardId;
       if (_query.isNotEmpty) {
         _query = '';
         _search.clear();
@@ -268,6 +296,7 @@ class McHomeViewState extends State<McHomeView> {
 
   @override
   void dispose() {
+    _ownSelection?.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -277,20 +306,139 @@ class McHomeViewState extends State<McHomeView> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.feed,
+      listenable: Listenable.merge([widget.feed, _selection]),
       builder: (context, _) {
         final latest = widget.feed.home;
         final nowData = widget.feed.now;
         final sent = latest == null ? null : _hold.take(latest, widget.feed.seenEpoch);
         if (sent == null || nowData == null) return _McStateView(feed: widget.feed);
-        final home = sent.filtered(_query);
-        // Only the cards are held (#649): the counts, the In progress rows and the rest sit beside or
-        // below them and are drawn from the latest answer, so nothing there waits behind the pill.
-        final live = latest ?? sent;
-        final liveHome = live.filtered(_query);
-        final cards = _needsYou(context, home);
-        final todo = !_searching && nowData.todo.isNotEmpty;
-        return Stack(children: [
+        return LayoutBuilder(builder: (context, box) => _page(context, latest, sent, box.maxWidth));
+      },
+    );
+  }
+
+  /// #1028 - one column, or on an open touch screen the list beside the selected card.
+  Widget _page(BuildContext context, McHome? latest, McHome sent, double width) {
+    _forgetSpent(sent, latest ?? sent);
+    final window = MediaQuery.sizeOf(context);
+    final platform = defaultTargetPlatform;
+    final splits = splitsNow(window: window, width: width, platform: platform);
+    final selected = splits ? _selected(sent, latest ?? sent) : null;
+    // Spent here: a later unfold must not pull the pane back to an old tap.
+    _focusWanted = null;
+    final split = selected != null;
+    if (!split) _listClosed = false;
+    final list = KeyedSubtree(key: _listKey, child: _list(context, latest, sent, selected: selected));
+    // A side rail to the left of this view shifts the crease the same way.
+    final crease = halfOpenCrease(MediaQuery.displayFeaturesOf(context))?.shift(Offset(width - window.width, 0));
+    final rail = split ? railWidthFor(kRailDefaultWidth, width: width, platform: platform, crease: crease) : 0.0;
+    return PopScope(
+      // Android Back opens a closed list before it does anything else.
+      canPop: !_listClosed,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _listClosed) _toggleList();
+      },
+      child: !split
+          ? list
+          : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              // Closed, the list stays mounted: its scroll is kept.
+              Offstage(
+                offstage: _listClosed,
+                child: ExcludeFocus(excluding: _listClosed, child: SizedBox(width: rail, child: list)),
+              ),
+              if (!_listClosed) const VerticalDivider(width: kRailHandleWidth),
+              Expanded(child: _pane(context, sent, latest ?? sent, selected)),
+            ]),
+    );
+  }
+
+  void _toggleList() => setState(() => _listClosed = !_listClosed);
+
+  /// Left on a card since dealt with, with nothing typed: start afresh. Judged once, when this view first
+  /// reads, so a card an unfold brings with it later is never dropped (its answer may still be going out).
+  void _forgetSpent(McHome sent, McHome latest) {
+    if (_checkedSelection) return;
+    _checkedSelection = true;
+    final card = _selection.card;
+    if (card == null || !(widget.feed.lives.peekDraft(card)?.isBlank ?? true)) return;
+    final held = mcSelectedCard(_selection, shown: sent.cardsInOrder, latest: latest, held: _hold.held);
+    if (!mcStillOpen(held, widget.feed.lives)) _selection.forget();
+  }
+
+  /// The card the pane shows: a tapped notification's, the one already selected, else the first still open.
+  McHeld? _selected(McHome sent, McHome latest) {
+    final selection = _selection;
+    final lives = widget.feed.lives;
+    final shown = sent.cardsInOrder;
+    final wanted = _focusWanted;
+    if (wanted != null) {
+      for (final c in shown) {
+        if (_hold.held(c).card.id == wanted) selection.pick(_hold.held(c).card, slot: c.id, chosen: true);
+      }
+    }
+    if (selection.card == null) {
+      for (final c in shown) {
+        final held = _hold.held(c);
+        if (!mcStillOpen(held, lives)) continue;
+        selection.pick(held.card, slot: c.id);
+        break;
+      }
+    }
+    if (selection.card == null) return null;
+    final held = mcSelectedCard(selection, shown: shown, latest: latest, held: _hold.held);
+    selection.follow(held);
+    return held;
+  }
+
+  Widget _pane(BuildContext context, McHome sent, McHome latest, McHeld held) {
+    final lives = widget.feed.lives;
+    final shown = sent.cardsInOrder;
+    // Offered from the lives as they are when it is drawn and tapped.
+    McCard? next() => mcNextCard(shown, _selection, (c) {
+          final h = _hold.held(c);
+          return h.state.listed && mcStillOpen(h, lives) || h.state == McHeldState.unread && mcStillOpen(h, lives);
+        });
+    return ListenableBuilder(
+      listenable: lives,
+      builder: (context, _) => McNowPane(
+        held: held,
+        lives: lives,
+        listClosed: _listClosed,
+        onToggleList: _toggleList,
+        next: next(),
+        onNext: () {
+          final n = next();
+          if (n != null) _selection.select(_hold.held(n).card, slot: n.id);
+        },
+        onOpenSubject: widget.onOpenSubject,
+        contextPort: McQuestionScope.maybeOf(context)?.contextPort,
+        now: widget.now,
+        card: (height) => mcWaitCard(context, widget.feed, held.card,
+            onAnswer: widget.onAnswer,
+            onOpenSession: widget.onOpenSession,
+            now: widget.now,
+            slotKey: held.key,
+            state: held.state,
+            old: held.old,
+            held: true,
+            pane: true,
+            paneHeight: height),
+      ),
+    );
+  }
+
+  /// The list: the whole of Now in one column, or with [selected] the left column, its cards as short rows.
+  Widget _list(BuildContext context, McHome? latest, McHome sent, {McHeld? selected}) {
+    final nowData = widget.feed.now!;
+    final home = sent.filtered(_query);
+    // Only the cards are held (#649): the counts, the In progress rows and the rest sit beside or
+    // below them and are drawn from the latest answer, so nothing there waits behind the pill.
+    final live = latest ?? sent;
+    final liveHome = live.filtered(_query);
+    final phone = widget.phone || selected != null;
+    final cards = selected == null ? _needsYou(context, home) : _rows(home, selected);
+    final todo = !_searching && nowData.todo.isNotEmpty;
+    return Stack(children: [
           Positioned.fill(
             child: RefreshIndicator(
               onRefresh: () => mcRefreshNow(widget.feed, widget.missions),
@@ -348,7 +496,7 @@ class McHomeViewState extends State<McHomeView> {
                       // the line coming and going moves no to-do's button. Keyed: it stays open when the to-dos go.
                       if (!_searching) McWaitingSends(key: const ValueKey('mc-home-sends'), feed: widget.feed),
                       if (cards.isNotEmpty || todo) const SizedBox(height: 8),
-                      ..._inProgress(context, live, liveHome),
+                      ..._inProgress(context, live, liveHome, phone: phone),
                       const SizedBox(height: 12),
                       _rest(context, live, liveHome),
                     ]),
@@ -360,10 +508,36 @@ class McHomeViewState extends State<McHomeView> {
           ),
           // Floats over the list: a pill in the flow would push every card down.
           Positioned(top: 4, left: 0, right: 0, child: _latestPill(latest)),
-        ]);
-      },
-    );
+    ]);
   }
+
+  /// #1028 - the cards as short rows beside the pane, in the same slots.
+  List<(String, Widget)> _rows(McHome home, McHeld selected) => [
+        for (final c in home.cardsInOrder)
+          (
+            c.id,
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: McFocusable(
+                cardId: _hold.held(c).card.id,
+                child: ListenableBuilder(
+                  listenable: widget.feed.lives,
+                  builder: (context, _) {
+                    final held = _hold.held(c);
+                    return McPickRow(
+                      key: ValueKey('mc-pick-${c.id}'),
+                      held: held,
+                      life: widget.feed.lives.of(held.card.id),
+                      selected: held.card.id == selected.card.id,
+                      now: widget.now,
+                      onTap: () => _selection.select(held.card, slot: c.id),
+                    );
+                  },
+                ),
+              ),
+            ),
+          )
+      ];
 
   /// One stretch of the page: its side padding and its widest width.
   static Widget _across(List<Widget> children, {double top = 0, double bottom = 0}) => Padding(
@@ -503,7 +677,9 @@ class McHomeViewState extends State<McHomeView> {
           old: held.old,
           held: true,
           roomy: true,
-          phone: widget.phone),
+          phone: widget.phone,
+          // #1028 - a card opened on the closed screen is the one an unfold shows.
+          onOpened: () => _selection.select(held.card, slot: c.id)),
     );
   }
 
@@ -518,7 +694,7 @@ class McHomeViewState extends State<McHomeView> {
     return null;
   }
 
-  List<Widget> _inProgress(BuildContext context, McHome sent, McHome home) {
+  List<Widget> _inProgress(BuildContext context, McHome sent, McHome home, {required bool phone}) {
     final muted = Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.onSurfaceVariant);
     final now = home.now;
     final ids = <String>{};
@@ -531,7 +707,7 @@ class McHomeViewState extends State<McHomeView> {
             key: const ValueKey('mc-home-group'),
             showSelectedIcon: false,
             // Pointer density on a desktop; a phone keeps the 48 dp targets (DESIGN.md, Layout).
-            style: widget.phone ? null : const ButtonStyle(visualDensity: VisualDensity.compact),
+            style: phone ? null : const ButtonStyle(visualDensity: VisualDensity.compact),
             segments: const [
               ButtonSegment(value: false, label: Text('Work items', key: ValueKey('mc-home-group-items'))),
               ButtonSegment(value: true, label: Text('Missions', key: ValueKey('mc-home-group-missions'))),
@@ -543,7 +719,7 @@ class McHomeViewState extends State<McHomeView> {
       if (group == null)
         title
       // A phone has no room for both on one line: the switch goes under the title.
-      else if (widget.phone) ...[
+      else if (phone) ...[
         title,
         Align(alignment: Alignment.centerLeft, child: group),
         const SizedBox(height: 8),
@@ -614,7 +790,7 @@ class McHomeViewState extends State<McHomeView> {
         onTap: open,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: LayoutBuilder(builder: (context, box) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Padding(
               padding: const EdgeInsets.only(top: 6, left: 2, right: 10),
               child: Container(width: 9, height: 9, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
@@ -635,7 +811,11 @@ class McHomeViewState extends State<McHomeView> {
             const SizedBox(width: 8),
             Padding(
               padding: const EdgeInsets.only(top: 3),
-              child: McTag(mcNowPillLabel(r.pill), key: ValueKey('mc-home-row-pill-$id'), color: color),
+              // #1028 - in the narrow list with large text the pill shortens, so the row never overflows.
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: math.max(48, box.maxWidth - 140)),
+                child: McTag(mcNowPillLabel(r.pill), key: ValueKey('mc-home-row-pill-$id'), color: color),
+              ),
             ),
             if (menu.isNotEmpty)
               PopupMenuButton<int>(
@@ -650,7 +830,7 @@ class McHomeViewState extends State<McHomeView> {
               )
             else
               const SizedBox(width: 40),
-          ]),
+          ])),
         ),
       ),
       if (remedy)

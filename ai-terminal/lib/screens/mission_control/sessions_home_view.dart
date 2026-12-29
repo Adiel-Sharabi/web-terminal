@@ -375,7 +375,8 @@ class McMissionPageState extends State<McMissionPage> {
 
   /// #649 - the answer on screen, held while it shows a card.
   late final McHold<McSessionsHome> _hold = McHold(
-      cards: (h) => [for (final w in h.waiting) w.card], silent: (h) => h.silent, answered: (id) => widget.feed.feed.wasAnswered(id));
+      cards: (h) => [for (final w in h.waiting) w.card], silent: (h) => h.silent, answered: (id) => widget.feed.feed.wasAnswered(id),
+      renamed: (from, to) => widget.feed.feed.lives.moveDraft(from, to));
 
   void _openMission(String id) => setState(() => _leadId = id);
 

@@ -16,6 +16,11 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.173.0', [
+    'On an open foldable or a tablet, Now has two columns: the waiting cards on the left, and the one you pick in full on the right, with its answer box, the last reply and the work items it names.',
+    'After an answer, a Next button offers the following card. Nothing moves until you tap it.',
+    'Folding and unfolding keeps the card and what you typed or picked. It never sends or approves anything.',
+  ]),
   WhatsNewEntry('1.172.0', [
     'When a question shows previews and there is room, two of them now stand side by side, each with its own Choose button. Choosing only marks it; Send answer still sends. With three or four options, the buttons above pick which two you see.',
     'On a foldable or tablet with the session list open, the question card has a new button with two arrows: it hides the list to make room for the comparison.',

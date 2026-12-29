@@ -22,6 +22,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart' show ApiException;
 import '../api/mc_models.dart';
+import 'question_drafts.dart';
 import 'ui_events.dart';
 
 /// How long a tapped option can still be taken back before it is sent.
@@ -385,6 +386,19 @@ McCardStep? _judge(McCardLife? e, {required int seq, required bool listed, DateT
 
 bool _newer(DateTime? listed, DateTime? was) => was != null && listed != null && listed.isAfter(was);
 
+/// #1028 - what a person typed or picked on a card and has not sent: the reply's words and a pending
+/// question's picks. One per card, so the list, the sheet and the pane show the same. Memory only.
+class McCardDraft {
+  McCardDraft(this.asked);
+
+  /// The question it was typed for ([McCard.askedWords]): words never reach another question.
+  final String asked;
+  String words = '';
+  final QuestionDrafts question = QuestionDrafts(keepPicks: true);
+
+  bool get isBlank => words.trim().isEmpty && question.isBlank;
+}
+
 /// The app's card lives, by card id. Owned by [McFeed] (its Now reads are the reports it judges) and
 /// reached by every card through [McQuestionScope]. A card widget keeps nothing of its own.
 class McCardLives extends ChangeNotifier {
@@ -403,6 +417,20 @@ class McCardLives extends ChangeNotifier {
   final Map<String, McCardLife> _lives = {};
   final Map<String, McCard> _cards = {};
   final Map<String, Timer> _undo = {};
+  final Map<String, McCardDraft> _drafts = {};
+
+  /// Card id -> the id its question is listed under now ([moveDraft]).
+  final Map<String, String> _renamed = {};
+
+  /// Where [card]'s draft is kept: under its new name, unless another question's draft is there.
+  String _draftId(McCard card) {
+    var id = card.id;
+    while (_renamed.containsKey(id)) {
+      id = _renamed[id]!;
+    }
+    final d = _drafts[id];
+    return d == null || d.asked == (card.askedWords ?? '') ? id : card.id;
+  }
 
   /// Card id -> the reads started when the person brought its Later back: a read numbered up to that was already
   /// on its way and may still list the Later, which says nothing of what the person just did (#724).
@@ -417,6 +445,31 @@ class McCardLives extends ChangeNotifier {
 
   /// Card [id]'s life; null: open, never acted on (or let go).
   McCardLife? of(String id) => _lives[id];
+
+  /// What is typed for [card]'s question, made empty on first ask. A draft of another question under
+  /// this id is let go. A keystroke writes into it and tells nobody.
+  McCardDraft draftOf(McCard card) => peekDraft(card) ?? (_drafts[_draftId(card)] = McCardDraft(card.askedWords ?? ''));
+
+  /// The draft of [card]'s question, or null when nothing was ever typed for it.
+  McCardDraft? peekDraft(McCard card) {
+    final d = _drafts[_draftId(card)];
+    return d != null && d.asked == (card.askedWords ?? '') ? d : null;
+  }
+
+  /// The reply box's words for [card]; an empty box with nothing held makes no draft.
+  void type(McCard card, String words) {
+    if (words.isEmpty && peekDraft(card) == null) return;
+    draftOf(card).words = words;
+  }
+
+  /// The same question's card was renamed (an older server renames it at every report).
+  void moveDraft(String fromId, String toId) {
+    // The new name ends the chain (no loop when a server goes back to an earlier id).
+    _renamed.remove(toId);
+    _renamed[fromId] = toId;
+    final d = _drafts.remove(fromId);
+    if (d != null) _drafts[toId] = d;
+  }
 
   /// Every card id with a life (folded, or returned with its reason).
   Iterable<String> get ids => _lives.keys;
@@ -438,6 +491,8 @@ class McCardLives extends ChangeNotifier {
     if (_disposed) return;
     final before = _lives[card.id];
     final step = mcCardStep(before, ev);
+    // The answer was taken: what was typed for it is spent. A refusal, an Undo and a Later keep it.
+    if (step != null && (ev is McSentOk || ev is McAnsweredElsewhere)) _drafts.remove(_draftId(card));
     if (step == null) return;
     final after = step.life;
     if (after == null) {

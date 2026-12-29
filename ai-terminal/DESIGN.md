@@ -352,6 +352,26 @@ class (phone or tablet at a shortest side of 600) is recorded for usage only and
   for anything tapped on a phone. **Today:** the option chips of a compact card (off Now) still use
   `VisualDensity.compact` on every platform.
 
+**Now on the open screen (#1028, touch only).** Where the session list and a session would sit side by side
+(`splitsNow`, `lib/util/window_layout.dart`: a touch window at least 600 wide and 480 high) and a card waits, Now
+is two columns. With no card it stays one column, and the desktop keeps the Now above.
+- **Left:** the same Now, in its phone form, at the session list's width. Each card is a short row (at least
+  56 dp): the question on up to two lines, then session and age, or what was done with it ("Answered: ...",
+  "Later", "no longer asked"). The selected row is filled with the primary container. A row keeps its height when
+  its card is answered, so the list holds still.
+- **Right:** the selected card in full (the same card widget; a question shows its whole selector, two previews
+  side by side where they fit), then "Its last reply" and "Work items it names". A permission, close-out, draft or
+  agent card has Open session only, never an approve button. In a reply box Enter adds a line and Send sends.
+- **Selection.** The first open card is selected, so the pane is never blank, and it stays: a new card, a poll or
+  a refresh never changes it. Once it is answered or gone, **Next: (its question)** is offered under it; nothing
+  moves until it is tapped. None left: "Nothing else waits on you."
+- **The list** closes with the button at the top of the pane; Back reopens it, and every unfold starts with it
+  open. New session is an app-bar button here (a floating one would cover Send).
+- **Fold and unfold.** Unfolding with a card's page open shows that card in the pane. Folding with words or picks
+  waiting on a question or wait card opens its answer sheet; with a chosen card and nothing typed, Now scrolls to
+  it and outlines it. Words and picks are one draft per card and question, shared by the sheet and the pane. A
+  fold never sends, picks or approves anything.
+
 **Spacing rhythm.** All spacing sits on a 4 dp grid.
 
 | Where | Spacing |

@@ -80,14 +80,21 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   void initState() {
     super.initState();
     _lives.addListener(_changed);
+    mcShowDraft(_reply, _lives.peekDraft(widget.card));
+    _reply.addListener(() => _lives.type(widget.card, _reply.text));
   }
 
   @override
   void didUpdateWidget(McSupervisorCard old) {
     super.didUpdateWidget(old);
-    if (identical(old.feed.lives, _lives)) return;
-    old.feed.lives.removeListener(_changed);
-    _lives.addListener(_changed);
+    if (!identical(old.feed.lives, _lives)) {
+      old.feed.lives.removeListener(_changed);
+      _lives.addListener(_changed);
+    }
+    // #1028 - a case keeps its id for good: asked again in other words, its box starts empty.
+    if (old.card.id != widget.card.id || old.card.askedWords != widget.card.askedWords) {
+      mcShowDraft(_reply, _lives.peekDraft(widget.card));
+    }
   }
 
   @override
@@ -98,7 +105,9 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    mcShowDraft(_reply, _lives.peekDraft(widget.card));
+    setState(() {});
   }
 
   void _say(String text) {
@@ -241,11 +250,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         return mcFoldedRow(context, c,
             icon: Icons.schedule_send_outlined, label: 'Sending: $w', labelKey: const ValueKey('mc-card-answering'));
       case McLife.later:
-        final said = life.hours == kMcRequestLater
-            ? 'Later: back within ${c.proposal?.request?.later ?? 15} minutes'
-            : life.hours == 1
-                ? 'Later: hidden for an hour'
-                : 'Later: hidden for ${life.hours} hours';
+        final said = mcLifeLabel(c, life)!.label;
         return mcFoldedRow(context, c,
             icon: Icons.snooze,
             label: said,

@@ -347,7 +347,7 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       expect(server.nowCalls - base, greaterThanOrEqualTo(2), reason: 'the poll is an hour away: only the quick re-reads explain these');
       await leave(tester);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
     testWidgets('#780 an answer that is refused leaves its reason on the card, from the card and from the sheet', (tester) async {
       // The app knows no session, so the real sender refuses both.
@@ -369,7 +369,7 @@ void main() {
       expect(key('mc-answer-sheet'), findsOneWidget, reason: 'nothing was sent: the words stay');
       expect(feed.lives.of(ids.last)!.reason, contains("not in this app's list"));
       await leave(tester);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
     testWidgets('a wait answered on the sheet folds its card at once and Now is read again', (tester) async {
       await pumpHome(tester, extra: [wait]);
@@ -384,7 +384,7 @@ void main() {
       expect(find.textContaining('Answered: built, works'), findsOneWidget, reason: 'the card on Now folded, though the card itself was not the one answered');
       expect(server.nowCalls - base, greaterThanOrEqualTo(1));
       await leave(tester);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
     testWidgets('a question answered on its card: Now is read again within seconds', (tester) async {
       await pumpHome(tester, extra: [question]);
@@ -396,7 +396,7 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       expect(server.nowCalls - base, greaterThanOrEqualTo(2), reason: 'the poll is an hour away: only the quick re-reads explain these');
       await leave(tester);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   });
 
   group('McFeed', () {

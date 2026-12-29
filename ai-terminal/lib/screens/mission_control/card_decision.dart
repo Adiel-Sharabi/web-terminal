@@ -105,6 +105,7 @@ class McCardDetail extends StatelessWidget {
     this.enabled = true,
     this.contextMaxLines,
     this.minRowHeight = 0,
+    this.boxLines,
   }) : assert(onSend == null || controller != null, 'a reply row needs its controller');
 
   /// Null for a possible unreported question (no options; the card's own line is the sentence).
@@ -127,12 +128,17 @@ class McCardDetail extends StatelessWidget {
   /// #662 - the least height of an option row: 48 on the phone (DESIGN.md "Touch targets"), else 0.
   final double minRowHeight;
 
+  /// #1028 - the pane's box: up to this many lines, Enter is a newline (touch), Send sends, and a card that
+  /// takes no answer still shows its words to read and select. Null: one line, Enter sends.
+  final int? boxLines;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall;
     final muted = small?.copyWith(color: AppColors.onSurfaceVariant);
     final d = decision;
+    final tall = boxLines != null;
     return Column(key: const ValueKey('mc-card-detail'), crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (d?.context != null) ...[
         const SizedBox(height: 6),
@@ -178,15 +184,17 @@ class McCardDetail extends StatelessWidget {
       ],
       if (onSend != null) ...[
         const SizedBox(height: 8),
-        Row(children: [
+        Row(crossAxisAlignment: tall ? CrossAxisAlignment.end : CrossAxisAlignment.center, children: [
           Expanded(
             child: TextField(
               key: const ValueKey('mc-card-reply-field'),
               controller: controller!,
-              enabled: enabled,
-              maxLines: 1,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => onSend!(),
+              enabled: tall || enabled,
+              readOnly: tall && !enabled,
+              minLines: 1,
+              maxLines: boxLines ?? 1,
+              textInputAction: tall ? TextInputAction.newline : TextInputAction.send,
+              onSubmitted: tall ? null : (_) => onSend!(),
               decoration: const InputDecoration(isDense: true, hintText: 'Or your own answer - typed into the session as you'),
             ),
           ),

@@ -169,7 +169,7 @@ void main() {
     // #1025 - a tap OPENS a session on a phone; on a split window it selects in the pane.
     const phone = Size(420, 2400);
 
-    Future<void> pump(WidgetTester tester, {Size size = const Size(1400, 2400)}) async {
+    Future<void> pump(WidgetTester tester, {Size size = const Size(599, 2400)}) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
