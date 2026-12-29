@@ -447,13 +447,14 @@ accepted), `question-already-answered` (any answer accepted for the id marks it,
 `answerExpect: true` when it would be accepted, so a client offers no button otherwise. Without `expect`
 the route is unchanged.
 
-**Why `permission-pending`.** A subagent's permission dialog can be on screen while the main agent's
-question is pending (#236, #833), and a digit and Enter would approve it. So every open
-`PermissionRequest` for a tool other than `AskUserQuestion` is kept per asking agent (the #830
-notification text holds only the last one, which the question's own permission hook overwrites) and ends
-as the worker's askers do: that agent's next event, or a prompt a person typed. Reasoned from the hook
-order, not measured with two dialogs on screen; every doubt refuses. A long approved command of a
-subagent refuses too, until its `PostToolUse`.
+**Why `permission-pending`.** A permission dialog can be on screen while the main agent's question is
+pending (#236, #833), and a digit and Enter would approve it. So every open `PermissionRequest` for a
+tool other than `AskUserQuestion` is kept **per call** (agent, tool, input), apart from the #830
+notification text, which holds only the last one. One agent runs tools side by side, so its next event
+ends nothing: a request ends when that call's `PostToolUse` arrives, when its agent stops (`Stop`,
+`SubagentStop`), or when a person types a prompt. A rejected call or a failed tool reports neither, so
+buttons stay refused until the stop: the safe side. Reasoned from the hook payloads, not measured with
+two dialogs on screen. A permission asked without a `PermissionRequest` hook is not seen at all.
 
 The question id is `hook-<session>-<seq>`, and `seq` now starts at the clock: a counter restarting at 0
 after a hot reload could have handed an old id to a new question.

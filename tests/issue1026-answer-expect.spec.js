@@ -25,19 +25,50 @@ test.describe('#1026 expect on an answer: the rules', () => {
     }
   });
 
-  test('a permission stays open until the agent that asked acts, or a person types', () => {
+  test('a permission stays open until THAT call is done, its agent stops, or a person types', () => {
     const asks = new Map();
-    const note = (event, asker, extra = {}) => notePermissionAsk(asks, { event, asker, ...extra });
-    note('PermissionRequest', 'main', { tool: 'AskUserQuestion' });
+    const note = (event, asker, tool, input, extra = {}) => notePermissionAsk(asks, { event, asker, tool, input, ...extra });
+    const a = { command: 'rm a', timeout: 5 };
+    const b = { command: 'rm b' };
+    note('PermissionRequest', 'main', 'AskUserQuestion', {});
     expect(asks.size).toBe(0);
-    note('PermissionRequest', 'sub-1', { tool: 'Bash' });
-    note('PreToolUse', 'main'); // another agent's tool answers nothing
-    note('UserPromptSubmit', 'main'); // a background task's notification: the dialog stays up
-    expect([...asks.keys()]).toEqual(['sub-1']);
-    note('UserPromptSubmit', 'main', { typedPrompt: true });
+
+    // Two parallel calls of ONE agent: approving the first leaves the second's dialog on screen.
+    note('PermissionRequest', 'sub-1', 'Bash', a);
+    note('PermissionRequest', 'sub-1', 'Bash', b);
+    note('PostToolUse', 'sub-1', 'Bash', a);
+    expect(asks.size).toBe(1);
+    // Its next call that needs no approval, the main batch's question and a system turn end nothing.
+    note('PreToolUse', 'sub-1', 'Grep', { pattern: 'x' });
+    note('PostToolUse', 'sub-1', 'Grep', { pattern: 'x' });
+    note('PreToolUse', 'sub-1', 'Bash', b);
+    note('PreToolUse', 'main', 'AskUserQuestion', {});
+    note('UserPromptSubmit', 'main');
+    note('PostToolUse', 'main', 'Bash', b); // another agent's same call
+    expect(asks.size).toBe(1);
+    note('PostToolUse', 'sub-1', 'Bash', b);
     expect(asks.size).toBe(0);
-    note('PermissionRequest', 'sub-1', { tool: 'Bash' });
-    note('PostToolUse', 'sub-1');
+
+    // Two identical calls are two dialogs; the order of the input's keys does not matter.
+    note('PermissionRequest', 'main', 'Bash', a);
+    note('PermissionRequest', 'main', 'Bash', a);
+    note('PostToolUse', 'main', 'Bash', { timeout: 5, command: 'rm a' });
+    expect(asks.size).toBe(1);
+    note('PostToolUse', 'main', 'Bash', a);
+    expect(asks.size).toBe(0);
+
+    // A stop ends that agent's own; a SubagentStop naming no agent is nobody's.
+    note('PermissionRequest', 'main', 'Bash', a);
+    note('PermissionRequest', 'sub-1', 'Edit', b);
+    note('SubagentStop', 'main');
+    expect(asks.size).toBe(2);
+    note('Stop', 'main');
+    expect(asks.size).toBe(1);
+    note('SubagentStop', 'sub-1');
+    expect(asks.size).toBe(0);
+
+    note('PermissionRequest', 'sub-1', 'Bash', a);
+    note('UserPromptSubmit', 'main', undefined, undefined, { typedPrompt: true });
     expect(asks.size).toBe(0);
   });
 
@@ -139,6 +170,22 @@ test.describe('#1026 POST /api/sessions/:id/answer with expect', () => {
     expect((await pending()).answerExpect).toBe(true);
     expect((await answer('a1026free', p.question.toolUseId)).status()).toBe(202);
     await typed('a1026free');
+  });
+
+  test("the main agent's own approval, asked beside the question, blocks until that call ran", async () => {
+    await permission('Bash');
+    await ask();
+    const p = await pending();
+    expect(p.answerExpect).toBeUndefined();
+    await refused(await answer('a1026batch', p.question.toolUseId), 'permission-pending');
+    await hook({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } });
+    expect((await pending()).answerExpect).toBe(true);
+  });
+
+  test('a permission for a very large write is still seen', async () => {
+    await ask();
+    await hook({ hook_event_name: 'PermissionRequest', tool_name: 'Write', agent_id: 'sub-1', tool_input: { content: 'x'.repeat(600 * 1024) } });
+    expect((await pending()).answerExpect).toBeUndefined();
   });
 
   test("the question's own permission hook blocks nothing", async () => {

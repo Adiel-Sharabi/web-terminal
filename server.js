@@ -2548,9 +2548,10 @@ app.post('/api/auth/token', express.json({ limit: '16kb' }), (req, res) => {
 // 1. POST /api/session/:id/hook with {event} body (from command hooks)
 // 2. POST /api/hook with X-WT-Session-ID header (from HTTP hooks, no subprocess)
 // Claude Code hook payloads include the full tool_input / tool_response, which
-// can exceed 16kb easily (e.g. Bash output, file reads). Bumped to 256kb to
-// stop the steady drip of PayloadTooLargeError in error.log without
-// accepting unbounded payloads.
+// can exceed 16kb easily (e.g. Bash output, file reads). Bounded, never unbounded,
+// and far over 256kb: #1026 - a rejected PermissionRequest for a large Write is a dialog
+// on screen that the answer guard does not know about.
+const HOOK_BODY_LIMIT = '4mb';
 //
 // --- Hook event transform layer ---
 // Claude's raw events alone produce noisy status: every Notification subtype
@@ -2893,7 +2894,7 @@ async function processHookEvent(id, rawEvent, claudeSessionId, body) {
     const ns = _nstate(id);
     if (!ns.permissionAsks) ns.permissionAsks = new Map();
     answerPace.notePermissionAsk(ns.permissionAsks, {
-      event: rawEvent, asker: _asker, tool: _tool,
+      event: rawEvent, asker: _asker, tool: _tool, input: body && body.tool_input,
       typedPrompt: rawEvent === 'UserPromptSubmit' && !!typedTextOf(body && body.prompt),
     });
   }
@@ -5137,7 +5138,7 @@ app.get('/api/session/:id/work-item/:ref', async (req, res) => {
   }
 });
 
-app.post('/api/hook', express.json({ limit: '256kb' }), async (req, res) => {
+app.post('/api/hook', express.json({ limit: HOOK_BODY_LIMIT }), async (req, res) => {
   if (!isLocalhostReq(req) && !verifyHookToken(req.headers['x-wt-hook-token'])) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
@@ -5152,7 +5153,7 @@ app.post('/api/hook', express.json({ limit: '256kb' }), async (req, res) => {
     res.status(500).json({ error: e.message });
   }
 });
-app.post('/api/session/:id/hook', express.json({ limit: '256kb' }), async (req, res) => {
+app.post('/api/session/:id/hook', express.json({ limit: HOOK_BODY_LIMIT }), async (req, res) => {
   if (!isLocalhostReq(req) && !verifyHookToken(req.headers['x-wt-hook-token'])) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
@@ -14964,7 +14965,8 @@ app.post('/api/sessions/:id/answer', express.json({ limit: '2mb' }), async (req,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   });
   run.then((r) => {
-    if (r.stopped) console.error(`[${new Date().toISOString()}] answer to session ${id} stopped after ${r.written}/${v.frames.length} frames: ${stoppedBy || 'the worker link was down'}`);
+    // A question that ended after keys went in is the answer landing: the trailing Enter has nothing to do.
+    if (r.stopped && !(r.written === v.frames.length - 1 && stoppedBy === 'question-changed')) console.error(`[${new Date().toISOString()}] answer to session ${id} stopped after ${r.written}/${v.frames.length} frames: ${stoppedBy || 'the worker link was down'}`);
     // Nothing reached the PTY, so this question has not been answered.
     const ns = _notifyState.get(id);
     if (r.stopped && r.written === 0 && ns && liveQuestion && ns.answeredQuestionId === liveQuestion.toolUseId) ns.answeredQuestionId = null;
