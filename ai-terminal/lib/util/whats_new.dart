@@ -16,6 +16,10 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.172.0', [
+    'When a question shows previews and there is room, two of them now stand side by side, each with its own Choose button. Choosing only marks it; Send answer still sends. With three or four options, the buttons above pick which two you see.',
+    'On a foldable or tablet with the session list open, the question card has a new button with two arrows: it hides the list to make room for the comparison.',
+  ]),
   WhatsNewEntry('1.171.0', [
     'On Android, the notification of a waiting question now has its answers as buttons, so you can answer from the lock screen or the cover screen without opening the app. The phone asks you to unlock it first. (It needs Android 12 or later and a newer server.)',
     'If the question was answered or changed meanwhile, nothing is sent and the notification says so. Questions with several parts, several picks or more than four options still open the app.',

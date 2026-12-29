@@ -30,6 +30,15 @@ const double kRailMaxWidth = 560;
 /// The divider between the rail and the session.
 const double kRailHandleWidth = 8;
 
+/// #1027 - the least width of a question card that stands two option previews side
+/// by side: the medium class, which leaves each column about 270.
+const double kCompareMinWidth = kMediumWidth;
+
+/// Whether a question card [width] wide, in [window], shows two option previews
+/// side by side. The height is the WINDOW's, so a soft keyboard never flips it.
+bool comparesPreviews({required Size window, required double width}) =>
+    width >= kCompareMinWidth && window.height >= kMinSplitHeight;
+
 bool isTouchPlatform(TargetPlatform platform) =>
     platform == TargetPlatform.android || platform == TargetPlatform.iOS;
 
