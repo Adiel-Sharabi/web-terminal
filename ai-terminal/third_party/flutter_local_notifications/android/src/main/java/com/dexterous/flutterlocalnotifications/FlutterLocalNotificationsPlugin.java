@@ -304,9 +304,10 @@ public class FlutterLocalNotificationsPlugin
       int requestCode = notificationDetails.id * 16;
       for (NotificationAction action : notificationDetails.actions) {
         // WEB-TERMINAL PATCH (#1026): before Android 12 nothing can demand an unlock for a press,
-        // so an action that needs one is not offered.
+        // so an action that needs one is not offered, nor the app's button that pages between them.
         final boolean authRequired = BooleanUtils.getValue(action.authenticationRequired);
-        if (authRequired && VERSION.SDK_INT < VERSION_CODES.S) {
+        final boolean pagesThem = action.id != null && action.id.startsWith("answer-page-");
+        if ((authRequired || pagesThem) && VERSION.SDK_INT < VERSION_CODES.S) {
           requestCode++;
           continue;
         }

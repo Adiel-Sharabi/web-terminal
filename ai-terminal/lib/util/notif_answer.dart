@@ -78,6 +78,10 @@ class AnswerRef {
   String markKey(String sessionId) => '$origin|$sessionId|$toolUseId|$hash';
 }
 
+/// Put before the action id of an answer pressed while the phone stayed locked, by the patched
+/// notification plugin (`ActionBroadcastReceiver.LOCKED_PREFIX`). Such a press sends nothing.
+const String kLockedPressPrefix = 'locked:';
+
 /// The option or page an action id stands for; null for any other button.
 ({int? option, int? page}) answerActionOf(String? actionId) {
   if (actionId == null || !actionId.startsWith(kAnswerActionPrefix)) return (option: null, page: null);

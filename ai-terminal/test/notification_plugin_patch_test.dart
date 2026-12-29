@@ -4,6 +4,8 @@
 // press does nothing at all).
 import 'dart:io';
 
+import 'package:ai_terminal/util/notif_answer.dart';
+
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -36,10 +38,23 @@ void main() {
     final plugin = _read('$_java/FlutterLocalNotificationsPlugin.java');
     expect(plugin, contains('actionBuilder.setAuthenticationRequired(true);'));
     // Below Android 12 there is no unlock to ask for: the button is not offered.
-    expect(plugin, contains('if (authRequired && VERSION.SDK_INT < VERSION_CODES.S) {'));
+    expect(plugin, contains('if ((authRequired || pagesThem) && VERSION.SDK_INT < VERSION_CODES.S) {'));
     final receiver = _read('$_java/ActionBroadcastReceiver.java');
     expect(receiver, contains('intent.getBooleanExtra(AUTHENTICATION_REQUIRED, false) && isLocked(context)'));
     expect(receiver, contains('keyguard.isDeviceLocked()'));
+  });
+
+  test('a locked press is re-checked, then handed to the app under the prefix it reads', () {
+    final receiver = _read('$_java/ActionBroadcastReceiver.java');
+    expect(receiver, contains('LOCKED_PREFIX = "$kLockedPressPrefix";'));
+    expect(receiver, contains('UNLOCK_WAIT_MS'));
+    // One hold per press: a second press of a button must not release the first one's.
+    expect(receiver, contains('Map<String, ArrayDeque<PendingResult>>'));
+  });
+
+  test('below Android 12 the page button goes with the answer buttons', () {
+    final plugin = _read('$_java/FlutterLocalNotificationsPlugin.java');
+    expect(plugin, contains('action.id.startsWith("$kAnswerPagePrefix")'));
   });
 
   test('the unlock request travels from Dart', () {

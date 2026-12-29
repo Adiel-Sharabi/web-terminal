@@ -22,9 +22,12 @@ checked 2026-12-29).
 
 - `AndroidNotificationAction.authenticationRequired` (Dart field, channel mapper, Java model)
   → `Action.Builder.setAuthenticationRequired` on Android 12+. **Below Android 12 such an
-  action is not added at all**, since nothing there can ask for the unlock.
-- `ActionBroadcastReceiver` drops a press of such a button while the device is locked: a
-  watch or a notification listener can fire it without the unlock the shade asks for.
+  action is not added at all**, since nothing there can ask for the unlock; the app's
+  `answer-page-` button goes with it.
+- A press of such a button while the device is locked never reaches the app as that action: a
+  watch or a notification listener can fire it without the unlock the shade asks for. The
+  receiver asks again for 2 s (the shade's own unlock may still be settling), then hands it on
+  as `locked:<actionId>`, so the app says nothing was sent.
 - The receiver calls `goAsync()`, so an app that was not running is not frozen or killed
   halfway through a send. It ends when Dart calls `actionHandled(id, actionId)`, else after 9 s.
 - A broadcast action's intent carries its own data URI (payload and action), so

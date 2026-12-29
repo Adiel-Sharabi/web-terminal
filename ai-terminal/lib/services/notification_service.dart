@@ -35,8 +35,8 @@ import 'server_store.dart';
 @pragma('vm:entry-point')
 Future<void> notificationTapBackground(NotificationResponse response) async {
   DartPluginRegistrant.ensureInitialized();
-  await NotificationService.init();
   try {
+    await NotificationService.init();
     await NotificationAnswer.press(response);
   } finally {
     // The broadcast stays alive until this is said, so the send is not frozen halfway.

@@ -50,13 +50,15 @@ class NotificationAnswer {
   /// Whether the question under [markKey] was already answered from here.
   static Future<bool> isTaken(String markKey) async {
     try {
-      return await _withMarks((m, now) => m.taken(markKey, now));
+      // Reads only: a write here could drop the mark a press in another isolate just stored.
+      final (_, marks) = await _readMarks();
+      return marks.taken(markKey, DateTime.now().millisecondsSinceEpoch);
     } catch (_) {
       return false; // the press checks again, and the server after it
     }
   }
 
-  static Future<T> _withMarks<T>(T Function(AnswerMarks marks, int now) fn) async {
+  static Future<(SharedPreferences, AnswerMarks)> _readMarks() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload(); // each isolate keeps its own copy
     AnswerMarks marks;
@@ -65,6 +67,11 @@ class NotificationAnswer {
     } catch (_) {
       marks = AnswerMarks.empty();
     }
+    return (prefs, marks);
+  }
+
+  static Future<T> _withMarks<T>(T Function(AnswerMarks marks, int now) fn) async {
+    final (prefs, marks) = await _readMarks();
     final now = DateTime.now().millisecondsSinceEpoch;
     final out = fn(marks, now);
     await prefs.setString(marksPrefKey, jsonEncode(marks.toJson(now)));
@@ -73,7 +80,9 @@ class NotificationAnswer {
 
   /// Acts on [response] when it is an answer or page button; any other is not this class's.
   static Future<void> press(NotificationResponse response) async {
-    final action = answerActionOf(response.actionId);
+    final raw = response.actionId ?? '';
+    final locked = raw.startsWith(kLockedPressPrefix);
+    final action = answerActionOf(locked ? raw.substring(kLockedPressPrefix.length) : raw);
     if (action.option == null && action.page == null) return;
     final _Press p;
     try {
@@ -86,7 +95,10 @@ class NotificationAnswer {
       return; // no payload of ours
     }
     try {
-      if (action.page != null) {
+      if (locked) {
+        // Nothing is claimed and the buttons stay, so the next press is a first one.
+        await p.say('Not sent: the phone was locked. Unlock it and press again.');
+      } else if (action.page != null) {
         await _turn(p, action.page!);
       } else {
         await _answer(p, action.option!);

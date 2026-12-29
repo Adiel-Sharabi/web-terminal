@@ -363,6 +363,24 @@ void main() {
       expect(notices().last, 'Sent, but the question still shows. Open the session to check.');
     });
 
+    test('a press the phone dropped as locked says so, sends nothing and leaves the buttons', () async {
+      final n = await alert();
+      await NotificationAnswer.press(pressOf(n, '${kLockedPressPrefix}answer-0'));
+      expect(server.reads, 0);
+      expect(server.posted, isEmpty);
+      expect(notices(), ['Not sent: the phone was locked. Unlock it and press again.']);
+      expect([for (final c in calls) if (c.method == 'cancel') c], isEmpty);
+      // Nothing was claimed: the next press goes through.
+      await NotificationAnswer.press(pressOf(n, 'answer-0'));
+      expect(server.posted, hasLength(1));
+    });
+
+    test('asking whether a question was answered writes nothing', () async {
+      final prefs = await SharedPreferences.getInstance();
+      expect(await NotificationAnswer.isTaken('k'), isFalse);
+      expect(prefs.getString(NotificationAnswer.marksPrefKey), isNull);
+    });
+
     test('a button that is not an answer is left alone', () async {
       final n = await alert();
       await NotificationAnswer.press(pressOf(n, kNotifyLevelActionId));
