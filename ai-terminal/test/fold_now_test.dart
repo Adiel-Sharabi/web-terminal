@@ -10,6 +10,7 @@ import 'package:ai_terminal/api/mc_models.dart';
 import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
+import 'package:ai_terminal/services/mc_focus.dart';
 import 'package:ai_terminal/services/mc_pick_sender.dart';
 import 'package:ai_terminal/services/server_store.dart';
 import 'package:ai_terminal/services/question_drafts.dart';
@@ -66,6 +67,12 @@ class _Picks implements McPickSender {
   final sent = <String>[];
   Completer<bool>? gate;
 
+  /// The options of the question a session's screen shows.
+  List<Map<String, dynamic>> options = const [
+    {'label': 'First'},
+    {'label': 'Second'},
+  ];
+
   Future<bool> _out(String what) {
     sent.add(what);
     return gate?.future ?? Future<bool>.value(true);
@@ -81,10 +88,8 @@ class _Picks implements McPickSender {
             'header': 'Pick',
             'question': 'Which one?',
             'multiSelect': false,
-            'options': [
-              {'label': 'First'},
-              {'label': 'Second'},
-            ],
+            'hasPreview': options.any((o) => o['preview'] != null),
+            'options': options,
           },
         ],
         },
@@ -114,14 +119,32 @@ void main() {
 
   late _Picks picks;
   late McFeed feed;
+  late McFocus focus;
 
-  Future<void> pump(WidgetTester tester, List<Map<String, dynamic>> cards, {Size size = _closed}) async {
+  /// Every POST the app made, in order.
+  late List<String> posts;
+
+  Future<void> pump(WidgetTester tester, List<Map<String, dynamic>> cards,
+      {Size size = _closed, List<Map<String, dynamic>> proposals = const []}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     picks = _Picks();
+    focus = McFocus();
+    posts = [];
     ApiClient client(ServerConfig s) => ApiClient(s, httpClient: MockClient((req) async {
+          if (req.method == 'POST') {
+            posts.add(req.url.path);
+            return http.Response('{"ok":true}', 200);
+          }
           final body = switch (req.url.path) {
+            '/api/supervisor/state' when proposals.isNotEmpty => {
+                'role': 'authority',
+                'enabled': true,
+                'now': _t0,
+                'cards': proposals,
+                'cases': <dynamic>[],
+              },
             '/api/mc/home' => _home(cards),
             '/api/mc/now' => {'answerNow': cards, 'order': <String>[], 'todo': <dynamic>[], 'generatedAt': _t0},
             _ => null,
@@ -139,6 +162,7 @@ void main() {
         clientFactory: client,
         repository: SessionRepository.forTest(store: ServerStore.forTest()),
         picks: picks,
+        focus: focus,
       ),
     ));
     await feed.refresh();
@@ -337,6 +361,140 @@ void main() {
     await shape(tester, _open);
     expect(_k('mc-ctx-sheet'), findsNothing);
     expect(_paneHeading(tester), 'Question number 2?');
+    await end(tester);
+  });
+
+  testWidgets('words typed in the pane on the card picked for the person: a fold opens its sheet', (tester) async {
+    await pump(tester, [_card('1'), _card('2')], size: _open);
+    await tester.enterText(_k('mc-card-reply-field'), 'typed unasked');
+    await shape(tester, _closed);
+    expect(_sheet, findsOneWidget);
+    expect(_words(tester, 'mc-answer-text'), 'typed unasked');
+    expect(picks.sent, isEmpty);
+    await end(tester);
+  });
+
+  testWidgets("a supervisor's request: approved only by a tap, never by a fold or an unfold", (tester) async {
+    await pump(tester, [], size: _open, proposals: [
+      {
+        'id': 'k1',
+        'cls': 'wake',
+        'sessionId': 's-9',
+        'server': 'Alpha',
+        'name': 'Build',
+        'text': 'CI is green now',
+        'why': 'Waking is set to ask first.',
+        'at': _t0 - 60000,
+        'title': 'Wake it with a fact',
+        'does': 'Approve types the message into the session.',
+      },
+    ]);
+    expect(find.descendant(of: _pane, matching: _k('sup-approve')), findsOneWidget);
+    await tester.tap(_k('mc-pick-sup-card:k1'));
+    await tester.pumpAndSettle();
+    await shape(tester, _closed);
+    await shape(tester, _open);
+    await tester.pump(const Duration(seconds: 30));
+    expect(posts.where((p) => p.startsWith('/api/supervisor/')), isEmpty);
+    await tester.tap(find.descendant(of: _pane, matching: _k('sup-approve')));
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pumpAndSettle();
+    expect(posts.where((p) => p.startsWith('/api/supervisor/')), ['/api/supervisor/cards/k1']);
+    await end(tester);
+  });
+
+  testWidgets('the keyboard up: still two columns, and the box being typed in stays in view', (tester) async {
+    await pump(tester, [_card('1')..['what'] = 'A long question that goes on. ' * 30, _card('2')], size: _open);
+    final box = _k('mc-card-reply-field');
+    await tester.ensureVisible(box);
+    await tester.pumpAndSettle();
+    await tester.tap(box);
+    await tester.pumpAndSettle();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 400);
+    await tester.pumpAndSettle();
+    expect(_pane, findsOneWidget);
+    expect(_k('mc-pick-Alpha|s-2|you:2'), findsOneWidget);
+    expect(tester.getRect(box).bottom, lessThanOrEqualTo(_open.height - 400));
+    expect(tester.takeException(), isNull);
+    await end(tester);
+  });
+
+  testWidgets('the list closed: two previews compare in the pane; a fold and an unfold open it again', (tester) async {
+    await pump(tester, [_card('1', kind: 'question')], size: _open);
+    picks.options = const [
+      {'label': 'First', 'preview': 'one two'},
+      {'label': 'Second', 'preview': 'three four'},
+    ];
+    await shape(tester, _closed);
+    await shape(tester, _open);
+    // Read again, now with previews.
+    await tester.tap(_k('mc-nav-machines'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('mc-nav-now'));
+    await tester.pumpAndSettle();
+    expect(_k('option-compare'), findsNothing, reason: 'too narrow beside the list');
+    await tester.tap(_k('mc-now-list-toggle'));
+    await tester.pumpAndSettle();
+    expect(_k('option-compare'), findsOneWidget);
+    await shape(tester, _closed);
+    await shape(tester, _open);
+    expect(_k('mc-pick-Alpha|s-1|you:1'), findsOneWidget, reason: 'every unfold starts with the list open');
+    await end(tester);
+  });
+
+  testWidgets('a tablet with the side rail: two columns beside it', (tester) async {
+    await pump(tester, [_card('1'), _card('2')], size: const Size(1280, 800));
+    final rail = tester.getRect(_k('mc-rail'));
+    expect(tester.getRect(_k('mc-pick-Alpha|s-1|you:1')).left, greaterThanOrEqualTo(rail.right));
+    expect(tester.getRect(_pane).left, greaterThan(tester.getRect(_k('mc-pick-Alpha|s-1|you:1')).right));
+    expect(tester.getRect(_pane).right, lessThanOrEqualTo(1280));
+    expect(tester.takeException(), isNull);
+    await end(tester);
+  });
+
+  testWidgets('a notification tap while typing on another card: its card is shown, the words are kept', (tester) async {
+    await pump(tester, [_card('1'), _card('2')], size: _open);
+    await tester.tap(_k('mc-pick-Alpha|s-2|you:2'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_k('mc-card-reply-field'), 'for two');
+    focus.request('s-1');
+    await tester.pumpAndSettle();
+    expect(_paneHeading(tester), 'Question number 1?');
+    expect(_words(tester, 'mc-card-reply-field'), '');
+    await tester.tap(_k('mc-pick-Alpha|s-2|you:2'));
+    await tester.pumpAndSettle();
+    expect(_words(tester, 'mc-card-reply-field'), 'for two');
+    await end(tester);
+  });
+
+  testWidgets('away to another tab and back: the same card and words', (tester) async {
+    await pump(tester, [_card('1'), _card('2')], size: _open);
+    await tester.tap(_k('mc-pick-Alpha|s-2|you:2'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_k('mc-card-reply-field'), 'for two');
+    await tester.tap(_k('mc-nav-machines'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('mc-nav-now'));
+    await tester.pumpAndSettle();
+    expect(_paneHeading(tester), 'Question number 2?');
+    expect(_words(tester, 'mc-card-reply-field'), 'for two');
+    await end(tester);
+  });
+
+  testWidgets('a card dealt with is not what Now opens on again', (tester) async {
+    await pump(tester, [_card('1'), _card('2')], size: _open);
+    await tester.tap(_k('mc-pick-Alpha|s-2|you:2'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_k('mc-card-reply-field'), 'done with it');
+    await tester.pump();
+    await tester.tap(_k('mc-card-reply-send'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: _pane, matching: find.textContaining('Answered: done with it')), findsOneWidget, reason: 'it stays until the person moves');
+    await tester.tap(_k('mc-nav-machines'));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('mc-nav-now'));
+    await tester.pumpAndSettle();
+    expect(_paneHeading(tester), 'Question number 1?');
     await end(tester);
   });
 

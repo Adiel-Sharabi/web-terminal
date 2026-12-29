@@ -1,5 +1,6 @@
 // #1028 - Now on the open screen: short rows on the left, the selected card in full on the right.
 // Synthetic data only.
+import 'dart:async';
 import 'dart:convert';
 
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
@@ -56,18 +57,41 @@ class _Server {
   List<Map<String, dynamic>> cards;
   final List<String> posts = [];
 
+  /// Cards put off, as the server lists them until Bring back.
+  final Map<String, Map<String, dynamic>> later = {};
+
   McFeed feed() => McFeed(
       servers: () => const [_a],
       client: (s) => ApiClient(s, httpClient: MockClient((req) async {
             if (req.method == 'POST') {
               posts.add(req.url.path);
               // A card put off leaves the server's lists (one still listed did not hold).
-              if (req.url.path == '/api/mc/later') cards = [...cards]..removeWhere((c) => c['id'] == (jsonDecode(req.body) as Map)['cardId']);
+              if (req.url.path == '/api/mc/later') {
+                final id = (jsonDecode(req.body) as Map)['cardId'];
+                for (final c in cards.where((c) => c['id'] == id)) {
+                  later[c['id'] as String] = c;
+                }
+                cards = [...cards]..removeWhere((c) => c['id'] == id);
+              }
+              // Done: the card leaves the server's lists.
+              if (req.url.path == '/api/mc/actions/done') cards = [...cards]..removeWhere((c) => c['id'] == (jsonDecode(req.body) as Map)['cardId']);
+              if (req.url.path == '/api/mc/later/cancel') {
+                final back = later.remove((jsonDecode(req.body) as Map)['cardId']);
+                if (back != null) cards = [...cards, back];
+              }
               return http.Response('{}', 200);
             }
             final body = switch (req.url.path) {
               '/api/mc/home' => _home(cards),
-              '/api/mc/now' => {'answerNow': cards, 'order': <String>[], 'todo': <dynamic>[], 'generatedAt': _t0},
+              '/api/mc/now' => {
+                  'answerNow': cards,
+                  'order': <String>[],
+                  'todo': <dynamic>[],
+                  'laters': [
+                    for (final c in later.values) {'card': c, 'until': _t0 + 90000000, 'at': _t0}
+                  ],
+                  'generatedAt': _t0,
+                },
               _ => null,
             };
             return body == null
@@ -104,6 +128,8 @@ void main() {
   late McFeed feed;
   late McNowSelection selection;
   late List<String> opened;
+  PendingQuestion? pending;
+  setUp(() => pending = null);
 
   Future<void> pump(WidgetTester tester, List<Map<String, dynamic>> cards, {Size size = const Size(752, 835), double scale = 1}) async {
     tester.view.physicalSize = size;
@@ -124,7 +150,7 @@ void main() {
         onAnswer: (_) {},
         lives: feed.lives,
         answerPort: McAnswerPort(
-          pendingQuestion: (_) async => null,
+          pendingQuestion: (_) async => pending,
           answerQuestion: (_, _, _) async => false,
           send: (_, _) async => true,
           openSession: (_) {},
@@ -323,6 +349,87 @@ void main() {
       expect(tester.takeException(), isNull, reason: '$size');
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  testWidgets('picks and the open tab are the card\'s own, and stay while you switch', (tester) async {
+    pending = PendingQuestion(toolUseId: 'tu-1', questions: [
+      for (final (header, question, options) in const [
+        ('Color', 'Pick a color', ['Red', 'Blue']),
+        ('Size', 'How big?', ['Small', 'Large']),
+      ])
+        PendingQuestionItem(
+            header: header,
+            question: question,
+            multiSelect: false,
+            hasPreview: false,
+            options: [for (final o in options) QuestionOption(label: o)]),
+    ]);
+    await pump(tester, [_wait('1', kind: 'question'), _wait('2', kind: 'question')]);
+    Future<void> tap(Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pumpAndSettle();
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(_inPane('Blue'));
+    await tap(_inPane('Size'));
+    await tap(_row('2'));
+    expect(_inPane('Pick a color'), findsOneWidget, reason: 'the other card starts on its first tab');
+    expect(_inPane('Color ✓'), findsNothing, reason: 'and with nothing picked');
+    await tap(_row('1'));
+    expect(_inPane('How big?'), findsOneWidget, reason: 'the open tab');
+    expect(_inPane('Color ✓'), findsOneWidget, reason: 'the pick');
+    expect(server.posts, isEmpty);
+  });
+
+  testWidgets('an action card in the pane: Done and Not now there, and the row says Done', (tester) async {
+    await pump(tester, [
+      _wait('1', kind: 'action', what: 'Plug the cable in')..['action'] = {'steps': ['Open the box'], 'where': 'at the rack'},
+      _wait('2'),
+    ]);
+    expect(find.descendant(of: _k('mc-now-pane'), matching: _k('mc-action-later')), findsOneWidget);
+    final high = tester.getSize(_row('1')).height;
+    await tester.tap(find.descendant(of: _k('mc-now-pane'), matching: _k('mc-action-done')));
+    await tester.pumpAndSettle();
+    expect(server.posts, ['/api/mc/actions/done']);
+    expect(find.descendant(of: _row('1'), matching: find.textContaining('Done')), findsOneWidget);
+    expect(tester.getSize(_row('1')).height, high);
+    expect(_heading(tester), isNot('Question number 2?'), reason: 'nothing moved by itself');
+    expect(_k('mc-now-next'), findsOneWidget);
+  });
+
+  testWidgets('Later, then Bring back: the card is open in the pane again', (tester) async {
+    await pump(tester, [_wait('1'), _wait('2')]);
+    await read(tester);
+    await tester.tap(find.descendant(of: _k('mc-now-pane'), matching: _k('mc-card-later')));
+    await tester.pumpAndSettle();
+    await tester.tap(_k('mc-later-1'));
+    await tester.pumpAndSettle();
+    expect(_k('mc-card-reply-field'), findsNothing);
+    await tester.tap(find.descendant(of: _k('mc-now-pane'), matching: find.textContaining('Later')).first);
+    await tester.pumpAndSettle();
+    await tester.tap(_k('mc-put-off-bring-back'));
+    await tester.pumpAndSettle();
+    expect(server.posts, ['/api/mc/later', '/api/mc/later/cancel']);
+    expect(_k('mc-card-reply-field'), findsOneWidget);
+    expect(_k('mc-now-next'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('Back closes what is over the pane first, then opens a closed list', (tester) async {
+    await pump(tester, [_wait('1')]);
+    await tester.tap(_k('mc-now-list-toggle'));
+    await tester.pumpAndSettle();
+    unawaited(showDialog<void>(context: tester.element(_k('mc-now-pane')), builder: (_) => const AlertDialog(title: Text('over'))));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('over'), findsNothing);
+    expect(_row('1'), findsNothing, reason: 'the list is still closed');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(_row('1'), findsOneWidget);
   });
 
   testWidgets('a desktop window keeps the one-column Now', (tester) async {
