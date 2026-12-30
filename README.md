@@ -1040,7 +1040,10 @@ are not supported there.
 itself to the next saved account and sends one ntfy message: from which account, to which, and when
 the old one's week resets. The next account is the next saved one by label that is not known to be
 capped and whose saved refresh token has not expired; if none is left, nothing switches and one
-message says so, naming the earliest reset. A session parked on the cap, weekly or 5-hour, resumes
+message says so, naming the earliest reset. **An account that also serves other things can keep a
+margin:** `"switchAtPctByAccount": { "<email or label>": 80 }` gives it its own switch point, and no
+automatic switch moves into it once its week has reached that point, as this machine or a peer it can
+reach has read it (#1037). Set it on every machine. A session parked on the cap, weekly or 5-hour, resumes
 on the new account through the usual auto-resume. The trigger is the status line's weekly reading,
 and only a reading from an API response that **began after** the last switch counts (the status line
 can redraw the old account's numbers for a while after a switch), and never one that names a weekly

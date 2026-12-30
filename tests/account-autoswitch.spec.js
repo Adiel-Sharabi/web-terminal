@@ -47,7 +47,7 @@ test.describe('account auto-switch rules (#483)', () => {
     expect(lib.autoSwitchConfig(undefined).enabled).toBe(false);
     expect(lib.autoSwitchConfig({ enabled: 'yes' }).enabled).toBe(false);
     const c = lib.autoSwitchConfig({ enabled: true, ntfy: { topic: 't', server: 'https://n.example/' } });
-    expect(c).toEqual({ enabled: true, cooldownMs: lib.COOLDOWN_MINUTES_DEFAULT * MIN, atPct: 95, ntfy: { server: 'https://n.example', topic: 't' } });
+    expect(c).toEqual({ enabled: true, cooldownMs: lib.COOLDOWN_MINUTES_DEFAULT * MIN, atPct: 95, atPctByAccount: new Map(), ignored: [], ntfy: { server: 'https://n.example', topic: 't' } });
     expect(lib.autoSwitchConfig({ enabled: true }).ntfy).toBeNull();
     expect(lib.autoSwitchConfig({ enabled: true, cooldownMinutes: 1 }).cooldownMs).toBe(lib.COOLDOWN_MINUTES_MIN * MIN);
     expect(lib.autoSwitchConfig({ enabled: true, cooldownMinutes: 1e9 }).cooldownMs).toBe(lib.COOLDOWN_MINUTES_MAX * MIN);
@@ -217,7 +217,7 @@ test.describe('account auto-switch rules (#483)', () => {
   test('all capped: no account, and the earliest reset to name', () => {
     const list = [saved('a', { active: true }), saved('b'), saved('c')];
     const r = lib.pickNext({ saved: list, activeLabel: 'a', capped: { a: T + 5 * DAY, b: T + 2 * DAY, c: T + DAY }, now: T });
-    expect(r).toEqual({ next: null, earliest: { label: 'c', resetAt: T + DAY } });
+    expect(r).toEqual({ next: null, earliest: { label: 'c', resetAt: T + DAY }, reserved: null, unread: false });
     expect(lib.pruneCapped({ a: T + 1, b: T - 1, c: 'x' }, T)).toEqual({ a: T + 1 });
   });
 
@@ -307,6 +307,55 @@ test.describe('account auto-switch rules (#483)', () => {
     expect(warned.message).toContain('paused until the account is switched by hand');
     expect(warned.tags).toEqual(['warning']);
     expect(lib.notice('switched', { server: 'Box', from: 'a', to: 'b', resetAt: T }).message).not.toContain('WARNING');
+  });
+});
+
+// --- #1037: a switch point per account -----------------------------------------------
+
+test.describe('a reserve account keeps its margin (#1037)', () => {
+  const cfg = lib.autoSwitchConfig({ enabled: true, switchAtPct: 98, switchAtPctByAccount: { ' A@X.test ': 80, broken: '80' } });
+  const acct = (label, extra = {}) => ({ label, email: `${label}@x.test`, refreshExpiresAt: T + 20 * DAY, active: false, ...extra });
+  const level = (used, reset = T + DAY) => new Map([['a@x.test', { used, reset }]]);
+  const pick = (over = {}) => lib.pickNext({ saved: [acct('a'), acct('b', { active: true })], activeLabel: 'b', capped: {}, now: T, cfg, ...over });
+
+  test('an account has its own point by email or label, every other keeps the machine point', () => {
+    expect(lib.pointFor(cfg, { email: 'a@x.test' })).toBe(80);
+    expect(lib.pointFor(cfg, { label: 'A@x.TEST' })).toBe(80);
+    expect(lib.pointFor(cfg, { email: 'b@x.test', label: 'b' })).toBe(98);
+    expect(cfg.ignored).toEqual(['broken']); // "80" in quotes is said, never guessed at
+    expect(lib.ownPoint(lib.autoSwitchConfig({ enabled: true }), { email: 'constructor', label: '__proto__' })).toBe(null);
+  });
+
+  test('no move into it at or past its point; below it, in a week gone by, or unread, it is used', () => {
+    for (const used of [80, 97]) expect(pick({ levels: level(used) })).toMatchObject({ next: null, reserved: { label: 'a', atPct: 80 }, earliest: { label: 'a', resetAt: T + DAY } });
+    expect(pick({ levels: level(79) })).toMatchObject({ next: 'a', unread: false });
+    expect(pick({ levels: level(95, T - 1) })).toMatchObject({ next: 'a', unread: true });
+    expect(pick({ levels: new Map() })).toMatchObject({ next: 'a', unread: true });
+    // The mark it was left with says the same, with no reading at all.
+    expect(pick({ capped: { a: T + DAY } })).toMatchObject({ next: null, reserved: { label: 'a', atPct: 80 } });
+  });
+
+  test('leaving the reserve, an account the cluster read as spent is passed over too', () => {
+    const saved = [acct('a', { active: true }), acct('b')];
+    const at = (used) => lib.pickNext({ saved, activeLabel: 'a', capped: {}, now: T, cfg, levels: new Map([['b@x.test', { used, reset: T + DAY }]]) });
+    for (const used of [98, 100]) expect(at(used)).toMatchObject({ next: null, reserved: null, earliest: { label: 'b', resetAt: T + DAY } });
+    expect(at(97).next).toBe('b');
+  });
+
+  test('a reserve is tried after every other account', () => {
+    // By label order 'a' follows 'c'; it is the reserve, so 'b' is taken.
+    const saved = [acct('a'), acct('b'), acct('c', { active: true })];
+    expect(lib.pickNext({ saved, activeLabel: 'c', capped: {}, now: T, cfg }).next).toBe('b');
+    expect(lib.pickNext({ saved, activeLabel: 'c', capped: { b: T + DAY }, now: T, cfg }).next).toBe('a');
+  });
+
+  test('its notices never claim every account is spent, and never stand in for the one that does', () => {
+    const kept = lib.notice('reserve-kept', { from: 'b', pct: 98, resetAt: T + DAY, reserved: { label: 'a', atPct: 80 } });
+    expect(kept.message).toContain('a is at or past its 80% switch point, so it is left alone');
+    const used = lib.notice('reserve-used', { from: 'a', pct: 80, resetAt: T + DAY });
+    expect(used.message).toContain('its margin is being used');
+    for (const n of [kept, used]) expect(n.title).not.toContain('Every');
+    expect(new Set(['reserve-kept', 'reserve-used', 'all-capped'].map((k) => lib.alertOf(k, { now: T }).key)).size).toBe(3);
   });
 });
 
@@ -426,17 +475,17 @@ test.describe('account auto-switch end to end (#483)', () => {
     }
   });
 
-  /** An isolated server with A logged in and A, B saved; [state] seeds the state file. */
-  function autoSwitchRig(tag, state) {
+  /** An isolated server with A logged in and A, B saved; [state] seeds the state file, [auto] adds to the switch's config. */
+  function autoSwitchRig(tag, { login = A, ...state } = {}, auto = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), `wt-483${tag}-`));
     const home = path.join(dir, 'home');
     const cwd = path.join(dir, 'cwd');
     fs.mkdirSync(cwd);
-    writeLogin(home, A);
+    writeLogin(home, login);
     saveAs(home, A); saveAs(home, B);
     const token = crypto.randomBytes(32).toString('hex');
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
-      serverName: 'rig-483', claudeAccountAutoSwitch: { enabled: true, ntfy: { topic: 'wt-483-test-topic' } },
+      serverName: 'rig-483', claudeAccountAutoSwitch: { enabled: true, ntfy: { topic: 'wt-483-test-topic' }, ...auto },
     }));
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token]: { label: '483-spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
     const stateFile = path.join(dir, 'autoswitch.json');
@@ -453,6 +502,54 @@ test.describe('account auto-switch end to end (#483)', () => {
   }
   const resetSecIn = (ms) => Math.floor((Date.now() + ms) / 1000);
   const accountNotices = async (ctx) => (await (await ctx.get('/api/push/ntfy-test-sink')).json()).items.filter((i) => String(i.kind).startsWith('account-'));
+
+  test('the reserve account is left at its own point, below the machine point (#1037)', async () => {
+    const rig = autoSwitchRig('p', {}, { switchAtPct: 98, switchAtPctByAccount: { 'a@example.com': 80 } });
+    const { srv, ctx } = await rig.boot();
+    const resetSec = resetSecIn(3 * DAY);
+    const push = (apiMs, sevenD) => ctx.post('/api/claude-status', { data: statusPayload('agent-1037', apiMs, sevenD, resetSec) });
+    try {
+      expect((await push(1000, 78)).status()).toBe(200); // a baseline
+      await push(1200, 79);
+      await new Promise((r) => setTimeout(r, 500));
+      expect(activeEmail(rig.home)).toBe('a@example.com');
+      await push(1400, 80);
+      await until(async () => activeEmail(rig.home) === 'b@example.com', 'the switch at 80%', 10000);
+    } catch (e) {
+      throw new Error(`${e.message}\n--- isolated server log (tail) ---\n${srv.log().slice(-3000)}`);
+    } finally {
+      await ctx.dispose();
+      await srv.stop();
+      fs.rmSync(rig.dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a spent account does not move into a reserve read past its point, and says why (#1037)', async () => {
+    const B_LOGIN = { activeKey: 'b@example.com|b org', login: B };
+    const rig = autoSwitchRig('m', B_LOGIN, { switchAtPct: 98, switchAtPctByAccount: { 'a@example.com': 80 } });
+    // What this machine read of A's week while it was on it: the only reading there is, since it is on B now.
+    const aReset = Date.now() + 2 * DAY;
+    fs.writeFileSync(path.join(rig.dir, 'account-usage.jsonl'), JSON.stringify({ at: Date.now() - 3600e3, reset: aReset, pct: 85, account: 'a@example.com' }) + '\n');
+    const { srv, ctx } = await rig.boot();
+    const resetSec = resetSecIn(3 * DAY);
+    const push = (apiMs, sevenD) => ctx.post('/api/claude-status', { data: statusPayload('agent-1037b', apiMs, sevenD, resetSec) });
+    try {
+      expect((await push(1000, 97)).status()).toBe(200);
+      await push(1200, 98);
+      await until(async () => rig.readState().reserveKeptUntil, 'the reserve notice latch', 10000);
+      expect(activeEmail(rig.home)).toBe('b@example.com');
+      expect(rig.readState().allCappedUntil).toBeFalsy();
+      const notices = await accountNotices(ctx);
+      expect(notices.map((n) => n.kind)).toEqual(['account-reserve-kept']);
+      expect(notices[0].message).toContain('a@example.com is at or past its 80% switch point');
+    } catch (e) {
+      throw new Error(`${e.message}\n--- isolated server log (tail) ---\n${srv.log().slice(-3000)}`);
+    } finally {
+      await ctx.dispose();
+      await srv.stop();
+      fs.rmSync(rig.dir, { recursive: true, force: true });
+    }
+  });
 
   test('a session stopped by its WEEK alone (5-hour window not spent) resumes on the new account', async () => {
     const rig = autoSwitchRig('w', {});
