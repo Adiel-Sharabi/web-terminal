@@ -974,3 +974,24 @@ Detail that CLAUDE.md no longer carries; the operative rule stays there.
 - (under the #443 check-in / background tasks section) Check-in scan: "The scan lives in `server.js` beside the hand-off's and never TYPES alongside it (the shared `busy` flag is held only from its re-read to its write, never across a model call); it re-reads the session before typing.
 - (under the #443 check-in / background tasks section) Check-in #458/#685 arithmetic: "every reported `self` or `external` wait is asked at 2 h idle (`afterMin` 90 + the 30 min stale mark, `withLiveWorkMin`/`externalMin` 120)
 - (under the #443 check-in / background tasks section) Task list (#73): "the id is only in the result prose; derived state, no dot or push (gaining one moves it to the worker)
+
+## Notices that need nothing wake no model (#1021)
+
+Measured on one machine over 7 days, 2026-12-23 to 30, in weekly units: 182 "waiting on its own background work" notes woke a
+session for 9.5M (163 of them led to nothing); 206 supervisor cases about a session waiting on the owner, 18.6M (193 nothing);
+70 cases about an overdue wait, 8.6M (58 nothing).
+
+- **A blocked prompt makes no model call (proved, Claude 2.1.358).** `UserPromptSubmit` fires for a `<task-notification>` and
+  for another session's message too. Answered `{"decision":"block"}`, the turn never starts: same setup, one run without the
+  block answered, the run with it did not. Only an HTTP hook's answer is honoured, so a legacy command hook is never judged.
+- **The worker is not told of a blocked prompt.** It would read as `working`, and no Stop ever comes to end it.
+- **A held note is not lost.** The agent is remembered; any later notification of the same task settles it, else its session
+  is told after `SILENT_MS` (2 h). Of 187 notes, 182 were followed by another within 278 min at most (median 12); the other
+  5 were the agent's last word, and all 5 read as a verdict, which is delivered.
+- **"No reply needed" is no sign that nothing is new**: one such message was an order to start work again. Nor is "nothing
+  else changes" when a long tail follows it. Replayed over the real notes, the rule holds 98 of 187, and none was a last word.
+- **The case rule reads the supervisor's GRAPH, not the report**: the graph keeps a decision as `ask` and an action's steps as
+  a count. A unit test that built the wait by hand passed while the real path held nothing.
+- **Pasted prompts:** Claude writes a bracketed paste into the transcript as `<pasted_content id="H">...</pasted_content id="H">`
+  (the closing tag carries the id too). Every prompt the server types is one, so the ledger counted hand-offs and Duet's starts
+  as typed by the owner. `unwrapPasted` (`lib/user-turn.js`) unwraps only when the tag is the WHOLE turn.
