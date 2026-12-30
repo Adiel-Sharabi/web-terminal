@@ -335,6 +335,13 @@ test.describe('a reserve account keeps its margin (#1037)', () => {
     expect(pick({ capped: { a: T + DAY } })).toMatchObject({ next: null, reserved: { label: 'a', atPct: 80 } });
   });
 
+  test('leaving the reserve, an account the cluster read as spent is passed over too', () => {
+    const saved = [acct('a', { active: true }), acct('b')];
+    const at = (used) => lib.pickNext({ saved, activeLabel: 'a', capped: {}, now: T, cfg, levels: new Map([['b@x.test', { used, reset: T + DAY }]]) });
+    for (const used of [98, 100]) expect(at(used)).toMatchObject({ next: null, reserved: null, earliest: { label: 'b', resetAt: T + DAY } });
+    expect(at(97).next).toBe('b');
+  });
+
   test('a reserve is tried after every other account', () => {
     // By label order 'a' follows 'c'; it is the reserve, so 'b' is taken.
     const saved = [acct('a'), acct('b'), acct('c', { active: true })];
@@ -343,12 +350,12 @@ test.describe('a reserve account keeps its margin (#1037)', () => {
   });
 
   test('its notices never claim every account is spent, and never stand in for the one that does', () => {
-    const kept = lib.notice('margin', { from: 'b', pct: 98, resetAt: T + DAY, reserved: { label: 'a', atPct: 80 } });
+    const kept = lib.notice('reserve-kept', { from: 'b', pct: 98, resetAt: T + DAY, reserved: { label: 'a', atPct: 80 } });
     expect(kept.message).toContain('a is at or past its 80% switch point, so it is left alone');
-    const used = lib.notice('margin', { from: 'a', pct: 80, resetAt: T + DAY });
+    const used = lib.notice('reserve-used', { from: 'a', pct: 80, resetAt: T + DAY });
     expect(used.message).toContain('its margin is being used');
     for (const n of [kept, used]) expect(n.title).not.toContain('Every');
-    expect(lib.alertOf('margin', { now: T }).key).not.toBe(lib.alertOf('all-capped', { now: T }).key);
+    expect(new Set(['reserve-kept', 'reserve-used', 'all-capped'].map((k) => lib.alertOf(k, { now: T }).key)).size).toBe(3);
   });
 });
 
@@ -502,8 +509,11 @@ test.describe('account auto-switch end to end (#483)', () => {
     const resetSec = resetSecIn(3 * DAY);
     const push = (apiMs, sevenD) => ctx.post('/api/claude-status', { data: statusPayload('agent-1037', apiMs, sevenD, resetSec) });
     try {
-      expect((await push(1000, 79)).status()).toBe(200);
-      await push(1200, 80);
+      expect((await push(1000, 78)).status()).toBe(200); // a baseline
+      await push(1200, 79);
+      await new Promise((r) => setTimeout(r, 500));
+      expect(activeEmail(rig.home)).toBe('a@example.com');
+      await push(1400, 80);
       await until(async () => activeEmail(rig.home) === 'b@example.com', 'the switch at 80%', 10000);
     } catch (e) {
       throw new Error(`${e.message}\n--- isolated server log (tail) ---\n${srv.log().slice(-3000)}`);
@@ -526,11 +536,11 @@ test.describe('account auto-switch end to end (#483)', () => {
     try {
       expect((await push(1000, 97)).status()).toBe(200);
       await push(1200, 98);
-      await until(async () => rig.readState().marginUntil, 'the margin notice latch', 10000);
+      await until(async () => rig.readState().reserveKeptUntil, 'the reserve notice latch', 10000);
       expect(activeEmail(rig.home)).toBe('b@example.com');
       expect(rig.readState().allCappedUntil).toBeFalsy();
       const notices = await accountNotices(ctx);
-      expect(notices.map((n) => n.kind)).toEqual(['account-margin']);
+      expect(notices.map((n) => n.kind)).toEqual(['account-reserve-kept']);
       expect(notices[0].message).toContain('a@example.com is at or past its 80% switch point');
     } catch (e) {
       throw new Error(`${e.message}\n--- isolated server log (tail) ---\n${srv.log().slice(-3000)}`);

@@ -13639,7 +13639,8 @@ function noteAccountSwitched(status, now, { auto = false, from = null, keepWindo
   } else if (keepWindows && Array.isArray(_autoSwitch.oldWindows)) {
     oldWindows = _autoSwitch.oldWindows;
   }
-  _autoSwitch = { ..._autoSwitch, switchedAt: now, activeKey: autoSwitchLib.identity(status && status.active), pending: {}, oldWindows };
+  _autoSwitch = { ..._autoSwitch, switchedAt: now, activeKey: autoSwitchLib.identity(status && status.active), pending: {}, oldWindows,
+    reserveKeptUntil: null, reserveUsedUntil: null }; // #1037 - said of the login before
   if (auto) _autoSwitch.resumeFrom = now;
   _claudeLogin.at = 0;
   _loginEmails.at = 0; // #1037 - the switch point is the new login's from here
@@ -13761,10 +13762,12 @@ function runAutoSwitch(cfg, spent, now, levels = null) {
   const { next, earliest, reserved, unread } = autoSwitchLib.pickNext({ saved: st.saved, activeLabel: st.active.label, capped, now, cfg, levels });
   _autoSwitch = { ..._autoSwitch, capped, attemptAt: now, activeKey: key };
   if (!next) {
-    // ONE notice per stretch with nothing to switch to: repeated only once its reset has passed. A margin at stake (#1037) is its
-    // own notice with its own latch, so it never silences a later "every account is spent".
-    const kind = reserved || autoSwitchLib.ownPoint(cfg, st.active) !== null ? 'margin' : 'all-capped';
-    const latch = kind === 'margin' ? 'marginUntil' : 'allCappedUntil';
+    // ONE notice per stretch with nothing to switch to: repeated only once its reset has passed. #1037 - a reserve left alone, a
+    // reserve whose margin is being used, and every account spent are three notices with their own latches. A reserve that goes
+    // on to the machine's own switch point is then spent too.
+    const full = autoSwitchLib.weeklySpent(_weeklyReadings.values(), _autoSwitch.switchedAt, now, { atPct: cfg.atPct, oldWindows: _autoSwitch.oldWindows });
+    const kind = reserved ? 'reserve-kept' : autoSwitchLib.ownPoint(cfg, st.active) !== null && !full ? 'reserve-used' : 'all-capped';
+    const latch = { 'reserve-kept': 'reserveKeptUntil', 'reserve-used': 'reserveUsedUntil', 'all-capped': 'allCappedUntil' }[kind];
     const notify = !(_autoSwitch[latch] > now);
     if (notify) _autoSwitch[latch] = (earliest && earliest.resetAt) || until;
     saveAutoSwitchState();
@@ -13784,7 +13787,7 @@ function runAutoSwitch(cfg, spent, now, levels = null) {
   // account's tokens under the other's name. It holds them until a switch by hand.
   const held = autoSwitchLib.heldBy(result.warning, now);
   if (unread) console.log(`[account-autoswitch] no reading of ${next}'s week was found: moving into it, it leaves at its own point`);
-  _autoSwitch = { ..._autoSwitch, allCappedUntil: null, marginUntil: null, failures: 0, failNotice: null, resumeUntil: until, held };
+  _autoSwitch = { ..._autoSwitch, allCappedUntil: null, failures: 0, failNotice: null, resumeUntil: until, held };
   let after = null;
   // Unreadable now: the switch is done, and an unknown identity skips the outside-change check once.
   try { after = claudeAccount.status(home); } catch { /* left null */ }
