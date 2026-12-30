@@ -399,6 +399,18 @@ test.describe('a reserve account that cannot be left stops and waits for the own
     expect(stopLib.liftReason(mark('approved').k, { key: 'k', activeKey: 'other', now: T + 2 * DAY })).toBeNull();
   });
 
+  test('a freeze file that cannot be read is asked again, never counted as removed', () => {
+    const m = mark('lifting').k;
+    expect(stopLib.removal({ unreadable: true, since: null }, m)).toBe('wait');
+    expect(stopLib.removal(mine(), m)).toBe('remove');
+    expect(stopLib.removal(null, m)).toBe('gone');
+    expect(stopLib.removal(mine({ by: 'usage monitor' }), m)).toBe('gone');
+    // Two sessions naming one week a little apart: the mark does not end between them.
+    expect(stopLib.settle(mark('approved'), null, T + DAY + 1000).k.state).toBe('approved');
+    expect(stopLib.liftReason(mark('on').k, { key: 'k', activeKey: 'k', now: T + DAY + 1000 })).toBeNull();
+    expect(stopLib.refusedStop(cfg({ stopAtPctByAccount: { 'a@x.test': 70 } }), { email: 'a@x.test' })).toBe(70);
+  });
+
   test('its notice to agents says why, is told only to a working session, and stays small and shell-inert', () => {
     const script = 'C:/some/quite/long/folder/name/for/a/checkout/web-terminal/scripts/wt-freeze.js';
     for (const working of [true, false]) {
@@ -681,8 +693,7 @@ test.describe('account auto-switch end to end (#483)', () => {
       await push(91);
       await until(async () => freezeOn(rig), 'the stop', 10000);
       writeLogin(rig.home, B); // switched by hand
-      await push(91);
-      await until(async () => !freezeOn(rig), 'the lift', 10000);
+      await until(async () => { await push(91); return !freezeOn(rig); }, 'the lift', 15000);
       expect(rig.readState().stops).toEqual({});
       // Another freeze: the stop notice's own command does not lift it.
       expect((await ctx.post('/api/usage-freeze', { data: { reason: 'burst' } })).status()).toBe(200);
@@ -700,9 +711,30 @@ test.describe('account auto-switch end to end (#483)', () => {
       expect(freezeOn(rig).reason).toBe('mine');
       writeLogin(rig.home, B);
       await push(91);
-      await pause(1500);
+      await pause(6000); // past the wait between two login reads
+      await push(91);
+      await pause(500);
       expect(freezeOn(rig).reason).toBe('mine');
     });
+  });
+
+  test('a switch that is backing off after failures does not hold the stop back (#1043)', async () => {
+    const rig = autoSwitchRig('b', { failures: 3, attemptAt: Date.now() }, STOPPING); // B is free, but not tried for hours
+    const { srv, ctx } = await rig.boot();
+    const resetSec = resetSecIn(3 * DAY);
+    const push = (apiMs, sevenD) => ctx.post('/api/claude-status', { data: statusPayload('agent-1043b', apiMs, sevenD, resetSec) });
+    try {
+      await push(1000, 79);
+      await push(1200, 91);
+      await until(async () => freezeOn(rig), 'the stop', 10000);
+      expect(activeEmail(rig.home)).toBe('a@example.com');
+    } catch (e) {
+      throw new Error(`${e.message}\n--- isolated server log (tail) ---\n${srv.log().slice(-3000)}`);
+    } finally {
+      await ctx.dispose();
+      await srv.stop();
+      fs.rmSync(rig.dir, { recursive: true, force: true });
+    }
   });
 
   test('a session stopped by its WEEK alone (5-hour window not spent) resumes on the new account', async () => {

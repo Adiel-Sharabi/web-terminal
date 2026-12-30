@@ -13940,8 +13940,7 @@ function noteAccountSwitched(status, now, { auto = false, from = null, keepWindo
     oldWindows = _autoSwitch.oldWindows;
   }
   _autoSwitch = { ..._autoSwitch, switchedAt: now, activeKey: autoSwitchLib.identity(status && status.active), pending: {}, oldWindows,
-    reserveKeptUntil: null, reserveUsedUntil: null, // #1037 - said of the login before
-    failedFrom: null }; // #1043
+    reserveKeptUntil: null, reserveUsedUntil: null }; // #1037 - said of the login before
   if (auto) _autoSwitch.resumeFrom = now;
   _claudeLogin.at = 0;
   _loginEmails.at = 0; // #1037 - the switch point is the new login's from here
@@ -14045,33 +14044,51 @@ function dropAccountStopMark(since) {
 }
 
 /** Note an owner's resume, and remove our own freeze once its reason is gone. Runs with the switch off too. */
+let _liftLoginAt = 0; // the login is read at most this often for a lift (on a Mac each read runs the keychain tool)
+const LIFT_LOGIN_MS = 5000;
 function liftAccountStop(now) {
   if (!_autoSwitch.stops || !Object.keys(_autoSwitch.stops).length) return;
   const marks = accountStop.settle(_autoSwitch.stops, usageFrozen(), now);
   if (JSON.stringify(marks) !== JSON.stringify(_autoSwitch.stops)) { _autoSwitch = { ..._autoSwitch, stops: marks }; saveAutoSwitchState(); }
+  const readLogin = now - _liftLoginAt >= LIFT_LOGIN_MS;
   for (const [key, mark] of Object.entries(marks)) {
     let activeKey = null;
-    if (mark.state === 'on') { try { activeKey = autoSwitchLib.identity(claudeAccount.status(claudeAccountHome()).active); } catch { /* unknown: stays stopped */ } }
+    if (mark.state === 'on' && readLogin) {
+      _liftLoginAt = now;
+      try { activeKey = autoSwitchLib.identity(claudeAccount.status(claudeAccountHome()).active); } catch { /* unknown: stays stopped */ }
+    }
     const why = accountStop.liftReason(mark, { key, activeKey, held: !!_autoSwitch.held, now });
     if (!why) continue;
     setStopMark(key, { ...mark, state: 'lifting' });
-    const on = usageFrozen(); // read just before the removal: another freeze is never removed
-    if (on && !on.unreadable && on.by === freezeLib.STOP_BY && on.since === mark.since) freezeLib.removeFreeze(FREEZE_FILE);
+    const step = accountStop.removal(usageFrozen(), mark); // read just before: another freeze is never removed
+    if (step === 'wait') continue;
+    if (step === 'remove') freezeLib.removeFreeze(FREEZE_FILE);
     setStopMark(key, null);
     console.log(`[account-stop] lifted (${why})`);
     freezeTick();
   }
 }
 
+let _refusedStopSaid = null;
+function sayRefusedStop(stop) {
+  if (stop === null || stop === _refusedStopSaid) return;
+  _refusedStopSaid = stop;
+  console.log(`[account-stop] stopAtPctByAccount ${stop}% is below that account's switch point, so this machine will not stop there`);
+}
+
 /** The login when it has reached its own stop point and nothing has stopped this machine for it yet, else null. */
 function accountAtStop(cfg, now) {
   if (!cfg.enabled || !cfg.stopAtPctByAccount.size || usageFrozen()) return null;
+  // Asked on every status report: the login is read only once some reading has reached the lowest stop point.
+  const lowest = Math.min(...cfg.stopAtPctByAccount.values());
+  if (!autoSwitchLib.weeklySpent(_weeklyReadings.values(), _autoSwitch.switchedAt, now, { atPct: lowest, oldWindows: _autoSwitch.oldWindows })) return null;
   let st;
   try { st = claudeAccount.status(claudeAccountHome()); } catch { return null; }
   if (!st.active) return null;
   const key = autoSwitchLib.identity(st.active);
   if (_autoSwitch.activeKey !== key) { noteAccountSwitched(st, now); return null; } // the readings may be another account's
   const point = accountStop.stopPoint(cfg, st.active);
+  if (point === null) sayRefusedStop(accountStop.refusedStop(cfg, st.active));
   if (point === null || (_autoSwitch.stops || {})[key]) return null;
   const spent = autoSwitchLib.weeklySpent(_weeklyReadings.values(), _autoSwitch.switchedAt, now, { atPct: point, oldWindows: _autoSwitch.oldWindows });
   return spent ? { st, key, spent } : null;
@@ -14087,7 +14104,7 @@ function stopForAccount(cfg, { st, key, spent }, earliest, now) {
   if (!froze) return setStopMark(key, null); // another freeze is on already (or the write failed): asked again next tick
   setStopMark(key, { ...mark, state: 'on' });
   console.log(`[account-stop] stopped at ${spent.pct}% of the week`);
-  autoSwitchNotice(cfg, 'stopped', { from, resetAt: spent.resetAt, pct: spent.pct, earliest });
+  autoSwitchNotice(cfg, 'stopped', { from, resetAt: spent.resetAt, pct: spent.pct, earliest, since: record.since });
   freezeTick();
 }
 
@@ -14105,8 +14122,10 @@ async function considerAccountStop() {
     if (!at) return;
     const capped = autoSwitchLib.pruneCapped(_autoSwitch.capped, now);
     const { next, earliest } = autoSwitchLib.pickNext({ saved: at.st.saved, activeLabel: at.st.active.label, capped, now, cfg, levels });
-    // It can leave: the switch above does that. Not when a warning holds switching, or one failed since this login began.
-    if (next && !_autoSwitch.held && _autoSwitch.failedFrom !== at.key) return;
+    // It can leave only if the switch above may act: at once, or after a plain cooldown. A warning, a restart hold or a
+    // failure's growing wait can keep it here for hours.
+    const block = autoSwitchLib.blockedBy({ cfg, state: _autoSwitch, now, holdActive: !!_maint.hold });
+    if (next && (!block || (block === 'cooldown' && !_autoSwitch.failures))) return;
     stopForAccount(cfg, at, earliest, now);
   } catch (e) {
     console.error(`[account-stop] ${e.message}`);
@@ -14116,7 +14135,7 @@ async function considerAccountStop() {
 let _ignoredPointsSaid = '';
 function sayIgnoredPoints(cfg) {
   const said = cfg.ignored.join(', ');
-  if (said && said !== _ignoredPointsSaid) console.log(`[account-autoswitch] switchAtPctByAccount: not a number, so no own switch point for: ${said}`);
+  if (said && said !== _ignoredPointsSaid) console.log(`[account-autoswitch] switchAtPctByAccount / stopAtPctByAccount: not a number, so no own point for: ${said}`);
   _ignoredPointsSaid = said;
 }
 
@@ -14157,11 +14176,12 @@ function runAutoSwitch(cfg, spent, now, levels = null) {
     const kind = reserved ? 'reserve-kept' : autoSwitchLib.ownPoint(cfg, st.active) !== null && !full ? 'reserve-used' : 'all-capped';
     const latch = { 'reserve-kept': 'reserveKeptUntil', 'reserve-used': 'reserveUsedUntil', 'all-capped': 'allCappedUntil' }[kind];
     const stopAt = accountStop.stopPoint(cfg, st.active);
-    const stopping = kind === 'reserve-used' && stopAt !== null && spent.pct >= stopAt;
-    const notify = !stopping && !(_autoSwitch[latch] > now);
+    const stopping = stopAt !== null && !usageFrozen() && !(_autoSwitch.stops || {})[key]
+      && !!autoSwitchLib.weeklySpent(_weeklyReadings.values(), _autoSwitch.switchedAt, now, { atPct: stopAt, oldWindows: _autoSwitch.oldWindows });
+    const notify = !(_autoSwitch[latch] > now);
     if (notify) _autoSwitch[latch] = (earliest && earliest.resetAt) || until;
     saveAutoSwitchState();
-    if (notify) autoSwitchNotice(cfg, kind, { from, resetAt: spent.resetAt, pct: spent.pct, earliest, reserved, stopAt });
+    if (notify && !stopping) autoSwitchNotice(cfg, kind, { from, resetAt: spent.resetAt, pct: spent.pct, earliest, reserved, stopAt });
     return;
   }
   let result;
@@ -14194,7 +14214,7 @@ function autoSwitchFailed(cfg, now, from, to, e) {
   const error = autoSwitchError(e);
   const noticeKey = `${to}|${error}`;
   const repeat = _autoSwitch.failNotice === noticeKey;
-  _autoSwitch = { ..._autoSwitch, attemptAt: now, failures: (_autoSwitch.failures || 0) + 1, failNotice: noticeKey, failedFrom: _autoSwitch.activeKey || null };
+  _autoSwitch = { ..._autoSwitch, attemptAt: now, failures: (_autoSwitch.failures || 0) + 1, failNotice: noticeKey };
   saveAutoSwitchState();
   const retryAt = now + autoSwitchLib.cooldownAfter(cfg, _autoSwitch);
   if (repeat) console.log(`[account-autoswitch] switch to ${to} failed again (${error}); next attempt after ${new Date(retryAt).toISOString()}`);
