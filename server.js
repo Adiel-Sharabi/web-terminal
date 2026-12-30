@@ -11602,7 +11602,8 @@ async function supervisorPoll(cfg) {
     try {
       const r = await clusterFetch(`${server.url}/api/sessions`, { headers, timeout: 8000 });
       if (!r.ok) return { name: server.name, ok: false, reason: `HTTP ${r.status}`, sessions: [] };
-      const rows = JSON.parse(r.body);
+      let rows = null;
+      try { rows = JSON.parse(r.body); } catch { /* it answered, with no session list */ }
       if (!Array.isArray(rows)) return { name: server.name, ok: false, reason: 'not a session list', sessions: [] };
       entry = { name: server.name, ok: true, sessions: rows };
     } catch (e) { return { name: server.name, ok: false, reason: (e && e.message) || 'unreachable', sessions: [] }; }
