@@ -518,6 +518,14 @@ the server cannot see land (a slash command, a key it does not follow, a recalle
 have emptied it: in those cases Ctrl-C does not release it (`release: "send"`), and the session stays held until Claude next reports a prompt sent.
 A plain shell (no agent with a composer) is not followed.
 
+**Notices that need nothing wake no model (#1021)** — a subagent's note that it only still waits, a message
+from another session that says the same again or changes nothing, and a supervisor case beside a question
+that already stands before you are held at the server. Anything that may be news, a failure, a question or
+an order goes through, and so does whatever the rule cannot read. A held message that says something comes
+with the session's next turn, and a subagent that then stays silent for two hours is reported to its
+session. `GET /api/notices/held` lists what was held, with its words; `noticeGate` in `config.json` turns it
+off, whole or by part ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)), with no restart.
+
 **The supervisor, phase 1: facts and the journal (#466)** — the first part of a cluster-wide
 supervisor ([docs/SUPERVISOR-DESIGN.md](docs/SUPERVISOR-DESIGN.md)). It is **read-only**: it
 takes no action on any session yet.
