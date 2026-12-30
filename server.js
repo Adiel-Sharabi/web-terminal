@@ -39,6 +39,7 @@ const resourcesLib = require('./lib/resources');
 const machineProfile = require('./lib/machine-profile');
 const accountUsage = require('./lib/account-usage'); // #1034
 const noticeGate = require('./lib/notice-gate'); // #1021
+const machineDown = require('./lib/machine-down'); // #1021
 const { createLeaseBroker } = require('./lib/lease-broker');
 const { waitingFor: waitingForRule } = require('./lib/waiting-for');
 const taskListLib = require('./lib/task-list');
@@ -11619,6 +11620,73 @@ async function supervisorPoll(cfg) {
   return [...out, ...answers];
 }
 
+// #1021 - one alert when a machine goes down (lib/machine-down.js). The authority judges every peer from the scan it makes
+// anyway; the authority itself is watched by the one peer whose config says `machineDown.deputy: true`.
+const MACHINE_DOWN_FILE = path.join(HANDOFF_DIR, 'machine-down.json');
+const _down = { state: null, busy: false, at: 0 };
+/** Where the owner's alerts go: the account alerts' topic, else the main one when it is on ntfy.sh too (#958's rule). null: none is set. */
+function ownerAlertTopic() {
+  const alerts = notifyPush.ntfyTarget((liveConfig('claudeAccountAutoSwitch', null) || {}).ntfy);
+  if (alerts) return alerts.topic;
+  const main = notifyPush.ntfyTarget(liveConfig('ntfy', null));
+  return main && (main.server === NTFY_UPSTREAM || ownerAlertLib.isGateUrl(main.server)) ? main.topic : null;
+}
+function machineDownCfg() {
+  const c = machineDown.downConfig(liveConfig('machineDown', null));
+  const min = process.env.WT_TEST === '1' ? Number(process.env.WT_SUPERVISOR_MINUTE_MS) / 60000 : 1;
+  return min > 0 && min !== 1 ? { ...c, afterMin: c.afterMin * min, rearmMin: c.rearmMin * min } : c;
+}
+/** Asked with no token: a 401 is an answer all the same. (clusterFetch sends nothing to a path outside /api/.) */
+const webAnswers = (r) => !r.refused && r.status < 500;
+/** [servers] `[{name, url, ok, reason}]`, never this machine. [send]: how an alert leaves ({ok}). */
+async function noteMachines(servers, cfg, send) {
+  if (!_down.state) {
+    let raw = null;
+    try { raw = JSON.parse(fs.readFileSync(MACHINE_DOWN_FILE, 'utf8')); } catch { /* none yet, or torn */ }
+    _down.state = machineDown.readState(raw);
+  }
+  const now = Date.now();
+  const r = machineDown.step(_down.state, servers, cfg, now);
+  _down.state = r.state;
+  // It answers again: a word still held for the end of quiet hours is no news any more.
+  const over = new Set(r.back.map((n) => `alert|${machineDown.keyOf(n)}`));
+  if (over.size && heldNotices().some((e) => over.has(e.key))) saveHeldNotices(heldNotices().filter((e) => !over.has(e.key)));
+  const topic = r.due.length ? ownerAlertTopic() : null;
+  if (r.due.length && !topic && !_down.noTopicSaid) console.log('[machine-down] a machine is down and no alert can go out: no topic (set claudeAccountAutoSwitch.ntfy.topic)');
+  _down.noTopicSaid = Boolean(r.due.length && !topic);
+  const done = [];
+  for (const d of topic ? r.due : []) {
+    const at = servers.find((s) => s.name === d.name);
+    // Its sessions time out, but does its web server answer? Then the machine is up and its worker is stuck.
+    let stuck = false;
+    if (d.reading === 'silent') { try { stuck = webAnswers(await clusterFetch(`${at.url}/api/version`, { timeout: 5000 })); } catch { /* nothing there */ } }
+    const sent = await send({ ...machineDown.alertOf(d, { from: getServerName(), stuck, now }), topic });
+    if (sent && sent.ok) done.push(d.name);
+    if (!sent || sent.state !== 'quiet') supervisorLog({ event: 'machine-down', server: d.name, since: d.since, reading: stuck ? 'stuck' : d.reading, state: (sent && sent.state) || 'failed' });
+  }
+  if (done.length) _down.state = machineDown.told(_down.state, done, now);
+  try {
+    fs.mkdirSync(HANDOFF_DIR, { recursive: true });
+    fs.writeFileSync(`${MACHINE_DOWN_FILE}.tmp`, JSON.stringify([..._down.state]));
+    fs.renameSync(`${MACHINE_DOWN_FILE}.tmp`, MACHINE_DOWN_FILE);
+  } catch (e) { console.error(`[machine-down] state not saved: ${e.message}`); }
+}
+/** The deputy: asks the authority alone. In quiet hours it waits: the authority sends the summary, and it is the one that is down. */
+async function deputyScan() {
+  const cfg = machineDownCfg();
+  const hub = supervisorAuthority();
+  if (!cfg.enabled || !cfg.deputy || hub.mode !== 'remote' || _down.busy || Date.now() - _down.at < supervisorCfg().everyMs) return;
+  _down.busy = true; _down.at = Date.now();
+  try {
+    let answer;
+    try { const r = await clusterFetch(`${hub.url}/api/version`, { timeout: 8000 }); answer = webAnswers(r) ? { ok: true } : { ok: false, reason: `HTTP ${r.status}` }; }
+    catch (e) { answer = { ok: false, reason: (e && e.message) || 'unreachable' }; }
+    await noteMachines([{ name: hub.name, url: hub.url, ...answer }], cfg, async (a) => (quietNow().quiet ? { ok: false, state: 'quiet' } : alertHere(ownerAlertLib.clean(a))));
+  } catch (e) { console.error(`[machine-down] deputy: ${e.message}`); } finally { _down.busy = false; }
+}
+const _deputyTicker = setInterval(deputyScan, 2000);
+if (_deputyTicker.unref) _deputyTicker.unref();
+
 async function supervisorScan() {
   const cfg = supervisorCfg();
   if (!cfg.enabled || _sup.busy) return;
@@ -11631,6 +11699,12 @@ async function supervisorScan() {
   _sup.busy = true; _sup.at = Date.now();
   try {
     const servers = await supervisorPoll(cfg);
+    const downCfg = machineDownCfg(); // #1021
+    if (downCfg.enabled) {
+      const urls = new Map(getClusterConfig().filter(Boolean).map((s) => [s.name, s.url]));
+      await noteMachines(servers.filter((s) => urls.has(s.name) && s.name !== getServerName()).map((s) => ({ name: s.name, url: urls.get(s.name), ok: s.ok, reason: s.reason })), downCfg, ownerAlert)
+        .catch((e) => console.error(`[machine-down] ${e.message}`)); // never the scan's own fault
+    }
     const graph = supervisorLib.buildGraph(servers, Date.now());
     // A lead is judged only if it was ever seen in scope (live or journalled): one on an
     // excluded server, or one this supervisor never saw, is "unknown", never an orphan.
