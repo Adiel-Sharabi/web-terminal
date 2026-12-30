@@ -960,7 +960,7 @@ by hand. After a resume, the sessions that were told while mid-turn are told tha
 lifted and to carry on; an idle one is told nothing (it had nothing to carry on with). The
 resume is logged with who did it.
 Routes: `GET /api/usage-freeze`, `POST /api/usage-freeze` (`{reason}`; an existing freeze is
-never overwritten), `DELETE /api/usage-freeze`. `GET /api/version` carries `usageFreeze` (null,
+never overwritten; one by hand takes over an account's stop, #1043), `DELETE /api/usage-freeze` (`?by=account-stop` lifts only an account's stop). `GET /api/version` carries `usageFreeze` (null,
 or `{since, reason, by, told, pending}`) so the companion can show it. The monitor's thresholds
 live in `config.json` `usageMonitor`: `autoFreeze` (default true), `fastWindowMin`/`maxFastM`
 (10 min / 10M weighted units), `windowMin`/`maxWindowM` (30 / 25M), `freezeGraceMin` (5),
@@ -1057,7 +1057,13 @@ capped and whose saved refresh token has not expired; if none is left, nothing s
 message says so, naming the earliest reset. **An account that also serves other things can keep a
 margin:** `"switchAtPctByAccount": { "<email or label>": 80 }` gives it its own switch point, and no
 automatic switch moves into it once its week has reached that point, as this machine or a peer it can
-reach has read it (#1037). Set it on every machine. A session parked on the cap, weekly or 5-hour, resumes
+reach has read it (#1037). Set it on every machine. **And a point to stop at:**
+`"stopAtPctByAccount": { "<email or label>": 90 }`. A machine that cannot leave that account (no other
+account has room, or switching is held or failing) keeps working up to the stop point, then stops and
+asks you (#1043): a usage freeze of its own, one alert, and agents finish their step and wait. To go
+on, tell any session there to lift the usage freeze; it does not ask again on that machine until that
+account's week resets. The stop lifts by itself once the machine is on another account or the week has
+reset. A session parked on the cap, weekly or 5-hour, resumes
 on the new account through the usual auto-resume. The trigger is the status line's weekly reading,
 and only a reading from an API response that **began after** the last switch counts (the status line
 can redraw the old account's numbers for a while after a switch), and never one that names a weekly
