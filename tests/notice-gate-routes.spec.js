@@ -101,20 +101,29 @@ test.describe.serial('#1021 the notice gate', () => {
   });
 
   test('the same message again is held only once a turn has read it', async () => {
-    const text = 'Hold new items; running work goes on.';
-    await submit(`[web-terminal supervisor] ${text}`);
+    const text = 'Item 12 is merged and live on all the machines of the cluster.';
+    const read = async () => { const r = await until(async () => { const j = await say(text); return j.delivered ? j : null; }, 'it to be typed'); expect(r.held).toBeUndefined(); await submit(`[web-terminal supervisor] ${text}`); await idle(); await sleep(1500); };
+    await read();
     expect(await say(text)).toMatchObject({ delivered: true, held: 'repeat' });
-    expect((await say(text, { owner: true })).held).toBeUndefined(); // the owner's word is never held
-    await submit('something else typed in between');
-    await idle();
+    // the owner's own words are never held: said in the app (its header says which screen), or marked as the owner's
+    const ui = await a.post(`/api/sessions/${id}/prompt`, { data: { text }, headers: { 'X-WT-UI': 'screen=mission-control' } });
+    expect((await ui.json()).held).toBeUndefined();
+    expect((await say(text, { owner: true })).held).toBeUndefined();
+    const j = await submit('something else typed in between');
+    expect(j.hookSpecificOutput.additionalContext).toContain(text); // nothing is lost: it rode along
+    await idle(); await sleep(1500);
+    await read();
+    await hook('SessionStart', id, { source: 'clear' }); // the new conversation has not read it
+    await sleep(500);
     expect((await say(text)).held).toBeUndefined();
   });
 
   test('a message of another session through Claude itself is judged the same way', async () => {
     const peer = (t) => `<cross-session-message from="uds:x" from-name="Lead 2">${t}</cross-session-message>`;
-    expect((await submit(peer('Item 12 is merged.'))).decision).toBeUndefined();
-    expect((await submit(peer('Item 12 is merged.'))).decision).toBe('block');
-    expect((await submit(peer('Is item 12 merged?'))).decision).toBeUndefined();
+    const news = 'Item 14 is merged and live on all the machines of the cluster.';
+    expect((await submit(peer(news))).decision).toBeUndefined();
+    expect((await submit(peer(news))).decision).toBe('block');
+    expect((await submit(peer('Is item 14 merged and live on all the machines of the cluster?'))).decision).toBeUndefined();
     await idle();
   });
 

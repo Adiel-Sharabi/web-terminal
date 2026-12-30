@@ -3531,8 +3531,9 @@ async function answerHook(id, event, claudeSessionId, body, honoured) {
   const post = honoured && event === 'UserPromptSubmit' ? dashboardHookAnswer(id, event, body) : {};
   // A note that fails is no note: the hook itself has already landed.
   const note = honoured ? await selfHandoffNoteFor(id, event, body).catch((e) => { console.error(`[handoff] note: ${e.message}`); return null; }) : null;
-  let riders = null; // #1021
-  if (honoured && event === 'UserPromptSubmit') { try { riders = noticesAtTurn(id, body && body.prompt); } catch (e) { console.error(`[notices] ${e.message}`); } }
+  if (event === 'SessionStart' || event === 'PreCompact') noticesForget(id); // #1021
+  let riders = null;
+  if (honoured && event === 'UserPromptSubmit') { try { riders = noticesAtTurn(id, body && body.prompt, atComposer(statusBefore)); } catch (e) { console.error(`[notices] ${e.message}`); } }
   const context = [riders, post.context || note].filter(Boolean).join('\n\n') || null;
   return {
     ok: true, status: result.status,
@@ -11316,7 +11317,7 @@ function holdRelay(id, text, from, { repeatsOnly = false } = {}) {
   const now = Date.now();
   const why = noticeGate.relayHeld(text, from, notices().last[id], { turnAt: (getBriefEntry(id) || {}).turnAt, now });
   if (!why || (repeatsOnly && why !== 'repeat')) return null;
-  if (why !== 'repeat') saveNotices({ ...notices(), riders: [...notices().riders, { id, at: now, from: String(from || 'another session').slice(0, 80), text: noticeGate.sameWords(text).slice(0, noticeGate.RIDER_CHARS) }] });
+  saveNotices({ ...notices(), riders: [...notices().riders, { id, at: now, from: String(from || 'another session').slice(0, 80), text: noticeGate.sameWords(text).slice(0, noticeGate.RIDER_CHARS) }] });
   logHeld('relay', why, id, { from, text });
   return why;
 }
@@ -11328,7 +11329,7 @@ function holdPrompt(id, prompt) {
   const note = noticeGate.waitingNote(prompt);
   if (note) {
     if (!noticeCfg().waiting || !noticeGate.onlyWaiting(note.text)) return null;
-    saveNotices({ ...notices(), waiting: [...notices().waiting.filter((w) => !(w.id === id && w.taskId === note.taskId)), { id, taskId: note.taskId, agent: note.agent, at: Date.now() }] });
+    saveNotices({ ...notices(), waiting: [...notices().waiting.filter((w) => !(w.id === id && w.taskId === note.taskId)), { id, taskId: note.taskId, agent: note.agent, text: note.text, at: Date.now() }] });
     logHeld('waiting', 'still-waiting', id, { from: note.agent, text: note.text });
     return `web-terminal held this note: "${note.agent}" only says that it still waits. Its next report comes through.`;
   }
@@ -11337,17 +11338,27 @@ function holdPrompt(id, prompt) {
   return why ? `web-terminal held this message from ${peer.from}: ${why === 'repeat' ? 'the same one was read already' : 'it changes nothing; it comes with the next turn'}.` : null;
 }
 /** A prompt that does go in: what it settles, and what rides along with it. */
-function noticesAtTurn(id, prompt) {
+function noticesAtTurn(id, prompt, own) {
   const s = notices();
   const task = noticeGate.taskIdOf(prompt);
   const peer = task ? null : noticeGate.peerMessage(prompt);
   const last = s.last[id];
   let next = task ? { ...s, waiting: s.waiting.filter((w) => !(w.id === id && w.taskId === task)) } : s;
   if (peer) next = { ...next, last: { ...next.last, [id]: { words: noticeGate.sameWords(peer.text), from: peer.from, at: (getBriefEntry(id) || {}).turnAt || Date.now() } } }; // this turn is the one that reads it
-  else if (!task && last && !noticeGate.sameWords(prompt).includes(last.words)) { const { [id]: _gone, ...rest } = next.last; next = { ...next, last: rest }; }
-  const { note, state } = noticeGate.takeRiders(next, [id, ...((spawnStore.field(id) || {}).replaces || [])]);
+  else if (last && !noticeGate.sameWords(prompt).includes(last.words)) { const { [id]: _gone, ...rest } = next.last; next = { ...next, last: rest }; }
+  _noticeHooked.add(id);
+  // A prompt while a turn runs may be a nested `claude -p` with this session's id: what is kept waits for the next one.
+  const { note, state } = !own ? { note: null, state: next } : noticeGate.takeRiders(next, [id, ...((spawnStore.field(id) || {}).replaces || [])]);
   if (state !== s) saveNotices(state);
   return note;
+}
+/** Sessions whose hook answers are honoured, seen since this process started: only there can a kept message ride along. */
+const _noticeHooked = new Set();
+/** A cleared or compacted conversation has not read what it was sent before. */
+function noticesForget(id) {
+  if (!notices().last[id]) return;
+  const { [id]: _gone, ...last } = notices().last;
+  saveNotices({ ...notices(), last });
 }
 let _noticeBusy = false;
 /** An agent whose waiting note was held and that then said nothing: its session is told, through the gated prompt. */
@@ -11357,7 +11368,7 @@ async function noticeSilentScan() {
   try {
     for (const w of noticeGate.silentAgents(notices(), Date.now(), NOTICE_SILENT_MS)) {
       const out = await gatedPrompt(w.id, { text: noticeGate.silentText(w, Date.now()) }, 'notice-gate');
-      const over = out.status === 404 || (out.json && (out.json.delivered || ['agent-gone', 'handed-off'].includes(out.json.refused)));
+      const over = out.status === 404 || out.status === 400 || (out.json && (out.json.delivered || ['agent-gone', 'handed-off'].includes(out.json.refused)));
       if (over) saveNotices({ ...notices(), waiting: notices().waiting.filter((x) => !(x.id === w.id && x.taskId === w.taskId)) });
     }
   } catch (e) { console.error(`[notices] silent agents: ${e.message}`); } finally { _noticeBusy = false; }
@@ -11384,11 +11395,7 @@ async function gatedPrompt(id, body, by, ui = null) {
   if (p.error) return { status: 400, json: { error: p.error } };
   // #1021 - a message of a session or a script that says nothing new is taken and kept, however busy its session is: the sender need
   // not try again. Never the owner's words, a template, or an answer to a wait; of Duet's messages only a repeat.
-  const plain = typeof body.text === 'string' && !p.template && !p.owner && !p.relayed && !p.action && !p.clearWait && p.expectWaitAt === undefined;
-  if (plain && getBriefEntry(id)) {
-    const held = holdRelay(id, body.text, by || 'web-terminal', { repeatsOnly: p.notOwner === true });
-    if (held) return { status: 200, json: { delivered: true, held, note: held === 'repeat' ? 'the session has read this same message already' : 'it changes nothing, so it wakes nobody: it comes with the next turn' } };
-  }
+  const plain = typeof body.text === 'string' && !uiSaysSomething(ui && ui.ctx) && !p.template && !p.owner && !p.relayed && !p.action && !p.clearWait && p.expectWaitAt === undefined;
   const refuse = (why, status = 409) => {
     if (_gatedPromptRefused.get(`${id}|${by}`) !== why) supervisorLog({ event: 'prompt-refused', id, why, by });
     _gatedPromptRefused.set(`${id}|${by}`, why);
@@ -11399,7 +11406,12 @@ async function gatedPrompt(id, body, by, ui = null) {
   let typed = false;
   try {
     const { sessions } = await workerClient.rpc('listSessions');
-    if (!sessions.some((s) => s.id === id)) return { status: 404, json: { error: 'session not found' } };
+    const listed = sessions.find((s) => s.id === id);
+    if (!listed) return { status: 404, json: { error: 'session not found' } };
+    if (plain && _noticeHooked.has(id) && getBriefEntry(id) && !sessionAgentGone(listed)) {
+      const held = holdRelay(id, body.text, by || 'web-terminal', { repeatsOnly: p.notOwner === true });
+      if (held) return { status: 200, json: { delivered: true, held, note: `${held === 'repeat' ? 'the session has read this same message already' : 'it changes nothing, so it wakes nobody'}: it comes with the next turn` } };
+    }
     const ctx = () => ({ brief: getBriefEntry(id) || {}, hold: Boolean(_maint.hold), freeze: Boolean(usageFrozen()), busy: _checkInBusy || _autoScanBusy,
       inputAt: _lastInputAt.get(id), serverPromptAt: _lastServerPromptAt.get(id), startedAt: CHECKIN_STARTED_AT, now: Date.now(), cfg: checkInCfg(),
       expectWaitAt: p.expectWaitAt === undefined ? null : p.expectWaitAt, draft: composerHasDraft(id), owner: p.owner === true, unmarked: p.notOwner === true && !p.askPrompt,
@@ -12217,7 +12229,7 @@ async function supervisorDispatch(cfg, graph, verdicts) {
   let opened = 0;
   // #1021 - judged again at every scan: the case opens once what held it is gone. Logged once.
   const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
-  const closed = Object.values(_disp.state.cases).filter((c) => c.resolvedAt && !c.takenAt && c.what);
+  const closed = Object.values(_disp.state.cases).filter((c) => c.resolvedAt && !c.takenAt && c.deliveredAt && c.what && c.resolution && !['rules', 'owner'].includes(c.resolution.by));
   const heldCase = (k, at, c) => {
     if (!noticeCfg().cases) return null;
     const why = noticeGate.caseHeld(k, nodes.get(k.id), { now: at, closed, minuteMs: c.minuteMs });

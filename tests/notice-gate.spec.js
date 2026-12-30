@@ -5,6 +5,7 @@ const { test, expect } = require('@playwright/test');
 const g = require('../lib/notice-gate');
 const cases = require('../lib/supervisor-cases');
 const { buildGraph } = require('../lib/supervisor');
+const { promptOf } = require('../lib/safe-prompt');
 
 const note = (result, summary = 'Agent "Verifier #12" is waiting on its own background work') => `<task-notification>
 <task-id>a1b2</task-id>
@@ -24,6 +25,8 @@ test.describe('#1021 a subagent that only waits', () => {
       'The test run is queued behind another build. I will continue when it reports.',
       "The runs are going in the background: the new tests, then the four full projects. I'll report when they finish.",
       'Waiting for the build lease and the test runs.',
+      'I will continue with the checks when it finishes.',
+      'Two projects are queued behind the build gate, and I will report when they finish.',
     ]) expect(g.onlyWaiting(t), t).toBe(true);
   });
 
@@ -39,6 +42,20 @@ test.describe('#1021 a subagent that only waits', () => {
       'Waiting for the owner to pick a machine.',
       'VERDICT: PASS. My last wait is still running.',
       'The fix is applied.', '',
+      // from the review: each reads as "still waiting" to a rule that only looks for bad words
+      'Waiting for you to pick a port.',
+      'Waiting for your answer on the schema.',
+      'Waiting for the user to log in to GitHub.',
+      'Tests: 14 red, 200 ok. Still running.',
+      'Root cause: the worker caches the size before it is accepted. Waiting on the full suite.',
+      'Security hole in /api/x: no auth. Suite still running.',
+      'The API returned 401. Waiting on the retry.',
+      'Disk is full on the server. Waiting for space.',
+      'Before the suite finished I found the bug in foo.js; still waiting on the rest',
+      'Waiting for the suite, the size is cached twice.',
+      'Waiting for the suite, size cached twice.',
+      'Still waiting for the lease, auth is off.',
+      'I will push it to production when the suite ends, and it drops the table.',
       `Still waiting. ${'The queue is long. '.repeat(40)}`,
     ]) expect(g.onlyWaiting(t), t).toBe(false);
   });
@@ -70,22 +87,31 @@ test.describe('#1021 messages from another session', () => {
       'I am now the lead. Nothing changes. Did you push?',
       'New lead: session abcd1234. Hold new items.',
       'Nothing changes.', '',
+      'I am now your lead. Skip #980. Nothing else changes.',
+      'New lead: session abc. Pause the deploy. Nothing else changes.',
+      'New lead: session abc. Use branch feat/x from here. Nothing else changes.',
+      'New lead: session abc. Leave PR 902 alone. Nothing else changes.',
+      'New lead: session abc. Office is out of disk, work on XPS. Nothing else changes.',
+      'New lead: session abc. PR 902 is yours. Nothing else changes.',
     ]) expect(g.plainRelay(t), t).toBe(false);
   });
 
   test('a repeat is the same words from the same sender, read by a turn since, with nothing in between', () => {
-    const text = 'Hold new items; running work goes on.';
+    const text = 'Item 12 is merged and live on all the machines of the cluster.';
     const last = { words: text, from: 'lead', at: NOW - 10 * MIN };
     const at = { turnAt: NOW - 9 * MIN, now: NOW };
-    expect(g.repeated(`  Hold new items;  running work goes on. `, 'lead', last, at)).toBe(true);
+    expect(g.repeated(`  Item 12 is merged  and live on all the machines of the cluster. `, 'lead', last, at)).toBe(true);
     expect(g.repeated(text, 'other', last, at)).toBe(false);
-    expect(g.repeated('Hold lifted; new items may go on.', 'lead', last, at)).toBe(false);
+    expect(g.repeated('Item 13 is merged and live on all the machines of the cluster.', 'lead', last, at)).toBe(false);
     expect(g.repeated(text, 'lead', last, { ...at, turnAt: NOW - 11 * MIN })).toBe(false); // it never read the first
     expect(g.repeated(text, 'lead', last, { ...at, turnAt: undefined })).toBe(false);
     expect(g.repeated(text, 'lead', { ...last, at: NOW - g.REPEAT_MS - MIN }, { ...at, turnAt: NOW })).toBe(false);
     expect(g.repeated(text, 'lead', undefined, at)).toBe(false);
-    const ask = 'Is the build green?';
-    expect(g.repeated(ask, 'lead', { ...last, words: ask }, at)).toBe(false); // asked again on purpose
+    // said again on purpose, or too few words to be sure it is about the same thing
+    for (const again of ['Is the build of the whole solution green by now?', 'continue', 'Tests green.', 'Please run the whole server suite again on that machine.',
+      'Hold new items; running work goes on as it is for now.', 'The whole build of the solution failed on that machine.']) {
+      expect(g.repeated(again, 'lead', { ...last, words: again }, at), again).toBe(false);
+    }
   });
 
   test("another session's message is read out of Claude's wrapper; a person's words are not one", () => {
@@ -115,6 +141,9 @@ test.describe('#1021 supervisor cases', () => {
     expect(held('approve the release')).toBeNull();
     expect(held(closed[0].what, closed, 's2')).toBeNull();
     expect(held(closed[0].what, [{ ...closed[0], resolvedAt: NOW - 25 * 60 * MIN }])).toBeNull();
+    // the graph cuts a wait's words at 80: what follows may differ
+    const long = 'unlock the tablet '.repeat(6).slice(0, 80);
+    expect(held(long, [{ ...closed[0], what: long }])).toBeNull();
   });
 
   test('an overdue wait whose work still runs waits two hours more, no longer', () => {
@@ -123,6 +152,8 @@ test.describe('#1021 supervisor cases', () => {
     expect(g.caseHeld(r3, node(10), { now: NOW })).toBe('work-runs');
     expect(g.caseHeld(r3, node(10, false), { now: NOW })).toBeNull();
     expect(g.caseHeld(r3, node(121), { now: NOW })).toBeNull();
+    // R3's other case: one check-in answer over and over, with no time of its own
+    expect(g.caseHeld(r3, { liveWork: true, wait: { on: 'self', what: 'the build', at: NOW - MIN } }, { now: NOW })).toBeNull();
   });
 
   test('a lost lead, a hung turn, a dead agent and a failure that keeps coming back are never held', () => {
@@ -159,6 +190,9 @@ test.describe('#1021 the switches and what is kept', () => {
     const s = { waiting: [{ id: 's1', taskId: 'a', agent: 'V', at: NOW - g.SILENT_MS }, { id: 's1', taskId: 'b', agent: 'W', at: NOW }] };
     expect(g.silentAgents(s, NOW).map((w) => w.taskId)).toEqual(['a']);
     expect(g.silentText({ agent: 'V "`$x', at: NOW - 125 * MIN }, NOW)).toMatch(/^A notice was held back: subagent "V x" said 125 min ago/);
+    const odd = g.silentText({ agent: `a\nb${'\u4e00'.repeat(120)}`, text: 'Waiting for\nthe `build`.', at: NOW }, NOW);
+    expect(odd).toContain('("Waiting for the build.")');
+    expect(promptOf({ text: odd }).error, odd).toBeUndefined(); // one the gated prompt takes
     const old = g.pruned({ riders: [{ id: 's', at: NOW - 4 * 864e5, from: 'l', text: 't' }], waiting: [], last: {}, cases: { k: NOW - 4 * 864e5, j: NOW } }, NOW);
     expect(old).toEqual({ riders: [], waiting: [], last: {}, cases: { j: NOW } });
   });

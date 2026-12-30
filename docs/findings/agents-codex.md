@@ -989,7 +989,11 @@ session for 9.5M (163 of them led to nothing); 206 supervisor cases about a sess
   is told after `SILENT_MS` (2 h). Of 187 notes, 182 were followed by another within 278 min at most (median 12); the other
   5 were the agent's last word, and all 5 read as a verdict, which is delivered.
 - **"No reply needed" is no sign that nothing is new**: one such message was an order to start work again. Nor is "nothing
-  else changes" when a long tail follows it. Replayed over the real notes, the rule holds 98 of 187, and none was a last word.
+  else changes" when a long tail follows it. The rule therefore ALLOWS: every
+  sentence must itself say "waiting" (or who leads, for a relay). The first version only looked for bad words and held "Waiting for you to
+  pick a port" and "Tests: 14 red". Replayed over the real notes it holds 60 of 187 (2.2M of 9.5M units), and none was a last word.
+- **What is held is still said:** a message rides along with the next turn, a silent agent is reported with its words. The owner's own words
+  (sent from the app: `X-WT-UI`) are never held, nor a message to a session whose agent is gone.
 - **The case rule reads the supervisor's GRAPH, not the report**: the graph keeps a decision as `ask` and an action's steps as
   a count. A unit test that built the wait by hand passed while the real path held nothing.
 - **Pasted prompts:** Claude writes a bracketed paste into the transcript as `<pasted_content id="H">...</pasted_content id="H">`
