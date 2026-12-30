@@ -105,6 +105,7 @@ session-cost.test.jsonl*
 device-views.test.jsonl*
 account-usage.test.jsonl*
 account-week.test.jsonl*
+stuck.test.jsonl*
 ui-events.test.jsonl*
 # #612 - the operations recorders' test redirects
 retro.test/

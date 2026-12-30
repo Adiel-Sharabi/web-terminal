@@ -110,6 +110,7 @@ process.env.WT_SESSION_COST_FILE = path.join(__dirname, 'session-cost.test.jsonl
 process.env.WT_DEVICE_VIEWS_FILE = path.join(__dirname, 'device-views.test.jsonl');
 process.env.WT_ACCOUNT_USAGE_FILE = path.join(__dirname, 'account-usage.test.jsonl'); // #1034
 process.env.WT_ACCOUNT_WEEK_FILE = path.join(__dirname, 'account-week.test.jsonl'); // #1021
+process.env.WT_STUCK_LOG_FILE = path.join(__dirname, 'stuck.test.jsonl'); // #1021
 // #608 - companion screens, answer surfaces, `you` waits, pushes.
 process.env.WT_UI_EVENTS_FILE = path.join(__dirname, 'ui-events.test.jsonl');
 // #612 - the operations recorders (lib/usage-ops.js), never into production's logs/.

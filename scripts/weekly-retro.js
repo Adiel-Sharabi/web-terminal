@@ -15,6 +15,8 @@ const api = require('./wt-api');
 const retro = require('../lib/usage-retro');
 const { createUsageStore } = require('../lib/usage-store');
 const { configFrom } = require('../lib/usage-service');
+const { createAdo } = require('../lib/usage-pr-facts');
+const { readLog } = require('../lib/usage-week');
 
 const args = process.argv.slice(2);
 const flag = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : (args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : true); };
@@ -34,6 +36,9 @@ async function main() {
   const model = args.includes('--no-model') ? null : retro.createModel({ command: cfg.command, model: cfg.model || retro.DEFAULT_MODEL });
   const data = await retro.runRetro(week, out, {
     records: store.records(), now, gh: retro.createGh(api.ROOT), model, waiting: null,
+    // ADO_PAT from the environment; without it the pull request figures of Azure DevOps read "not available"
+    ado: createAdo({ org: config.mc?.ado?.org || config.supervisor?.ado?.org, pat: process.env.ADO_PAT }),
+    accounts: () => readLog(process.env.WT_ACCOUNT_WEEK_FILE || path.join(api.ROOT, 'logs', 'account-week.jsonl'), 't').lines,
     limit: () => retro.freshestLimit(Object.values(metrics)),
     workSource: configFrom(config.usageLedger).workSource,
   });

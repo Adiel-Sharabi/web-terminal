@@ -38,6 +38,7 @@ const { rollUpUsage, METRICS_TTL_MS } = require('./lib/usage-rollup');
 const resourcesLib = require('./lib/resources');
 const machineProfile = require('./lib/machine-profile');
 const accountUsage = require('./lib/account-usage'); // #1034
+const usagePrFacts = require('./lib/usage-pr-facts'); // #1021
 const noticeGate = require('./lib/notice-gate'); // #1021
 const machineDown = require('./lib/machine-down'); // #1021
 const { createLeaseBroker } = require('./lib/lease-broker');
@@ -79,6 +80,7 @@ const TEST_RUNS_LOG_FILE = process.env.WT_TEST_RUNS_FILE || path.join(__dirname,
 const REVIEWS_LOG_FILE = process.env.WT_REVIEWS_FILE || path.join(__dirname, 'logs', 'reviews.jsonl');
 const FIX_EVENTS_LOG_FILE = process.env.WT_FIX_EVENTS_FILE || path.join(__dirname, 'logs', 'fix-events.jsonl'); // #632, scripts/fix-log.js
 const CHANGES_LOG_FILE = process.env.WT_CHANGES_FILE || path.join(__dirname, 'logs', 'changes.jsonl'); // #638
+const STUCK_LOG_FILE = process.env.WT_STUCK_LOG_FILE || path.join(__dirname, 'logs', 'stuck.jsonl'); // #1021, lib/stuck-watch.js
 const usageRetro = require('./lib/usage-retro'); // #612 - the weekly retrospective
 const retroPublish = require('./lib/retro-publish'); // #996 - who may publish its page
 function logDelivery(event, fields) {
@@ -111,6 +113,7 @@ const replacementLib = require('./lib/replacement');
 const ansiLib = require('./lib/ansi');
 const { isWtHook } = require('./scripts/install-hooks');
 const supCases = require('./lib/supervisor-cases'); // #468 cases, verbs, cards
+const stuckWatch = require('./lib/stuck-watch'); // #1021 - stuck sessions nobody saw
 const modelFlag = require('./lib/model-flag'); // #533 --model per task (one owner with the dispatcher's model)
 const { autoCommandOf } = require('./lib/auto-command'); // the launch command's limit: refused over it, never cut
 const { SUPERVISOR_PROMPT_TAG, typedTextOf } = require('./lib/user-turn'); // #468 the dispatcher's first prompt
@@ -10960,7 +10963,7 @@ function usageService() {
     logs: {
       deviceOps: DEVICE_OPS_FILE, deviceViews: DEVICE_VIEWS_FILE, sessionCost: SESSION_COST_FILE, journal: SESSIONS_JOURNAL_FILE,
       workItems: WORK_ITEMS_LOG_FILE, checkIn: CHECKIN_LOG, handoff: HANDOFF_LOG, supervisor: SUPERVISOR_LOG_FILE, uiEvents: UI_EVENTS_FILE,
-      testRuns: TEST_RUNS_LOG_FILE, leaseLog: LEASE_LOG_FILE, delivery: DELIVERY_LOG_FILE, health: HEALTH_LOG_FILE, reviews: REVIEWS_LOG_FILE, fixEvents: FIX_EVENTS_LOG_FILE, changes: CHANGES_LOG_FILE,
+      testRuns: TEST_RUNS_LOG_FILE, leaseLog: LEASE_LOG_FILE, delivery: DELIVERY_LOG_FILE, health: HEALTH_LOG_FILE, reviews: REVIEWS_LOG_FILE, fixEvents: FIX_EVENTS_LOG_FILE, changes: CHANGES_LOG_FILE, stuck: STUCK_LOG_FILE,
     },
     tailnetDevices: usageTailnetDevices,
     log: (m) => console.error(`[usage-ledger] ${m}`),
@@ -11260,6 +11263,7 @@ function runRetroNow(week, { notify = true } = {}) {
       gh: process.env.WT_TEST === '1' ? null : usageRetro.createGh(__dirname),
       waiting: retroWaiting,
       accounts: readAccountWeek, // #1021
+      ado: process.env.WT_TEST === '1' ? null : usagePrFacts.createAdo({ org: mcAdoOrg(), pat: await adoPat() }), // #1021
       limit: () => usageRetro.freshestLimit([...claudeStatusMetrics.values()]),
       workSource: fleetUsage.configFrom(liveConfig('usageLedger', null)).workSource,
       // #629 - each stuck item's title and state, through the one tracker client (lib/tracker-meta.js)
@@ -12102,6 +12106,8 @@ async function supervisorAct(cfg, graph, verdicts, known) {
   for (const k of Object.keys(_sup.refused)) if (!planned.has(k)) delete _sup.refused[k];
   // #468 - what the rules could not settle: cases for the dispatcher, or for the owner.
   try { await supervisorDispatch(cfg, graph, verdicts); } catch (e) { console.error(`[supervisor] dispatch: ${e.message}`); }
+  // #1021 - what no case was opened on: counted, never acted on.
+  try { supervisorStuck(cfg, graph); } catch (e) { console.error(`[supervisor] stuck watch: ${e.message}`); }
   // #498 - a card whose session is proven gone leaves the owner's queue by itself.
   try { supervisorRetireCards(cfg, graph); } catch (e) { console.error(`[supervisor] retire cards: ${e.message}`); }
   // #763 - a close the owner approved that could not happen at once: tried again on what this scan shows.
@@ -12113,6 +12119,16 @@ async function supervisorAct(cfg, graph, verdicts, known) {
   // #469 - R5: a done session is asked to close out, then closed (an agent's) or marked (the owner's).
   try { await supervisorCloseout(cfg, graph); } catch (e) { console.error(`[supervisor] close-out: ${e.message}`); }
   await supervisorTellOwner(cfg, graph);
+}
+let _stuck = null;
+/** #1021 - lib/stuck-watch.js over this scan: append what it answers. The state moves on only once the lines are written. */
+function supervisorStuck(cfg, graph) {
+  casesLoad();
+  _stuck ??= stuckWatch.seedState(workItemLog.readLines(STUCK_LOG_FILE));
+  const out = stuckWatch.stuckScan(_stuck, { graph, now: Date.now(), cases: Object.values(_disp.state.cases), frozen: Boolean(usageFrozen()),
+    hooks: _lastHookAt, maxGapMs: Math.max(stuckWatch.MAX_GAP_MS, 3 * cfg.everyMs) });
+  workItemLog.appendLines(STUCK_LOG_FILE, out.lines, { maxBytes: journalLib.MAX_BYTES });
+  _stuck = out.state;
 }
 /** The owner's own part of a scan. On its own clock: the steps before it wait on peers, and quiet hours may have begun meanwhile. */
 async function supervisorTellOwner(cfg, graph) {

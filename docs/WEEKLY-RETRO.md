@@ -203,11 +203,13 @@ the records but does not show them.
 |---|---|---|---|---|---|
 | Cost | `units` | Units spent (M) | down | amount | fleet usage ledger and week records |
 | Cost | `units_per_item` | Units spent per work item finished (M) | down | ratio | fleet usage ledger and week records |
+| Cost | `units_per_ready` | Units spent per work item with a pull request ready (M) | down | ratio | pull requests (`lib/usage-pr-facts.js`) |
 | Cost | `units_per_prompt` | Units spent per message you sent (M) | down | ratio | fleet usage ledger and week records |
 | Cost | `opus_share` | Share of units on Opus (%) | down | share | fleet usage ledger and week records |
 | Cost | `routine_opus` | Opus as main model in child and scripted sessions (M) | down | amount | fleet usage ledger and week records |
 | Cost | `wake_units` | Re-reading after a pause over 1 h (M) | down | amount | fleet usage ledger and week records |
 | Cost | `automation_units` | Automated checks and watchers (M) | down | amount | fleet usage ledger and week records |
+| Cost | `management_share` | Share of units spent by managing sessions (estimate) (%) | down | share | fleet usage ledger and week records |
 | Cost | `review_units` | Pull request review sessions (M) | down | amount | fleet usage ledger and week records |
 | Cost | `peak_ctx` | Median peak context of a session given a prompt (k) | down | median | fleet usage ledger and week records |
 | Cost | `compactions` | Compactions | down | count | fleet usage ledger and week records |
@@ -221,6 +223,9 @@ the records but does not show them.
 | Quality | `review_findings` | Must and should findings per review | down | ratio | operations recorders (step 1) |
 | Quality | `bh_first_pass` | Bug hunter first-pass yield (%) | up | share | fleet usage ledger and week records |
 | Speed | `items_done` | Work items finished (done, committed or ready for test) | up | count | fleet usage ledger and week records |
+| Speed | `items_ready` | Work items with a pull request ready | up | count | pull requests (`lib/usage-pr-facts.js`) |
+| Speed | `items_merged` | Work items merged | up | count | pull requests (`lib/usage-pr-facts.js`) |
+| Speed | `items_waiting` | Work items waiting for a merge at the week's end | down | count | pull requests (`lib/usage-pr-facts.js`) |
 | Speed | `hours_to_done` | Hours from first report to finished (median) (h) | down | median | fleet usage ledger and week records |
 | Speed | `pr_merge_h` | Hours from pull request to merge (median) (this repository) (h) | down | median | GitHub, through `gh` |
 | Speed | `ci_median_min` | CI wall time per commit (median) (this repository) (min) | down | median | GitHub, through `gh` |
@@ -237,9 +242,29 @@ the records but does not show them.
 | Reliability | `web_crashes` | Web server crashes | down | count | operations recorders (step 1) |
 | Reliability | `cold_restarts` | Terminal worker restarts | down | count | operations recorders (step 1) |
 | Reliability | `undelivered` | Input not delivered or not confirmed | down | count | operations recorders (step 1) |
+| Reliability | `stuck_unseen` | Stuck sessions nobody saw | down | count | operations recorders (step 1) |
 | Reliability | `handoffs_failed` | Automatic hand-offs that failed | down | count | fleet usage ledger and week records |
 | Reliability | `min_disk` | Lowest free disk on any machine (GB) | up | low | operations recorders (step 1) |
 | Reliability | `min_mem` | Lowest free memory on any machine (GB) | up | low | operations recorders (step 1) |
+
+The pull request figures count work items of the ledger, from the owner's own pull requests on GitHub and Azure
+DevOps (a repository that never had one: the owner's commits on its default branch). An item is ready when its
+first pull request that is not a draft was opened, and a batch pull request counts each item it carries. One
+source that cannot be read leaves every one of them without a figure, never a part count. Azure DevOps needs
+`ADO_PAT` on the machine that builds the report.
+
+**Claude accounts:** the machine with `retro.enabled` records each account's weekly percent hour by hour
+(`logs/account-week.jsonl`, `lib/account-usage.js`), from the readings #1034 already collects, and the report
+shows the points of its week each account spent. A week whose start is not recorded has no figure.
+
+`management_share` is an **estimate**: the units managing sessions spent themselves (the bug hunter's
+orchestrator, a session named as a lead, supervisor, dispatcher, watcher or manager, a session that opened
+another, and their hand-off successors), without their subagents. The work done inside managers and their search
+subagents cancel out; the reviews and builds they start are not in it.
+
+`stuck_unseen` (`lib/stuck-watch.js`, on the lease authority) counts sessions with unfinished work and nothing
+running under them that were silent for 3 h of watched time with no supervisor case opened. A week watched under
+half of it has no figure.
 
 ### How the figures are compared (#634)
 

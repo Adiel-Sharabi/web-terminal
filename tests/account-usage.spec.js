@@ -188,7 +188,7 @@ test.describe('GET /api/account-usage (#1034)', () => {
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token]: { label: '1034', created: Date.now(), expires: Date.now() + 3600e3 } }));
     fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), JSON.stringify(Object.fromEntries(peers.map((x) => [x.url, { token: x.token, name: x.name, authenticated: Date.now() }]))));
     fs.writeFileSync(path.join(dir, 'autoswitch.json'), JSON.stringify({ activeKey: `${email}|Org`, switchedAt: Date.now() - 3600e3 }));
-    return { dir, token, env: { WT_CLAUDE_ACCOUNT_HOME: home, WT_ACCOUNT_SWITCH_FILE: path.join(dir, 'autoswitch.json'), WT_ACCOUNT_USAGE_TTL_MS: '500' } };
+    return { dir, token, env: { WT_CLAUDE_ACCOUNT_HOME: home, WT_ACCOUNT_SWITCH_FILE: path.join(dir, 'autoswitch.json'), WT_ACCOUNT_USAGE_TTL_MS: '500', WT_RETRO_DIR: path.join(dir, 'retro') } };
   };
 
   test('two servers: readings are merged by account, a peer that stops keeps its history, a restart keeps this one\'s, and no token leaves', async () => {
@@ -213,6 +213,11 @@ test.describe('GET /api/account-usage (#1034)', () => {
       expect(v.accounts.map((x) => [x.key, x.used, x.on])).toEqual([['a@x.test', 13, ['Alpha']], ['b@x.test', 43, ['Beta']]]);
       expect(v.accounts[1].series.map((s) => s[1]), 'the remembered reading starts the graph; a late lower one adds nothing').toEqual([30, 43]);
       expect(v.accounts[1].paces.find((x) => x.hours === 6 && !x.week).gained, '13 points spread over the 7 h between two readings').toBeCloseTo(11.1, 0);
+      // #1021: building a retrospective first records the hours, from every machine's points
+      await ca.post('/api/usage/retro/run');
+      const hours = fs.readFileSync(path.join(a.dir, 'account-week.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      expect(hours.filter((r) => r.account === 'b@x.test').length, 'the peer\'s 7 h old reading fills the hours since').toBeGreaterThanOrEqual(6);
+      expect(hours.every((r) => r.t % 3600e3 === 0 && r.t <= Date.now())).toBe(true);
       expect(v.machines).toEqual([{ name: 'Alpha', state: 'ok', account: 'a@x.test' }, { name: 'Beta', state: 'ok', account: 'b@x.test' }]);
       expect(Array.isArray(v.share)).toBe(true);
       expect(JSON.stringify(v)).not.toMatch(/accessToken|refreshToken|rt-/);
