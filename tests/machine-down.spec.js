@@ -52,9 +52,12 @@ test.describe('#1021 when a machine counts as down', () => {
   });
 
   test('a refused login or a missing token is not an outage', () => {
-    for (const reason of ['HTTP 401', 'HTTP 404', 'no stored token', 'not a session list']) expect(m.readingOf({ ok: false, reason }), reason).toBeNull();
+    expect(m.readingOf({ ok: false, reason: 'no stored token' })).toBeNull();
+    for (const reason of ['HTTP 401', 'HTTP 404', 'not a session list']) expect(m.readingOf({ ok: false, reason }), reason).toBe('up');
     for (const reason of ['HTTP 502', 'connect ECONNREFUSED 100.1.1.1:443']) expect(m.readingOf({ ok: false, reason }), reason).toBe('broken');
     for (const reason of ['Timeout', 'unreachable', undefined]) expect(m.readingOf({ ok: false, reason })).toBe('silent');
+    // Its web server answers a request that needs no worker: a stuck worker (Timeout) and a dead one (HTTP 500) alike.
+    for (const reason of ['Timeout', 'HTTP 500']) expect(m.readingOf({ ok: false, reason, web: true }), reason).toBe('stuck');
     expect(run(new Map(), 'Box', { ok: false, reason: 'HTTP 401' }, 0, 60).due).toEqual([]);
   });
 
@@ -66,6 +69,55 @@ test.describe('#1021 when a machine counts as down', () => {
     expect(run(early.state, 'Box', DOWN, 60, 80).due).toEqual([[70, 'Box', 'silent']]);
     expect(m.readState({ x: 1 }).size).toBe(0);
     expect(m.readState([['Box', { seenAt: 'x' }], 4, ['Y', null]]).size).toBe(0);
+  });
+
+  test('a sleeping machine whose worker is stuck while it is awake is told of', () => {
+    expect(run(new Map(), 'Laptop', { ok: false, reason: 'Timeout', web: true }, 0, 30).due).toEqual([[10, 'Laptop', 'stuck']]);
+  });
+
+  test('nothing answers at all: one word about the watcher\'s own network, none per machine', () => {
+    const scan = (state, a, i, c = cfg) => m.step(state, a, c, T0 + i * MIN);
+    const all = (A, B, L) => [{ name: 'A', ...A }, { name: 'B', ...B }, { name: 'Laptop', ...L }];
+    let state = new Map(); const due = [];
+    const go = (from, to, list) => { for (let i = from; i < to; i++) { const r = scan(state, list, i); state = m.told(r.state, r.due.map((d) => d.name), T0 + i * MIN); due.push(...r.due.map((d) => [i, d.name, d.names || null])); } };
+    go(0, 60, all(DOWN, DOWN, DOWN));
+    expect(due).toEqual([[10, m.ALONE, ['A', 'B']]]);
+    due.length = 0;
+    go(60, 70, all(UP, DOWN, DOWN)); // the network is back; B counts from here
+    expect(due).toEqual([]);
+    go(70, 80, all(UP, DOWN, DOWN));
+    expect(due).toEqual([[70, 'B', null]]);
+    // A sleeping machine that answers proves the network: then each one is told of itself.
+    state = new Map(); due.length = 0;
+    go(0, 12, all(DOWN, DOWN, UP));
+    expect(due).toEqual([[10, 'A', null], [10, 'B', null]]);
+    const a = m.alertOf({ name: m.ALONE, since: T0, reading: 'silent', names: ['A', 'B'] }, { from: 'Hub', now: T0 + 10 * MIN });
+    expect([a.title, a.message]).toEqual(['Hub reaches no other machine', 'No answer from A, B for 10 minutes. The network of Hub may be down, or all of them are. You are told once.']);
+  });
+
+  test('the deputy: another machine that answers is the proof, and is never told of itself', () => {
+    const scan = (w, i, state) => m.step(state, [{ name: 'Hub', ...DOWN }, { name: 'W', watch: false, ...w }], cfg, T0 + i * MIN);
+    const names = (w) => { let state = new Map(); const out = []; for (let i = 0; i < 12; i++) { const r = scan(w, i, state); state = r.state; out.push(...r.due.map((d) => d.name)); } expect(state.has('W')).toBe(false); return [...new Set(out)]; };
+    expect(names(UP)).toEqual(['Hub']);
+    expect(names({ ok: false, reason: 'HTTP 502' })).toEqual(['Hub']);
+    expect(names(DOWN)).toEqual([m.ALONE]);
+  });
+
+  test('a word the owner never saw is not a told one: the next outage is told', () => {
+    const a = run(new Map(), 'Box', DOWN, 0, 20);
+    const up = m.step(a.state, [{ name: 'Box', ...UP }], cfg, T0 + 20 * MIN);
+    expect(up.back).toEqual(['Box']);
+    expect(run(m.untold(up.state, up.back), 'Box', DOWN, 21, 40).due).toEqual([[31, 'Box', 'silent']]);
+    expect(run(up.state, 'Box', DOWN, 21, 40).due).toEqual([]);
+    expect(m.step(up.state, [{ name: 'Box', ...UP }], cfg, T0 + 21 * MIN).back).toEqual([]);
+  });
+
+  test('a slow scan is no gap, and a failed send waits longer each time', () => {
+    const slow = { ...cfg, gapMs: 3 * 6 * MIN }; let state = new Map(); const due = [];
+    for (let i = 0; i < 30; i += 6) { const r = m.step(state, [{ name: 'Box', ...DOWN }], slow, T0 + i * MIN); state = r.state; due.push(...r.due.map(() => i)); }
+    expect(due).toEqual([12, 18, 24]);
+    const next = (n) => [1, 5, 15, 60].find((min) => m.mayRetry({ n, at: T0 }, T0 + min * MIN));
+    expect([m.mayRetry(undefined, T0), next(1), next(2), next(3), next(9)]).toEqual([true, 1, 5, 15, 15]);
   });
 
   test('config: on by default, off with false; nonsense keeps the defaults', () => {
@@ -118,8 +170,37 @@ test.describe.serial('#1021 on real servers', () => {
     hang = false;
   });
 
+  test('quiet hours hold the word; a machine back before they end takes it along, and its next outage is told', async () => {
+    const quiet = async (on) => expect((await A.c.owner.post('/api/test/quiet', { data: { quiet: on } })).ok()).toBe(true);
+    const file = (n) => { try { return fs.readFileSync(path.join(A.dir, n), 'utf8'); } catch { return ''; } };
+    await until(() => file('handoffs/machine-down.json').includes('"told":null'), 'it was up long enough to be told of again');
+    await items(A);
+    const cf = path.join(A.dir, 'config.json'); const c0 = JSON.parse(file('config.json'));
+    fs.writeFileSync(cf, JSON.stringify({ ...c0, machineDown: { afterMin: 10, rearmMin: 1000 } })); // so only the dropped word can clear "told"
+    await quiet(true);
+    healthy = false;
+    await until(() => file('quiet-notices.json').includes('machine-down|beta'), 'the held word');
+    healthy = true;
+    await until(() => !file('quiet-notices.json').includes('machine-down|beta'), 'the held word dropped');
+    expect(file('handoffs/machine-down.json')).toContain('"told":null');
+    healthy = false;
+    await quiet(false);
+    const got = await until(async () => { const l = await items(A); return l.length ? l : null; }, 'the word about the second outage');
+    expect(got.map((i) => i.title)).toEqual(['beta is down']);
+    healthy = true;
+  });
+
   test('the deputy tells when the authority itself is gone, once', async () => {
     const f = A.S.base;
+    // The authority's own worker stuck: its web server still answers, so only a request that needs the worker shows it.
+    hang = true; healthy = true;
+    const url = `http://127.0.0.1:${port}`;
+    const X = await bootRig('mdx', 18930, { env, peerUrl: url, config: { ...ntfy, serverName: 'gamma', leases: { authority: 'beta' }, machineDown: { deputy: true } } });
+    try {
+      const l = await until(async () => { const i = await items(X); return i.length ? i : null; }, 'the word about the stuck authority', 90000);
+      expect(l.map((i) => i.title)).toEqual(['beta is down']);
+      expect(l[0].message).toContain('is stuck');
+    } finally { await X.stop(); hang = false; }
     D = await bootRig('mdd', 18880, { env, config: { ...ntfy, serverName: 'beta', leases: { authority: 'alpha' }, cluster: [{ name: 'alpha', url: f }], machineDown: { deputy: true } } });
     await sleep(5000);
     expect(await items(D)).toEqual([]);

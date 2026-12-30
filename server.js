@@ -11623,7 +11623,7 @@ async function supervisorPoll(cfg) {
 // #1021 - one alert when a machine goes down (lib/machine-down.js). The authority judges every peer from the scan it makes
 // anyway; the authority itself is watched by the one peer whose config says `machineDown.deputy: true`.
 const MACHINE_DOWN_FILE = path.join(HANDOFF_DIR, 'machine-down.json');
-const _down = { state: null, busy: false, at: 0 };
+const _down = { state: null, busy: false, at: 0, failed: new Map() };
 /** Where the owner's alerts go: the account alerts' topic, else the main one when it is on ntfy.sh too (#958's rule). null: none is set. */
 function ownerAlertTopic() {
   const alerts = notifyPush.ntfyTarget((liveConfig('claudeAccountAutoSwitch', null) || {}).ntfy);
@@ -11632,57 +11632,88 @@ function ownerAlertTopic() {
   return main && (main.server === NTFY_UPSTREAM || ownerAlertLib.isGateUrl(main.server)) ? main.topic : null;
 }
 function machineDownCfg() {
-  const c = machineDown.downConfig(liveConfig('machineDown', null));
+  const c = { ...machineDown.downConfig(liveConfig('machineDown', null)), gapMs: 3 * supervisorCfg().everyMs };
   const min = process.env.WT_TEST === '1' ? Number(process.env.WT_SUPERVISOR_MINUTE_MS) / 60000 : 1;
   return min > 0 && min !== 1 ? { ...c, afterMin: c.afterMin * min, rearmMin: c.rearmMin * min } : c;
 }
 /** Asked with no token: a 401 is an answer all the same. (clusterFetch sends nothing to a path outside /api/.) */
 const webAnswers = (r) => !r.refused && r.status < 500;
-/** [servers] `[{name, url, ok, reason}]`, never this machine. [send]: how an alert leaves ({ok}). */
-async function noteMachines(servers, cfg, send) {
-  if (!_down.state) {
-    let raw = null;
-    try { raw = JSON.parse(fs.readFileSync(MACHINE_DOWN_FILE, 'utf8')); } catch { /* none yet, or torn */ }
-    _down.state = machineDown.readState(raw);
-  }
-  const now = Date.now();
-  const r = machineDown.step(_down.state, servers, cfg, now);
-  _down.state = r.state;
-  // It answers again: a word still held for the end of quiet hours is no news any more.
-  const over = new Set(r.back.map((n) => `alert|${machineDown.keyOf(n)}`));
-  if (over.size && heldNotices().some((e) => over.has(e.key))) saveHeldNotices(heldNotices().filter((e) => !over.has(e.key)));
-  const topic = r.due.length ? ownerAlertTopic() : null;
-  if (r.due.length && !topic && !_down.noTopicSaid) console.log('[machine-down] a machine is down and no alert can go out: no topic (set claudeAccountAutoSwitch.ntfy.topic)');
-  _down.noTopicSaid = Boolean(r.due.length && !topic);
-  const done = [];
-  for (const d of topic ? r.due : []) {
-    const at = servers.find((s) => s.name === d.name);
-    // Its sessions time out, but does its web server answer? Then the machine is up and its worker is stuck.
-    let stuck = false;
-    if (d.reading === 'silent') { try { stuck = webAnswers(await clusterFetch(`${at.url}/api/version`, { timeout: 5000 })); } catch { /* nothing there */ } }
-    const sent = await send({ ...machineDown.alertOf(d, { from: getServerName(), stuck, now }), topic });
-    if (sent && sent.ok) done.push(d.name);
-    if (!sent || sent.state !== 'quiet') supervisorLog({ event: 'machine-down', server: d.name, since: d.since, reading: stuck ? 'stuck' : d.reading, state: (sent && sent.state) || 'failed' });
-  }
-  if (done.length) _down.state = machineDown.told(_down.state, done, now);
+function saveMachinesDown() {
   try {
     fs.mkdirSync(HANDOFF_DIR, { recursive: true });
     fs.writeFileSync(`${MACHINE_DOWN_FILE}.tmp`, JSON.stringify([..._down.state]));
     fs.renameSync(`${MACHINE_DOWN_FILE}.tmp`, MACHINE_DOWN_FILE);
   } catch (e) { console.error(`[machine-down] state not saved: ${e.message}`); }
 }
-/** The deputy: asks the authority alone. In quiet hours it waits: the authority sends the summary, and it is the one that is down. */
+/** [servers] `[{name, url, ok, reason, watch}]`, never this machine. [send]: how an alert leaves ({ok, state}). Never awaited by a
+ *  scan: it asks machines that may not answer, and sends. A scan that comes while it still runs is left out. */
+async function noteMachines(servers, cfg, send) {
+  if (_down.busy) return;
+  _down.busy = true;
+  try {
+    if (!_down.state) {
+      let raw = null;
+      try { raw = JSON.parse(fs.readFileSync(MACHINE_DOWN_FILE, 'utf8')); } catch { /* none yet, or torn */ }
+      _down.state = machineDown.readState(raw);
+    }
+    // Its sessions do not answer, but does its web server? Then the machine is up and its worker is stuck.
+    const seen = await Promise.all(servers.map(async (s) => {
+      if (s.ok || !['silent', 'broken'].includes(machineDown.readingOf(s))) return s;
+      try { return { ...s, web: webAnswers(await clusterFetch(`${s.url}/api/version`, { timeout: 5000 })) }; } catch { return s; }
+    }));
+    const now = Date.now();
+    const r = machineDown.step(_down.state, seen, cfg, now);
+    _down.state = r.state;
+    for (const n of r.back) _down.failed.delete(n);
+    // It answers again: a word still held for the end of quiet hours is no news any more, and the owner never saw it.
+    const held = new Set(heldNotices().map((e) => e.key));
+    const unseen = r.back.filter((n) => held.has(`alert|${machineDown.keyOf(n)}`));
+    if (unseen.length) {
+      const keys = new Set(unseen.map((n) => `alert|${machineDown.keyOf(n)}`));
+      saveHeldNotices(heldNotices().filter((e) => !keys.has(e.key)));
+      _down.state = machineDown.untold(_down.state, unseen);
+    }
+    saveMachinesDown();
+    const topic = r.due.length ? ownerAlertTopic() : null;
+    if (r.due.length && !topic && !_down.noTopicSaid) console.log('[machine-down] a machine is down and no alert can go out: no topic (set claudeAccountAutoSwitch.ntfy.topic)');
+    _down.noTopicSaid = Boolean(r.due.length && !topic);
+    for (const d of topic ? r.due : []) {
+      const failed = _down.failed.get(d.name);
+      if (!machineDown.mayRetry(failed, now)) continue;
+      const sent = await send({ ...machineDown.alertOf(d, { from: getServerName(), now }), topic });
+      if (sent && sent.state === 'quiet') continue;
+      supervisorLog({ event: 'machine-down', server: d.name || getServerName(), since: d.since, reading: d.name ? d.reading : 'alone', state: (sent && sent.state) || 'failed' });
+      if (!sent || !sent.ok) { _down.failed.set(d.name, { n: (failed ? failed.n : 0) + 1, at: Date.now() }); continue; }
+      _down.failed.delete(d.name);
+      _down.state = machineDown.told(_down.state, [d.name], now);
+      saveMachinesDown(); // before the next one is sent: a restart in between tells nothing twice
+    }
+  } finally { _down.busy = false; }
+}
+/** One peer's answer as [noteMachines] reads it: its sessions with the stored token (they need its worker), else only whether it answers. */
+async function askMachine(s, token) {
+  try {
+    const r = await clusterFetch(`${s.url}/api/${token ? 'sessions' : 'version'}`, { timeout: 8000, ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) });
+    return { name: s.name, url: s.url, ok: r.ok, reason: `HTTP ${r.status}` };
+  } catch (e) { return { name: s.name, url: s.url, ok: false, reason: (e && e.message) || 'unreachable' }; }
+}
+/** The deputy: asks the authority alone, and the others only when it does not answer: if none does, that is what it tells. In quiet
+ *  hours it waits: the authority sends the summary, and it is the one that is down. */
 async function deputyScan() {
   const cfg = machineDownCfg();
   const hub = supervisorAuthority();
-  if (!cfg.enabled || !cfg.deputy || hub.mode !== 'remote' || _down.busy || Date.now() - _down.at < supervisorCfg().everyMs) return;
-  _down.busy = true; _down.at = Date.now();
+  if (!cfg.enabled || !cfg.deputy || hub.mode !== 'remote' || _down.busy || _down.asking || Date.now() - _down.at < supervisorCfg().everyMs) return;
+  _down.asking = true; _down.at = Date.now();
   try {
-    let answer;
-    try { const r = await clusterFetch(`${hub.url}/api/version`, { timeout: 8000 }); answer = webAnswers(r) ? { ok: true } : { ok: false, reason: `HTTP ${r.status}` }; }
-    catch (e) { answer = { ok: false, reason: (e && e.message) || 'unreachable' }; }
-    await noteMachines([{ name: hub.name, url: hub.url, ...answer }], cfg, async (a) => (quietNow().quiet ? { ok: false, state: 'quiet' } : alertHere(ownerAlertLib.clean(a))));
-  } catch (e) { console.error(`[machine-down] deputy: ${e.message}`); } finally { _down.busy = false; }
+    const tokens = loadClusterTokens();
+    const seen = [await askMachine(hub, tokens[hub.url] && tokens[hub.url].token)];
+    if (!seen[0].ok) {
+      const publicUrl = liveConfig('publicUrl', null);
+      const others = getClusterConfig().filter((s) => s && s.url && s.url !== hub.url && s.url !== publicUrl && s.name !== getServerName());
+      seen.push(...(await Promise.all(others.map((s) => askMachine(s, null)))).map((s) => ({ ...s, watch: false })));
+    }
+    await noteMachines(seen, cfg, async (a) => (quietNow().quiet ? { ok: false, state: 'quiet' } : alertHere(ownerAlertLib.clean(a))));
+  } catch (e) { console.error(`[machine-down] deputy: ${e.message}`); } finally { _down.asking = false; }
 }
 const _deputyTicker = setInterval(deputyScan, 2000);
 if (_deputyTicker.unref) _deputyTicker.unref();
@@ -11702,7 +11733,7 @@ async function supervisorScan() {
     const downCfg = machineDownCfg(); // #1021
     if (downCfg.enabled) {
       const urls = new Map(getClusterConfig().filter(Boolean).map((s) => [s.name, s.url]));
-      await noteMachines(servers.filter((s) => urls.has(s.name) && s.name !== getServerName()).map((s) => ({ name: s.name, url: urls.get(s.name), ok: s.ok, reason: s.reason })), downCfg, ownerAlert)
+      noteMachines(servers.filter((s) => urls.has(s.name) && s.name !== getServerName()).map((s) => ({ name: s.name, url: urls.get(s.name), ok: s.ok, reason: s.reason })), downCfg, ownerAlert)
         .catch((e) => console.error(`[machine-down] ${e.message}`)); // never the scan's own fault
     }
     const graph = supervisorLib.buildGraph(servers, Date.now());

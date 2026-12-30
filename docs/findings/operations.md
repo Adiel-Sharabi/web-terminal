@@ -575,7 +575,12 @@ outages of 10 minutes or more were XPS 2, Home 2, ShoshanaNew 3, Office-Tests 0,
 
 - `lib/machine-down.js` is the rule, fed by the scan the authority makes anyway (no extra request while all is well). Told state is a
   file, so a hot reload neither repeats an alert nor starts the ten minutes over; a gap of 5 minutes in the watcher's OWN scans does.
-- A refused login or a missing token is not "down" (`cluster-relink.js` is for that).
+- A refused login is an answer, a missing token says nothing: neither is "down" (`cluster-relink.js` is for that).
+- **A failing machine is asked twice:** its sessions (they need the worker), then `/api/version` with no token (a 401 from the web alone).
+  Without the second, a stuck worker read as "off", and on a sleeping laptop as "asleep"; the deputy must ask the sessions too.
+- **All silent = the watcher's own network** (two machines or more that do not sleep, and nothing that answers): one alert, not one each.
+- **A held word that is dropped was never told:** `told` is cleared with it, else a short return in quiet hours hides the real outage after it.
+- It runs beside the scan, never inside it (a probe may take 5 s and a send 30 s); a failed send waits 1, 5, then 15 minutes.
 - The deputy never alerts in quiet hours: the summary after them is the authority's, and that is the machine that is down. It tells
   when they end, if the authority is still away.
 - **`clusterFetch` answers `400 refused` for any path outside `/api/`** and sends nothing: a first version asked `/login`, so the
