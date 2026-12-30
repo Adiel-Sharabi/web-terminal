@@ -11081,6 +11081,32 @@ const _accountUsageView = createSettledCache({ ttlMs: parseInt(process.env.WT_AC
     share,
   };
 } });
+// #1021 - each account's week hour by hour, for the retrospective: written on the machine that builds it (config
+// `retro.enabled`). Each pass works the last three days over again, so a machine that was unreachable when an
+// hour was written raises it later (a row is added, never changed: the reader takes the highest), and hours this
+// server was down are filled from the readings the machines still hold. A log that cannot be read is not appended to.
+const ACCOUNT_WEEK_FILE = process.env.WT_ACCOUNT_WEEK_FILE || path.join(__dirname, 'logs', 'account-week.jsonl');
+function readAccountWeek() {
+  const log = usageWeek.readLog(ACCOUNT_WEEK_FILE, 't');
+  return log.state === 'unreadable' ? null : log.lines;
+}
+let _accountWeekRun = null;
+let _accountWeekHour = 0; // the last hour this process worked out
+function recordAccountWeek() {
+  _accountWeekRun ??= (async () => {
+    const had = readAccountWeek();
+    if (had === null) throw new Error('the account history cannot be read');
+    const now = Date.now();
+    const hour = Math.floor(now / accountUsage.HOUR) * accountUsage.HOUR;
+    if (hour <= _accountWeekHour) return;
+    const rows = accountUsage.newRows(had, accountUsage.hourlyRows({ machines: await clusterAccountUsage(), from: accountUsage.backfillFrom(had, now), to: now }));
+    _accountWeekHour = hour;
+    if (!rows.length) return;
+    fs.mkdirSync(path.dirname(ACCOUNT_WEEK_FILE), { recursive: true });
+    fs.appendFileSync(ACCOUNT_WEEK_FILE, rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  })().finally(() => { _accountWeekRun = null; });
+  return _accountWeekRun;
+}
 app.get('/api/account-usage/local', (req, res) => { res.set('Cache-Control', 'no-store'); res.json(localAccountUsage()); });
 app.get('/api/account-usage', async (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -11228,10 +11254,12 @@ function runRetroNow(week, { notify = true } = {}) {
   const promise = (async () => {
     // the newest figures this machine and its peers have; a failed pass leaves what the ledger already holds
     try { await usageService().collectOnce(); await usageService().syncOnce(); } catch (e) { console.error(`[retro] ledger not refreshed: ${e.message}`); }
+    try { await recordAccountWeek(); } catch (e) { console.error(`[retro] account history not refreshed: ${e.message}`); }
     const data = await usageRetro.runRetro(week, RETRO_DIR, {
       records: usageStore().records(), now: Date.now(), model: retroModel(),
       gh: process.env.WT_TEST === '1' ? null : usageRetro.createGh(__dirname),
       waiting: retroWaiting,
+      accounts: readAccountWeek, // #1021
       limit: () => usageRetro.freshestLimit([...claudeStatusMetrics.values()]),
       workSource: fleetUsage.configFrom(liveConfig('usageLedger', null)).workSource,
       // #629 - each stuck item's title and state, through the one tracker client (lib/tracker-meta.js)
@@ -11247,7 +11275,9 @@ function runRetroNow(week, { notify = true } = {}) {
 }
 
 async function retroTick() {
-  if (retroConfig().enabled !== true || _retroRun) return;
+  if (retroConfig().enabled !== true) return;
+  recordAccountWeek().catch((e) => console.error(`[retro] account history: ${e.message}`)); // #1021
+  if (_retroRun) return;
   const week = usageRetro.dueWeek(Date.now());
   const saved = usageRetro.readRetro(RETRO_DIR, week);
   if (Date.now() - _retroFailedAt < RETRO_RETRY_MS || !usageRetro.needsBuild(saved, Date.now(), { frozen: Boolean(usageFrozen()) })) return retroArtifactRetry();

@@ -235,3 +235,42 @@ test.describe('GET /api/account-usage (#1034)', () => {
     }
   });
 });
+
+test.describe('the hourly rows and a week\'s points (#1021)', () => {
+  const at = (hoursAgo) => NOW - hoursAgo * HOUR;
+  const points = [p(5, 10, RESET_A, 'a@x.test'), p(3, 14), p(1, 15), p(2, 40, RESET_B)];
+
+  test('one row an hour for a proven window: the highest reading as of that hour, none before the first', () => {
+    const rows = lib.hourlyRows({ machines: [machine({ points })], from: at(7), to: NOW });
+    expect(rows.map((r) => [(NOW - r.t) / HOUR, r.account, r.used])).toEqual(
+      [[5, 'a@x.test', 10], [4, 'a@x.test', 10], [3, 'a@x.test', 14], [2, 'a@x.test', 14], [1, 'a@x.test', 15], [0, 'a@x.test', 15]]);
+    expect(rows.every((r) => r.reset === RESET_A), 'a window nobody proved has no row').toBe(true);
+    expect(lib.hourlyRows({ machines: [machine({ points })], from: at(1), to: NOW }).map((r) => r.t)).toEqual([NOW]);
+  });
+
+  test('a week counts each window from where it stood when the week began', () => {
+    const from = at(10 * 24), to = from + WEEK, old = from + 2 * 24 * HOUR, next = old + WEEK;
+    const row = (t, used, reset, account = 'a@x.test') => ({ t, account, used, reset });
+    const rows = [row(from - HOUR, 60, old), row(from, 62, old), row(from + HOUR, 70, old), row(old + HOUR, 3, next), row(old + 2 * HOUR, 9, next)];
+    expect(lib.weekGains(rows, from, to)).toEqual([{ account: 'a@x.test', gained: 17, used: 9 }]);
+    expect(lib.weekGains(rows.slice(2), from, to), 'what it stood at is not recorded: no figure, not a part of one')
+      .toEqual([{ account: 'a@x.test', gained: null, used: 9 }]);
+    expect(lib.weekGains([row(from + HOUR, 1, old), row(from + 2 * HOUR, 5, old)], from, to)[0].gained).toBe(5);
+    expect(lib.weekGains([row(from - HOUR, 60, from - 1), row(to + HOUR, 5, to + 2 * WEEK)], from, to), 'neither window touches the week').toEqual([]);
+  });
+});
+
+test.describe('working the recent hours over again (#1021)', () => {
+  const row = (t, used, account = 'a@x.test') => ({ t, account, used, reset: RESET_A });
+
+  test('a pass starts three days back, earlier when the log ends earlier, and takes all the machines hold with none', () => {
+    expect(lib.backfillFrom([], NOW)).toBe(NOW - lib.KEEP_MS);
+    expect(lib.backfillFrom([row(NOW - HOUR, 5)], NOW)).toBe(NOW - 3 * 24 * HOUR);
+    expect(lib.backfillFrom([row(NOW - 5 * 24 * HOUR, 5)], NOW)).toBe(NOW - 5 * 24 * HOUR);
+  });
+
+  test('only a new hour or a higher number is written again', () => {
+    const had = [row(NOW - HOUR, 10), row(NOW - HOUR, 12)];
+    expect(lib.newRows(had, [row(NOW - HOUR, 11), row(NOW - HOUR, 12), row(NOW - HOUR, 13), row(NOW, 9)])).toEqual([row(NOW - HOUR, 13), row(NOW, 9)]);
+  });
+});
