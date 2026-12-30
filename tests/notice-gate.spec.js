@@ -56,6 +56,39 @@ test.describe('#1021 a subagent that only waits', () => {
       'Waiting for the suite, size cached twice.',
       'Still waiting for the lease, auth is off.',
       'I will push it to production when the suite ends, and it drops the table.',
+      // from its second round: each was held by a rule that allowed whole sentences
+      'Waiting on the build of the branch that drops the users table',
+      'Waiting for the other session that overwrote our branch',
+      'Waiting for the lock held by a process I did not start',
+      'Still waiting: the disk is full',
+      'Now running the migration against the production database',
+      'Running git reset --hard on the main checkout now',
+      'Waiting for CI on the force-push to master',
+      'The suite is running with three specs red',
+      'The server is running on the old version',
+      'Waiting for the run and then I will force push',
+      'I will report when CI ends and merge it to master',
+      'I will continue when the lead says so',
+      'The test is still running after six hours',
+      'The migration is going to wipe the table',
+      'A second copy of production is now running',
+      'Waiting for the lease that another machine holds since Monday',
+      'Waiting for CI, so the customer release slips',
+      'Waiting for the rm of the worktree to end',
+      'The VM is running out of memory and the build is queued',
+      'All the specs are waiting on a password prompt',
+      'My plan is waiting for a go-ahead',
+      'Waiting for someone to press the button',
+      'Waiting at a sudo password prompt',
+      'Waiting for the PIN',
+      'Waiting for CI; meanwhile the worker is running at 100% CPU',
+      'Waiting for the suite - the fix does not work',
+      'Waiting for CI and the branch protection is off',
+      'Waiting for CI (the release tag points at the old commit)',
+      'The build finished. Waiting for the tests.',
+      'Still waiting for the next stage; no tests completed.',
+      'The tests have no results.',
+      'Waiting for the runs, the first one finished.',
       `Still waiting. ${'The queue is long. '.repeat(40)}`,
     ]) expect(g.onlyWaiting(t), t).toBe(false);
   });
@@ -69,6 +102,9 @@ test.describe('#1021 a subagent that only waits', () => {
     expect(g.waitingNote(undefined)).toBeNull();
     expect(g.taskIdOf(note('x', 'Agent "Verifier #12" finished'))).toBe('a1b2');
     expect(g.taskIdOf('a1b2')).toBeNull();
+    const t0 = Date.now(); // a megabyte of unclosed tags
+    g.waitingNote(`<task-notification>${'<task-id>'.repeat(1e5)}</task-notification>`);
+    expect(Date.now() - t0).toBeLessThan(1000);
   });
 });
 
@@ -93,6 +129,14 @@ test.describe('#1021 messages from another session', () => {
       'New lead: session abc. Leave PR 902 alone. Nothing else changes.',
       'New lead: session abc. Office is out of disk, work on XPS. Nothing else changes.',
       'New lead: session abc. PR 902 is yours. Nothing else changes.',
+      'Hand-off: release 2.0 to customers. Nothing else changes.',
+      'Hand-off done, PR 9 is yours. Nothing else changes.',
+      'Lead changed, master is frozen. Nothing else changes.',
+      'New lead: session abc. Nothing changes: revert the last commit.',
+      'New lead: session abc. No change to scope, ship 2.0 now.',
+      'New lead: session abcd1234. The hold is lifted, no change.',
+      'New lead: session abcd1234. No orders stay.',
+      'I am now the lead: send nothing. Nothing else changes.',
     ]) expect(g.plainRelay(t), t).toBe(false);
   });
 
@@ -109,7 +153,7 @@ test.describe('#1021 messages from another session', () => {
     expect(g.repeated(text, 'lead', undefined, at)).toBe(false);
     // said again on purpose, or too few words to be sure it is about the same thing
     for (const again of ['Is the build of the whole solution green by now?', 'continue', 'Tests green.', 'Please run the whole server suite again on that machine.',
-      'Hold new items; running work goes on as it is for now.', 'The whole build of the solution failed on that machine.']) {
+      'Hold new items; running work goes on as it is for now.', 'Rebase your branch onto master before anything else, thanks.', 'The whole build of the solution failed on that machine.']) {
       expect(g.repeated(again, 'lead', { ...last, words: again }, at), again).toBe(false);
     }
   });
@@ -152,6 +196,7 @@ test.describe('#1021 supervisor cases', () => {
     expect(g.caseHeld(r3, node(10), { now: NOW })).toBe('work-runs');
     expect(g.caseHeld(r3, node(10, false), { now: NOW })).toBeNull();
     expect(g.caseHeld(r3, node(121), { now: NOW })).toBeNull();
+    expect(g.caseHeld({ ...r3, sameAnswer: true }, node(10), { now: NOW })).toBeNull();
     // R3's other case: one check-in answer over and over, with no time of its own
     expect(g.caseHeld(r3, { liveWork: true, wait: { on: 'self', what: 'the build', at: NOW - MIN } }, { now: NOW })).toBeNull();
   });

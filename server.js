@@ -11369,6 +11369,7 @@ async function noticeSilentScan() {
     for (const w of noticeGate.silentAgents(notices(), Date.now(), NOTICE_SILENT_MS)) {
       const out = await gatedPrompt(w.id, { text: noticeGate.silentText(w, Date.now()) }, 'notice-gate');
       const over = out.status === 404 || out.status === 400 || (out.json && (out.json.delivered || ['agent-gone', 'handed-off'].includes(out.json.refused)));
+      if (out.status === 400) console.error(`[notices] the word about a silent agent of ${w.id} was refused: ${out.json && out.json.error}`);
       if (over) saveNotices({ ...notices(), waiting: notices().waiting.filter((x) => !(x.id === w.id && x.taskId === w.taskId)) });
     }
   } catch (e) { console.error(`[notices] silent agents: ${e.message}`); } finally { _noticeBusy = false; }
@@ -11408,7 +11409,7 @@ async function gatedPrompt(id, body, by, ui = null) {
     const { sessions } = await workerClient.rpc('listSessions');
     const listed = sessions.find((s) => s.id === id);
     if (!listed) return { status: 404, json: { error: 'session not found' } };
-    if (plain && _noticeHooked.has(id) && getBriefEntry(id) && !sessionAgentGone(listed)) {
+    if (plain && _noticeHooked.has(id) && getBriefEntry(id) && !sessionAgentGone(listed) && !checkInLib.handoffBlock(getBriefEntry(id))) {
       const held = holdRelay(id, body.text, by || 'web-terminal', { repeatsOnly: p.notOwner === true });
       if (held) return { status: 200, json: { delivered: true, held, note: `${held === 'repeat' ? 'the session has read this same message already' : 'it changes nothing, so it wakes nobody'}: it comes with the next turn` } };
     }
@@ -12229,7 +12230,7 @@ async function supervisorDispatch(cfg, graph, verdicts) {
   let opened = 0;
   // #1021 - judged again at every scan: the case opens once what held it is gone. Logged once.
   const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
-  const closed = Object.values(_disp.state.cases).filter((c) => c.resolvedAt && !c.takenAt && c.deliveredAt && c.what && c.resolution && !['rules', 'owner'].includes(c.resolution.by));
+  const closed = Object.values(_disp.state.cases).filter((c) => c.resolvedAt && !c.takenAt && c.deliveredAt && c.what && !c.escalated && c.resolution && c.resolution.by !== 'rules');
   const heldCase = (k, at, c) => {
     if (!noticeCfg().cases) return null;
     const why = noticeGate.caseHeld(k, nodes.get(k.id), { now: at, closed, minuteMs: c.minuteMs });
