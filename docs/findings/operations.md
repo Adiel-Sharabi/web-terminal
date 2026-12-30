@@ -567,3 +567,16 @@ third found the finished turn; a follow-up over stdin was answered; no transcrip
   over a star.
 - **Limit of that protection:** it is per server. A peer that holds its copy unstarred (link down, not yet synced, or an older
   version) can still evict it, and its removal mark then removes the starred record here too.
+
+## One alert when a machine goes down (#1021)
+
+There was none: the supervisor only logged that a server stopped answering. Measured on the authority's log, 2026-12-20 to 30:
+outages of 10 minutes or more were XPS 2, Home 2, ShoshanaNew 3, Office-Tests 0, Help 0; the Mac, which sleeps, 105.
+
+- `lib/machine-down.js` is the rule, fed by the scan the authority makes anyway (no extra request while all is well). Told state is a
+  file, so a hot reload neither repeats an alert nor starts the ten minutes over; a gap of 5 minutes in the watcher's OWN scans does.
+- A refused login or a missing token is not "down" (`cluster-relink.js` is for that).
+- The deputy never alerts in quiet hours: the summary after them is the authority's, and that is the machine that is down. It tells
+  when they end, if the authority is still away.
+- **`clusterFetch` answers `400 refused` for any path outside `/api/`** and sends nothing: a first version asked `/login`, so the
+  deputy saw nothing wrong with a dead machine. The end-to-end test found it, the unit tests could not.

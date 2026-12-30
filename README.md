@@ -526,6 +526,12 @@ with the session's next turn, and a subagent that then stays silent for two hour
 session. `GET /api/notices/held` lists what was held, with its words; `noticeGate` in `config.json` turns it
 off, whole or by part ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)), with no restart.
 
+**One alert when a machine goes down (#1021)** — a machine of the cluster that gives no answer for ten minutes is
+told to your phone once, by script, with what is known: nothing answers there, only its web-terminal is broken, or its
+sessions are stuck. Quiet hours hold it, and drop it when the machine is back by then. Name a laptop that sleeps in
+`machineDown.sleeps`, and one other machine as `machineDown.deputy` to watch the one that watches
+([docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+
 **The supervisor, phase 1: facts and the journal (#466)** — the first part of a cluster-wide
 supervisor ([docs/SUPERVISOR-DESIGN.md](docs/SUPERVISOR-DESIGN.md)). It is **read-only**: it
 takes no action on any session yet.

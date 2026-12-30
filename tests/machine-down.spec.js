@@ -111,7 +111,7 @@ test.describe.serial('#1021 on real servers', () => {
 
   test('a machine whose sessions hang while its web server answers is told of as stuck', async () => {
     healthy = true;
-    await sleep(3000); // longer than the shortened minute it must be up
+    await until(() => fs.readFileSync(path.join(A.dir, 'handoffs', 'machine-down.json'), 'utf8').includes('"told":null'), 'it was up long enough to be told of again');
     hang = true;
     const got = await until(async () => { const l = (await items(A)).filter((i) => i.message.includes('is stuck')); return l.length ? l : null; }, 'the word about the stuck machine', 60000);
     expect(got[0].title).toBe('beta is down');
