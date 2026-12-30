@@ -53,6 +53,7 @@ import '../widgets/claude_account_sheet.dart';
 import '../widgets/format_utils.dart';
 import '../widgets/handoff_chip.dart';
 import '../widgets/lease_view.dart';
+import '../widgets/machine_card.dart';
 import '../widgets/machine_stripe.dart';
 import '../widgets/question_answer_panel.dart' show quickAnswerable;
 import '../widgets/reason_chip.dart';
@@ -1747,98 +1748,6 @@ class ArtifactLinks extends StatelessWidget {
           ),
         ),
     ]);
-  }
-}
-
-/// A size for a glance at a whole machine: `1.3 TB`, `169 GB`, `3.2 GB`, `—` unknown.
-String machineSize(int? bytes) {
-  if (bytes == null || bytes < 0) return '—';
-  const gb = 1024 * 1024 * 1024;
-  if (bytes >= 1024 * gb) return '${(bytes / (1024 * gb)).toStringAsFixed(1)} TB';
-  return bytes >= 10 * gb ? '${(bytes / gb).round()} GB' : '${(bytes / gb).toStringAsFixed(1)} GB';
-}
-
-String _machineUptime(int? sec) {
-  if (sec == null || sec < 0) return '';
-  final d = sec ~/ 86400, h = (sec % 86400) ~/ 3600;
-  return d > 0 ? 'up ${d}d ${h}h' : 'up ${h}h ${(sec % 3600) ~/ 60}m';
-}
-
-/// One machine in the dashboard's Machines section (#331). Colours follow the SERVER's
-/// `level` on each reading; this widget holds no thresholds.
-class MachineCard extends StatelessWidget {
-  const MachineCard({super.key, required this.name, this.color, this.note, this.profile, this.onAccount});
-  final String name;
-  final Color? color;
-
-  /// Opens this machine's "Switch account" sheet (#389); null hides the button.
-  final VoidCallback? onAccount;
-
-  /// Shown instead of readings (offline, too old, reading…), or null.
-  final String? note;
-  final MachineProfile? profile;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final small = theme.textTheme.bodySmall;
-    final muted = small?.copyWith(color: AppColors.onSurfaceVariant);
-    Color? tint(String? level) => switch (level) {
-          'hot' => theme.colorScheme.error,
-          'warn' => kWarnAmber,
-          _ => null,
-        };
-    Widget row(String label, String value, [String? level]) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 1),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(width: 104, child: Text(label, style: muted)),
-            Expanded(child: Text(value, style: small?.copyWith(color: tint(level)))),
-          ]),
-        );
-    String free(MachineFree? f) =>
-        f == null ? '—' : '${machineSize(f.freeBytes)} free of ${machineSize(f.totalBytes)}';
-    final p = profile;
-    final up = _machineUptime(p?.uptimeSec);
-    final s = p?.sessions;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              ServerSwatch(color: color),
-              Expanded(child: Text(name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
-              if (up.isNotEmpty) Text(up, style: muted),
-              if (onAccount != null)
-                IconButton(
-                  key: ValueKey('machine-account-$name'),
-                  icon: const Icon(Icons.manage_accounts_outlined, size: 20),
-                  tooltip: 'Claude account',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onAccount,
-                ),
-            ]),
-            const SizedBox(height: 6),
-            if (note != null || p == null)
-              Text(note ?? 'reading…', style: muted)
-            else ...[
-              row('Sessions', s == null ? '—' : '${s.count} of ${s.max} · ${s.working} working · ${s.waiting} waiting',
-                  s?.level),
-              row('CPU', '${p.cpuPct == null ? '—' : '${p.cpuPct}%'}${p.cores == null ? '' : ' of ${p.cores} cores'}',
-                  p.cpuLevel),
-              row('Memory', free(p.memory), p.memory?.level),
-              row('Virtual memory', free(p.commit), p.commit?.level),
-              if (p.disks == null || p.disks!.isEmpty)
-                row('Disk', '—')
-              else
-                for (final (i, d) in p.disks!.indexed) row(i == 0 ? 'Disk' : '', '${d.root} ${free(d)}', d.level),
-            ],
-          ],
-        ),
-      ),
-    );
   }
 }
 

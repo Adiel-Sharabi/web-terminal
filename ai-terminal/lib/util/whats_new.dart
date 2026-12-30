@@ -16,6 +16,12 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.174.0', [
+    'Machines is now Resources. It shows how much of this week each Claude account has used, on a graph, and when it runs out or how much stays unused if the pace stays as in the last 1, 2, 3, 6 or 24 hours.',
+    'It says which account new work should go to, and the pace a day that uses each one up exactly by its reset. It costs no tokens. (It needs a newer server.)',
+    'The graph shows where you are now, where the pace leads, and a line where the account runs out before its reset.',
+    'Every machine at a glance: can it take work, its sessions as a coloured bar, how full its memory is. The cards below have a gauge for memory, processor and each disk, side by side on an open foldable and a big screen.',
+  ]),
   WhatsNewEntry('1.173.0', [
     'On an open foldable or a tablet, Now has two columns: the waiting cards on the left, and the one you pick in full on the right, with its answer box, the last reply and the work items it names.',
     'After an answer, a Next button offers the following card. Nothing moves until you tap it.',

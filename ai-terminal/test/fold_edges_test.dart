@@ -19,7 +19,7 @@ import 'package:ai_terminal/screens/adaptive_home.dart';
 import 'package:ai_terminal/screens/dashboard_screen.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/home_view.dart';
-import 'package:ai_terminal/screens/mission_control/machines_view.dart';
+import 'package:ai_terminal/screens/mission_control/resources_view.dart';
 import 'package:ai_terminal/screens/session_screen.dart';
 import 'package:ai_terminal/screens/work_board_screen.dart';
 import 'package:ai_terminal/services/mc_feed.dart';
@@ -256,13 +256,13 @@ void main() {
     expect(find.byType(McHomeView), findsOneWidget);
 
     // From the machines page it goes over the page, so one Back is that page again.
-    await tester.tap(find.text('Machines').last);
+    await tester.tap(find.text('Resources').last);
     await settle();
-    tester.widget<McMachinesView>(find.byType(McMachinesView)).onOpenSession!(_s('alpha-one'));
+    tester.widget<McResourcesView>(find.byType(McResourcesView)).onOpenSession!(_s('alpha-one'));
     await settle();
     expect(navigator().canPop(), isTrue);
     await pop();
-    expect(find.byType(McMachinesView), findsOneWidget);
+    expect(find.byType(McResourcesView), findsOneWidget);
 
     // A session picked from a sheet while the screen waits off stage takes that screen.
     await tester.tap(find.text('Browse').last);

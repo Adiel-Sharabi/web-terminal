@@ -393,7 +393,7 @@ void main() {
     await tester.drag(list, const Offset(0, -150));
     await tester.pumpAndSettle();
     expect(scale(), 0);
-    await tester.tap(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text('Machines')));
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text('Resources')));
     await tester.pumpAndSettle();
     expect(scale(), 1, reason: 'a tab change brings it back');
     feed.dispose();

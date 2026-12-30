@@ -2751,6 +2751,8 @@ String? machineLevel(dynamic v) => const {'ok', 'warn', 'hot'}.contains(v) ? v a
 /// session needs. Read in full only while the dashboard's Machines section is open; the
 /// new-session sheet reads its sessions part (#421).
 class MachineProfile {
+  /// The server's own name for itself, which `/api/account-usage` names it by (#1034).
+  final String? name;
   final int? cpuPct;
   final int? cores;
   final String? cpuLevel;
@@ -2763,6 +2765,7 @@ class MachineProfile {
   final int? uptimeSec;
 
   const MachineProfile({
+    this.name,
     this.cpuPct,
     this.cores,
     this.cpuLevel,
@@ -2783,6 +2786,7 @@ class MachineProfile {
     final waiting = s is Map ? _asInt(s['waiting']) : null;
     final disks = json['disks'];
     return MachineProfile(
+      name: json['name'] is String ? json['name'] as String : null,
       cpuPct: _asInt(cpu['pct']),
       cores: _asInt(cpu['cores']),
       cpuLevel: machineLevel(cpu['level']),

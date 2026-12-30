@@ -324,7 +324,7 @@ given (its `LayoutBuilder`), not to the device. A device's
 class (phone or tablet at a shortest side of 600) is recorded for usage only and never changes layout.
 
 **Desktop and wide (900 and up):**
-- **Navigation.** A navigation rail on the left with labels: **Now, Browse, Machines** (#513: Mission
+- **Navigation.** A navigation rail on the left with labels: **Now, Browse, Resources** (#513: Mission
   Control is the app's one home; nothing swaps to another). At its top is **Start work** (#707), one
   persistent button, the same on every tab.
 - **Now column.** Now is one centred column, **at most 900 wide**, with list padding 12 / 8 / 12 / 24
@@ -336,7 +336,7 @@ class (phone or tablet at a shortest side of 600) is recorded for usage only and
 - **Density.** Pointer density: compact chips and buttons are allowed.
 
 **Phone (below 900):**
-- **Navigation.** A bottom navigation bar: **Now, Browse, Machines** (#513). **Start work** (#707) is a floating button on every tab; it steps aside while a list scrolls down and returns on a scroll up. On Browse's Sessions the list's own New session button sits one button-height above it, never under it.
+- **Navigation.** A bottom navigation bar: **Now, Browse, Resources** (#513). **Start work** (#707) is a floating button on every tab; it steps aside while a list scrolls down and returns on a scroll up. On Browse's Sessions the list's own New session button sits one button-height above it, never under it.
 - **Content.** A single column with the same list padding. Both sheets open full screen.
 - **Card face (#662).** A Now card's face shows **the question, the reason line, the recommended option as
   one tap (a tonal button with the gold star, its consequence under it), and Later**. **Show all** opens the
@@ -602,6 +602,21 @@ mission when the row has no work item.
 - **Stale or unreachable:** a caution container with an amber icon and Body Small text that names when the
   data was read.
 - **Offline:** a 4 dp left border in the reachability colour.
+
+### Graphs and meters (#1034)
+- **One series, one neutral line:** 2 dp in the text colour over a 10% fill; the past is solid, a forecast dashed. A line
+  turns amber only when it is a warning (it runs out before the reset), and the sentence above the graph says so in words.
+  A reference line is a hairline with its name on it. One axis, never two.
+- **Readable without the graph:** the key figure and the forecast are text, a touch or hover reads any moment, and the
+  values are listed in a table.
+- **How it ends is written on the graph:** where the account runs out, an amber dashed line with the day and the time
+  without it shaded up to the reset; else the part that goes unused, marked at the reset. Words sit on a plate of the card's
+  colour, so no line runs through them.
+- **Gauge (`RingGauge`):** how full one thing is, clockwise from the top with the figure inside. Neutral until the server's
+  `level` says otherwise; then the ring and the label take the colour, and the label says the word ("Memory, very low").
+- **At a glance:** one row a machine: an icon and its worst reading in words (else "Has room"), its sessions as a bar, its
+  memory. A machine with room is neutral, so the one that has none is what the eye finds.
+- **Unknown is "—"** or a sentence, never 0 and never an empty bar.
 
 ### Navigation
 - **Wide:** a navigation rail with labels.

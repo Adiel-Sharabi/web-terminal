@@ -441,13 +441,16 @@ void main() {
       await tester.pump();
       expect(paths, contains('/api/machine'));
       final card = find.byKey(ValueKey('board-machine-${_server.baseUrl}'));
-      expect(find.descendant(of: card, matching: find.text('2 of 10 · 1 working · 1 waiting')), findsOneWidget);
-      expect(find.descendant(of: card, matching: find.text('3.0 GB free of 64 GB')), findsOneWidget);
-      expect(find.descendant(of: card, matching: find.text('19 GB free of 68 GB')), findsOneWidget);
-      expect(find.descendant(of: card, matching: find.text('C: 5.0 GB free of 931 GB')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('2 of 10')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.textContaining('1 working', findRichText: true)), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.textContaining('1 needs you', findRichText: true)), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('3.0 GB free')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('19 GB free')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('5.0 GB free')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('Disk C, very low')), findsOneWidget, reason: 'the colour never stands alone');
       expect(find.descendant(of: card, matching: find.text('up 1d 1h')), findsOneWidget);
       // the server's level colours it: a nearly full drive is the error colour
-      final disk = tester.widget<Text>(find.descendant(of: card, matching: find.text('C: 5.0 GB free of 931 GB')));
+      final disk = tester.widget<Text>(find.descendant(of: card, matching: find.text('5.0 GB free')));
       expect(disk.style?.color, AppTheme.dark.colorScheme.error);
       // remembered on this device - and it is the only view setting left to remember (#337)
       final saved = jsonDecode((await SharedPreferences.getInstance()).getString('wt.dashboard.view')!) as Map;

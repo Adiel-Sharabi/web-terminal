@@ -595,7 +595,7 @@ void main() {
       }
       expect(server.boardCalls.length, greaterThan(n));
       expect(server.boardCalls.last.queryParameters, {'refresh': '1'});
-      await tester.tap(find.descendant(of: find.byKey(const ValueKey('mc-rail')), matching: find.text('Machines')));
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('mc-rail')), matching: find.text('Resources')));
       await tester.pump();
       expect(find.byKey(const ValueKey('mc-board-wide')), findsNothing);
       await tester.pumpWidget(const SizedBox());
@@ -614,9 +614,9 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('phone: Board is under Browse in the bottom bar, beside Now and Machines', (tester) async {
+    testWidgets('phone: Board is under Browse in the bottom bar, beside Now and Resources', (tester) async {
       await pump(tester, const Size(400, 860));
-      for (final l in ['Now', 'Browse', 'Machines']) {
+      for (final l in ['Now', 'Browse', 'Resources']) {
         expect(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text(l)), findsOneWidget);
       }
       await _openBoard(tester, 'mc-bottom-bar');

@@ -19,6 +19,7 @@ import 'cloud_models.dart';
 import 'mc_ask_models.dart';
 import 'mc_models.dart';
 import 'models.dart';
+import 'resource_models.dart';
 import 'supervisor_models.dart';
 
 /// #558 - what a hand-over of a session's children did: how many moved, how many
@@ -396,6 +397,15 @@ class ApiClient {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Each Claude account's week, pace and forecast over the whole cluster (`GET /api/account-usage`,
+  /// #1034). Throws, so the caller can ask the next server and say why none answered.
+  Future<AccountUsageView> accountUsage() async {
+    final view = AccountUsageView.fromJson(
+        _decode(await _send('GET', '/api/account-usage', timeout: const Duration(seconds: 15))));
+    if (view == null) throw const ApiException(0, malformedMessage);
+    return view;
   }
 
   // --- #975 cloud sessions (only for a server that advertises `cloud-sessions`) ---

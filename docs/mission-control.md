@@ -1349,7 +1349,7 @@ Tests: `tests/mc-board.spec.js` (the columns, the badge, the age, the order, the
 `ai-terminal/lib/screens/mission_control/board_view.dart` renders this answer; `McBoardFeed`
 (`lib/services/mc_board_feed.dart`) reads it from the server that answered Now (`McFeed.servedBy`, the authority)
 every 30 s while the tab is on screen, and the Refresh button (and a pull on a list) asks for `?refresh=1`.
-The tab is **Board**, beside Now: in the desktop side nav (Now, Board, Sessions, Machines) and the phone's bottom bar
+The tab is **Board**, beside Now: in the desktop side nav (Now, Board, Sessions, Machines; since #1034 Machines is Resources) and the phone's bottom bar
 (Now, Board, Ask, Machines). Desktop: five columns side by side (sideways scroll under 270 px each); phone: one swipeable
 page per column, its count on the tab. A card shows the ref and title, then chips: source (`Contoso · ADO`, or the repo), project, state
 (the ADO station, else the stage), the age (`2 d in column`; a candidate `3 d old`; nothing when the server does not know it) and the wait
