@@ -1543,6 +1543,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   (per message sent), so a short week no longer reads as a good one.
   Each figure says how many cases it rests on, is compared only with weeks that recorded the same things, and
   gets no verdict on a handful of cases (#634).
+  It also says how many work items had a pull request ready, how many were merged and how many waited when the week
+  ended, with the units spent per ready item (GitHub and Azure DevOps; Azure DevOps needs `ADO_PAT`); an estimate of
+  the share spent by sessions that manage other sessions; how many stuck sessions nobody saw; and the points of its
+  week each Claude account spent, from an hourly record the same machine keeps in `logs/account-week.jsonl` (#1021).
 - **Change log (#638):** record a change meant to move a figure (`node scripts/change-log.js add`, then `live`), and
   the retrospective shows that figure before and in each whole week since, what is due for review, and no trend
   across a figure whose definition changed.

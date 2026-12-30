@@ -188,7 +188,7 @@ test.describe('GET /api/account-usage (#1034)', () => {
     fs.writeFileSync(path.join(dir, 'api-tokens.json'), JSON.stringify({ [token]: { label: '1034', created: Date.now(), expires: Date.now() + 3600e3 } }));
     fs.writeFileSync(path.join(dir, 'cluster-tokens.json'), JSON.stringify(Object.fromEntries(peers.map((x) => [x.url, { token: x.token, name: x.name, authenticated: Date.now() }]))));
     fs.writeFileSync(path.join(dir, 'autoswitch.json'), JSON.stringify({ activeKey: `${email}|Org`, switchedAt: Date.now() - 3600e3 }));
-    return { dir, token, env: { WT_CLAUDE_ACCOUNT_HOME: home, WT_ACCOUNT_SWITCH_FILE: path.join(dir, 'autoswitch.json'), WT_ACCOUNT_USAGE_TTL_MS: '500' } };
+    return { dir, token, env: { WT_CLAUDE_ACCOUNT_HOME: home, WT_ACCOUNT_SWITCH_FILE: path.join(dir, 'autoswitch.json'), WT_ACCOUNT_USAGE_TTL_MS: '500', WT_RETRO_DIR: path.join(dir, 'retro') } };
   };
 
   test('two servers: readings are merged by account, a peer that stops keeps its history, a restart keeps this one\'s, and no token leaves', async () => {
@@ -198,7 +198,7 @@ test.describe('GET /api/account-usage (#1034)', () => {
     const b = setUp('Beta', [], 'b@x.test');
     const a = setUp('Alpha', [{ name: 'Beta', url: `http://127.0.0.1:${portB}`, token: b.token }], 'a@x.test');
     // Beta's first run: the readings it still remembers start the history.
-    fs.writeFileSync(path.join(b.dir, 'metrics.json'), JSON.stringify({ old: { sevenD: 30, sevenDResetAt: resetB, ts: Date.now() - 7 * 3600e3 } }));
+    fs.writeFileSync(path.join(b.dir, 'metrics.json'), JSON.stringify({ old: { sevenD: 30, sevenDResetAt: resetB, ts: Date.now() - 7 * 3600e3 }, older: { sevenD: 50, sevenDResetAt: resetB - WEEK, ts: resetB - WEEK - 10 * 3600e3 } }));
     const [sb, sa] = await Promise.all([startServer(b.dir, portB, '1034b', b.env), startServer(a.dir, portA, '1034a', a.env)]);
     let again = null;
     try {
@@ -213,6 +213,14 @@ test.describe('GET /api/account-usage (#1034)', () => {
       expect(v.accounts.map((x) => [x.key, x.used, x.on])).toEqual([['a@x.test', 13, ['Alpha']], ['b@x.test', 43, ['Beta']]]);
       expect(v.accounts[1].series.map((s) => s[1]), 'the remembered reading starts the graph; a late lower one adds nothing').toEqual([30, 43]);
       expect(v.accounts[1].paces.find((x) => x.hours === 6 && !x.week).gained, '13 points spread over the 7 h between two readings').toBeCloseTo(11.1, 0);
+      // #1021: building a retrospective first records the hours, from every machine's points - all of them,
+      // also with a log that already reaches this hour (the peer may not have answered when it was written)
+      fs.writeFileSync(path.join(a.dir, 'account-week.jsonl'), `${JSON.stringify({ t: hour - 3600e3, account: 'a@x.test', used: 1, reset: resetA })}\n`);
+      await ca.post('/api/usage/retro/run');
+      const hours = fs.readFileSync(path.join(a.dir, 'account-week.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      expect(hours.filter((r) => r.account === 'b@x.test').length, 'the peer\'s 7 h old reading fills the hours since').toBeGreaterThanOrEqual(6);
+      expect(hours.filter((r) => r.account === 'b@x.test' && r.used === 50).length, 'a week that ended five days ago is worked out too').toBeGreaterThan(0);
+      expect(hours.every((r) => r.t % 3600e3 === 0 && r.t <= Date.now())).toBe(true);
       expect(v.machines).toEqual([{ name: 'Alpha', state: 'ok', account: 'a@x.test' }, { name: 'Beta', state: 'ok', account: 'b@x.test' }]);
       expect(Array.isArray(v.share)).toBe(true);
       expect(JSON.stringify(v)).not.toMatch(/accessToken|refreshToken|rt-/);
@@ -233,5 +241,60 @@ test.describe('GET /api/account-usage (#1034)', () => {
       await Promise.all([sb.stop(), sa.stop(), again && again.stop()]);
       for (const d of [a.dir, b.dir]) fs.rmSync(d, { recursive: true, force: true });
     }
+  });
+});
+
+test.describe('the hourly rows and a week\'s points (#1021)', () => {
+  const at = (hoursAgo) => NOW - hoursAgo * HOUR;
+  const points = [p(5, 10, RESET_A, 'a@x.test'), p(3, 14), p(1, 15), p(2, 40, RESET_B)];
+
+  test('one row an hour for a proven window: the highest reading as of that hour, none before the first', () => {
+    const rows = lib.hourlyRows({ machines: [machine({ points })], from: at(7), to: NOW });
+    expect(rows.map((r) => [(NOW - r.t) / HOUR, r.account, r.used])).toEqual(
+      [[5, 'a@x.test', 10], [4, 'a@x.test', 10], [3, 'a@x.test', 14], [2, 'a@x.test', 14], [1, 'a@x.test', 15], [0, 'a@x.test', 15]]);
+    expect(rows.every((r) => r.reset === RESET_A), 'a window nobody proved has no row').toBe(true);
+    expect(lib.hourlyRows({ machines: [machine({ points })], from: at(1), to: NOW }).map((r) => r.t)).toEqual([NOW]);
+  });
+
+  test('a window\'s last hour and the week\'s last hour are counted', () => {
+    const reset = at(2), ends = [p(5, 60, reset, 'a@x.test'), { at: reset - 60e3, reset, pct: 80 }];
+    const rows = lib.hourlyRows({ machines: [machine({ points: ends })], from: at(7), to: NOW });
+    expect(rows.map((r) => [(NOW - r.t) / HOUR, r.used]), 'the hour of the reset carries what it ended at, and none after').toEqual([[5, 60], [4, 60], [3, 60], [2, 80]]);
+    // a window that began with the week and ends with it: its only row is the one at the week's end
+    const from = reset - 3 * 24 * HOUR, to = from + WEEK;
+    expect(lib.weekGains([{ t: to, account: 'a@x.test', used: 25, reset: to }], from, to), 'the row at the week\'s end is in the week').toEqual([{ account: 'a@x.test', gained: 25, used: 25 }]);
+  });
+
+  test('a window that ended inside the week says nothing of where the account stood at its end', () => {
+    const from = at(10 * 24), to = from + WEEK, old = from + 2 * 24 * HOUR;
+    const rows = [{ t: from, account: 'a@x.test', used: 40, reset: old }, { t: old, account: 'a@x.test', used: 55, reset: old }];
+    expect(lib.weekGains(rows, from, to)).toEqual([{ account: 'a@x.test', gained: 15, used: null }]);
+  });
+
+  test('a log that begins after the week did gives no figure for a window begun inside it', () => {
+    const from = at(10 * 24), to = from + WEEK, next = from + 9 * 24 * HOUR;
+    const rows = [{ t: from + 3 * 24 * HOUR, account: 'a@x.test', used: 12, reset: next }];
+    expect(lib.weekGains(rows, from, to)).toEqual([{ account: 'a@x.test', gained: null, used: 12 }]);
+    expect(lib.weekGains([{ t: from, account: 'b@x.test', used: 3, reset: from + 24 * HOUR }, ...rows], from, to)[0].gained, 'recorded from the start: the whole of it').toBe(12);
+  });
+
+  test('a week counts each window from where it stood when the week began', () => {
+    const from = at(10 * 24), to = from + WEEK, old = from + 2 * 24 * HOUR, next = old + WEEK;
+    const row = (t, used, reset, account = 'a@x.test') => ({ t, account, used, reset });
+    const rows = [row(from - HOUR, 60, old), row(from, 62, old), row(from + HOUR, 70, old), row(old + HOUR, 3, next), row(old + 2 * HOUR, 9, next)];
+    expect(lib.weekGains(rows, from, to)).toEqual([{ account: 'a@x.test', gained: 17, used: 9 }]);
+    expect(lib.weekGains(rows.slice(2), from, to), 'what it stood at is not recorded: no figure, not a part of one')
+      .toEqual([{ account: 'a@x.test', gained: null, used: 9 }]);
+    expect(lib.weekGains([row(from + HOUR, 1, old), row(from + 2 * HOUR, 5, old)], from, to)[0].gained).toBe(5);
+    expect(lib.weekGains([row(from - HOUR, 60, from - 1), row(to + HOUR, 5, to + 2 * WEEK)], from, to), 'neither window touches the week').toEqual([]);
+  });
+});
+
+test.describe('working the hours over again (#1021)', () => {
+  const row = (t, used, account = 'a@x.test') => ({ t, account, used, reset: RESET_A });
+
+  test('only a new hour or a higher number is written again', () => {
+    const had = [row(NOW - HOUR, 10), row(NOW - HOUR, 12)];
+    expect(lib.newRows(had, [row(NOW - HOUR, 11), row(NOW - HOUR, 12), row(NOW - HOUR, 13), row(NOW, 9)])).toEqual([row(NOW - HOUR, 13), row(NOW, 9)]);
   });
 });
