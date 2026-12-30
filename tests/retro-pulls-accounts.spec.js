@@ -62,6 +62,24 @@ test.describe('#1021 the retrospective lines', () => {
     expect(retro.renderHtml(noAdo)).toContain('Not available: Azure DevOps pull requests');
   });
 
+  test('two accounts with one local part are told apart, and an unknown end of week is said', async () => {
+    expect(retro.accountNames(['a@x.test', 'b@x.test'])).toEqual(['a', 'b']);
+    expect(retro.accountNames(['a@one.test', 'a@two.test', 'b@x.test'])).toEqual(['a@one', 'a@two', 'b']);
+    expect(retro.accountNames(['a@one.test', 'a@one.example'])).toEqual(['a@one.test', 'a@one.example']);
+    const data = await build();
+    data.accounts = [{ account: 'a@one.test', gained: 3, used: null }, { account: 'a@two.test', gained: 1, used: 4 }];
+    const page = retro.renderHtml(data);
+    expect(page).toContain('a@one');
+    expect(page).toContain('<span class="dim">not recorded</span>');
+    expect(art.artifactModel({ retro: data, series: [] }).accounts.map((a) => [a.name, a.used])).toEqual([['a@one', null], ['a@two', 4]]);
+  });
+
+  test('an Azure DevOps error is not printed as GitHub\'s', async () => {
+    const data = await build();
+    data.sources.githubErrors = ['CI runs: timed out', 'GitHub pull requests of o/r unreadable', 'Azure DevOps pull request unreadable (HTTP 500)'];
+    expect(retro.renderHtml(data)).toContain('GitHub: CI runs: timed out. GitHub pull requests of o/r unreadable. Azure DevOps pull request unreadable (HTTP 500).');
+  });
+
   test('no account record is no section, and the model is never told an account', async () => {
     expect((await build({ accounts: () => null })).accounts).toBeNull();
     expect((await build({ accounts: () => [] })).accounts).toBeNull();

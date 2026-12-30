@@ -92,6 +92,12 @@ test.describe('#1021 which session is stuck', () => {
     }
   });
 
+  test('a question it holds for the owner is waiting on the owner, not stuck', () => {
+    const asks = [{ question: 'which one?', options: [{ label: 'a' }, { label: 'b' }] }];
+    expect(stuckOf([row({}, { asks })]), 'a reported ask').toEqual([]);
+    expect(stuckOf([row({}, { possibleAsk: { text: 'Shall I?', at: T } })]), 'one only in its reply').toEqual([]);
+  });
+
   test('a quiet spell something explained starts the count over', () => {
     const busy = run(servers([row({ backgroundTasks: [{ kind: 'command' }] })]), { to: T + 5 * HOUR });
     const after = (to) => run(servers([row()]), { state: busy.state, from: T + 5 * HOUR + 4 * MIN, to }).stuck;

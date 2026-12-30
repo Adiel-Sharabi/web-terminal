@@ -11085,7 +11085,7 @@ const _accountUsageView = createSettledCache({ ttlMs: parseInt(process.env.WT_AC
   };
 } });
 // #1021 - each account's week hour by hour, for the retrospective: written on the machine that builds it (config
-// `retro.enabled`). Each pass works the last three days over again, so a machine that was unreachable when an
+// `retro.enabled`). Each pass works over everything the machines still hold, so one that was unreachable when an
 // hour was written raises it later (a row is added, never changed: the reader takes the highest), and hours this
 // server was down are filled from the readings the machines still hold. A log that cannot be read is not appended to.
 const ACCOUNT_WEEK_FILE = process.env.WT_ACCOUNT_WEEK_FILE || path.join(__dirname, 'logs', 'account-week.jsonl');
@@ -11102,7 +11102,7 @@ function recordAccountWeek() {
     const now = Date.now();
     const hour = Math.floor(now / accountUsage.HOUR) * accountUsage.HOUR;
     if (hour <= _accountWeekHour) return;
-    const rows = accountUsage.newRows(had, accountUsage.hourlyRows({ machines: await clusterAccountUsage(), from: accountUsage.backfillFrom(had, now), to: now }));
+    const rows = accountUsage.newRows(had, accountUsage.hourlyRows({ machines: await clusterAccountUsage(), from: now - accountUsage.KEEP_MS, to: now }));
     _accountWeekHour = hour;
     if (!rows.length) return;
     fs.mkdirSync(path.dirname(ACCOUNT_WEEK_FILE), { recursive: true });

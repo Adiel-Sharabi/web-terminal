@@ -198,7 +198,7 @@ test.describe('GET /api/account-usage (#1034)', () => {
     const b = setUp('Beta', [], 'b@x.test');
     const a = setUp('Alpha', [{ name: 'Beta', url: `http://127.0.0.1:${portB}`, token: b.token }], 'a@x.test');
     // Beta's first run: the readings it still remembers start the history.
-    fs.writeFileSync(path.join(b.dir, 'metrics.json'), JSON.stringify({ old: { sevenD: 30, sevenDResetAt: resetB, ts: Date.now() - 7 * 3600e3 } }));
+    fs.writeFileSync(path.join(b.dir, 'metrics.json'), JSON.stringify({ old: { sevenD: 30, sevenDResetAt: resetB, ts: Date.now() - 7 * 3600e3 }, older: { sevenD: 50, sevenDResetAt: resetB - WEEK, ts: resetB - WEEK - 10 * 3600e3 } }));
     const [sb, sa] = await Promise.all([startServer(b.dir, portB, '1034b', b.env), startServer(a.dir, portA, '1034a', a.env)]);
     let again = null;
     try {
@@ -213,10 +213,13 @@ test.describe('GET /api/account-usage (#1034)', () => {
       expect(v.accounts.map((x) => [x.key, x.used, x.on])).toEqual([['a@x.test', 13, ['Alpha']], ['b@x.test', 43, ['Beta']]]);
       expect(v.accounts[1].series.map((s) => s[1]), 'the remembered reading starts the graph; a late lower one adds nothing').toEqual([30, 43]);
       expect(v.accounts[1].paces.find((x) => x.hours === 6 && !x.week).gained, '13 points spread over the 7 h between two readings').toBeCloseTo(11.1, 0);
-      // #1021: building a retrospective first records the hours, from every machine's points
+      // #1021: building a retrospective first records the hours, from every machine's points - all of them,
+      // also with a log that already reaches this hour (the peer may not have answered when it was written)
+      fs.writeFileSync(path.join(a.dir, 'account-week.jsonl'), `${JSON.stringify({ t: hour - 3600e3, account: 'a@x.test', used: 1, reset: resetA })}\n`);
       await ca.post('/api/usage/retro/run');
       const hours = fs.readFileSync(path.join(a.dir, 'account-week.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
       expect(hours.filter((r) => r.account === 'b@x.test').length, 'the peer\'s 7 h old reading fills the hours since').toBeGreaterThanOrEqual(6);
+      expect(hours.filter((r) => r.account === 'b@x.test' && r.used === 50).length, 'a week that ended five days ago is worked out too').toBeGreaterThan(0);
       expect(hours.every((r) => r.t % 3600e3 === 0 && r.t <= Date.now())).toBe(true);
       expect(v.machines).toEqual([{ name: 'Alpha', state: 'ok', account: 'a@x.test' }, { name: 'Beta', state: 'ok', account: 'b@x.test' }]);
       expect(Array.isArray(v.share)).toBe(true);
@@ -253,6 +256,28 @@ test.describe('the hourly rows and a week\'s points (#1021)', () => {
     expect(lib.hourlyRows({ machines: [machine({ points })], from: at(1), to: NOW }).map((r) => r.t)).toEqual([NOW]);
   });
 
+  test('a window\'s last hour and the week\'s last hour are counted', () => {
+    const reset = at(2), ends = [p(5, 60, reset, 'a@x.test'), { at: reset - 60e3, reset, pct: 80 }];
+    const rows = lib.hourlyRows({ machines: [machine({ points: ends })], from: at(7), to: NOW });
+    expect(rows.map((r) => [(NOW - r.t) / HOUR, r.used]), 'the hour of the reset carries what it ended at, and none after').toEqual([[5, 60], [4, 60], [3, 60], [2, 80]]);
+    // a window that began with the week and ends with it: its only row is the one at the week's end
+    const from = reset - 3 * 24 * HOUR, to = from + WEEK;
+    expect(lib.weekGains([{ t: to, account: 'a@x.test', used: 25, reset: to }], from, to), 'the row at the week\'s end is in the week').toEqual([{ account: 'a@x.test', gained: 25, used: 25 }]);
+  });
+
+  test('a window that ended inside the week says nothing of where the account stood at its end', () => {
+    const from = at(10 * 24), to = from + WEEK, old = from + 2 * 24 * HOUR;
+    const rows = [{ t: from, account: 'a@x.test', used: 40, reset: old }, { t: old, account: 'a@x.test', used: 55, reset: old }];
+    expect(lib.weekGains(rows, from, to)).toEqual([{ account: 'a@x.test', gained: 15, used: null }]);
+  });
+
+  test('a log that begins after the week did gives no figure for a window begun inside it', () => {
+    const from = at(10 * 24), to = from + WEEK, next = from + 9 * 24 * HOUR;
+    const rows = [{ t: from + 3 * 24 * HOUR, account: 'a@x.test', used: 12, reset: next }];
+    expect(lib.weekGains(rows, from, to)).toEqual([{ account: 'a@x.test', gained: null, used: 12 }]);
+    expect(lib.weekGains([{ t: from, account: 'b@x.test', used: 3, reset: from + 24 * HOUR }, ...rows], from, to)[0].gained, 'recorded from the start: the whole of it').toBe(12);
+  });
+
   test('a week counts each window from where it stood when the week began', () => {
     const from = at(10 * 24), to = from + WEEK, old = from + 2 * 24 * HOUR, next = old + WEEK;
     const row = (t, used, reset, account = 'a@x.test') => ({ t, account, used, reset });
@@ -265,14 +290,8 @@ test.describe('the hourly rows and a week\'s points (#1021)', () => {
   });
 });
 
-test.describe('working the recent hours over again (#1021)', () => {
+test.describe('working the hours over again (#1021)', () => {
   const row = (t, used, account = 'a@x.test') => ({ t, account, used, reset: RESET_A });
-
-  test('a pass starts three days back, earlier when the log ends earlier, and takes all the machines hold with none', () => {
-    expect(lib.backfillFrom([], NOW)).toBe(NOW - lib.KEEP_MS);
-    expect(lib.backfillFrom([row(NOW - HOUR, 5)], NOW)).toBe(NOW - 3 * 24 * HOUR);
-    expect(lib.backfillFrom([row(NOW - 5 * 24 * HOUR, 5)], NOW)).toBe(NOW - 5 * 24 * HOUR);
-  });
 
   test('only a new hour or a higher number is written again', () => {
     const had = [row(NOW - HOUR, 10), row(NOW - HOUR, 12)];

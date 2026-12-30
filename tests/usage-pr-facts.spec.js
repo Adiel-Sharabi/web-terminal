@@ -277,6 +277,18 @@ test('a repo that never had a pull request is read from my commits', async () =>
   expect(allNull(await run(items(`${REPO}#1`), { gh: many }))).toBe(true);
 });
 
+test('an item long untouched is not asked about, so a repo long gone blanks nothing', async () => {
+  const gh = fakeGh({ [REPO]: { prs: [pr('one (#1)', '2026-03-03T00:00:00Z')] } });
+  const records = [
+    { type: 'work-item', item: `${REPO}#1`, lastDay: '2026-03-03' },
+    { type: 'work-item', item: 'acme/gone#4', lastDay: '2025-11-02' },
+  ];
+  const got = await run(records, { gh });
+  expect(got.errors).toEqual([]);
+  expect(column(got, 'itemsReady')).toEqual([1, 0, 0]);
+  expect(gh.calls.some((a) => a.includes('acme/gone'))).toBe(false);
+});
+
 test('createAdo: null unless configured, else a GET under the organization', async () => {
   expect(createAdo({ org: 'acme' })).toBeNull();
   expect(createAdo({ pat: 'p' })).toBeNull();
