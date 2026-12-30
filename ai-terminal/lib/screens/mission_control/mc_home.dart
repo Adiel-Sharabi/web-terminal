@@ -1,13 +1,13 @@
 // #507 / #513 - Mission Control, the app's one home.
 //
 // Three places, the same on a desktop (a side nav, at or above [kDesktopSplitWidth]) and on a
-// phone (a bottom bar): Now, Browse, Machines.
+// phone (a bottom bar): Now, Browse, Resources.
 //  - Now: every card that waits on the person, then the work in progress, by work item or by mission
 //    (#513: Missions is a grouping inside Now, no tab).
 //  - Browse: Sessions - the session list with its split pane on a wide window (the sessions home that used
 //    to be a second home, [AdaptiveHome]) - and Board, the work items' board. Sessions is built the first
 //    time it is shown and then kept, so its list, filters and pane survive a switch.
-//  - Machines: the machines and leases view.
+//  - Resources: the Claude accounts, the machines and the leases (#1034).
 // Lines (#523) is the lines of work, each line's page and each subject's (#508, #509; the projects, on a
 // server with no lines), in its own navigator, over Now.
 //
@@ -56,10 +56,10 @@ import 'card_context_sheet.dart' show McCardContextPort;
 import 'card_focus.dart';
 import 'card_route.dart';
 import 'home_view.dart';
-import 'machines_view.dart';
 import 'now_pane.dart';
 import 'project_view.dart';
 import 'question_panel.dart';
+import 'resources_view.dart';
 import 'start_work_sheet.dart';
 import '../../services/ui_events.dart';
 import '../../util/window_layout.dart';
@@ -77,7 +77,7 @@ enum McTab {
   // #513 - Sessions and Board, one place ([McBrowse]).
   browse('Browse', Icons.view_list_outlined, Icons.view_list),
   projects('Lines', Icons.account_tree_outlined, Icons.account_tree),
-  machines('Machines', Icons.dns_outlined, Icons.dns);
+  resources('Resources', Icons.speed_outlined, Icons.speed);
 
   const McTab(this.label, this.icon, this.selectedIcon);
   final String label;
@@ -86,7 +86,7 @@ enum McTab {
 
   // No Lines tab (owner, 2026-11-26): the home is what runs. [projects] is still a place - a
   // line or project tapped on Now opens there, over Now, and Back returns to Now.
-  static const List<McTab> tabs = [now, browse, machines];
+  static const List<McTab> tabs = [now, browse, resources];
 }
 
 /// #513 - what Browse shows: the sessions (the session list, with its split pane on a wide window) or the
@@ -460,11 +460,11 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
 
   /// A page the person drills into: a session opened from it goes over it, so Back keeps the place.
   bool get _onDeepPage =>
-      _tab == McTab.projects || _tab == McTab.machines || (_tab == McTab.browse && _browse == McBrowse.board);
+      _tab == McTab.projects || _tab == McTab.resources || (_tab == McTab.browse && _browse == McBrowse.board);
 
   /// Every session Mission Control opens (a card, a sheet, New session, a tapped notification):
   /// beside the list while a touch window is split (#76, #1025), else - and from a project page,
-  /// the board or the machines - over Mission Control.
+  /// the board or the resources - over Mission Control.
   void _openSession(String id, {Session? initial}) {
     if (!_touchSplit || _onDeepPage) {
       // #792 - the session screen is pushed above Mission Control's tree: it carries the scope, so it can show
@@ -711,7 +711,7 @@ class _MissionControlHomeState extends State<MissionControlHome> with WidgetsBin
         McTab.browse => _browse == McBrowse.board
             ? McBoardView(feed: _board, onOpenSession: _openSession, onOpenSubject: _openBoardSubject)
             : const SizedBox.shrink(),
-        McTab.machines => McMachinesView(
+        McTab.resources => McResourcesView(
             servers: _servers,
             client: _client,
             repository: widget.repository,

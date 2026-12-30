@@ -14,7 +14,7 @@ import 'package:ai_terminal/api/models.dart';
 import 'package:ai_terminal/screens/adaptive_home.dart';
 import 'package:ai_terminal/screens/dashboard_screen.dart';
 import 'package:ai_terminal/screens/home_shell.dart';
-import 'package:ai_terminal/screens/mission_control/machines_view.dart';
+import 'package:ai_terminal/screens/mission_control/resources_view.dart';
 import 'package:ai_terminal/screens/mission_control/mc_cards.dart';
 import 'package:ai_terminal/screens/mission_control/mc_home.dart';
 import 'package:ai_terminal/screens/mission_control/mc_projects.dart';
@@ -499,11 +499,11 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('#513 desktop: a side nav of Now, Browse, Machines - no Missions, Board, Sessions or Lines tab, no swap', (tester) async {
+    testWidgets('#513 desktop: a side nav of Now, Browse, Resources - no Missions, Board, Sessions or Lines tab, no swap', (tester) async {
       await pump(tester, const Size(1400, 900));
       expect(find.byKey(const ValueKey('mc-rail')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-bottom-bar')), findsNothing);
-      for (final l in ['Now', 'Browse', 'Machines']) {
+      for (final l in ['Now', 'Browse', 'Resources']) {
         expect(find.descendant(of: find.byKey(const ValueKey('mc-rail')), matching: find.text(l)), findsOneWidget);
       }
       for (final l in ['Ask', 'Lines', 'Missions', 'Board', 'Sessions']) {
@@ -529,11 +529,11 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-    testWidgets('#513 phone: a bottom bar of Now, Browse, Machines; Browse holds Sessions and Board', (tester) async {
+    testWidgets('#513 phone: a bottom bar of Now, Browse, Resources; Browse holds Sessions and Board', (tester) async {
       await pump(tester, const Size(400, 860));
       expect(find.byKey(const ValueKey('mc-bottom-bar')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-rail')), findsNothing);
-      for (final l in ['Now', 'Browse', 'Machines']) {
+      for (final l in ['Now', 'Browse', 'Resources']) {
         expect(find.descendant(of: find.byKey(const ValueKey('mc-bottom-bar')), matching: find.text(l)), findsOneWidget);
       }
       for (final l in ['Lines', 'Ask', 'Missions', 'Board']) {
@@ -604,7 +604,7 @@ void main() {
       await tester.pump();
       expect(find.text('sessions 0', skipOffstage: false), findsNothing, reason: 'no split yet: nothing to bring forward');
       await nav(tester, 'Browse');
-      await nav(tester, 'Machines');
+      await nav(tester, 'Resources');
       SessionSelection.instance.showBoard();
       await tester.pump();
       expect(find.text('sessions 0'), findsNothing, reason: 'the board is the pane at rest: nothing asked for');
@@ -727,7 +727,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.dark,
         home: Scaffold(
-          body: McMachinesView(
+          body: McResourcesView(
             servers: () => const [_a, b],
             client: (sv) => ApiClient(sv, httpClient: MockClient((_) async => http.Response('{}', 404))),
             repository: repo,
@@ -738,8 +738,8 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey('mc-machine-http://alpha.test:7681')), findsOneWidget);
       expect(find.byKey(const ValueKey('mc-machine-http://beta.test:7681')), findsOneWidget);
-      expect(find.text('Alpha'), findsOneWidget);
-      expect(find.text('Beta'), findsOneWidget);
+      expect(find.text('Alpha'), findsNWidgets(2), reason: 'at a glance, and its card');
+      expect(find.text('Beta'), findsNWidgets(2));
       await tester.pumpWidget(const SizedBox());
     });
   });

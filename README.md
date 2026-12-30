@@ -312,6 +312,22 @@ drive and virtual-memory figures cost the server a CIM query, so they are read o
 the section is open (`GET /api/machine`, cached for a minute); whether it is open is
 remembered per device.
 
+**Resources (#1034, companion)** - Mission Control's third tab (it was Machines): what the fleet has and how fast it is
+used. It costs no tokens: every figure is one the servers already hold.
+- **Each Claude account's week:** how much is used and when it resets; a graph of the week; and a forecast from the pace of
+  the last 1, 2, 3, 6 or 24 hours or of the week so far (one choice for both accounts), drawn on the graph: a line where it runs
+  out and how long before the reset, or how much would go unused. Beside it, the pace a day that uses it up exactly by the reset. One line says which
+  account new work should go to. A pace drawn from under 3 points is called a rough guess (Claude reports whole percents).
+- **At a glance:** a row a machine: its worst reading in words or "Has room", its sessions as a bar, how full its memory is.
+- **Each machine:** sessions that need you, work and sleep against the soft limit; memory, processor, virtual memory and
+  disks; the memory sleeping sessions hold and how many slept over a day; its account, its share of the week's tokens, its
+  server version. One column on a phone, two on an open foldable, up to four on a big screen.
+
+The readings come from Claude's own status line, filed by the week they belong to (its reset time), so a session that still
+reports the account before a switch never counts for the new one. Every rise is kept in `logs/account-usage.jsonl`, of which
+the last three weeks are used. `GET /api/account-usage` merges every machine's (`lib/account-usage.js`); use of an account outside these machines
+shows after the next answer on one of them.
+
 A collapsible **Leases** section shows every cluster resource lease (below): for each resource,
 who holds it (the session and its machine, for how long, until when) and who waits behind it in
 order, with a tap through to the holder's session. Its title carries the counts, so it tells
@@ -986,7 +1002,7 @@ filed with one names its credential as `scoped:<label>`. The rules are one table
 
 **Switch a machine's Claude account** — with two Claude subscriptions, move a machine from one
 to the other without logging in again. In the companion, the account button on a machine's card
-(dashboard → Machines) shows who that machine is logged in to and the accounts saved on it; pick
+(Resources, or Board → Machines) shows who that machine is logged in to and the accounts saved on it; pick
 one and the machine switches. Its **running** sessions follow with no restart, because Claude Code
 rereads its login from disk. Only the login changes (`claudeAiOauth` in
 `~/.claude/.credentials.json`, `oauthAccount` in `~/.claude.json`), plus Claude Code's own approval
@@ -1330,7 +1346,7 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   last heard 3 min ago` (it did not answer; its cards may be missing). Amber, like the stale banner. Every machine read fresh: no chip.
   Client only: it reads `servers` of `GET /api/mc/home`; the rule is `lib/services/mc_freshness.dart`.
 - **One Now, one home (#513, companion):** Mission Control is the app's only home: Now, Browse and
-  Machines, the same on the desktop rail and the phone's bottom bar. Now's In progress lists one row per
+  Resources, the same on the desktop rail and the phone's bottom bar. Now's In progress lists one row per
   work item, or, switched to **Missions** (kept on the device; offered when the server advertises
   `mc-sessions`), one row per session you started - the cards stay first and flat either way, and a
   mission opens as its own page. **Browse** holds **Sessions** (the session list, with its split pane on a

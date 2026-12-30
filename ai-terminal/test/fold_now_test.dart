@@ -476,7 +476,7 @@ void main() {
     await shape(tester, _closed);
     await shape(tester, _open);
     // Read again, now with previews.
-    await tester.tap(_k('mc-nav-machines'));
+    await tester.tap(_k('mc-nav-resources'));
     await tester.pumpAndSettle();
     await tester.tap(_k('mc-nav-now'));
     await tester.pumpAndSettle();
@@ -520,7 +520,7 @@ void main() {
     await tester.tap(_k('mc-pick-Alpha|s-2|you:2'));
     await tester.pumpAndSettle();
     await tester.enterText(_k('mc-card-reply-field'), 'for two');
-    await tester.tap(_k('mc-nav-machines'));
+    await tester.tap(_k('mc-nav-resources'));
     await tester.pumpAndSettle();
     await tester.tap(_k('mc-nav-now'));
     await tester.pumpAndSettle();
@@ -538,7 +538,7 @@ void main() {
     await tester.tap(_k('mc-card-reply-send'));
     await tester.pumpAndSettle();
     expect(find.descendant(of: _pane, matching: find.textContaining('Answered: done with it')), findsOneWidget, reason: 'it stays until the person moves');
-    await tester.tap(_k('mc-nav-machines'));
+    await tester.tap(_k('mc-nav-resources'));
     await tester.pumpAndSettle();
     await tester.tap(_k('mc-nav-now'));
     await tester.pumpAndSettle();
