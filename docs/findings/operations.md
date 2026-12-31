@@ -520,7 +520,7 @@ still ask about external CLAUDE.md imports, Enter is pressed only on the refusin
 - Pull only, `GET /api/cloud?sync=1` every minute; a copy keeps the local id. Messages go through `mergeCopies`: an older or equal
   copy that adds nothing returns OURS, or two servers that order turns differently rewrite each other for ever. One revision is fetched once per peer.
 - Only a removal mark (`removed` in `cloud-sessions.json`, newest 300) takes a session away on the other side; a missing one never does, and
-  an eviction leaves a mark too, or the copy would come back.
+  an eviction (#1003: of a failed start only) leaves a mark too.
 - One background reader: whoever started it (`from` marks a copy). The copy reads when that peer is silent 10 min, no longer lists it, or
   reports a failed read (another account).
 - `sends` and the start's `requestId` travel, so a repeat through the other server is answered. The app repeats an unanswered message to its own server only.
@@ -563,10 +563,30 @@ third found the finished turn; a follow-up over stdin was answered; no transcrip
   between skewed clocks, may lose: the servers still agree.
 - `?sync=1` sends the raw title plus `star` and `name`; a missing or bad field says nothing (an older server). They are merged
   before anything about messages, so a transcript that cannot be fetched does not hold them back.
-- A starred session is never evicted at the 100 cap; with nothing else to drop, the start is refused. A removal still wins
-  over a star.
-- **Limit of that protection:** it is per server. A peer that holds its copy unstarred (link down, not yet synced, or an older
-  version) can still evict it, and its removal mark then removes the starred record here too.
+- A removal wins over a star. Since #1003 the 100 cap removes no created session at all, starred or not; a peer on an older
+  version still does, and its removal mark then removes the record here too.
+
+**Archived at claude.ai (#1003, 2026-12-28)**
+- **Control requests, measured on CLI 2.1.358** (re-probe after a CLI release): `claude -p --input-format stream-json
+  --output-format stream-json --verbose --strict-mcp-config --setting-sources ""`, one JSON line each on stdin,
+  `{type:"control_request", request_id, request}`, after `{subtype:"initialize"}` is answered. No prompt, no model call; answers
+  are `control_response` lines, matched by `request_id`, and many go on one stdin (two in 0.6 s).
+  `{subtype:"get_cloud_session", session_id}` → `{status:"ok", title, branch, environment_kind, session:{status,
+  lifecycle_status, worker_status, last_event_at}}`; an unknown id, or one of another account → `{status:"unavailable"}`.
+  `{subtype:"update_cloud_session", session_id, action:"archive"|"unarchive"}` → `{status:"ok"}` (0.7 s); the session then
+  reads `status` and `lifecycle_status` `archived` (before: `idle` / `active`).
+- An archived session still teleports (same messages); a send to it is refused (`... is archived and cannot accept new
+  messages`, which names the session id, so the server answers in its own words).
+- **The rule: only a positive answer changes state.** `lifecycle_status` exactly `archived` hides, exactly `active` shows, and
+  only for the request that asked about that session. Unavailable, no answer, an error, another word or a session missing from
+  a list change nothing: these are internal requests, and a later CLI may answer differently. Never read `list_cloud_sessions`'
+  silence as archived.
+- Hidden is not removed: no removal mark, record and messages kept, no alert, no background read beyond one for what was said
+  after the last. The flag travels between peers with the time it was confirmed (a sweep is stamped with its start); the later
+  word wins, so a server that can no longer ask does not keep a session hidden.
+- The sweep shares the reads' single lane. It is started by the timer and by a person's `refresh=1` only, never by an app's
+  poll or a peer's sync. A run whose cost is not zero stops the automatic ones; a login that reaches no session is asked less
+  and less often (up to 6 h).
 
 ## The bug-hunt dispatcher, step 2 of the herd plan (#1021)
 

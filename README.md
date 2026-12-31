@@ -108,9 +108,16 @@ login between folders (each renewal ends the other copy).
 
 **Star and rename (#992).** A cloud session can be starred, so it shows in Favorites, and given a name of your own. The name
 is kept on your servers only, not on claude.ai. Both travel to the other server of the pair, and of two changes the later
-one wins. A server never drops a session it holds as starred to make room in its list (100 at
-most). The other server can still drop its own copy if it does not have the star yet (the link is down or not yet synced, or
-it runs an older version), and that removal then takes the starred session off both.
+one wins.
+
+**Finished and archived in the app (#1003).** Sessions finished more than a day ago are folded into a *Finished* group, closed by default; the search still finds them. An *Archived (n)* line opens the hidden ones, each with Open and Remove. The Remove question offers *also archive it at claude.ai*, off each time.
+
+**Archived at claude.ai (#1003).** A session you archive at claude.ai leaves the list within a few minutes. It is only hidden:
+the saved copy of its conversation stays, can still be read (`GET /api/cloud?archived=1` lists the hidden ones), and it comes
+back if you unarchive it there. It takes no new messages while archived. Removing a session can also archive it at claude.ai.
+The server asks claude.ai by itself every few minutes, on the same login as the reads and with no model call; an answer that
+does not plainly say "archived" or "active" changes nothing. Hidden sessions do not count toward the list's 100, and no
+created session is ever removed to make room: a full list refuses the next start (only a start that failed makes way).
 
 A session that stops on a question (or on a connector's tool for 3 minutes, which **may** be an approval) is listed as `waiting`, and you
 are alerted once through your ntfy alerts topic (#991). You answer at claude.ai: a message does not answer a question.
@@ -119,8 +126,8 @@ are alerted once through your ntfy alerts topic (#991). You answer at claude.ai:
 in the home folder) are optional. An invalid field switches the feature off and the log names it. A usage freeze refuses start and send. A session that failed to
 start keeps its `prompt`, so it can be sent again.
 Routes, all behind your login (a scoped token is refused): `GET /api/cloud`, `POST /api/cloud/sessions`,
-`POST /api/cloud/sessions/:id/message`, `GET /api/cloud/sessions/:id/transcript?refresh=1` (`refresh=auto` for a timer: it never reads once a read costs tokens; the saved messages come within 20 s, `session.reading` says a read still runs, and `have=<revision>` leaves out messages you already hold), `PATCH /api/cloud/sessions/:id` (`{title?, favorite?, rank?, after?}`: `rank` only with `favorite: true`, for a drag; `after` is the `titleAt`/`favoriteAt` the client was showing), `DELETE /api/cloud/sessions/:id`
-(forgets it here; the cloud session stays). Environment ids are never sent to a client. Details:
+`POST /api/cloud/sessions/:id/message` (409 with `reason: "archived"` for an archived one), `POST /api/cloud/sessions/:id/archive` (archives at claude.ai and removes nothing; 502 says it was not confirmed, with `maybeArchived` when it may have gone through), `GET /api/cloud?refresh=1` (also asks claude.ai which are archived, without waiting), `GET /api/cloud/sessions/:id/transcript?refresh=1` (`refresh=auto` for a timer: it never reads once a read costs tokens; the saved messages come within 20 s, `session.reading` says a read still runs, and `have=<revision>` leaves out messages you already hold), `PATCH /api/cloud/sessions/:id` (`{title?, favorite?, rank?, after?}`: `rank` only with `favorite: true`, for a drag; `after` is the `titleAt`/`favoriteAt` the client was showing), `DELETE /api/cloud/sessions/:id`
+(forgets it here and on the paired server; it never touches the cloud session). Environment ids are never sent to a client. Details:
 [docs/findings/operations.md](docs/findings/operations.md).
 
 **MCP server for agents** — `scripts/wt-mcp.js` gives any Claude Code session nine tools to

@@ -21,6 +21,7 @@ Map<String, dynamic> cloudJson({
   String? url = 'https://claude.ai/code/session_made-up',
   String? stateReason,
   int? readAt,
+  int? lastChangeAt,
   bool reading = false,
   String? readError,
   String? prompt,
@@ -31,6 +32,7 @@ Map<String, dynamic> cloudJson({
   int? favoriteRank,
   int? favoriteAt,
   int? titleAt,
+  bool archived = false,
 }) =>
     {
       // #992 - an older server sends none of these.
@@ -49,13 +51,18 @@ Map<String, dynamic> cloudJson({
       'state': state,
       'stateReason': stateReason,
       'readAt': readAt,
+      'lastChangeAt': ?lastChangeAt,
       'reading': reading,
       'readError': readError,
       'lastText': null,
       'prompt': ?prompt,
       'waiting': ?waiting,
       if (copy) 'copy': true,
+      if (archived) 'archived': true,
     };
+
+/// An entry of the list's `archived` (#1003).
+Map<String, dynamic> archivedMark(String id, {String? url, int at = 5000}) => {'id': id, 'url': url, 'at': at};
 
 Map<String, dynamic> turn(String role, String text) => {'role': role, 'text': text, 'toolUses': <Object>[], 'ts': null};
 
@@ -77,6 +84,18 @@ class FakeCloud {
   List<String> get patches => [
         for (final r in requests)
           if (r.method == 'PATCH') '${r.url.path} ${r.body}',
+      ];
+
+  /// #1003 - a newer server's marks, and what `?archived=1` answers. An older server sends none.
+  List<Map<String, dynamic>> archived = [];
+  List<Map<String, dynamic>> archivedSessions = [];
+  FutureOr<http.Response> Function(http.Request)? onArchive;
+  FutureOr<http.Response> Function(http.Request)? onDelete;
+
+  /// Every change asked for, as `METHOD path`.
+  List<String> get writes => [
+        for (final r in requests)
+          if (r.method != 'GET') '${r.method} ${r.url.path}',
       ];
 
   /// The hosts that do not answer at all.
@@ -109,11 +128,21 @@ class FakeCloud {
     if (down.contains(r.url.host)) throw http.ClientException('no route', r.url);
     final path = r.url.path;
     if (path == '/api/cloud') {
-      return json({'projects': projects, 'environments': environments, 'sessions': sessions, 'removed': removed});
+      if (r.url.queryParameters['archived'] == '1') return json({'sessions': archivedSessions});
+      return json({
+        'projects': projects,
+        'environments': environments,
+        'sessions': sessions,
+        'removed': removed,
+        if (archived.isNotEmpty) 'archived': archived,
+      });
     }
     if (r.method == 'PATCH') return onPatch != null ? await onPatch!(r) : _patch(r);
     if (path == '/api/cloud/sessions') {
       return onStart != null ? await onStart!(r) : json({'session': cloudJson(state: 'starting', url: null)}, 202);
+    }
+    if (path.endsWith('/archive')) {
+      return onArchive != null ? await onArchive!(r) : json({'ok': true, 'session': {...session, 'archived': true}});
     }
     if (path.endsWith('/message')) {
       return onMessage != null ? await onMessage!(r) : json({'ok': true, 'session': cloudJson(state: 'running')});
@@ -123,7 +152,7 @@ class FakeCloud {
       return transcriptFailure ??
           json({'messages': unchanged ? const <Object>[] : messages, 'revision': ?revision, 'unchanged': unchanged, 'agent': 'claude', 'cursor': null, 'hasMore': false, 'taskList': null, 'session': session});
     }
-    if (r.method == 'DELETE') return json({'ok': true});
+    if (r.method == 'DELETE') return onDelete != null ? await onDelete!(r) : json({'ok': true});
     return json({'error': 'not found'}, 404);
   }
 

@@ -16,6 +16,11 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry('1.175.0', [
+    'In the Cloud list, sessions that finished more than a day ago are now in a closed "Finished" group. A starred one is still in Favorites, and the search finds them all.',
+    'A cloud session that was archived at claude.ai now leaves the list. It is kept under "Archived" at the bottom of the Cloud list, where you can open or remove it.',
+    'Removing a cloud session can also archive it at claude.ai: tick the box when asked. (The archive parts need a newer server.)',
+  ]),
   WhatsNewEntry('1.174.0', [
     'Machines is now Resources. It shows how much of this week each Claude account has used, on a graph, and when it runs out or how much stays unused if the pace stays as in the last 1, 2, 3, 6 or 24 hours.',
     'It says which account new work should go to, and the pace a day that uses each one up exactly by its reset. It costs no tokens. (It needs a newer server.)',
