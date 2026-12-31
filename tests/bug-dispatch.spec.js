@@ -650,7 +650,8 @@ test.describe.serial('#1021 on a real server', () => {
     // CI's temp folder has a short name (RUNNER~1), which the rule for run folders refuses.
     dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wt1021d-')));
     const url = `http://127.0.0.1:${port}`;
-    fs.writeFileSync(f('config.json'), JSON.stringify({ serverName: 'Box', publicUrl: url, cluster: [{ name: 'Box', url }], leases: { authority: 'Box' } }));
+    fs.writeFileSync(f('config.json'), JSON.stringify({ serverName: 'Box', publicUrl: url, defaultCwd: dir, // a command runs there; CI has no C:\dev
+      cluster: [{ name: 'Box', url }], leases: { authority: 'Box' } }));
     fs.writeFileSync(f('api-tokens.json'), JSON.stringify({ [tok]: { label: 'spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
     fs.writeFileSync(f('cluster-tokens.json'), '{}');
     S = await startServer(dir, port, 'bugd');
@@ -673,7 +674,7 @@ test.describe.serial('#1021 on a real server', () => {
     setConfig(raw({ mode: 'dry', runs: [{ server: 'Box', dir: f('run'), slots: ['slot-1'] }], queue: { server: 'Box', file: f('list.md'), section: 'ORDERED LIST' } }));
     const got = await until(async () => (await look()).last, 'a first look', 60000);
     expect(got.mode).toBe('dry');
-    expect(got.decisions.map((d) => d.act)).toContain('case');
+    expect(got.decisions.map((d) => d.act), JSON.stringify(got.decisions)).toContain('case');
     const logFile = fs.readdirSync(dir, { recursive: true }).map(String).find((n) => n.endsWith('bug-dispatch-log.jsonl'));
     expect(fs.readFileSync(f(logFile), 'utf8')).toContain('"mode":"dry"');
     expect(await (await a.get('/api/sessions')).json()).toEqual([]);
