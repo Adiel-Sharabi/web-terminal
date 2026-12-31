@@ -526,6 +526,11 @@ with the session's next turn, and a subagent that then stays silent for two hour
 session. `GET /api/notices/held` lists what was held, with its words; `noticeGate` in `config.json` turns it
 off, whole or by part ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)), with no restart.
 
+**A script for the bug hunt's routine steps, off by default (#1021)** — starting the next bug, following a worker,
+passing its fix on and closing it, from data the server already holds; a model is asked only for a real decision, in
+one small call. `bugDispatch.mode` in `config.json` turns it on (`on`), or lets it only write down what it would do
+(`dry`). See [docs/BUG-DISPATCHER.md](docs/BUG-DISPATCHER.md).
+
 **One alert when a machine goes down (#1021)** — a machine of the cluster that gives no answer for ten minutes is
 told to your phone once, by script, with what is known: nothing answers there, only its web-terminal is broken, or its
 sessions are stuck. Quiet hours hold it, and drop it when the machine is back by then. Name a laptop that sleeps in
