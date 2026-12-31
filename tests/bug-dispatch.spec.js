@@ -210,7 +210,7 @@ test.describe('#1021 what starts next', () => {
   });
 
   test('no word of the list that may hold an item back is passed over', async () => {
-    for (const words of ['blocked by 50002', 'waiting for the reviewer', 'needs 50002 merged', 'paused', 'a stronger model', 'x\n   only when 50002 is in', 'x\n- 01:20: 50001 not yet']) {
+    for (const words of ['blocked by 50002', 'waiting for the reviewer', 'needs 50002 merged', 'paused', 'a stronger model', 'pending review', 'deferred', 'postponed', 'on top of the other', 'do with 50002', 'needs-repro', 'ask the owner', 'x\n   only when 50002 is in', 'x\n- 01:20: 50001 not yet']) {
       const w = world({ list: `## ORDERED LIST\n1. 50001 ${words}\n` });
       const r = await w.tick();
       expect(of(r, 'manager').length, words).toBeGreaterThan(0);
@@ -288,7 +288,10 @@ test.describe('#1021 following a worker', () => {
     const off = one(null);
     off.nodes = [MANAGER]; off.servers = [{ name: 'Box', ok: false }, { name: 'Den', ok: true }];
     await off.tick(); await off.tick();
-    expect(await kinds(off)).toEqual([]);
+    expect(await kinds(off)).toEqual(['hold run@Box']);
+    // Finished, and its machine does not answer: whether it holds a question is not known, so it is not closed.
+    off.status = { 50020: fixed('50020') };
+    expect(await kinds(off)).toEqual(['hold run@Box']);
     const next = one(null);
     next.nodes = [MANAGER, node(uuid(77), { status: 'working' })]; next.aliases = { [uuid('50020')]: uuid(77) };
     await next.tick(); await next.tick();
@@ -341,11 +344,24 @@ test.describe('#1021 when it is on', () => {
     expect(queue()).toEqual(['50001', '50002', '50003']);
   });
 
+  test('a refused batch is tried again whole, also when a second machine refused it', async () => {
+    const no = { ok: false, stdout: 'REFUSED #50002: x', why: 'exit 1' };
+    const w = world({ raw: raw({ maxWorkers: 1 }), list: '## ORDERED LIST\n1. 50002+50003 x\n', answers: { start: no } });
+    const left = runJson([], { queue: [{ item: '50002', also: ['50003'] }] });
+    await w.tick(); w.files['Box|run'] = left;
+    await w.tick(); w.files['Den|run'] = left;
+    expect(did(w, 'exec').map((d) => d.exec)).toEqual(['Box', 'Den']);
+    w.answers = {};
+    await w.tick(20);
+    expect(did(w, 'exec').length).toBe(3);
+    expect(did(w, 'prompt')).toEqual([]);
+  });
+
   test('a start whose run shows no worker goes to the manager and gives its place up', async () => {
     const w = world({ raw: raw({ maxWorkers: 1 }), list: '## ORDERED LIST\n1. 50001 x\n2. 50004 y\n' });
     for (let i = 0; i < 5; i++) await w.tick();
     expect(did(w, 'exec').map((d) => /-Item (\d+) -Slot/.exec(d.command)[1])).toEqual(['50001', '50004']);
-    expect(told(w, '50001')[0].text).toMatch(/its run shows no worker/);
+    expect(told(w, '50001')[0].text).toMatch(/no run shows a worker for it/);
   });
 
   test('a stop in the middle of an act is a case for the manager, never a second act', async () => {
@@ -394,6 +410,25 @@ test.describe('#1021 when it is on', () => {
     expect(did(w, 'model').length).toBe(2);
   });
 
+  test('no second lander while its machine gives no answer, and a newer commit replaces the one that waits', async () => {
+    const lander = node(uuid(5), { name: 'land the QA fixes', leadId: MANAGER.id, status: 'working' });
+    const w = done(fixed('50020'), { nodes: [MANAGER, lander, node(uuid('50020'), { liveWork: 1 })], answers: { model: LAND } });
+    await w.tick();
+    w.status = { 50020: fixed('50020', { sha: 'bbbbbbb' }) };
+    await w.tick();
+    w.nodes = [MANAGER]; w.servers = [{ name: 'Box', ok: false }, { name: 'Den', ok: true }];
+    await w.tick(15);
+    expect(did(w, 'start')).toEqual([]);
+    lander.status = 'idle'; w.nodes = [MANAGER, lander]; w.servers[0].ok = true; w.answers.prompt = { why: 'restart-hold' };
+    for (let i = 0; i < 5; i++) await w.tick();
+    w.answers.prompt = null;
+    await w.tick();
+    const sent = did(w, 'prompt').filter((d) => d.prompt === lander.id);
+    expect(sent.length).toBe(6);
+    expect(sent.every((d) => d.text.includes('at bbbbbbb'))).toBe(true);
+    expect(told(w, '50020')).toEqual([]);
+  });
+
   test('a hand-over that may have landed is not typed again', async () => {
     const lander = node(uuid(5), { name: 'land the QA fixes', leadId: MANAGER.id });
     const w = done(fixed('50020'), { nodes: [MANAGER, lander, node(uuid('50020'))], answers: { model: LAND, prompt: { why: 'HTTP 502', mayHaveLanded: true } } });
@@ -425,6 +460,10 @@ test.describe('#1021 when it is on', () => {
     await w.tick();
     expect(w.did.map((d) => d.closeSession || /close-worker/.test(d.command))).toEqual([next.id, true]);
     expect(did(w, 'closeSession')[0].turnAt).toBe(1234);
+    // The old session still stands open beside its successor.
+    const both = done(fixed('50020', { outcome: 'already-fixed' }), { nodes: [MANAGER, node(uuid('50020'), { handedOff: { to: next.id } }), { ...next, replaces: [uuid('50020')] }] });
+    await both.tick();
+    expect(did(both, 'closeSession').map((d) => d.closeSession)).toEqual([next.id]);
     const no = done(fixed('50020', { outcome: 'already-fixed' }), { nodes: [MANAGER, next], aliases: { [uuid('50020')]: next.id }, answers: { closeSession: { why: 'open-asks' } } });
     await no.tick();
     expect(did(no, 'exec')).toEqual([]);
@@ -484,6 +523,10 @@ test.describe('#1021 when it is on', () => {
     await w.tick(); await w.tick();
     expect(did(w, 'exec').map((d) => /close-worker/.test(d.command))).toEqual([true]);
     w.files['Box|run'] = runJson([worker('50020', { state: 'closed' })]);
+    w.machines.Box = { ok: false, why: 'x' };
+    await w.tick();
+    expect(did(w, 'exec').length).toBe(1); // never on Den: its folder is on Box
+    w.machines.Box = { ok: true };
     await w.tick();
     expect(did(w, 'exec').filter((d) => /spawn-worker.*-Item 50020/.test(d.command)).length).toBe(1);
   });
