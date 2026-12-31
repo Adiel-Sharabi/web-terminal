@@ -647,7 +647,8 @@ test.describe.serial('#1021 on a real server', () => {
   const look = async () => (await a.get('/api/bug-dispatch')).json();
 
   test.beforeAll(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wt1021d-'));
+    // CI's temp folder has a short name (RUNNER~1), which the rule for run folders refuses.
+    dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wt1021d-')));
     const url = `http://127.0.0.1:${port}`;
     fs.writeFileSync(f('config.json'), JSON.stringify({ serverName: 'Box', publicUrl: url, cluster: [{ name: 'Box', url }], leases: { authority: 'Box' } }));
     fs.writeFileSync(f('api-tokens.json'), JSON.stringify({ [tok]: { label: 'spec', created: Date.now(), expires: Date.now() + 3600e3 } }));
