@@ -587,3 +587,43 @@ third found the finished turn; a follow-up over stdin was answered; no transcrip
 - The sweep shares the reads' single lane. It is started by the timer and by a person's `refresh=1` only, never by an app's
   poll or a peer's sync. A run whose cost is not zero stops the automatic ones; a login that reaches no session is asked less
   and less often (up to 6 h).
+
+## The bug-hunt dispatcher, step 2 of the herd plan (#1021)
+
+`lib/bug-dispatch.js` holds the rules, `lib/bug-dispatch-run.js` one tick, `docs/BUG-DISPATCHER.md` how to use it. Off by default.
+
+- **Three modes, and each one's promise is a shape of the code.** `off` returns before any read. `dry` never touches `deps.act`: the spec
+  hands it an `act` that throws on any use. `on` is the only one that reaches it.
+- **What a dry run noted is not read once it is on** (the state file carries its mode): a dry "start" started nothing.
+- **It never decides on half its facts.** A config that does not read whole is off; a run, a list or a tracker that does not answer
+  starts nothing; an outcome or a remark it does not know goes to the manager. Widen what it understands by adding a rule with a test,
+  never by adding a default.
+- **It writes down an act before it does it.** A start is not repeatable: one that was sent and not confirmed is the manager's to look at.
+- **Measured before it was built (28-31 December 2026, claude 2.1.358, Opus manager):** the manager cost 1.13M units per worker run that ended
+  (24 runs, nine sessions in a chain), and a finished worker waited a median 6.6 minutes for its close, the longest 54.
+- **Why every fix's note is read by a model:** of 310 real `fixed-pushed` notes, a rule for "says nothing more than fixed and pushed"
+  matched none. A case is about 4,100 tokens (Sonnet, no tools); 13 real ones were checked by hand before the merge and none was wrong.
+- **What the final review broke, each now a test:** one decision key for two results of a worker closed a fix nobody landed; a refused start
+  leaves its item in the run's own queue, and reading that as "somebody queued it" used the whole list up in three looks; a peer's `/api/exec`
+  answers a timeout as `exit 1`, so only a printed `REFUSED` or `SPAWN FAILED` proves that nothing started; run.json keeps the session id a
+  worker BEGAN with, and most workers hand over, so the successor has to be closed as well.
+- **`createCliRunner` needs its `limits`.** Without them the first job waits for a slot for ever, and nothing says so: the pure tests with a
+  stubbed model all passed. The spec now runs the real runner over a stub command.
+
+## One alert when a machine goes down (#1021)
+
+There was none: the supervisor only logged that a server stopped answering. Measured on the authority's log, 2026-12-20 to 30:
+outages of 10 minutes or more were XPS 2, Home 2, ShoshanaNew 3, Office-Tests 0, Help 0; the Mac, which sleeps, 105.
+
+- `lib/machine-down.js` is the rule, fed by the scan the authority makes anyway (no extra request while all is well). Told state is a
+  file, so a hot reload neither repeats an alert nor starts the ten minutes over; a gap of 5 minutes in the watcher's OWN scans does.
+- A refused login is an answer, a missing token says nothing: neither is "down" (`cluster-relink.js` is for that).
+- **A failing machine is asked twice:** its sessions (they need the worker), then `/api/version` with no token (a 401 from the web alone).
+  Without the second, a stuck worker read as "off", and on a sleeping laptop as "asleep"; the deputy must ask the sessions too.
+- **All silent = the watcher's own network** (two machines or more that do not sleep, and nothing that answers): one alert, not one each.
+- **A held word that is dropped was never told:** `told` is cleared with it, else a short return in quiet hours hides the real outage after it.
+- It runs beside the scan, never inside it (a probe may take 5 s and a send 30 s); a failed send waits 1, 5, then 15 minutes.
+- The deputy never alerts in quiet hours: the summary after them is the authority's, and that is the machine that is down. It tells
+  when they end, if the authority is still away.
+- **`clusterFetch` answers `400 refused` for any path outside `/api/`** and sends nothing: a first version asked `/login`, so the
+  deputy saw nothing wrong with a dead machine. The end-to-end test found it, the unit tests could not.

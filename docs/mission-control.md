@@ -1000,11 +1000,17 @@ The companion's part:
 
 - **A pop-up over every screen** of the main window (`request_popup.dart`, `request_popup_host.dart`): who asks for what, on
   which machine, the time left, what Approve does; **Approve / Dismiss / Later / Close**. One at a time, the soonest to expire
-  first. It never takes a key and its buttons wake a second after anything on it changes. Close is no decision: it does not pop
+  first. It never takes a key and its buttons wake a second after anything on it changes, or the app comes back from off the
+  screen. A window that only lost the focus keeps them awake (#1022: the click that focuses a desktop window says "resumed"
+  before the press arrives, and disarming there dropped that click). Close is no decision: it does not pop
   again on that device. Only a successful read says a request is "no longer waiting". An answer goes through the card's one
   lifecycle and route, so Now and the pop-up never send it twice.
 - **Now**: requests lead "Needs you" (#763). Like every card they are held still while one is being answered, with a
   "show it" pill; the pop-up is what shows a new one at once.
+- **Messages that only wait for their session** (`state: sending`, #1023) are no card and no count
+  (`McFeed.waitingSends`, `waiting_sends.dart`): one line with their number below "Needs you", closed until tapped. Opened:
+  the target, the message, `said`, and `dismissLabel` to cancel. A row that stopped waiting keeps its place until the line
+  is closed, so no button moves under a finger. One that came back (`unsent`) or waits for an Approve is a card.
 - **Alerts**: the phone words one from the class and the asker's cached name, in the request's own notification; a tap opens
   the pop-up where the person is. A desktop not in front raises one toast per request.
 
@@ -1343,7 +1349,7 @@ Tests: `tests/mc-board.spec.js` (the columns, the badge, the age, the order, the
 `ai-terminal/lib/screens/mission_control/board_view.dart` renders this answer; `McBoardFeed`
 (`lib/services/mc_board_feed.dart`) reads it from the server that answered Now (`McFeed.servedBy`, the authority)
 every 30 s while the tab is on screen, and the Refresh button (and a pull on a list) asks for `?refresh=1`.
-The tab is **Board**, beside Now: in the desktop side nav (Now, Board, Sessions, Machines) and the phone's bottom bar
+The tab is **Board**, beside Now: in the desktop side nav (Now, Board, Sessions, Machines; since #1034 Machines is Resources) and the phone's bottom bar
 (Now, Board, Ask, Machines). Desktop: five columns side by side (sideways scroll under 270 px each); phone: one swipeable
 page per column, its count on the tab. A card shows the ref and title, then chips: source (`Contoso · ADO`, or the repo), project, state
 (the ADO station, else the stage), the age (`2 d in column`; a candidate `3 d old`; nothing when the server does not know it) and the wait

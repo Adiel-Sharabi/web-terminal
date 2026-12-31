@@ -19,6 +19,7 @@ import 'cloud_models.dart';
 import 'mc_ask_models.dart';
 import 'mc_models.dart';
 import 'models.dart';
+import 'resource_models.dart';
 import 'supervisor_models.dart';
 
 /// #558 - what a hand-over of a session's children did: how many moved, how many
@@ -401,6 +402,15 @@ class ApiClient {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Each Claude account's week, pace and forecast over the whole cluster (`GET /api/account-usage`,
+  /// #1034). Throws, so the caller can ask the next server and say why none answered.
+  Future<AccountUsageView> accountUsage() async {
+    final view = AccountUsageView.fromJson(
+        _decode(await _send('GET', '/api/account-usage', timeout: const Duration(seconds: 15))));
+    if (view == null) throw const ApiException(0, malformedMessage);
+    return view;
   }
 
   // --- #975 cloud sessions (only for a server that advertises `cloud-sessions`) ---
@@ -970,9 +980,13 @@ class ApiClient {
   /// answer that lets the caller fall back to typing over its socket: any other failure
   /// may already have reached the server, and typing it a second time would put the keys
   /// into the selector twice.
-  Future<int?> postAnswer(String sessionId, List<Map<String, Object>> frames) async {
+  ///
+  /// [expect] (#1026) names the question this answers (its `toolUseId`): the server types only
+  /// while that one is on screen, and answers 409 with why when it is not.
+  Future<int?> postAnswer(String sessionId, List<Map<String, Object>> frames, {String? expect}) async {
     final res = await _send('POST', '/api/sessions/$sessionId/answer',
-        body: {'frames': frames}, alsoAccept: const {404});
+        body: {'frames': frames, if (expect != null) 'expect': {'toolUseId': expect}},
+        alsoAccept: const {404});
     if (res.statusCode == 404) {
       Object? body;
       try {

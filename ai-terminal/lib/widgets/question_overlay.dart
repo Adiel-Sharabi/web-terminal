@@ -13,38 +13,10 @@ import 'package:flutter/material.dart';
 
 import '../api/api_client.dart' show ApiException;
 import '../api/models.dart';
+import '../services/question_drafts.dart';
 import 'question_answer_panel.dart';
 
-
-/// One outbound frame: send [keys], then wait [delayMs] before the next frame.
-class AnswerFrame {
-  const AnswerFrame(this.keys, this.delayMs,
-      {this.text = false, this.other = false, this.chat = false})
-      : assert(!other || text, 'an Other frame carries text');
-
-  /// The bytes to write to the PTY.
-  final String keys;
-
-  /// True for a frame carrying the user's own words (an Other answer or a note)
-  /// rather than a key (#383). The session screen reads it to know that an
-  /// answer which did not land may be partly typed into the terminal.
-  final bool text;
-
-  /// True for the Other free-text frame specifically, the one whose own committing
-  /// `\r` follows it. [answerNeedsConfirm] reads it: see there (#383).
-  final bool other;
-
-  /// True for the frame that picks Claude's "Chat about this" row (#423). That
-  /// choice REJECTS the question rather than answering it, so [answerIsVerifiable]
-  /// reads it to say there is no landing to wait for: see there.
-  final bool chat;
-
-  /// How long to wait after sending, before the next frame. Frames that must
-  /// land in *separate* stdin reads (question transitions, a confirming Enter)
-  /// use a generous gap; absolute row-toggles that may safely coalesce use a
-  /// short settle.
-  final int delayMs;
-}
+export '../services/question_drafts.dart' show AnswerFrame, QuestionDrafts;
 
 /// Builds the frames that answer [selections] (one selected-index set per
 /// question) through Claude's AskUserQuestion TUI using ABSOLUTE row digits
@@ -303,9 +275,9 @@ List<AnswerFrame> _answerFrames(
       // stays pending) or drops the digit (the default row is recorded). Measured
       // on claude 2.1.308: bunched, a 149-byte text+CR recorded NOTHING; as a
       // bracketed paste it was recorded whole, bunched with its digit or its CR,
-      // newlines and 1.2 KB included. See [_bracketOtherText] for the ESC rule.
+      // newlines and 1.2 KB included. See [bracketOtherText] for the ESC rule.
       frames.add(AnswerFrame('${q.options.length + 1}', gap)); // "Type something."
-      frames.add(AnswerFrame(_bracketOtherText(other), gap,
+      frames.add(AnswerFrame(bracketOtherText(other), gap,
           text: true, other: true)); // the free-text answer
       frames.add(const AnswerFrame('\r', gap)); // submit
     } else if (!multiQuestion &&
@@ -373,7 +345,7 @@ List<AnswerFrame> _answerFrames(
         for (var i = 0; i < q.options.length; i++) {
           frames.add(const AnswerFrame('\x1b[B', gap)); // cursor onto "Type something"
         }
-        frames.add(AnswerFrame(_bracketOtherText(other), gap,
+        frames.add(AnswerFrame(bracketOtherText(other), gap,
             text: true, other: true)); // the free text
         frames.add(const AnswerFrame('\x1b[B', gap)); // leave the field
         frames.add(const AnswerFrame('\r', gap)); // next tab, or Review
@@ -429,28 +401,6 @@ List<AnswerFrame> _answerFrames(
     frames.add(const AnswerFrame('\r', gap)); // Submit-review screen
   }
   return frames;
-}
-
-/// Wraps an Other answer in a bracketed paste (#383), so it survives frames that
-/// reach Claude bunched in one read. A text carrying ESC is returned bare, never
-/// stripped or sanitised: it may hold its own paste markers, and deleting an inner
-/// `ESC[200~` reconstitutes a close — the same refusal the worker's
-/// `bracketLongBody` makes. Refusing costs nothing; that text has the unbracketed
-/// shape that was already working when the gaps survive.
-String _bracketOtherText(String text) =>
-    text.contains('\x1b') ? text : '\x1b[200~$text\x1b[201~';
-
-/// The words inside a frame built by [_bracketOtherText]: the inverse, so the words
-/// a frame carried are read back from the FRAME rather than from whatever the card
-/// holds now. A bare text (one that carried ESC) is returned as it is.
-String _unbracketOtherText(String keys) {
-  const open = '\x1b[200~';
-  const close = '\x1b[201~';
-  return keys.length >= open.length + close.length &&
-          keys.startsWith(open) &&
-          keys.endsWith(close)
-      ? keys.substring(open.length, keys.length - close.length)
-      : keys;
 }
 
 /// Whether the caller should WAIT to see the question clear after [frames] go out
@@ -742,80 +692,13 @@ const double kWideMinWidth = 900;  // room for two columns that are both readabl
 const double kWideMinHeight = 560; // a wide-but-short window is still cramped
 const double kWideCardMax = 1040;  // the card's width once it goes two-column
 const double kWideCtxColumn = 392; // the lead-up's own column
+// #1027 - the card's width while two previews stand side by side: wider than
+// [kWideCardMax], because each preview is a column of its own.
+const double kCompareCardMax = 1240;
 
 /// The question never drops below two lines, and never grows past this.
 const double kQuestionMin = 52;
 const double kQuestionMax = 260;
-
-/// The free-text drafts ("Other" answers and notes) typed into a question overlay,
-/// kept by whoever OUTLIVES the overlay (#383).
-///
-/// An answer that did not land makes the overlay resurface as a NEW widget with
-/// empty controllers, so a long dictated answer was gone and had to be retyped.
-/// This holds one question's drafts, keyed by its content signature
-/// (`questionSignature`): a different question starts empty, and the owner calls
-/// [clear] once the question is answered.
-///
-/// Only WORDS are kept. Picks are never restored (one Enter on a stale pick would
-/// type its digit into a selector that has already closed), and a note is shown
-/// as text, never put back into the note field.
-class QuestionDrafts {
-  String? key;
-  List<String?> other = const [];
-  List<String?> note = const [];
-
-  /// An answer carrying words was SENT for the question signed [key] and has not been
-  /// seen to land. The terminal may already hold part of it (an editor with the text
-  /// typed in, a highlight moved a row), so the overlay stops offering a blind Send
-  /// for THAT question: a replay types `4` and the text into an editor that already
-  /// holds them.
-  ///
-  /// Verified, never predicted: [markSent] sets it BEFORE the keys go out, so a card
-  /// mounted at any point afterwards (the "A question is waiting" chip during the
-  /// verify, a verify whose polls all failed) is already covered. Only [clear] drops
-  /// it, and `clear()` runs only on a positive gone-or-different observation. Tied
-  /// to the question's signature, not to a `toolUseId`: a hook-id -> transcript-id
-  /// re-report of the SAME question is exactly when the selector may have closed,
-  /// and a false notice costs one tap where a lost one types into a closed selector.
-  bool notLanded = false;
-
-  /// The words of the LAST answer sent for [key], as that answer carried them (read
-  /// off its frames). It is what the notice's copy block shows, because it is what
-  /// the terminal may hold, so it is NOT the live draft ([other], [note]). Every
-  /// send, the deliberate "Send again anyway" included, replaces it with what was
-  /// just sent.
-  List<String> sentWords = const [];
-
-  /// Whether the question signed [questionKey] is the one flagged by [markSent].
-  bool flaggedFor(String questionKey) => notLanded && key == questionKey;
-
-  /// The words the notice shows: [sentWords], untouched by whatever the card is
-  /// edited or tapped into after the send.
-  List<String> get words => sentWords;
-
-  /// Called just before [frames], the answer to the question signed [answeredKey],
-  /// is delivered. Flags it only if the answer carries words and these are the
-  /// drafts held for that question: an answer of plain digits replays harmlessly.
-  /// Each call re-takes the snapshot, so a second send shows the words it sent.
-  void markSent(String answeredKey, List<AnswerFrame> frames) {
-    if (key != answeredKey || !frames.any((f) => f.text)) return;
-    notLanded = true;
-    sentWords = [
-      for (final f in frames)
-        if (f.text && _unbracketOtherText(f.keys).trim().isNotEmpty)
-          _unbracketOtherText(f.keys).trim(),
-    ];
-  }
-
-  void clear() {
-    key = null;
-    other = const [];
-    note = const [];
-    notLanded = false;
-    sentWords = const [];
-  }
-}
-
 
 /// The answer card ([QuestionAnswerPanel]) mounted over a session's terminal: a
 /// scrim, the safe area, and the card at the bottom, taking focus so hardware

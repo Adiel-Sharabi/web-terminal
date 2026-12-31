@@ -1299,6 +1299,15 @@ void main() {
   });
 
   group('note attached to a selected option (#64 Gap 1)', () {
+    // The LIST layout these rows are about is the phone's: a wider card compares
+    // two previews side by side (#1027, question_compare_test.dart).
+    setUp(() {
+      final view = TestWidgetsFlutterBinding.instance.platformDispatcher.views.first;
+      view.physicalSize = const Size(412 * 3, 915 * 3);
+      view.devicePixelRatio = 3.0;
+      addTearDown(view.reset);
+    });
+
     // #143: these drive a PREVIEWED question, because that is the only layout
     // where Claude's selector has a notes feature at all. The compact case has
     // its own widget test at the end of this group asserting the affordance is
@@ -3464,7 +3473,8 @@ void main() {
         );
 
     Future<void> pump(WidgetTester tester, PendingQuestion q) async {
-      tester.view.physicalSize = const Size(1200, 1800);
+      // Narrower than a comparison (#1027): these rows are the list's.
+      tester.view.physicalSize = const Size(500, 1800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(

@@ -130,7 +130,7 @@ class _Server {
 Finder _k(String key) => find.byKey(ValueKey(key));
 
 Future<void> _pump(WidgetTester tester, McFeed feed) async {
-  tester.view.physicalSize = const Size(1000, 4000);
+  tester.view.physicalSize = const Size(599, 4000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MaterialApp(
@@ -349,7 +349,7 @@ void main() {
     });
 
     // #763 - the same for a message: an approved one waits for its session by itself, and comes back only with a reason.
-    testWidgets('an approved message says it waits to be sent and why; one that came back says so and offers a new try', (tester) async {
+    testWidgets('an approved message leaves the cards for the waiting line; one that came back is a card again with a new try', (tester) async {
       Map<String, dynamic> message(Map<String, dynamic> extra, {int? at}) {
         final card = request(id: 'r1', cls: 'message', sessionId: 's-1');
         return {...card, 'at': ?at, 'request': {...card['request'] as Map<String, dynamic>, 'title': 'Claude from Duet asks to send a message to "Build"', ...extra}};
@@ -370,11 +370,13 @@ void main() {
       await _afterUndo(tester);
       await feed.refresh(show: true);
       await tester.pumpAndSettle();
-      expect(find.text('Approved, waiting to send'), findsOneWidget);
-      expect(find.text(waits), findsOneWidget);
       expect(_k('sup-approve'), findsNothing);
+      expect(feed.home!.requests, isEmpty, reason: '#1023: nothing to answer, so no card and no count');
+      expect(find.text('1 message waiting to be delivered'), findsOneWidget);
+      await tester.tap(_k('mc-sends-line'));
+      await tester.pumpAndSettle();
+      expect(find.text(waits), findsOneWidget);
       expect(find.text('Do not send it'), findsOneWidget);
-      expect(feed.home!.requests.single.isOpenRequest, isFalse);
 
       final backAt = (first['at'] as int) + 5000;
       server.cards = [
@@ -540,6 +542,22 @@ void main() {
       ]);
       expect(find.textContaining('Answered: Sent to Docs'), findsOneWidget);
       expect(find.textContaining('Answered: Nothing needed'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a case reply box keeps its words when the list is built again (#1028)', (tester) async {
+      final server = _Server()
+        ..cards = []
+        ..cases = [_case()];
+      final feed = server.feed();
+      addTearDown(feed.dispose);
+      await _pump(tester, feed);
+      Finder box() => find.descendant(of: _k('sup-card-sup-case:c1'), matching: _k('sup-reply'));
+      await tester.enterText(box(), 'half typed');
+      await tester.pumpWidget(const SizedBox());
+      await _pump(tester, feed);
+      expect(tester.widget<TextField>(box()).controller!.text, 'half typed');
+      expect(server.posts, isEmpty);
       await tester.pumpWidget(const SizedBox());
     });
   });

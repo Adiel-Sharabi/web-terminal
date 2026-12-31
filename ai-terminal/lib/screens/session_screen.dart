@@ -38,11 +38,13 @@ import '../services/dictation_service.dart';
 import '../services/detach_window_service.dart';
 import '../services/notification_service.dart';
 import '../services/question_draft_store.dart';
+import '../services/question_drafts.dart';
 import '../services/favorite_toggle.dart';
 import '../services/session_repository.dart';
 import '../services/session_selection.dart';
 import '../services/speech_service.dart';
 import '../theme/app_theme.dart';
+import '../util/question_signature.dart';
 import '../util/terminal_write.dart';
 import '../theme/status_colors.dart';
 import '../util/agent_turn.dart';
@@ -68,7 +70,9 @@ import '../widgets/terminal_tail_strip.dart';
 import '../widgets/terminal_key_strip.dart';
 import '../widgets/app_bottom_sheet.dart';
 import '../widgets/session_family.dart' show FamilyStrip;
+import '../widgets/split_list_scope.dart';
 import '../services/ui_events.dart';
+export '../util/question_signature.dart';
 
 /// #194 Part 1 -- how often the chat lens's terminal-tail strip may recompute.
 /// A ceiling on a hot path, not a delay anyone can perceive: the strip exists
@@ -1003,40 +1007,6 @@ String? blockedPromptMessage(BlockedPrompt? b) {
   return 'Answer in the Terminal lens: $shown$more';
 }
 
-/// A STABLE identity for a pending question, derived from its CONTENT (headers,
-/// question text, multiSelect, option labels) instead of the volatile
-/// `toolUseId`.
-///
-/// The server reports a synthetic `hook-<session>-<seq>` id while the question is
-/// LIVE (captured from the PreToolUse hook), but the real `toolu_…` id once it
-/// falls back to scanning the transcript — and that `seq` changes on every hook
-/// event. Keying "already answered / dismissed" on the id therefore made the SAME
-/// question look brand-new: the dismissal was cleared, the overlay re-appeared,
-/// and the user answered a SECOND time. Claude had already closed the selector by
-/// then, so that second frame set was typed as literal text onto the prompt line
-/// — needing a manual Enter/clear. Content is stable across both id forms.
-/// Pure so the identity rule is enforceable.
-String questionSignature(PendingQuestion? q) {
-  if (q == null) return '';
-  final b = StringBuffer();
-  for (final item in q.questions) {
-    b
-      ..write(item.header)
-      ..write('\u0001')
-      ..write(item.question)
-      ..write('\u0001')
-      ..write(item.multiSelect ? '1' : '0')
-      ..write('\u0001');
-    for (final o in item.options) {
-      b
-        ..write(o.label)
-        ..write('\u0002');
-    }
-    b.write('\u0003');
-  }
-  return b.toString();
-}
-
 /// After verifying a submitted answer, whether the overlay must be re-shown: the
 /// same prompt is [stillPending] (the answer never landed after every retry) AND
 /// it's still the one we optimistically dismissed ([dismissedKey] == the answered
@@ -1258,6 +1228,8 @@ void openSessionOnStack(BuildContext context, String sessionId, {Session? initia
     nav.popUntil((route) => route.isFirst);
     return;
   }
+  // #1025 - a screen still held off stage after a fold moves here; another session's lets go.
+  final held = SessionSelection.instance.releaseHeld(sessionId);
   final name = sessionRouteName(sessionId);
   var alreadyOpen = false;
   nav.popUntil((route) {
@@ -1269,22 +1241,96 @@ void openSessionOnStack(BuildContext context, String sessionId, {Session? initia
   // let go before the push, or the Back from this session refocuses it and opens
   // the keyboard.
   FocusManager.instance.primaryFocus?.unfocus();
-  nav.push(_sessionRoute(sessionId, initialSession, scope));
+  nav.push(_sessionRoute(sessionId, initialSession, scope, held));
 }
 
 /// Pushes [sessionId]'s screen over [context] without closing the screens above the root (a fork, a list
 /// row): the same route as [openSessionOnStack], so it carries the same card scope.
 void pushSessionScreen(BuildContext context, String sessionId, {Session? initialSession, McQuestionScope? scope}) {
-  Navigator.of(context).push(_sessionRoute(sessionId, initialSession, scope ?? McQuestionScope.maybeOf(context)));
+  final held = SessionSelection.instance.releaseHeld(sessionId);
+  Navigator.of(context)
+      .push(_sessionRoute(sessionId, initialSession, scope ?? McQuestionScope.maybeOf(context), held));
 }
 
-Route<void> _sessionRoute(String sessionId, Session? initialSession, McQuestionScope? scope) => MaterialPageRoute<void>(
-      settings: RouteSettings(name: sessionRouteName(sessionId)),
-      builder: (_) {
-        final screen = SessionScreen(sessionId: sessionId, initialSession: initialSession);
-        return scope == null ? screen : scope.carry(screen);
-      },
+/// [held] is the key of a screen waiting off stage after a fold (#1025): the route takes it over.
+Route<void> _sessionRoute(String sessionId, Session? initialSession, McQuestionScope? scope, GlobalKey? held) =>
+    SessionRoute(
+      sessionId: sessionId,
+      screenKey: held ?? GlobalKey(),
+      initialSession: initialSession,
+      scope: scope,
+      instant: held != null,
     );
+
+/// The route of a pushed [SessionScreen]. It holds the screen's key, so that when the
+/// window changes shape (#1025) the screen's State - its socket, draft, scroll and lens -
+/// MOVES between this route and the split's pane instead of being rebuilt.
+class SessionRoute extends MaterialPageRoute<void> {
+  SessionRoute({
+    required this.sessionId,
+    required this.screenKey,
+    Session? initialSession,
+    McQuestionScope? scope,
+    this.instant = false,
+  }) : super(
+          settings: RouteSettings(name: sessionRouteName(sessionId)),
+          builder: (_) {
+            final screen = SessionScreen(sessionId: sessionId, key: screenKey, initialSession: initialSession);
+            return scope == null ? screen : scope.carry(screen);
+          },
+        );
+
+  final String sessionId;
+  final GlobalKey screenKey;
+
+  /// A push that stands in for a pane on a folding screen: nothing slides.
+  final bool instant;
+
+  /// One millisecond and not zero: the route below has to be laid out in that first
+  /// frame, or the split that held the screen never lets go of its key.
+  @override
+  Duration get transitionDuration => instant ? const Duration(milliseconds: 1) : super.transitionDuration;
+
+  /// The routes right under and over this one, as the navigator announces them: what a move
+  /// into the split's pane has to know before it takes this screen off the stack (#1025).
+  Route<dynamic>? below, above;
+
+  @override
+  void didChangePrevious(Route<dynamic>? previousRoute) {
+    below = previousRoute;
+    super.didChangePrevious(previousRoute);
+  }
+
+  @override
+  void didChangeNext(Route<dynamic>? nextRoute) {
+    above = nextRoute;
+    super.didChangeNext(nextRoute);
+  }
+
+  @override
+  void didPopNext(Route<dynamic> nextRoute) {
+    above = null;
+    super.didPopNext(nextRoute);
+  }
+
+  static final List<SessionRoute> _open = <SessionRoute>[];
+
+  /// The session routes on [navigator], oldest first.
+  static List<SessionRoute> allOn(NavigatorState navigator) =>
+      [for (final r in _open) if (r.navigator == navigator && r.isActive) r];
+
+  @override
+  void install() {
+    _open.add(this);
+    super.install();
+  }
+
+  @override
+  void dispose() {
+    _open.remove(this);
+    super.dispose();
+  }
+}
 
 SessionExit sessionExitFor({
   required bool embedded,
@@ -4416,6 +4462,18 @@ class _SessionScreenState extends State<SessionScreen>
     super.dispose();
   }
 
+  /// #1025 - in a touch split, the pane's session closes and reopens the list beside it.
+  Widget? _listToggle(BuildContext context) {
+    final list = widget.embedded ? SplitListScope.maybeOf(context) : null;
+    if (list == null) return null;
+    return IconButton(
+      key: const ValueKey('split-list-toggle'),
+      tooltip: list.closed ? 'Show the session list' : 'Hide the session list',
+      icon: Icon(list.closed ? Icons.menu : Icons.menu_open),
+      onPressed: list.toggle,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => UiScreen(name: 'session-$_activeLens', child: _buildUiScreen(context));
 
@@ -4427,6 +4485,7 @@ class _SessionScreenState extends State<SessionScreen>
       return Scaffold(
         appBar: AppBar(
           automaticallyImplyLeading: !widget.embedded && !widget.standalone,
+          leading: _listToggle(context),
           title: const Text('Session'),
         ),
         body: Center(
@@ -4470,6 +4529,7 @@ class _SessionScreenState extends State<SessionScreen>
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !widget.embedded && !widget.standalone,
+        leading: _listToggle(context),
         // #74: the app bar carries the session's IDENTITY and nothing else. Every
         // session-level control moved to the meta bar below, because `actions`
         // are laid out at their intrinsic width first and the title takes the

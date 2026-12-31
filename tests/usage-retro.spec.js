@@ -455,7 +455,7 @@ test.describe('#675 totals at the week\'s level of work', () => {
   const row = (c, id) => c.find((m) => m.id === id);
 
   test('only the figures that grow with the work declare it', () => {
-    expect(scaled.map((m) => m.id).sort()).toEqual(['automation_units', 'big_ctx_units', 'cold_units', 'compactions', 'items_done', 'review_units', 'routine_opus', 'units', 'wake_units']);
+    expect(scaled.map((m) => m.id).sort()).toEqual(['automation_units', 'big_ctx_units', 'cold_units', 'compactions', 'items_done', 'items_merged', 'items_ready', 'review_units', 'routine_opus', 'units', 'wake_units']);
     // a share, ratio, median, the waiting figures and every operations or GitHub figure are not scaled
     for (const id of ['units_per_item', 'units_per_prompt', 'opus_share', 'peak_ctx', 'prompts', 'wait_you_h', 'wait_you_median', 'ci_first_try', 'red_test_h', 'server_errors']) {
       expect(retro.METRICS.find((m) => m.id === id).per, id).toBeNull();

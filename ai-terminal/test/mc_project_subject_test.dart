@@ -576,6 +576,6 @@ void main() {
       expect(McQuestionScope.maybeOf(tester.element(find.byType(McSubjectScreen))), isNotNull);
       expect(McQuestionScope.maybeOf(tester.element(find.byType(McSubjectScreen)))!.contextPort, isNotNull);
       await tester.pumpWidget(const SizedBox());
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   });
 }

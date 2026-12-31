@@ -42,6 +42,10 @@ Full instructions: **[docs/INSTALL.md](docs/INSTALL.md)**.
   about this* to talk the question over instead of answering it. The server types the
   answer (`POST /api/sessions/:id/answer`, the keys and the gaps between them), so a phone
   that pauses or reconnects halfway through an answer no longer loses its last keys.
+  On Android 12 or later, the notification of a single-choice question with up to four options
+  carries them as buttons, so it can be answered without opening the app (the phone must be
+  unlocked). A press whose question has meanwhile been answered or replaced types nothing and
+  says so.
 - **It waits out the 5-hour cap for you.** When an agent hits its usage limit it blocks on a
   question ("stop and wait, or upgrade?"). The worker answers *wait*, the row shows when the
   window reopens, and the session picks itself back up a minute after it does — so a limit
@@ -315,6 +319,22 @@ drive and virtual-memory figures cost the server a CIM query, so they are read o
 the section is open (`GET /api/machine`, cached for a minute); whether it is open is
 remembered per device.
 
+**Resources (#1034, companion)** - Mission Control's third tab (it was Machines): what the fleet has and how fast it is
+used. It costs no tokens: every figure is one the servers already hold.
+- **Each Claude account's week:** how much is used and when it resets; a graph of the week; and a forecast from the pace of
+  the last 1, 2, 3, 6 or 24 hours or of the week so far (one choice for both accounts), drawn on the graph: a line where it runs
+  out and how long before the reset, or how much would go unused. Beside it, the pace a day that uses it up exactly by the reset. One line says which
+  account new work should go to. A pace drawn from under 3 points is called a rough guess (Claude reports whole percents).
+- **At a glance:** a row a machine: its worst reading in words or "Has room", its sessions as a bar, how full its memory is.
+- **Each machine:** sessions that need you, work and sleep against the soft limit; memory, processor, virtual memory and
+  disks; the memory sleeping sessions hold and how many slept over a day; its account, its share of the week's tokens, its
+  server version. One column on a phone, two on an open foldable, up to four on a big screen.
+
+The readings come from Claude's own status line, filed by the week they belong to (its reset time), so a session that still
+reports the account before a switch never counts for the new one. Every rise is kept in `logs/account-usage.jsonl`, of which
+the last three weeks are used. `GET /api/account-usage` merges every machine's (`lib/account-usage.js`); use of an account outside these machines
+shows after the next answer on one of them.
+
 A collapsible **Leases** section shows every cluster resource lease (below): for each resource,
 who holds it (the session and its machine, for how long, until when) and who waits behind it in
 order, with a tap through to the holder's session. Its title carries the counts, so it tells
@@ -505,6 +525,25 @@ the server cannot see land (a slash command, a key it does not follow, a recalle
 have emptied it: in those cases Ctrl-C does not release it (`release: "send"`), and the session stays held until Claude next reports a prompt sent.
 A plain shell (no agent with a composer) is not followed.
 
+**Notices that need nothing wake no model (#1021)** — a subagent's note that it only still waits, a message
+from another session that says the same again or changes nothing, and a supervisor case beside a question
+that already stands before you are held at the server. Anything that may be news, a failure, a question or
+an order goes through, and so does whatever the rule cannot read. A held message that says something comes
+with the session's next turn, and a subagent that then stays silent for two hours is reported to its
+session. `GET /api/notices/held` lists what was held, with its words; `noticeGate` in `config.json` turns it
+off, whole or by part ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)), with no restart.
+
+**A script for the bug hunt's routine steps, off by default (#1021)** — starting the next bug, following a worker,
+passing its fix on and closing it, from data the server already holds; a model is asked only for a real decision, in
+one small call. `bugDispatch.mode` in `config.json` turns it on (`on`), or lets it only write down what it would do
+(`dry`). See [docs/BUG-DISPATCHER.md](docs/BUG-DISPATCHER.md).
+
+**One alert when a machine goes down (#1021)** — a machine of the cluster that gives no answer for ten minutes is
+told to your phone once, by script, with what is known: nothing answers there, only its web-terminal is broken, or its
+sessions are stuck. Quiet hours hold it, and drop it when the machine is back by then. Name a laptop that sleeps in
+`machineDown.sleeps`, and one other machine as `machineDown.deputy` to watch the one that watches
+([docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
+
 **The supervisor, phase 1: facts and the journal (#466)** — the first part of a cluster-wide
 supervisor ([docs/SUPERVISOR-DESIGN.md](docs/SUPERVISOR-DESIGN.md)). It is **read-only**: it
 takes no action on any session yet.
@@ -582,9 +621,11 @@ only on what can be undone, and only through the gated prompt of the session's o
 - **A request that waits for your Approve pops up (#829).** A start, a message, a close or an Azure DevOps change someone
   asked for opens over whatever screen the companion is on: who asks for what, the machine, the time left (an hour), with
   Approve / Dismiss / Later (15 minutes) / Hide (on a request to close: Close / Keep it open). It takes no key from the terminal, and its buttons wake a second after it
-  appears. Its phone notification is its own and says what is asked; tapping it opens the pop-up. On Now these cards come
+  appears or the app comes back from off the screen; a click that only brings the window into focus counts (companion 1.169.0). Its phone notification is its own and says what is asked; tapping it opens the pop-up. On Now these cards come
   first. A desktop window that is not in front raises a toast. One Approve is enough: a message whose session is busy
-  says "Approved, waiting to send" and goes by itself once the session can take it, for up to an hour.
+  goes by itself once the session can take it, for up to an hour. Messages that only wait like that are not cards: Now
+  shows one small line, "5 messages waiting to be delivered", closed until tapped; opened, each says to whom, what and why
+  it waits, and has its cancel ("Do not send it"). They raise no alert and are not counted as waiting on you.
 - **Quiet hours.** Nights (`22:00-08:00`), **Shabbat and every Yom Tov** (Israeli calendar) by
   Jerusalem times, from 1 h before candle-lighting (40 min before sunset) to 1 h after tzeit (8.5°),
   computed on the server with no outside service. Owner-wait, approval, API-error, auto-resume and
@@ -931,7 +972,7 @@ by hand. After a resume, the sessions that were told while mid-turn are told tha
 lifted and to carry on; an idle one is told nothing (it had nothing to carry on with). The
 resume is logged with who did it.
 Routes: `GET /api/usage-freeze`, `POST /api/usage-freeze` (`{reason}`; an existing freeze is
-never overwritten), `DELETE /api/usage-freeze`. `GET /api/version` carries `usageFreeze` (null,
+never overwritten; one by hand takes over an account's stop, #1043), `DELETE /api/usage-freeze` (`?by=account-stop` lifts only an account's stop). `GET /api/version` carries `usageFreeze` (null,
 or `{since, reason, by, told, pending}`) so the companion can show it. The monitor's thresholds
 live in `config.json` `usageMonitor`: `autoFreeze` (default true), `fastWindowMin`/`maxFastM`
 (10 min / 10M weighted units), `windowMin`/`maxWindowM` (30 / 25M), `freezeGraceMin` (5),
@@ -987,7 +1028,7 @@ filed with one names its credential as `scoped:<label>`. The rules are one table
 
 **Switch a machine's Claude account** — with two Claude subscriptions, move a machine from one
 to the other without logging in again. In the companion, the account button on a machine's card
-(dashboard → Machines) shows who that machine is logged in to and the accounts saved on it; pick
+(Resources, or Board → Machines) shows who that machine is logged in to and the accounts saved on it; pick
 one and the machine switches. Its **running** sessions follow with no restart, because Claude Code
 rereads its login from disk. Only the login changes (`claudeAiOauth` in
 `~/.claude/.credentials.json`, `oauthAccount` in `~/.claude.json`), plus Claude Code's own approval
@@ -1025,7 +1066,16 @@ are not supported there.
 itself to the next saved account and sends one ntfy message: from which account, to which, and when
 the old one's week resets. The next account is the next saved one by label that is not known to be
 capped and whose saved refresh token has not expired; if none is left, nothing switches and one
-message says so, naming the earliest reset. A session parked on the cap, weekly or 5-hour, resumes
+message says so, naming the earliest reset. **An account that also serves other things can keep a
+margin:** `"switchAtPctByAccount": { "<email or label>": 80 }` gives it its own switch point, and no
+automatic switch moves into it once its week has reached that point, as this machine or a peer it can
+reach has read it (#1037). Set it on every machine. **And a point to stop at:**
+`"stopAtPctByAccount": { "<email or label>": 90 }`. A machine that cannot leave that account (no other
+account has room, or switching is held or failing) keeps working up to the stop point, then stops and
+asks you (#1043): a usage freeze of its own, one alert, and agents finish their step and wait. To go
+on, tell any session there to lift the usage freeze; it does not ask again on that machine until that
+account's week resets. The stop lifts by itself once the machine is on another account or the week has
+reset. A session parked on the cap, weekly or 5-hour, resumes
 on the new account through the usual auto-resume. The trigger is the status line's weekly reading,
 and only a reading from an API response that **began after** the last switch counts (the status line
 can redraw the old account's numbers for a while after a switch), and never one that names a weekly
@@ -1331,12 +1381,18 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   last heard 3 min ago` (it did not answer; its cards may be missing). Amber, like the stale banner. Every machine read fresh: no chip.
   Client only: it reads `servers` of `GET /api/mc/home`; the rule is `lib/services/mc_freshness.dart`.
 - **One Now, one home (#513, companion):** Mission Control is the app's only home: Now, Browse and
-  Machines, the same on the desktop rail and the phone's bottom bar. Now's In progress lists one row per
+  Resources, the same on the desktop rail and the phone's bottom bar. Now's In progress lists one row per
   work item, or, switched to **Missions** (kept on the device; offered when the server advertises
   `mc-sessions`), one row per session you started - the cards stay first and flat either way, and a
   mission opens as its own page. **Browse** holds **Sessions** (the session list, with its split pane on a
   wide window: what used to be the separate sessions home, built once and kept) and **Board** (the work
   items' board). Settings "Open on" picks Now or Sessions at launch. Server routes are unchanged.
+- **Open foldable and tablet (#1025, companion):** on a touch window at least 600 wide and 480 high the
+  session list sits beside the session, and a button at the top of the session hides it. Folding and
+  unfolding keeps you in the same session.
+- **Two columns for Now (#1028, companion):** on that same open screen the waiting cards sit on the left and the
+  selected one opens in full on the right, with its answer box, last reply and work items. An answer offers the
+  next card; folding and unfolding keeps the card and what you typed.
 - **The homes hold still while you answer (#649, companion):** Now and a mission's page
   keep their cards while a card is on screen - no card leaves, nothing moves. An answered card keeps
   its "Answered" row, one the server dropped is dimmed (same height), and new cards wait behind a
@@ -1505,6 +1561,10 @@ companion's daily foreground time from a phone over adb in `logs/phone-usage.jso
   (per message sent), so a short week no longer reads as a good one.
   Each figure says how many cases it rests on, is compared only with weeks that recorded the same things, and
   gets no verdict on a handful of cases (#634).
+  It also says how many work items had a pull request ready, how many were merged and how many waited when the week
+  ended, with the units spent per ready item (GitHub and Azure DevOps; Azure DevOps needs `ADO_PAT`); an estimate of
+  the share spent by sessions that manage other sessions; how many stuck sessions nobody saw; and the points of its
+  week each Claude account spent, from an hourly record the same machine keeps in `logs/account-week.jsonl` (#1021).
 - **Change log (#638):** record a change meant to move a figure (`node scripts/change-log.js add`, then `live`), and
   the retrospective shows that figure before and in each whole week since, what is due for review, and no trend
   across a figure whose definition changed.

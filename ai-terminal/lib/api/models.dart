@@ -2492,7 +2492,12 @@ class PendingQuestion {
   final String toolUseId;
   final List<PendingQuestionItem> questions;
 
-  const PendingQuestion({required this.toolUseId, required this.questions});
+  /// #1026 - `POST /answer` takes `expect` for this question now: the server holds it from
+  /// Claude's own hook and no other permission is open. False from an older server, and for a
+  /// question read back from the transcript: a notification offers no answer buttons then.
+  final bool answerExpect;
+
+  const PendingQuestion({required this.toolUseId, required this.questions, this.answerExpect = false});
 
   /// Parses the endpoint body; returns `null` when nothing is pending (so the
   /// caller can treat "no question" and "malformed" identically — hide it).
@@ -2511,6 +2516,7 @@ class PendingQuestion {
     return PendingQuestion(
       toolUseId: (q['toolUseId'] ?? '').toString(),
       questions: list,
+      answerExpect: json['answerExpect'] == true,
     );
   }
 
@@ -2745,6 +2751,8 @@ String? machineLevel(dynamic v) => const {'ok', 'warn', 'hot'}.contains(v) ? v a
 /// session needs. Read in full only while the dashboard's Machines section is open; the
 /// new-session sheet reads its sessions part (#421).
 class MachineProfile {
+  /// The server's own name for itself, which `/api/account-usage` names it by (#1034).
+  final String? name;
   final int? cpuPct;
   final int? cores;
   final String? cpuLevel;
@@ -2757,6 +2765,7 @@ class MachineProfile {
   final int? uptimeSec;
 
   const MachineProfile({
+    this.name,
     this.cpuPct,
     this.cores,
     this.cpuLevel,
@@ -2777,6 +2786,7 @@ class MachineProfile {
     final waiting = s is Map ? _asInt(s['waiting']) : null;
     final disks = json['disks'];
     return MachineProfile(
+      name: json['name'] is String ? json['name'] as String : null,
       cpuPct: _asInt(cpu['pct']),
       cores: _asInt(cpu['cores']),
       cpuLevel: machineLevel(cpu['level']),

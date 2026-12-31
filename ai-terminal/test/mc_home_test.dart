@@ -22,6 +22,7 @@ import 'package:ai_terminal/screens/mission_control/home_parts.dart' show mcFres
 import 'package:ai_terminal/services/session_selection.dart';
 import 'package:ai_terminal/services/ui_events.dart';
 import 'package:ai_terminal/theme/app_theme.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -379,7 +380,7 @@ void main() {
     late List<String> messaged;
     late List<String> missionStarts;
 
-    Future<void> pump(WidgetTester tester, {Size size = const Size(1000, 5000)}) async {
+    Future<void> pump(WidgetTester tester, {Size size = const Size(599, 5000)}) async {
       await _size(tester, size);
       answered = [];
       opened = [];
@@ -1259,12 +1260,15 @@ void main() {
       expect(phone.top, greaterThanOrEqualTo(title.bottom), reason: 'a phone has no room for both on one line');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
+      // The desktop's Now is one column (#1028): a wide touch window is two.
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       await pump(tester);
       final wideTitle = tester.getRect(_k('mc-home-progress-title'));
       final wide = tester.getRect(_k('mc-home-group'));
       expect(wide.top, lessThan(wideTitle.bottom), reason: 'beside the title on a wide window');
       expect(wide.height, lessThan(phone.height), reason: 'a desktop pointer gets the compact density, a phone keeps its targets');
       await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
     });
   });
 }

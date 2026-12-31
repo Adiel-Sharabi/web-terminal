@@ -183,9 +183,38 @@ class McFeed extends ChangeNotifier {
   /// by card id; absent when it said nothing.
   final Map<String, String> supervisorUncertainWhy = {};
 
+  /// #763, #1023 - the requests whose take-back is on its way or was taken, by card id: not pressed twice.
+  final Set<String> supervisorTakingBack = {};
+
   /// #763 - why the server refused the last answer to a card that still waits, by card id: the card keeps
   /// saying it, since a card that only comes back reads as a button that does nothing.
   final Map<String, String> supervisorRefused = {};
+
+  /// #1022 - what each refused request said of itself when it was refused ([_requestSaid]): a later read that
+  /// says otherwise is newer than the refusal, which is then dropped.
+  final Map<String, String> _refusedOver = {};
+
+  /// Keeps why the server refused [cardId], until the card is answered again or a read changes it.
+  void refuseSupervisor(String cardId, String why) {
+    supervisorRefused[cardId] = why;
+    final said = _requestSaid(cardId);
+    said == null ? _refusedOver.remove(cardId) : _refusedOver[cardId] = said;
+  }
+
+  /// The server's stamp and state of the request [cardId]; null when the last answer lists no such request.
+  String? _requestSaid(String cardId) {
+    final p = allRequests.where((c) => c.id == cardId).firstOrNull?.proposal;
+    return p == null ? null : '${p.at}|${p.request?.state}';
+  }
+
+  void _dropOldRefusals() {
+    _refusedOver.removeWhere((id, over) {
+      final said = _requestSaid(id);
+      if (said == null || said == over) return false;
+      supervisorRefused.remove(id);
+      return true;
+    });
+  }
   ServerConfig? _servedBy;
   String? _message;
   DateTime? _at;
@@ -256,6 +285,10 @@ class McFeed extends ChangeNotifier {
         if (c.isRequest && (c.expiresAt == null || c.expiresAt!.isAfter(now))) c
     ];
   }
+
+  /// #1023 - the messages that only wait for their session, oldest first. Now's cards leave them out
+  /// ([_mergeHome]) and folds them into one line.
+  List<McCard> get waitingSends => [for (final c in allRequests) if (c.waitsToSend) c];
 
   /// #829 - reads the supervisor's cards again now (a push said a request waits or ended). Not
   /// [refresh] with show: that would also move the cards Now holds still under the person's finger.
@@ -764,6 +797,7 @@ class McFeed extends ChangeNotifier {
       _supervisor = state;
       _supervisorMessage = null;
       _supervisorReadGen = gen;
+      _dropOldRefusals();
     } else if (unsupported) {
       _supervisor = null;
       _supervisorMessage = null;
@@ -779,10 +813,18 @@ class McFeed extends ChangeNotifier {
     _supervisorReadGen = -1;
   }
 
-  /// #729 - [_home] with the supervisor's cards in it.
+  /// #729 - [_home] with the supervisor's cards in it, but for [waitingSends] (#1023).
   void _mergeHome() {
     final home = _home;
-    _shownHome = home?.withSupervisor(supervisorCardsOf(_supervisor, home: home.allCards, now: clock()));
+    _shownHome = home?.withSupervisor([
+      for (final c in supervisorCardsOf(_supervisor, home: home.allCards, now: clock()))
+        if (!c.waitsToSend) c
+    ]);
+  }
+
+  /// Something the screens read off this feed changed with no new read.
+  void changed() {
+    if (!_disposed) notifyListeners();
   }
 
   /// A failure keeps the last answer (if any) on screen, with the reason as [message].

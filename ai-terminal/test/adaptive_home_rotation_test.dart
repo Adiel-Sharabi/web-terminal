@@ -1,7 +1,8 @@
 // #286 — rotating a tablet reloaded the session list from scratch.
 //
-// A tablet's landscape width is above [AdaptiveHome.splitBreakpoint] and its
-// portrait width is below it, so EVERY rotation crosses the breakpoint. Wide
+// A window crosses the split's size rule when its shape changes (a fold, a
+// split-screen half, a phone-sized window), and before #1025 on every tablet
+// rotation. Wide
 // mounts the [DashboardScreen] inside the split's rail (`Row > SizedBox`),
 // narrow mounts it as the whole body - two different tree positions, so the
 // crossing disposed the dashboard's State and built a fresh one. The fresh one
@@ -56,10 +57,11 @@ Session _session(String id, ServerConfig server) => Session(
   autoCommand: '',
 );
 
-// Logical sizes (devicePixelRatio 1.0). A tablet: landscape is split, portrait
-// is single-pane. A desktop window and a phone: rotation stays on one side.
+// Logical sizes (devicePixelRatio 1.0). A tablet splits both ways up (#1025);
+// half of it in split screen is a phone, as is a phone either way up.
 const _tabletLandscape = Size(1280, 800);
 const _tabletPortrait = Size(800, 1280);
+const _splitScreenHalf = Size(500, 800);
 const _wideLandscape = Size(1400, 1000);
 const _widePortrait = Size(1000, 1400);
 const _phonePortrait = Size(400, 800);
@@ -151,9 +153,10 @@ void main() {
           reason: 'the filter it selects must still be applied');
     }
 
-    // Across the breakpoint: split -> single pane -> split.
-    await rotateTo(_tabletPortrait, wide: false);
+    // Across the rule: split -> single pane -> split.
+    await rotateTo(_splitScreenHalf, wide: false);
     await rotateTo(_tabletLandscape, wide: true);
+    await rotateTo(_tabletPortrait, wide: true);
 
     // Without crossing it: both orientations split, then both single-pane.
     await rotateTo(_widePortrait, wide: true);

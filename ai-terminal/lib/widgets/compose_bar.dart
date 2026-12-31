@@ -14,6 +14,7 @@ import '../services/dictation_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/status_colors.dart';
 import '../util/text_direction.dart';
+import '../util/window_layout.dart';
 import 'dictation_controls.dart';
 
 /// Whether the compose field is driven by a soft (on-screen) keyboard (mobile).
@@ -22,8 +23,7 @@ import 'dictation_controls.dart';
 /// keyboard's send never submits (hard-won — see the mobile Enter history).
 /// Desktop, with a hardware Enter + the _SendIntent shortcut, grows to wrap.
 /// Pure/testable.
-bool composeUsesSoftKeyboard(TargetPlatform platform) =>
-    platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+bool composeUsesSoftKeyboard(TargetPlatform platform) => isTouchPlatform(platform);
 
 class _SendIntent extends Intent {
   const _SendIntent();

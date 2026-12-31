@@ -176,6 +176,23 @@ String clockTime(int? epochMs) {
   return '${pad(t.hour)}:${pad(t.minute)}';
 }
 
+/// A day and time within a week or so, e.g. `Tue 5 Jan 16:00` (#1034).
+String dayTime(int epochMs) {
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  final t = DateTime.fromMillisecondsSinceEpoch(epochMs);
+  return '${days[t.weekday - 1]} ${t.day} ${months[t.month - 1]} ${clockTime(epochMs)}';
+}
+
+/// A length of time for a glance: `6d 4h`, `3h 20m`, `12m` (#1034).
+String spanText(int ms) {
+  final m = ms < 0 ? 0 : ms ~/ 60000;
+  final d = m ~/ 1440, h = (m % 1440) ~/ 60;
+  if (d > 0) return h > 0 ? '${d}d ${h}h' : '${d}d';
+  if (h > 0) return m % 60 > 0 ? '${h}h ${m % 60}m' : '${h}h';
+  return '${m}m';
+}
+
 /// True when [name] looks like a path/filename (contains `/`, `~`, or `.`),
 /// in which case spec §0.3 calls for a monospace font.
 bool looksLikePath(String name) =>

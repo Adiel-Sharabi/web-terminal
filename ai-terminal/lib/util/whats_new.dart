@@ -16,10 +16,37 @@ class WhatsNewEntry {
 
 /// Newest first. Prepend an entry with every companion release.
 const List<WhatsNewEntry> kWhatsNew = [
-  WhatsNewEntry('1.169.0', [
+  WhatsNewEntry('1.175.0', [
     'In the Cloud list, sessions that finished more than a day ago are now in a closed "Finished" group. A starred one is still in Favorites, and the search finds them all.',
     'A cloud session that was archived at claude.ai now leaves the list. It is kept under "Archived" at the bottom of the Cloud list, where you can open or remove it.',
     'Removing a cloud session can also archive it at claude.ai: tick the box when asked. (The archive parts need a newer server.)',
+  ]),
+  WhatsNewEntry('1.174.0', [
+    'Machines is now Resources. It shows how much of this week each Claude account has used, on a graph, and when it runs out or how much stays unused if the pace stays as in the last 1, 2, 3, 6 or 24 hours.',
+    'It says which account new work should go to, and the pace a day that uses each one up exactly by its reset. It costs no tokens. (It needs a newer server.)',
+    'The graph shows where you are now, where the pace leads, and a line where the account runs out before its reset.',
+    'Every machine at a glance: can it take work, its sessions as a coloured bar, how full its memory is. The cards below have a gauge for memory, processor and each disk, side by side on an open foldable and a big screen.',
+  ]),
+  WhatsNewEntry('1.173.0', [
+    'On an open foldable or a tablet, Now has two columns: the waiting cards on the left, and the one you pick in full on the right, with its answer box, the last reply and the work items it names.',
+    'After an answer, a Next button offers the following card. Nothing moves until you tap it.',
+    'Folding and unfolding keeps the card and what you typed or picked. It never sends or approves anything.',
+  ]),
+  WhatsNewEntry('1.172.0', [
+    'When a question shows previews and there is room, two of them now stand side by side, each with its own Choose button. Choosing only marks it; Send answer still sends. With three or four options, the buttons above pick which two you see.',
+    'On a foldable or tablet with the session list open, the question card has a new button with two arrows: it hides the list to make room for the comparison.',
+  ]),
+  WhatsNewEntry('1.171.0', [
+    'On Android, the notification of a waiting question now has its answers as buttons, so you can answer from the lock screen or the cover screen without opening the app. The phone asks you to unlock it first. (It needs Android 12 or later and a newer server.)',
+    'If the question was answered or changed meanwhile, nothing is sent and the notification says so. Questions with several parts, several picks or more than four options still open the app.',
+  ]),
+  WhatsNewEntry('1.170.0', [
+    'On a foldable phone or a tablet, the session list now sits beside the session when the screen is open. The button at the top of the session hides the list, so the session gets the whole screen, and brings it back.',
+    'Folding and unfolding keeps you in the same session: what you typed, where you scrolled and the Chat or Terminal view stay as they were.',
+  ]),
+  WhatsNewEntry('1.169.0', [
+    'One click on a yellow request pop-up is now enough. Before, the click that brought the window to the front did nothing.',
+    'Messages that only wait for their session to be free are no longer yellow cards. Now shows one small line with their number; tap it to see each one and to cancel it. They raise no alert and are not counted as waiting on you.',
   ]),
   WhatsNewEntry('1.168.0', [
     'A cloud session can be starred, and it then shows in Favorites with your other sessions, where you can drag it into place.',

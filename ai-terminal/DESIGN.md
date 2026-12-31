@@ -324,7 +324,7 @@ given (its `LayoutBuilder`), not to the device. A device's
 class (phone or tablet at a shortest side of 600) is recorded for usage only and never changes layout.
 
 **Desktop and wide (900 and up):**
-- **Navigation.** A navigation rail on the left with labels: **Now, Browse, Machines** (#513: Mission
+- **Navigation.** A navigation rail on the left with labels: **Now, Browse, Resources** (#513: Mission
   Control is the app's one home; nothing swaps to another). At its top is **Start work** (#707), one
   persistent button, the same on every tab.
 - **Now column.** Now is one centred column, **at most 900 wide**, with list padding 12 / 8 / 12 / 24
@@ -336,7 +336,7 @@ class (phone or tablet at a shortest side of 600) is recorded for usage only and
 - **Density.** Pointer density: compact chips and buttons are allowed.
 
 **Phone (below 900):**
-- **Navigation.** A bottom navigation bar: **Now, Browse, Machines** (#513). **Start work** (#707) is a floating button on every tab; it steps aside while a list scrolls down and returns on a scroll up. On Browse's Sessions the list's own New session button sits one button-height above it, never under it.
+- **Navigation.** A bottom navigation bar: **Now, Browse, Resources** (#513). **Start work** (#707) is a floating button on every tab; it steps aside while a list scrolls down and returns on a scroll up. On Browse's Sessions the list's own New session button sits one button-height above it, never under it.
 - **Content.** A single column with the same list padding. Both sheets open full screen.
 - **Card face (#662).** A Now card's face shows **the question, the reason line, the recommended option as
   one tap (a tonal button with the gold star, its consequence under it), and Later**. **Show all** opens the
@@ -351,6 +351,26 @@ class (phone or tablet at a shortest side of 600) is recorded for usage only and
 - **Touch targets.** At least **48 × 48 dp**, with 8 dp between them. Compact visual density is not used
   for anything tapped on a phone. **Today:** the option chips of a compact card (off Now) still use
   `VisualDensity.compact` on every platform.
+
+**Now on the open screen (#1028, touch only).** Where the session list and a session would sit side by side
+(`splitsNow`, `lib/util/window_layout.dart`: a touch window at least 600 wide and 480 high) and a card waits, Now
+is two columns. With no card it stays one column, and the desktop keeps the Now above.
+- **Left:** the same Now, in its phone form, at the session list's width. Each card is a short row (at least
+  56 dp): the question on up to two lines, then session and age, or what was done with it ("Answered: ...",
+  "Later", "no longer asked"). The selected row is filled with the primary container. A row keeps its height when
+  its card is answered, so the list holds still.
+- **Right:** the selected card in full (the same card widget; a question shows its whole selector, two previews
+  side by side where they fit), then "Its last reply" and "Work items it names". A permission, close-out, draft or
+  agent card has Open session only, never an approve button. In a reply box Enter adds a line and Send sends.
+- **Selection.** The first open card is selected, so the pane is never blank, and it stays: a new card, a poll or
+  a refresh never changes it. Once it is answered or gone, **Next: (its question)** is offered under it; nothing
+  moves until it is tapped. None left: "Nothing else waits on you."
+- **The list** closes with the button at the top of the pane; Back reopens it, and every unfold starts with it
+  open. New session is an app-bar button here (a floating one would cover Send).
+- **Fold and unfold.** Unfolding with a card's page open shows that card in the pane. Folding with words or picks
+  waiting on a question or wait card opens its answer sheet; with a chosen card and nothing typed, Now scrolls to
+  it and outlines it. Words and picks are one draft per card and question, shared by the sheet and the pane. A
+  fold never sends, picks or approves anything.
 
 **Spacing rhythm.** All spacing sits on a 4 dp grid.
 
@@ -582,6 +602,21 @@ mission when the row has no work item.
 - **Stale or unreachable:** a caution container with an amber icon and Body Small text that names when the
   data was read.
 - **Offline:** a 4 dp left border in the reachability colour.
+
+### Graphs and meters (#1034)
+- **One series, one neutral line:** 2 dp in the text colour over a 10% fill; the past is solid, a forecast dashed. A line
+  turns amber only when it is a warning (it runs out before the reset), and the sentence above the graph says so in words.
+  A reference line is a hairline with its name on it. One axis, never two.
+- **Readable without the graph:** the key figure and the forecast are text, a touch or hover reads any moment, and the
+  values are listed in a table.
+- **How it ends is written on the graph:** where the account runs out, an amber dashed line with the day and the time
+  without it shaded up to the reset; else the part that goes unused, marked at the reset. Words sit on a plate of the card's
+  colour, so no line runs through them.
+- **Gauge (`RingGauge`):** how full one thing is, clockwise from the top with the figure inside. Neutral until the server's
+  `level` says otherwise; then the ring and the label take the colour, and the label says the word ("Memory, very low").
+- **At a glance:** one row a machine: an icon and its worst reading in words (else "Has room"), its sessions as a bar, its
+  memory. A machine with room is neutral, so the one that has none is what the eye finds.
+- **Unknown is "—"** or a sentence, never 0 and never an empty bar.
 
 ### Navigation
 - **Wide:** a navigation rail with labels.

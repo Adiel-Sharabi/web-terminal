@@ -151,6 +151,10 @@ class SessionRepository {
   /// Per-server `machine-profile` capability (#331), from the same call.
   final Map<String, bool> _machineSupported = <String, bool>{};
 
+  /// Per-server `account-usage` (#1034) and `session-resources` (#152) capabilities, from the same call.
+  final Map<String, bool> _accountUsageSupported = <String, bool>{};
+  final Map<String, bool> _sessionResourcesSupported = <String, bool>{};
+
   /// Per-server `claude-account` capability (#389), from the same call.
   final Map<String, bool> _claudeAccountSupported = <String, bool>{};
 
@@ -371,6 +375,12 @@ class SessionRepository {
 
   /// Whether the server at [baseUrl] answers `GET /api/machine` (#331).
   bool supportsMachine(String baseUrl) => _machineSupported[baseUrl] ?? false;
+
+  /// Whether the server at [baseUrl] answers `GET /api/account-usage` (#1034).
+  bool supportsAccountUsage(String baseUrl) => _accountUsageSupported[baseUrl] ?? false;
+
+  /// Whether the server at [baseUrl] answers `GET /api/resources` (#152).
+  bool supportsSessionResources(String baseUrl) => _sessionResourcesSupported[baseUrl] ?? false;
 
   /// Whether the server at [baseUrl] can read and switch its machine's Claude login (#389).
   bool supportsClaudeAccount(String baseUrl) => _claudeAccountSupported[baseUrl] ?? false;
@@ -725,6 +735,8 @@ class SessionRepository {
     _hideSupported.remove(baseUrl);
     _clearWaitSupported.remove(baseUrl);
     _machineSupported.remove(baseUrl);
+    _accountUsageSupported.remove(baseUrl);
+    _sessionResourcesSupported.remove(baseUrl);
     _claudeAccountSupported.remove(baseUrl);
     _leasesSupported.remove(baseUrl);
     _cloudSupported.remove(baseUrl);
@@ -1222,6 +1234,8 @@ class SessionRepository {
       _hideSupported[server.baseUrl] = info.has('session-hide');
       _clearWaitSupported[server.baseUrl] = info.has('session-clear-wait');
       _machineSupported[server.baseUrl] = info.has('machine-profile');
+      _accountUsageSupported[server.baseUrl] = info.has('account-usage');
+      _sessionResourcesSupported[server.baseUrl] = info.has('session-resources');
       _claudeAccountSupported[server.baseUrl] = info.has('claude-account');
       _leasesSupported[server.baseUrl] = info.has('leases');
       _cloudSupported[server.baseUrl] = info.has('cloud-sessions');

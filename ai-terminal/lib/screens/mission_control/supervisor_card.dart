@@ -80,14 +80,21 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   void initState() {
     super.initState();
     _lives.addListener(_changed);
+    mcShowDraft(_reply, _lives.peekDraft(widget.card));
+    _reply.addListener(() => _lives.type(widget.card, _reply.text));
   }
 
   @override
   void didUpdateWidget(McSupervisorCard old) {
     super.didUpdateWidget(old);
-    if (identical(old.feed.lives, _lives)) return;
-    old.feed.lives.removeListener(_changed);
-    _lives.addListener(_changed);
+    if (!identical(old.feed.lives, _lives)) {
+      old.feed.lives.removeListener(_changed);
+      _lives.addListener(_changed);
+    }
+    // #1028 - a case keeps its id for good: asked again in other words, its box starts empty.
+    if (old.card.id != widget.card.id || old.card.askedWords != widget.card.askedWords) {
+      mcShowDraft(_reply, _lives.peekDraft(widget.card));
+    }
   }
 
   @override
@@ -98,7 +105,9 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    mcShowDraft(_reply, _lives.peekDraft(widget.card));
+    setState(() {});
   }
 
   void _say(String text) {
@@ -241,11 +250,7 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
         return mcFoldedRow(context, c,
             icon: Icons.schedule_send_outlined, label: 'Sending: $w', labelKey: const ValueKey('mc-card-answering'));
       case McLife.later:
-        final said = life.hours == kMcRequestLater
-            ? 'Later: back within ${c.proposal?.request?.later ?? 15} minutes'
-            : life.hours == 1
-                ? 'Later: hidden for an hour'
-                : 'Later: hidden for ${life.hours} hours';
+        final said = mcLifeLabel(c, life)!.label;
         return mcFoldedRow(context, c,
             icon: Icons.snooze,
             label: said,
@@ -277,6 +282,10 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
     final returned = _back;
     final heldTag = mcHeldTag(widget.state, widget.card);
     final takes = r.decisions.contains;
+    // What the server says of an answer it took comes before what this app remembers of the press.
+    final status = r.underWay ? returned ?? r.said : r.said ?? returned;
+    final refused = widget.feed.supervisorRefused[widget.card.id];
+    final takingBack = widget.feed.supervisorTakingBack.contains(widget.card.id);
     return Card(
       key: ValueKey('sup-card-${widget.card.id}'),
       margin: EdgeInsets.zero,
@@ -300,11 +309,16 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
             if (mcExpiry(widget.card.expiresAt, now: widget.now) case final left?)
               Text(left, key: const ValueKey('req-expiry'), style: theme.textTheme.bodySmall?.copyWith(color: AppColors.caution)),
           ]),
-          // What the server says of an answer it took comes before what this app remembers of the press.
-          if ((r.underWay ? returned ?? r.said : r.said ?? returned) case final words?)
+          if (status case final words?)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: DirectionalText(words, key: const ValueKey('mc-card-status'), style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.caution)),
+            ),
+          // #1022 - a refused press is said even where the server's own words stand above.
+          if (refused != null && refused != status)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: DirectionalText(refused, key: const ValueKey('mc-card-refused'), style: theme.textTheme.bodyMedium?.copyWith(color: AppColors.caution)),
             ),
           Padding(
             padding: const EdgeInsets.only(top: 8, bottom: 2),
@@ -332,8 +346,8 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
               child: OutlinedButton(
                 key: const ValueKey('sup-dismiss'),
                 style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                onPressed: _gone ? null : (r.underWay ? _takeBack : _dismiss),
-                child: Text(r.dismissLabel),
+                onPressed: _gone || takingBack ? null : (r.underWay ? _takeBack : _dismiss),
+                child: Text(takingBack ? 'Taking it back…' : r.dismissLabel),
               ),
             ),
           ]),
@@ -505,9 +519,10 @@ class _McSupervisorCardState extends State<McSupervisorCard> {
       _pick('Close anyway', 'Not closed', () => widget.feed.decideSupervisorCard(widget.card, decision: 'approve', anyway: read));
 
   /// #763 - takes an approved close or message back while it is under way. Sent at once, past the fold: this card's
-  /// Approve is already answered, and the session may close, or take the message, any moment.
-  void _takeBack() =>
-      unawaited(_send('Not taken back', () => widget.feed.decideSupervisorCard(widget.card, decision: 'dismiss')));
+  /// Approve is already answered.
+  void _takeBack() => unawaited(takeBackSupervisorRequest(widget.feed, widget.card).then((r) {
+        if (r?.say case final words?) _say(words);
+      }));
 
   void _dismiss() => _pick('Dismissed', 'Not dismissed', () => widget.feed.decideSupervisorCard(widget.card, decision: 'dismiss'));
 
