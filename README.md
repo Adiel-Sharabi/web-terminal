@@ -531,6 +531,11 @@ passing its fix on and closing it, from data the server already holds; a model i
 one small call. `bugDispatch.mode` in `config.json` turns it on (`on`), or lets it only write down what it would do
 (`dry`). See [docs/BUG-DISPATCHER.md](docs/BUG-DISPATCHER.md).
 
+**Wake a coordinating routine, off by default (#1046)** — the server can tell one Claude Code routine per project
+when a session has a result, is stuck or has a question for you: grouped, capped per day, quiet at night and over
+Shabbat, with no model deciding anything. `dryRun` only logs what it would send. Agents get the same news cheaply with
+`wt_sessions since`. See [docs/WAKE.md](docs/WAKE.md).
+
 **One alert when a machine goes down (#1021)** — a machine of the cluster that gives no answer for ten minutes is
 told to your phone once, by script, with what is known: nothing answers there, only its web-terminal is broken, or its
 sessions are stuck. Quiet hours hold it, and drop it when the machine is back by then. Name a laptop that sleeps in

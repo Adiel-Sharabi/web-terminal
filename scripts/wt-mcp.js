@@ -172,7 +172,8 @@ function sleep(ms, signal) {
 async function wtSessions(args, signal) {
   const ctx = context();
   const { out, note } = await reading(ctx, signal, async (door) => {
-    const [data, freeze] = await Promise.all([cluster(door, signal), get(door, '/api/usage-freeze', signal).catch(() => null)]);
+    const since = args.since === undefined ? '' : `?since=${encodeURIComponent(String(args.since))}`;
+    const [data, freeze] = await Promise.all([get(door, `/api/cluster/sessions${since}`, signal), get(door, '/api/usage-freeze', signal).catch(() => null)]);
     return T.formatSessions(data, freeze, args, SELF);
   });
   return T.withNote(out, note);
