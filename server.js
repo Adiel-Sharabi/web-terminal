@@ -12164,7 +12164,7 @@ function supervisorStuck(cfg, graph) {
 // The authority only, from the scan above; it reads, posts to the routine's own endpoint and changes nothing here.
 const WAKE_STATE_FILE = path.join(HANDOFF_DIR, 'wake-state.json');
 const WAKE_LOG_FILE = path.join(HANDOFF_DIR, 'wake-log.jsonl');
-const _wake = { state: null, busy: false, stuck: [], said: '' };
+const _wake = { state: null, busy: false, stuck: [], said: '', warmed: false };
 const wakeLog = (line) => workItemLog.appendLines(WAKE_LOG_FILE, [{ at: Date.now(), ...line }], { maxBytes: journalLib.MAX_BYTES });
 /** false: it could not be saved, and then nothing may be sent (a restart would send it again, and each send is paid). */
 function wakeSave() {
@@ -12174,18 +12174,6 @@ function wakeSave() {
     fs.renameSync(`${WAKE_STATE_FILE}.tmp`, WAKE_STATE_FILE);
     return true;
   } catch (e) { console.error(`[wake] state not saved, nothing sent: ${e.message}`); return false; }
-}
-/** Sessions that were given a task by a start or message request: their answer is a result. Remembered in the state,
- *  since old cards are dropped. */
-function wakeTasked(state, now) {
-  casesLoad();
-  for (const k of Object.values(_disp.state.cards)) {
-    if (!k || k.decision !== 'approve') continue;
-    const id = k.cls === 'start' ? k.started && k.started.sessionId : k.cls === 'message' ? k.sessionId : null;
-    if (id) state.tasked[String(id).toLowerCase()] ??= { at: now };
-  }
-  for (const [id, t] of Object.entries(state.tasked)) if (now - t.at > 30 * 24 * 60 * 60 * 1000) delete state.tasked[id];
-  return state.tasked;
 }
 async function wakeScan(servers, graph, verdicts) {
   const raw = wakeLib.wakeConfig(liveConfig('wake', null));
@@ -12199,7 +12187,13 @@ async function wakeScan(servers, graph, verdicts) {
   // A usage freeze: nothing that costs is started, and a fire is a paid run.
   if (!cfg.enabled || !cfg.projects.length) { _wake.stuck.length = 0; return; }
   if (usageFrozen()) return;
-  const stuck = _wake.stuck.splice(0);
+  // The first scan only asks git for this machine's origins: a row's ref is bare until then.
+  if (!_wake.warmed) {
+    _wake.warmed = true;
+    for (const s of servers) if (s.name === getServerName()) for (const r of s.sessions || []) originForCwd(r && r.cwd);
+    return;
+  }
+  const stuck = _wake.stuck.slice(); // taken off only once the scan that read them is saved
   _wake.busy = true;
   try {
     if (!_wake.state) {
@@ -12211,23 +12205,26 @@ async function wakeScan(servers, graph, verdicts) {
     const me = getServerName();
     const known = projectsLib.validateProjects(liveConfig('projects', undefined)).projects || [];
     const bindings = mcState.bindings();
+    casesLoad();
+    const tasked = wakeLib.taskedFrom(_wake.state.tasked, _disp.state.cards, now);
     const cases = supCases.caseCandidates({ graph, verdicts, resolutions: _sup.resolutions, now, cfg: dispatcherCfg(), skip: new Set() });
     const scan = wakeLib.eventsOf({
-      servers, graph, verdicts, cases, stuck, tasked: wakeTasked(_wake.state, now),
+      servers, graph, verdicts, cases, stuck, tasked,
       projectOf: (row, server) => wakeLib.projectFor({ cwd: row.cwd, origin: server === me ? originForCwd(row.cwd) : null,
         items: row.brief && row.brief.items, bound: bindings[row.id] && bindings[row.id].project }, cfg, known),
     });
+    // A spec runs at any hour: its server pins quiet hours off (WT_QUIET_FORCE=0), and this rule with them.
+    const quiet = process.env.WT_TEST === '1' && process.env.WT_QUIET_FORCE === '0' ? false : wakeLib.quietForWake(now) || quietNow(now).quiet;
     // The account's week is read only when there may be something to send: it asks every machine.
     let used = null;
-    if (cfg.account && (Object.keys(_wake.state.pending).length || scan.events.some((e) => !_wake.state.seen[e.key]))) {
+    if (!quiet && cfg.account && (Object.keys(_wake.state.pending).length || scan.events.some((e) => !_wake.state.seen[e.key]))) {
       try { used = wakeLib.weekUsed((await _accountUsageView.get('all')).accounts, cfg.account, now); }
       catch (e) { console.error(`[wake] account usage: ${e.message}`); }
     }
-    // A spec runs at any hour: its server pins quiet hours off (WT_QUIET_FORCE=0), and this rule with them.
-    const quiet = process.env.WT_TEST === '1' && process.env.WT_QUIET_FORCE === '0' ? false : wakeLib.quietForWake(now) || quietNow(now).quiet;
     const r = wakeLib.step(_wake.state, { scan, cfg, now, quiet, over: used !== null && used > cfg.maxWeekPct });
     _wake.state = r.state;
     if (!wakeSave()) { _wake.state = null; return; }
+    _wake.stuck = _wake.stuck.filter((l) => !stuck.includes(l));
     for (const send of r.sends) {
       const entry = cfg.projects.find((p) => p.key === send.project);
       const line = { project: send.project, n: send.events.length, classes: send.events.map((e) => e.cls).join(''), keys: send.events.map((e) => e.key), ...(used !== null ? { weekUsed: used } : {}) };

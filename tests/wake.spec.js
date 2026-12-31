@@ -101,7 +101,7 @@ test.describe('what wakes', () => {
 
   test('"done" is a result only for a session that was given its task by a request', () => {
     const rows = [row(1, { brief: { wait: { on: 'done', what: 'report written', at: T0 } } })];
-    let r = run(watching(), rows, 0, { tasked: { [id(1)]: { at: T0 } } });
+    let r = run(watching(), rows, 0, { tasked: { [id(1)]: { card: 'c1', at: T0 } } });
     expect(Object.values(r.state.pending).map((e) => e.what)).toEqual(['finished the task it was given: report written']);
     r = run(watching(), rows, 0);
     expect(Object.keys(r.state.pending)).toHaveLength(0);
@@ -163,6 +163,120 @@ test.describe('what wakes', () => {
     expect(Object.values(r.state.pending).map((e) => e.what)).toEqual(['quiet for 4 h with unfinished work']);
     r = run(r.state, [row(1, { brief: { turnAt: T0 + MIN } })], 2);
     expect(Object.keys(r.state.pending)).toHaveLength(0);
+  });
+});
+
+test.describe('once only', () => {
+  const bare = (state) => ({ ref: '#5', key: '#5', state, stage: null, title: 'a thing' }); // the origin not yet known
+  const one = (items, extra = {}) => [row(1, { brief: { items }, ...extra })];
+  /** Sends [rows] once: watched from minute [from], sent ten minutes later. */
+  const sent = (state, rows, from) => {
+    const r = run(run(state, rows, from).state, rows, from + 10);
+    expect(r.sends).toHaveLength(1);
+    return wake.settle(r.state, r.sends[0], 'sent', T0 + (from + 10) * MIN);
+  };
+
+  test('a result told before the origin was known is not told again once it is', () => {
+    const state = sent(watching(), one([bare('done')]), 0);
+    const r = run(state, one([item('#5', 'done')]), 30);
+    expect(Object.keys(r.state.pending)).toHaveLength(0);
+    // Nor when another session, in another folder, names it in full.
+    const other = run(r.state, [row(2, { cwd: 'C:/x/elsewhere', brief: { items: [{ ...item('#5', 'done'), ref: 'o/r#5' }] } })], 31);
+    expect(Object.keys(other.state.pending)).toHaveLength(0);
+  });
+
+  test('one item reported two ways while it waits is one line', () => {
+    let r = run(watching(), [row(1, { brief: { items: [item('#5', 'done')] } })], 0);
+    r = run(r.state, [
+      row(1, { brief: { items: [item('#5', 'done')] } }),
+      row(2, { cwd: 'C:/x/elsewhere', brief: { items: [{ ...item('#5', 'done'), ref: 'o/r#5' }] } }),
+    ], 1);
+    expect(Object.keys(r.state.pending)).toHaveLength(1);
+  });
+
+  test('the same bare number in two repositories is two results', () => {
+    const rows = [row(1, { brief: { items: [bare('done')] } }), row(2, { cwd: 'C:/x/elsewhere', brief: { items: [bare('done')] } })];
+    expect(Object.keys(run(watching(), rows, 0).state.pending)).toHaveLength(2);
+  });
+
+  test('a saved state read back sends nothing again', () => {
+    const rows = [row(1, { brief: { items: [item('#5', 'done')], asks: [{ question: 'Buy it?', at: T0 - HOUR }] } })];
+    const state = sent(watching(), rows, 0);
+    let r = run(wake.readState(JSON.parse(JSON.stringify(state))), rows, 30);
+    r = run(r.state, rows, 45);
+    expect(r.sends).toHaveLength(0);
+    expect(Object.keys(r.state.pending)).toHaveLength(0);
+  });
+
+  test('a question asked again by the successor session is the same question; a day after it went it is new', () => {
+    const q = (n) => [row(n, { brief: { asks: [{ question: 'Buy it?', at: T0 - HOUR }] } })];
+    let state = sent(watching(), q(1), 0);
+    let r = run(state, q(2), 30);
+    expect(Object.keys(r.state.pending)).toHaveLength(0);
+    r = run(r.state, [row(2)], 60);
+    r = run(r.state, q(2), 12 * 60);
+    expect(Object.keys(r.state.pending)).toHaveLength(0);
+    r = run(r.state, [row(2)], 13 * 60);
+    r = run(r.state, [row(2)], 38 * 60); // a day after it was last asked
+    r = run(r.state, q(2), 40 * 60);
+    expect(Object.keys(r.state.pending)).toHaveLength(1);
+  });
+
+  test('which sessions were given a task: an answer passed on is none', () => {
+    const saved = {};
+    const cards = {
+      c1: { id: 'c1', cls: 'message', decision: 'approve', sessionId: id(1), decidedAt: T0 },
+      c2: { id: 'c2', cls: 'message', decision: 'approve', sessionId: id(3), decidedAt: T0, answer: true },
+    };
+    const tasked = wake.taskedFrom(saved, cards, T0);
+    expect(tasked).toEqual({ [id(1)]: { card: 'c1', at: T0 } });
+    // Remembered when the dispatcher has dropped the card, for a month.
+    expect(wake.taskedFrom(saved, {}, T0 + HOUR)).toEqual({ [id(1)]: { card: 'c1', at: T0 } });
+    expect(wake.taskedFrom(saved, {}, T0 + 31 * 24 * HOUR)).toEqual({});
+  });
+
+  test('a request is one result: sent once, the successor adds none, an earlier "done" is not its answer', () => {
+    const tasked = { [id(1)]: { card: 'c1', at: T0 } };
+    const done = (n, at, extra = {}) => row(n, { brief: { wait: { on: 'done', what: 'report written', at, since: at } }, ...extra });
+    expect(Object.keys(run(watching(), [done(1, T0 - HOUR)], 0, { tasked }).state.pending)).toHaveLength(0);
+    let r = run(watching(), [done(1, T0 + MIN)], 2, { tasked });
+    r = run(r.state, [done(1, T0 + MIN)], 12, { tasked });
+    expect(r.sends[0].events.map((e) => e.key)).toEqual(['a|task|c1']);
+    // It goes on in a successor, which says done in other words and later.
+    r = run(r.state, [done(2, T0 + HOUR, { spawn: { replaces: [id(1)] } })], 70, { tasked });
+    expect(Object.keys(r.state.pending)).toHaveLength(0);
+    // The successor alone finishes a task given to its predecessor.
+    r = run(watching(), [done(2, T0 + HOUR, { spawn: { replaces: [id(1)] } })], 70, { tasked });
+    expect(Object.values(r.state.pending).map((e) => e.key)).toEqual(['a|task|c1']);
+  });
+
+  test('a project taken out and put back starts from history', () => {
+    const rows = [row(1, { brief: { items: [item('#5', 'done')] } })];
+    const without = wake.step(watching(), { scan: scanOf([]), cfg: { ...CFG, projects: [] }, now: T0 });
+    expect(Object.keys(run(without.state, rows, 1).state.pending)).toHaveLength(0);
+  });
+
+  test('a fresh question does not ride along with a fire that is due', () => {
+    const rows = (withQ) => [row(1, { brief: { items: [item('#5', 'done')] } }),
+      row(2, { brief: { asks: withQ ? [{ question: 'Buy it?', at: T0 + 9 * MIN }] : [] } })];
+    let r = run(watching(), rows(false), 0);
+    r = run(r.state, rows(true), 10);
+    expect(r.sends[0].events.map((e) => e.cls)).toEqual(['a']);
+  });
+
+  test("a peer's row that is not what it says throws nothing", () => {
+    const odd = { toString: 1 };
+    const rows = [{
+      id: id(1), name: odd, cwd: odd, status: odd, waitingFor: odd, metrics: { model: odd }, spawn: { replaces: [odd] }, reason: { kind: odd },
+      brief: {
+        headline: odd, did: { text: odd }, asks: [{ question: odd }, null, { question: 'q?', at: odd }],
+        items: [null, { ref: odd }, { ref: '#5', key: odd, state: 'done', stage: odd, title: odd, note: odd }],
+        wait: { on: 'you', what: odd, since: odd, at: odd, decision: { question: odd } },
+      },
+    }];
+    const scan = scanOf(rows, { stuck: [{ event: 'stuck', id: id(1), since: T0, silentMs: HOUR }] });
+    expect(() => wake.messageFor('proj', scan.events)).not.toThrow();
+    expect(scan.events.length).toBeGreaterThan(0);
   });
 });
 
@@ -339,6 +453,11 @@ test.describe('failure', () => {
     const late = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
     expect(await fire(answers(late).fetchImpl)).toMatchObject({ outcome: 'unknown', tries: 1 });
     expect(await fire(answers({ status: 504 }).fetchImpl)).toMatchObject({ outcome: 'unknown', tries: 1 });
+    // Only "not now" is surely nothing: any other 5xx may have started a run.
+    for (const status of [500, 520, 524]) expect(await fire(answers({ status }).fetchImpl), String(status)).toMatchObject({ outcome: 'unknown', tries: 1 });
+    expect(await fire(answers({ status: 529 }).fetchImpl)).toMatchObject({ outcome: 'failed', tries: 3 });
+    // A real timeout is a DOMException, whose code is a number.
+    expect(await fire(answers(new DOMException('timed out', 'TimeoutError')).fetchImpl)).toMatchObject({ outcome: 'unknown', why: 'TimeoutError' });
   });
 
   test('a bad token or a paused routine is not retried; a long Retry-After is not waited for', async () => {
@@ -385,6 +504,19 @@ test.describe('config and text', () => {
     expect(out).not.toMatch(/ghp_A|abcdefgh1|hunter2|pw123456|Ab3Ab3/);
     expect(out).toContain(sha);
     expect(out).toContain('https://u:[removed]@h.example');
+  });
+
+  test('a secret under a longer name, or quoted, is removed too', () => {
+    const out = wake.scrub('ANTHROPIC_API_KEY=k1value MY_TOKEN=t2value ADO_PAT=p3value {"password": "x4 value"} client_secret: s5value');
+    expect(out).not.toMatch(/k1value|t2value|p3value|x4 value|s5value/);
+    // JSON inside a JSON string.
+    expect(wake.scrub('{\\"password\\": \\"hunter2\\"}')).not.toContain('hunter2');
+    expect(wake.scrub('compat: full, path: C/x, max_tokens: 4096')).toBe('compat: full, path: C/x, max_tokens: 4096');
+  });
+
+  test("a session's events that do not fit are counted", () => {
+    const events = Array.from({ length: 9 }, (_, i) => ({ cls: 'a', sid: id(1), server: 'one', name: 'n', what: `item ${i}`, items: [] }));
+    expect(wake.messageFor('proj', events)).toContain('+3 more');
   });
 
   test('always under 1500 characters, and no session is silently left out', () => {
