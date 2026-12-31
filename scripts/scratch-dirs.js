@@ -39,6 +39,8 @@ const DIRS = Object.freeze({
   rig: process.env.WT_RIG_DIR || path.join(PARENT, 'wt-rig'),
   /** Stripped Flutter tree for the release Windows build. */
   winbuild: process.env.WT_WINBUILD_DIR || path.join(PARENT, 'ai-terminal-winbuild'),
+  /** The working directory of the bug-hunt dispatcher's `claude -p` cases (#1021): never a project. */
+  dispatch: process.env.WT_DISPATCH_DIR || path.join(PARENT, 'wt-dispatch'),
   /** Stripped Flutter tree for the input-probe build. */
   probe: process.env.WT_PROBE_DIR || path.join(PARENT, 'ai-terminal-probe'),
   /**

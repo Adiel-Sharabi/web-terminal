@@ -568,6 +568,28 @@ third found the finished turn; a follow-up over stdin was answered; no transcrip
 - **Limit of that protection:** it is per server. A peer that holds its copy unstarred (link down, not yet synced, or an older
   version) can still evict it, and its removal mark then removes the starred record here too.
 
+## The bug-hunt dispatcher, step 2 of the herd plan (#1021)
+
+`lib/bug-dispatch.js` holds the rules, `lib/bug-dispatch-run.js` one tick, `docs/BUG-DISPATCHER.md` how to use it. Off by default.
+
+- **Three modes, and each one's promise is a shape of the code.** `off` returns before any read. `dry` never touches `deps.act`: the spec
+  hands it an `act` that throws on any use. `on` is the only one that reaches it.
+- **What a dry run noted is not read once it is on** (the state file carries its mode): a dry "start" started nothing.
+- **It never decides on half its facts.** A config that does not read whole is off; a run, a list or a tracker that does not answer
+  starts nothing; an outcome or a remark it does not know goes to the manager. Widen what it understands by adding a rule with a test,
+  never by adding a default.
+- **It writes down an act before it does it.** A start is not repeatable: one that was sent and not confirmed is the manager's to look at.
+- **Measured before it was built (28-31 December 2026, claude 2.1.358, Opus manager):** the manager cost 1.13M units per worker run that ended
+  (24 runs, nine sessions in a chain), and a finished worker waited a median 6.6 minutes for its close, the longest 54.
+- **Why every fix's note is read by a model:** of 310 real `fixed-pushed` notes, a rule for "says nothing more than fixed and pushed"
+  matched none. A case is about 4,100 tokens (Sonnet, no tools); 13 real ones were checked by hand before the merge and none was wrong.
+- **What the final review broke, each now a test:** one decision key for two results of a worker closed a fix nobody landed; a refused start
+  leaves its item in the run's own queue, and reading that as "somebody queued it" used the whole list up in three looks; a peer's `/api/exec`
+  answers a timeout as `exit 1`, so only a printed `REFUSED` or `SPAWN FAILED` proves that nothing started; run.json keeps the session id a
+  worker BEGAN with, and most workers hand over, so the successor has to be closed as well.
+- **`createCliRunner` needs its `limits`.** Without them the first job waits for a slot for ever, and nothing says so: the pure tests with a
+  stubbed model all passed. The spec now runs the real runner over a stub command.
+
 ## One alert when a machine goes down (#1021)
 
 There was none: the supervisor only logged that a server stopped answering. Measured on the authority's log, 2026-12-20 to 30:
