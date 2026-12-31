@@ -583,6 +583,10 @@ third found the finished turn; a follow-up over stdin was answered; no transcrip
   (24 runs, nine sessions in a chain), and a finished worker waited a median 6.6 minutes for its close, the longest 54.
 - **Why every fix's note is read by a model:** of 310 real `fixed-pushed` notes, a rule for "says nothing more than fixed and pushed"
   matched none. A case is about 4,100 tokens (Sonnet, no tools); 13 real ones were checked by hand before the merge and none was wrong.
+- **What the final review broke, each now a test:** one decision key for two results of a worker closed a fix nobody landed; a refused start
+  leaves its item in the run's own queue, and reading that as "somebody queued it" used the whole list up in three looks; a peer's `/api/exec`
+  answers a timeout as `exit 1`, so only a printed `REFUSED` or `SPAWN FAILED` proves that nothing started; run.json keeps the session id a
+  worker BEGAN with, and most workers hand over, so the successor has to be closed as well.
 - **`createCliRunner` needs its `limits`.** Without them the first job waits for a slot for ever, and nothing says so: the pure tests with a
   stubbed model all passed. The spec now runs the real runner over a stub command.
 

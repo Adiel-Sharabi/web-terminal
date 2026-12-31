@@ -29,7 +29,7 @@ const raw = (over = {}) => ({ ...RAW, ...over });
 const worker = (item, over = {}) => ({ item, also: [], sessionId: uuid(item), slot: 'slot-1', state: 'running', attempt: 1, startedAt: iso(T0 - HOUR), closedAt: null, outcome: null, ...over });
 const runJson = (workers = [], over = {}) => `\uFEFF${JSON.stringify({ orchestratorDir: 'C:\\tools\\orch', cwd: 'C:\\src', slots: ['slot-1', 'slot-2'], queue: [], handsOff: [], workers, ...over })}`;
 const fixed = (id, over = {}) => ({ id: Number(id), outcome: 'fixed-pushed', phase: 'done', note: 'Fixed and pushed. No PR opened.', branch: `bug/${id}-x`, sha: 'abc1234def', baseBranch: 'main', riskFlags: [], updated: iso(T0 - MIN), ...over });
-const LIST = '# state\n## ORDERED LIST\nRules: 50001 first\n1. 50001 a crash\n2. 50002+50003 one screen\n3. 50004 wrong count\n## NEXT\n4. 50005 not this\n';
+const LIST = '# state\n## ORDERED LIST\nRules: the new ones first\n1. 50001 a crash\n2. 50002+50003 one screen\n3. 50004 wrong count\n## NEXT\n4. 50005 not this\n';
 const node = (id, over = {}) => ({ id, server: 'Box', name: 'x', status: 'idle', liveWork: 0, openAsks: 0, items: [], wait: null, stoppedAt: T0 - MIN, turnAt: T0 - MIN, leadId: null, handedOff: null, agentGone: null, capped: false, ...over });
 const MANAGER = node(uuid(1), { name: 'Hunt manager - all of it', server: 'Den' });
 const item = (over = {}) => ({ type: 'Bug', title: 'a bug', state: 'New', ...over });
@@ -45,7 +45,7 @@ function world(over = {}) {
   w.d = createDispatcher({
     config: () => w.raw, authority: () => w.authority, now: () => w.now,
     read: {
-      graph: () => ({ nodes: w.nodes, aliases: w.aliases, servers: w.servers }),
+      graph: () => ({ at: w.graphAt || w.now, nodes: w.nodes, aliases: w.aliases, servers: w.servers }),
       exec: async (server, command) => {
         w.reads = (w.reads || 0) + 1;
         if (/run\.json/.test(command)) { const t = w.files[`${server}|run`]; return t ? { ok: true, stdout: t } : { ok: false, why: 'no answer' }; }
@@ -61,6 +61,7 @@ function world(over = {}) {
       prompt: async (a) => { w.did.push({ prompt: a.id, text: a.text }); return answer('prompt', { delivered: true }); },
       start: async (a) => { w.did.push({ start: a.name, brief: a.brief, server: a.server }); return answer('lander', { ok: true }); },
       model: async (m, p) => { w.did.push({ model: m, asked: p }); return answer('model', { ok: true, reply: { answer: 'manager', why: 'unsure' } }); },
+      close: async (a) => { w.did.push({ closeSession: a.id, turnAt: a.turnAt }); return answer('closeSession', { closed: true }); },
       alert: async (t) => { w.did.push({ alert: t }); },
     },
   });
@@ -170,7 +171,7 @@ test.describe('#1021 what starts next', () => {
 
   test('an item that is hands-off, handled, finished or in another session is passed over', async () => {
     const w = world({ list: '## ORDERED LIST\n1. 50099 off\n2. 50001 had a worker\n3. 50002+50003 over\n4. 50004 a person has it\n5. 50010 next\n',
-      files: { 'Box|run': runJson([worker('50001', { state: 'closed' })]), 'Den|run': runJson() }, nodes: [MANAGER, node(uuid(7), { name: 'fix 50004 by hand' })] });
+      files: { 'Box|run': runJson([worker('50001', { state: 'closed', outcome: 'fixed-pushed' })]), 'Den|run': runJson() }, nodes: [MANAGER, node(uuid(7), { name: 'fix 50004 by hand' })] });
     w.items['50002'] = item({ state: 'Merged' }); w.items['50003'] = item({ state: 'Committed' });
     const r = await w.tick();
     expect(of(r, 'start').map((d) => d.item)).toEqual(['50010']);
@@ -194,6 +195,29 @@ test.describe('#1021 what starts next', () => {
     expect(w.did[0].command).toContain('Its fix gets its own PR');
   });
 
+  test('an item that was opened again, or whose worker left no result, is told; one that is dealt with is passed over', async () => {
+    const at = async (state, outcome) => {
+      const w = world({ list: '## ORDERED LIST\n1. 50001 x\n', files: { 'Box|run': runJson([worker('50001', { state: 'closed', outcome })]), 'Den|run': runJson() } });
+      w.items['50001'] = item({ state });
+      const r = await w.tick();
+      expect(of(r, 'start')).toEqual([]);
+      return of(r, 'manager').map((d) => d.why).join();
+    };
+    expect(await at('Reopen', 'fixed-pushed')).toMatch(/opened again/);
+    expect(await at('New', null)).toMatch(/without a result/);
+    expect(await at('In Progress', 'blocked')).toMatch(/ended blocked/);
+    for (const o of ['fixed-pushed', 'pushback-pending']) expect(await at('In Progress', o)).toBe('');
+  });
+
+  test('no word of the list that may hold an item back is passed over', async () => {
+    for (const words of ['blocked by 50002', 'waiting for the reviewer', 'needs 50002 merged', 'paused', 'a stronger model', 'x\n   only when 50002 is in', 'x\n- 01:20: 50001 not yet']) {
+      const w = world({ list: `## ORDERED LIST\n1. 50001 ${words}\n` });
+      const r = await w.tick();
+      expect(of(r, 'manager').length, words).toBeGreaterThan(0);
+      if (!/\n {3}/.test(words)) expect(of(r, 'start'), words).toEqual([]);
+    }
+  });
+
   test('the ordered list ends at the next heading, and its rules are not items', () => {
     const q = D.parseQueue(LIST, 'ORDERED LIST');
     expect(q).toMatchObject({ ok: true, odd: [] });
@@ -202,7 +226,7 @@ test.describe('#1021 what starts next', () => {
 });
 
 test.describe('#1021 following a worker', () => {
-  const one = (st, n = {}, w0 = {}) => world({ list: '## ORDERED LIST\n1. 50099 off\n', files: { 'Box|run': runJson([worker('50020', w0)]), 'Den|run': runJson() }, status: st ? { 50020: st } : {}, nodes: [MANAGER, node(uuid('50020'), n)] });
+  const one = (st, n = {}, w0 = {}) => world({ list: '## ORDERED LIST\n1. 50099 off\n', files: { 'Box|run': runJson([...(w0.before || []), worker('50020', w0)]), 'Den|run': runJson() }, status: st ? { 50020: st } : {}, nodes: [MANAGER, node(uuid('50020'), n)] });
   const kinds = async (w) => acts(await w.tick()).filter((a) => !/^hold empty/.test(a));
 
   test('fixed and pushed: its note is read, then it is closed; one that does not say what to land goes to the manager', async () => {
@@ -225,7 +249,7 @@ test.describe('#1021 following a worker', () => {
     expect(await kinds(one(out('waiting-adiel')))).toEqual(['manager 50020@Box']);
     expect(await kinds(one(out('waiting-adiel'), { openAsks: 1 }))).toEqual(['hold 50020@Box']);
     expect(await kinds(one(out('blocked', 'needs slot'), {}, { slot: 'none' }))).toEqual(['requeue 50020@Box', 'close 50020@Box']);
-    expect(await kinds(one(out('blocked', 'needs slot'), {}, { slot: 'none', attempt: 2 }))).toEqual(['manager 50020@Box']);
+    expect(await kinds(one(out('blocked', 'needs slot'), {}, { slot: 'none', before: [worker('50020', { state: 'closed', outcome: 'blocked' })] }))).toEqual(['manager 50020@Box']);
   });
 
   test('a finished worker with a question for the owner, or still busy, is not closed', async () => {
@@ -281,9 +305,10 @@ test.describe('#1021 when it is on', () => {
   const done = (st, over = {}) => world({ list: EMPTY, files: { 'Box|run': runJson([worker('50020')]), 'Den|run': runJson() }, status: { 50020: st }, nodes: [MANAGER, node(uuid('50020'))], ...over });
   const LAND = { ok: true, reply: { answer: 'land', why: 'plain' } };
   const did = (w, k) => w.did.filter((d) => k in d);
+  const told = (w, id) => did(w, 'prompt').filter((d) => d.prompt === MANAGER.id && d.text.includes(`#${id}`));
 
   test('a start runs the bug hunter\'s own scripts, once', async () => {
-    const w = world({ list: '## ORDERED LIST\n1. 50002+50003 "; rm -rf / `x`\n' });
+    const w = world({ list: '## ORDERED LIST\n1. 50002+50003 exit-only day "; rm -rf / `x`\n' });
     await w.tick();
     const [c] = did(w, 'exec');
     expect(c.command).toContain("init-run.ps1' -RunDir 'C:\\runs\\one' -Add -Items '50002+50003:slot-1'");
@@ -293,14 +318,34 @@ test.describe('#1021 when it is on', () => {
     expect(did(w, 'exec').length).toBe(1);
   });
 
-  test('a start that is not confirmed is never tried again; a refused one three times; both end with the manager, and the line moves on', async () => {
-    for (const [answer, tries] of [[{ ok: false, why: 'timeout', uncertain: true }, 1], [{ ok: true, stdout: 'REFUSED #50001: slot is busy' }, 3]]) {
-      const w = world({ raw: raw({ maxWorkers: 1 }), list: '## ORDERED LIST\n1. 50001 x\n2. 50004 y\n', answers: { start: answer } });
-      for (let i = 0; i < 4; i++) await w.tick();
-      expect(did(w, 'exec').filter((d) => /-Item 50001 /.test(d.command)).length).toBe(tries);
-      expect(did(w, 'exec').some((d) => /-Item 50004 /.test(d.command))).toBe(true);
-      expect(did(w, 'prompt').filter((d) => d.prompt === MANAGER.id && /#50001/.test(d.text)).length).toBe(1);
-    }
+  test('a start that is not confirmed is never tried again, and the line moves on once that machine has rested', async () => {
+    const w = world({ raw: raw({ maxWorkers: 1, noStartOn: ['Den'] }), list: '## ORDERED LIST\n1. 50001 x\n2. 50004 y\n', answers: { start: { ok: false, stdout: 'half a line', why: 'exit 1' } } });
+    await w.tick(); w.answers = {};
+    await w.tick();
+    expect(did(w, 'exec').length).toBe(1);
+    await w.tick(15); await w.tick();
+    expect(did(w, 'exec').map((d) => /-Item (\d+) -Slot/.exec(d.command)[1])).toEqual(['50001', '50004']);
+    expect(told(w, '50001').length).toBe(1);
+  });
+
+  test('a refused start rests the machine and keeps the list whole: the item it left in the run\'s queue is its own', async () => {
+    const six = ['50001', '50002', '50003', '50004', '50010', '50014'];
+    const w = world({ raw: raw({ noStartOn: ['Den'] }), list: `## ORDERED LIST\n${six.map((id, i) => `${i + 1}. ${id} x`).join('\n')}\n`, answers: { start: { ok: false, stdout: 'skip #50001: already queued\nREFUSED #50001: slot slot-1 is busy: a process', why: 'exit 1' } } });
+    w.items['50014'] = item();
+    const queue = () => [...new Set(did(w, 'exec').map((d) => /-Item (\d+) -Slot/.exec(d.command)[1]))];
+    for (let i = 0; i < 36; i++) { await w.tick(); w.files['Box|run'] = runJson([], { queue: queue().map((id) => ({ item: id, also: [] })) }); }
+    expect(did(w, 'exec').length).toBe(4); // three hours: at 0, 15, 45 and 105 minutes
+    expect(queue()).toEqual(['50001', '50002']);
+    expect(told(w, '50001')[0].text).toMatch(/refused 3 times: REFUSED #50001: slot slot-1 is busy/);
+    w.answers = {}; w.accounts[0].readAt = w.now + 2 * HOUR; await w.tick(120); await w.tick();
+    expect(queue()).toEqual(['50001', '50002', '50003']);
+  });
+
+  test('a start whose run shows no worker goes to the manager and gives its place up', async () => {
+    const w = world({ raw: raw({ maxWorkers: 1 }), list: '## ORDERED LIST\n1. 50001 x\n2. 50004 y\n' });
+    for (let i = 0; i < 5; i++) await w.tick();
+    expect(did(w, 'exec').map((d) => /-Item (\d+) -Slot/.exec(d.command)[1])).toEqual(['50001', '50004']);
+    expect(told(w, '50001')[0].text).toMatch(/its run shows no worker/);
   });
 
   test('a stop in the middle of an act is a case for the manager, never a second act', async () => {
@@ -308,8 +353,8 @@ test.describe('#1021 when it is on', () => {
     w.answers.start = () => { throw Object.assign(new Error('x'), {}); };
     await w.tick();
     const s = JSON.parse(w.state);
-    const key = Object.keys(s.did).find((k) => k.startsWith('start|50001'));
-    s.did[key].state = 'trying'; w.state = JSON.stringify(s); w.answers = {}; w.did.length = 0;
+    const key = Object.keys(s.on.did).find((k) => k.startsWith('start|50001'));
+    s.on.did[key].state = 'trying'; s.on.paused = {}; w.state = JSON.stringify(s); w.answers = {}; w.did.length = 0;
     await w.tick();
     expect(did(w, 'exec')).toEqual([]);
     expect(did(w, 'prompt')[0].text).toMatch(/stopped in the middle/);
@@ -326,11 +371,97 @@ test.describe('#1021 when it is on', () => {
     await b.tick(); await b.tick();
     expect(did(b, 'start').length).toBe(1);
     expect(did(b, 'start')[0]).toMatchObject({ server: 'Box' });
-    const c = done(fixed('50020'), { answers: { model: LAND, lander: { ok: false, why: 'restart hold' } } });
-    await c.tick();
-    expect(did(c, 'exec')).toEqual([]); // not taken over: not closed
-    await c.tick(); await c.tick();
-    expect(did(c, 'prompt')[0].text).toMatch(/restart hold/);
+    const c = done(fixed('50020'), { answers: { model: LAND, lander: { ok: false, why: 'no such project' } } });
+    for (let i = 0; i < 4; i++) await c.tick();
+    expect(did(c, 'start').length).toBe(3);
+    expect(did(c, 'model').length).toBe(1);
+    expect(told(c, '50020')[0].text).toMatch(/bug\/50020-x at abc1234def is to be landed and could not be handed over \(no such project\)/);
+  });
+
+  test('two fixes at once start one lander; the second waits for it, and a busy lander is no refusal', async () => {
+    const w = done(fixed('50020'), { files: { 'Box|run': runJson([worker('50020'), worker('50021', { slot: 'slot-2' })]), 'Den|run': runJson() }, status: { 50020: fixed('50020'), 50021: fixed('50021') },
+      nodes: [MANAGER, node(uuid('50020')), node(uuid('50021'))], answers: { model: LAND } });
+    await w.tick(); await w.tick(1);
+    expect(did(w, 'start').length).toBe(1);
+    const lander = node(uuid(6), { name: did(w, 'start')[0].start, status: 'working' });
+    w.nodes = [MANAGER, lander]; w.files['Box|run'] = runJson();
+    for (let i = 0; i < 12; i++) await w.tick();
+    expect(did(w, 'prompt')).toEqual([]);
+    lander.status = 'idle';
+    await w.tick(); await w.tick();
+    expect(did(w, 'prompt').map((d) => [d.prompt, d.text.includes('#50021')])).toEqual([[lander.id, true]]);
+    expect(did(w, 'start').length).toBe(1);
+    expect(did(w, 'model').length).toBe(2);
+  });
+
+  test('a hand-over that may have landed is not typed again', async () => {
+    const lander = node(uuid(5), { name: 'land the QA fixes', leadId: MANAGER.id });
+    const w = done(fixed('50020'), { nodes: [MANAGER, lander, node(uuid('50020'))], answers: { model: LAND, prompt: { why: 'HTTP 502', mayHaveLanded: true } } });
+    for (let i = 0; i < 4; i++) await w.tick();
+    expect(did(w, 'prompt').filter((d) => d.prompt === lander.id).length).toBe(1);
+    expect(told(w, '50020').length).toBe(1);
+  });
+
+  test('a worker that was lost, came back and fixed it is landed, not closed on the old answer', async () => {
+    const w = done(fixed('50020'), { status: {}, nodes: [MANAGER] });
+    await w.tick(); await w.tick(); // lost; the manager is asked
+    expect(told(w, '50020').length).toBe(1);
+    w.nodes = [MANAGER, node(uuid('50020'))]; w.status = { 50020: fixed('50020') }; w.answers = { model: LAND };
+    await w.tick();
+    expect(did(w, 'start').length).toBe(1);
+  });
+
+  test('another result of the same worker is another notice', async () => {
+    const w = done(fixed('50020', { outcome: 'blocked', note: 'no licence' }));
+    await w.tick(); await w.tick();
+    w.status = { 50020: fixed('50020', { outcome: 'needs-developer', updated: iso(T0) }) };
+    await w.tick();
+    expect(told(w, '50020').map((d) => /it ended ([\w-]+)/.exec(d.text)[1])).toEqual(['blocked', 'needs-developer']);
+  });
+
+  test('a worker that handed over: its successor is closed by its own server first', async () => {
+    const next = node(uuid(88), { turnAt: 1234 });
+    const w = done(fixed('50020', { outcome: 'already-fixed' }), { nodes: [MANAGER, next], aliases: { [uuid('50020')]: next.id } });
+    await w.tick();
+    expect(w.did.map((d) => d.closeSession || /close-worker/.test(d.command))).toEqual([next.id, true]);
+    expect(did(w, 'closeSession')[0].turnAt).toBe(1234);
+    const no = done(fixed('50020', { outcome: 'already-fixed' }), { nodes: [MANAGER, next], aliases: { [uuid('50020')]: next.id }, answers: { closeSession: { why: 'open-asks' } } });
+    await no.tick();
+    expect(did(no, 'exec')).toEqual([]);
+  });
+
+  test('lost a second time is the manager\'s, and an item put on hands-off is not started again', async () => {
+    const w = done(null, { status: {}, nodes: [MANAGER], files: { 'Box|run': runJson([worker('50020', { state: 'closed' }), worker('50020')]), 'Den|run': runJson() } });
+    await w.tick(); await w.tick();
+    expect(did(w, 'model')).toEqual([]);
+    expect(told(w, '50020')[0].text).toMatch(/started 2 times/);
+    const h = done(null, { status: {}, nodes: [MANAGER], answers: { model: { ok: true, reply: { answer: 'requeue', why: 'x' } } } });
+    h.items['50020'] = item({ state: 'In Progress' });
+    await h.tick(); await h.tick();
+    h.files['Box|run'] = runJson([worker('50020', { state: 'closed' })], { handsOff: [{ id: 50020, why: 'x' }] });
+    await h.tick();
+    expect(did(h, 'exec').some((d) => /spawn-worker/.test(d.command))).toBe(false);
+    h.files['Box|run'] = runJson([worker('50020', { state: 'closed' })]);
+    await h.tick();
+    expect(did(h, 'exec').filter((d) => /spawn-worker/.test(d.command)).length).toBe(1);
+  });
+
+  test('an old session list, and a memory that cannot be read, stop everything and are said once', async () => {
+    const w = done(fixed('50020'), { graphAt: T0 - HOUR });
+    await w.tick(); await w.tick();
+    expect([w.did, w.log.length, w.log[0].on]).toEqual([[], 1, 'self']);
+    const m = done(fixed('50020'));
+    m.state = '{';
+    await m.tick(); await m.tick();
+    expect([m.did, m.log.length, m.state]).toEqual([[], 1, '{']);
+  });
+
+  test('on, dry and on again: what was done stays done', async () => {
+    const w = done(fixed('50020'), { answers: { model: LAND } });
+    await w.tick();
+    w.raw = raw({ mode: 'dry' }); await w.tick();
+    w.raw = raw(); await w.tick();
+    expect(did(w, 'start').length).toBe(1);
   });
 
   test('a case is one model call; no answer, a wrong one and "manager" all go to the manager', async () => {
@@ -349,6 +480,7 @@ test.describe('#1021 when it is on', () => {
 
   test('a lost worker that may go on: its record is closed, then it starts again', async () => {
     const w = done(fixed('50020'), { status: {}, nodes: [MANAGER], answers: { model: { ok: true, reply: { answer: 'requeue', why: 'was fixing' } } } });
+    w.items['50020'] = item({ state: 'In Progress' });
     await w.tick(); await w.tick();
     expect(did(w, 'exec').map((d) => /close-worker/.test(d.command))).toEqual([true]);
     w.files['Box|run'] = runJson([worker('50020', { state: 'closed' })]);
@@ -375,7 +507,7 @@ test.describe('#1021 when it is on', () => {
     await w.tick(); await w.tick();
     const told = did(w, 'prompt').filter((d) => /#50020/.test(d.text));
     expect(told.length).toBe(21); // twenty refused, one taken
-    expect(JSON.parse(w.state).cases).toEqual([]);
+    expect(JSON.parse(w.state).on.cases).toEqual([]);
   });
 });
 

@@ -13377,12 +13377,14 @@ const bugDispatcher = createDispatcher({
     accounts: async () => { try { return (await _accountUsageView.get('all')).accounts || []; } catch { return []; } },
   },
   log: (lines) => workItemLog.appendLines(BUG_DISPATCH_LOG, lines, { maxBytes: journalLib.MAX_BYTES }),
-  load: () => { try { return JSON.parse(fs.readFileSync(BUG_DISPATCH_STATE, 'utf8')); } catch { return null; } },
+  load: () => { if (!fs.existsSync(BUG_DISPATCH_STATE)) return null; return JSON.parse(fs.readFileSync(BUG_DISPATCH_STATE, 'utf8')); },
   save: (s) => { fs.mkdirSync(HANDOFF_DIR, { recursive: true }); fs.writeFileSync(`${BUG_DISPATCH_STATE}.tmp`, JSON.stringify(s)); fs.renameSync(`${BUG_DISPATCH_STATE}.tmp`, BUG_DISPATCH_STATE); },
   act: {
     frozen: () => Boolean(usageFrozen()),
     exec: (server, command) => execOn(server, command, 110000),
     prompt: (a) => deliverGatedPrompt(a, 'bug-dispatch'),
+    // Through the session's own server's gate: idle, nothing running, no question for the owner, nobody typing in it, no turn since [turnAt].
+    close: ({ server, id, turnAt }) => supervisorClose({ server, id, owner: { waive: ['not-clean', 'not-done'], turnAt, alone: true } }),
     start: async ({ server, name, brief, project, model }) => {
       const r = await mcStartRun({ project, server, name, brief, model, typed: true, noItem: true }, _USER);
       return { ok: r.status === 200, uncertain: r.uncertain === true, why: r.json && r.json.error };

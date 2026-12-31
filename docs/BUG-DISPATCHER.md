@@ -59,10 +59,18 @@ or never confirmed. A fact that could not be read starts nothing.
 A **case** is one `claude -p` without tools, about 4,000 tokens, with two allowed answers; `manager` is always one of them, and
 no answer or a wrong one means `manager`.
 
+**The list's section should hold the list alone.** A note there that names an item sends that item to the manager, who alone knows what the
+note means: on 31 December 2026 a diary kept under the list sent five of its lines there. Keep the diary in another section.
+
+A fix that was answered `land` waits in this script's own memory for the session that lands: a busy one is no refusal, its worker is closed
+meanwhile, and after four hours the manager hears of it. A machine that refuses a start rests 15 minutes, doubled each time up to six hours,
+so one full machine cannot use the list up. A worker lost for the second time, and an item that was opened again, are the manager's.
+
 Starting and closing run the bug hunter's own scripts (`init-run.ps1`, `spawn-worker.ps1`, `close-worker.ps1`): their lock and their
 refusals stand. Every value in a command line has to pass its own shape; no title and no other free text is ever put in one.
 Each act is written down before it is done, so a restart in the middle becomes a question for the manager, never a second start.
-A usage freeze stops every act.
+A usage freeze stops every act. A session list older than five minutes, or a memory file (`handoffs/bug-dispatch-state.json`) that cannot be
+read, stops everything too, and the log says so.
 
 ## Looking at it
 
