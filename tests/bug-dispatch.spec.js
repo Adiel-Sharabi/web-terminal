@@ -209,6 +209,11 @@ test.describe('#1021 what starts next', () => {
     for (const o of ['fixed-pushed', 'pushback-pending']) expect(await at('In Progress', o)).toBe('');
   });
 
+  test('a run.json that is a list is no run: nothing starts on what it may hide', async () => {
+    const w = world({ files: { 'Box|run': '[]', 'Den|run': runJson() } });
+    expect(of(await w.tick(), 'start')).toEqual([]);
+  });
+
   test('no word of the list that may hold an item back is passed over', async () => {
     for (const words of ['blocked by 50002', 'waiting for the reviewer', 'needs 50002 merged', 'paused', 'a stronger model', 'pending review', 'deferred', 'postponed', 'on top of the other', 'do with 50002', 'needs-repro', 'ask the owner', 'x\n   only when 50002 is in', 'x\n- 01:20: 50001 not yet']) {
       const w = world({ list: `## ORDERED LIST\n1. 50001 ${words}\n` });
